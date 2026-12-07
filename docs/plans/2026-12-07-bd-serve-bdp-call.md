@@ -125,7 +125,7 @@ parameter or body member, how a v0 problem becomes a fault, and the per-op statu
    document already). Either `/bdp` as-is, or a name for what the mount is: a bd serve process is
    one BDP Scope, so `/scope` gives `/scope/sys/changes` and `/scope/v0/getIssue/-/call`.
 2. **Carry every v0 op automatically. RULED (Donna, 2026-12-07):** yes, as the client does.
-3. **#373/#374. OPEN.** Not a base (see Prior art). Recommendation: close both with a comment
+3. **#373/#374. DONE (Donna, 2026-12-07):** closed, each with a comment
    pointing here.
 4. **The spec pin. DONE:** donnabox/beads#383 moves it to `bdp-core-0.2.3-rc3.1` (specRevision
    `5be1b20f`), with the vendor script and pin test taught 0.2.3's tags and rule. Open bdpbridge
