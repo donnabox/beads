@@ -20,32 +20,20 @@ v0". The served-tier harness waits for it too: `servedProtocolForbids`
 (`internal/httpclient/served_protocol_seam_test.go:179`) says the BDP slice's rule is "only POST
 /bdp/call/* and the declared plain ops".
 
-## Prior art: #373 and #374
+## Prior art: #373 and #374, not a foundation
 
-donnabox/beads#373 and #374 (drafts, Trish, 2026-11-05..08) already put BDP inside `bd serve`.
-Their server layer is the technique this plan keeps (`internal/httpapi/callables.go` on
-`bringup/bdp-callables`):
+donnabox/beads#373 and #374 (drafts, Trish, 2026-11-05..08) already put a BDP surface inside
+`bd serve`. **This plan does not build on them.** They come from the earlier bring-up, which
+served Core discovery and bead/link reads (`/bdp/beads`, `/bdp/links`, `GET /<id>`) next to
+curated Callables (`POST /bdp/call/NAME`). That line of work was found unsound: upstream has since
+removed the BDP bead-graph design docs (#8228) and the graph-preview workspace fence (#8230). Their
+base is also an old upstream (`ac3416ced`) with the fork's Preview line.
 
-> An invocation runs under its v0 row's own route: the credential, the project and wire checks,
-> and the database slot are that row's, once, with the row's own exemptions. Inside the slot it
-> decodes the envelope, rebuilds the request v0 would have received, hands it to the row's
-> handler, and puts the answer under the envelope.
-
-So validation and every refusal stay v0's, and the layer holds no business logic.
-
-They predate the 2026-12-06 decision to tunnel bd's v0 operations mechanically through Core
-`call`, so three things change:
-
-| | #373 / #374 (Callables profile draft) | This plan (Core `call`, 0.2.3) |
-|---|---|---|
-| Addressing | `POST /bdp/call/NAME`, 45 curated names (`issue/delete`, …) | `POST {base}/v0/<operationId>/-/call`, one per v0 operation |
-| Table | hand-curated, with service defaults and an actor rewrite | generated from `openapi.v0.yaml`; no defaults, no renames |
-| Answer | Callables envelope | Core Reply: `outcome.kind` = `success` (`value`) / `fault` (Problem with the v0 body in its `v0` extension) |
-| Surface | Core discovery + reads + Callables (~15k lines) | discovery, `/sys/capabilities`, `call`: what bd's client uses |
-
-The plan takes #374's skeleton (the `--protocol` flag on `bd serve`, the capture-and-wrap layer
-under the row's posture) and swaps the table, the addressing and the envelope. #373/#374 stay as
-drafts with a comment pointing here, and the slices credit them (`Co-authored-by`).
+So no code, table, addressing or envelope comes from them. The slices start from
+`bridge/integration` (upstream `c9d5848a9`) and from #378's client, which is what fixes the surface.
+If one idea from #374 turns out useful in slice 2 (for example, running a call under its v0 row's
+own posture rather than as a second request), it is re-derived and reviewed on its own merits
+here, not carried over.
 
 ## What bd serve must answer
 
@@ -72,8 +60,8 @@ parameter or body member, how a v0 problem becomes a fault, and the per-op statu
   row but `watchEvents` has a call, and nothing else does. A new v0 operation is then carried
   automatically. That differs from bdp.md's "not exposed until someone names it", and Donna rules
   on it (see Decisions).
-- **Run under the row's own posture.** As in #374: the call mount resolves the row, then runs the
-  row's own pipeline (credential, `Bd-Project-Id`, wire-revision floor, database slot, request
+- **Run under the row's own posture.** The call mount resolves the row, then runs the row's own
+  pipeline (credential, `Bd-Project-Id`, wire-revision floor, database slot, request
   log op) on a rebuilt `*http.Request`, captures the response, and wraps it. One slot and one
   log line per call, booked under the v0 op.
 - **Mounts go through `s.mounts()`.** It is the only registration
@@ -117,13 +105,13 @@ parameter or body member, how a v0 problem becomes a fault, and the per-op statu
 
 ## Decisions for Donna
 
-1. **The base path.** Either `/bdp` (bdp.md, #374; the client connects to `http://host/bdp`) or
+1. **The base path.** Either `/bdp` (bdp.md; the client connects to `http://host/bdp`) or
    the server root (calls at `/v0/<op>/-/call`, inside v0's namespace). Recommendation: `/bdp`.
 2. **Carry every v0 op automatically, or only named ones?** bdp.md says a new v0 op "is simply not
    exposed over BDP until someone names it". Recommendation: automatic for the `v0/` family,
    because the tunnel is mechanical by design; the table test makes any new op visible in review.
-3. **Supersede #373/#374.** Recommendation: build on #374's skeleton, leave both as drafts with a
-   pointer here, and credit them.
+3. **#373/#374.** They are not a base (see Prior art). Recommendation: leave both drafts untouched,
+   add a one-line comment on each pointing here, and close them only if you say so.
 4. **The spec pin.** beads pins `spec/sprint1-20261109`; this surface is 0.2.3 Core `call`
    (RC3). Upstream needs a pin bump (Julian approves) before slice 5, and bdp.md's
    "specRevision `bd serve` advertises equals the pin's" test lands with it. Open bdpbridge
