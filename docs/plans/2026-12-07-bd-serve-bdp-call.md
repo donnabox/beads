@@ -59,7 +59,7 @@ parameter or body member, how a v0 problem becomes a fault, and the per-op statu
   parameter goes (path / query / body). A test holds the generated table to `routeTable`: every
   row but `watchEvents` has a call, and nothing else does. A new v0 operation is carried
   automatically, as on the client (ruled 2026-12-07). bdp.md's "not exposed until someone names
-  it" changes in the same slice.
+  it" and its `/bdp` mount change in the same slices.
 - **Run under the row's own posture.** The call mount resolves the row, then runs the row's own
   pipeline (credential, `Bd-Project-Id`, wire-revision floor, database slot, request
   log op) on a rebuilt `*http.Request`, captures the response, and wraps it. One slot and one
@@ -73,14 +73,14 @@ parameter or body member, how a v0 problem becomes a fault, and the per-op statu
 
 ## Slices (each its own PR, stacked, on donnabox/beads)
 
-1. **`bd serve --protocol v0|bdp|both`, default v0.** It adds the `/bdp` mount with the discovery
+1. **`bd serve --protocol v0|bdp|both`, default v0.** It adds the `/v-bdp` mount with the discovery
    signpost and `/sys/capabilities` (advertising `call`); calls answer `not_offered`. It updates
    the mount census, the command-tree goldens and the SERVE_RUNBOOK.
 2. **The call layer.** The generated table, dispatch under the row's posture, the Reply envelope,
    and faults with the `v0` extension. Unit tests per op family, plus a round trip of #378's
    goldens against a live `httpapi` server.
 3. **The test hook moves in-tree.** The served tiers take `BEADS_TEST_PROTOCOL=bdp`: the server
-   listens with `--protocol both`, and the client connects with `--protocol bdp` to `{addr}/bdp`.
+   listens with `--protocol both`, and the client connects with `--protocol bdp` to `{addr}/v-bdp`.
    `BEADS_TEST_BDP_FRONT` stays as the opt-in outside check. Rerun D and E, with the Rust-front
    results (#38) as the baseline.
 4. **Change events.** `bd serve` offers 0.2.3's changefeed: `/sys/changes`, read with `pull`
@@ -97,7 +97,7 @@ parameter or body member, how a v0 problem becomes a fault, and the per-op statu
 
 - **D's request transcripts change meaning.** Today the translator sits on the client side of
   the reference proxy, so the proxy records v0 requests and the transcript check proves "bdp sends
-  the same v0 requests bd would". In-process, the proxy sees `/bdp/…/-/call` instead. Proposal:
+  the same v0 requests bd would". In-process, the proxy sees `/v-bdp/…/-/call` instead. Proposal:
   in BDP mode D checks served output vs embedded (unchanged) and the sequence of `v0/<op>` calls
   against the ops in each transcript. The byte-level v0 check stays with v0 mode and with the
   Rust-front lane.
@@ -118,12 +118,11 @@ parameter or body member, how a v0 problem becomes a fault, and the per-op statu
 
 ## Decisions
 
-1. **The base path. OPEN.** Mounting at `/bdp` stutters: BDP reserves its own first segments
-   `bdp` and `sys` (core.lumen), so the paths become `/bdp/bdp/openapi` and `/bdp/sys/changes`.
-   Donna: confusing but acceptable; `v-bdp` or `v2.3` floated. Recommendation: not a version
-   number, since `v2.3` would move with every BDP release (the version is in the discovery
-   document already). Either `/bdp` as-is, or a name for what the mount is: a bd serve process is
-   one BDP Scope, so `/scope` gives `/scope/sys/changes` and `/scope/v0/getIssue/-/call`.
+1. **The base path. RULED (Donna, 2026-12-07): `/v-bdp`.** It sits beside `/v0` and avoids the
+   `/bdp/bdp/…` stutter (BDP reserves its own first segments `bdp` and `sys`). So the BDP base is
+   `http://host/v-bdp`: discovery `GET /v-bdp/`, `GET /v-bdp/sys/capabilities`, the changefeed at
+   `/v-bdp/sys/changes`, and calls at `POST /v-bdp/v0/<operationId>/-/call`. A default `bd serve`
+   keeps answering `/v-bdp` with v0's unrouted 404, as it does `/bdp` today.
 2. **Carry every v0 op automatically. RULED (Donna, 2026-12-07):** yes, as the client does.
 3. **#373/#374. DONE (Donna, 2026-12-07):** closed, each with a comment
    pointing here.
