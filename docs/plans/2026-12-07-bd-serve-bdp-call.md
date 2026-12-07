@@ -45,7 +45,7 @@ bd's BDP client (donnabox/beads#378, `internal/httpclient/wire/bdp_dispatch.go`,
 | `GET {base}/` | discovery signpost; must name `version` |
 | `GET {base}/sys/capabilities` | advertises `call` |
 | `POST {base}/v0/<operationId>/-/call`, body `{"arguments":[{"name","value"}…],"idempotencyKey"}` | 2xx with `{"outcome":{"kind":"success","value":<v0 body>}}`; on a v0 error, `fault` carrying v0's problem in the `v0` extension; the v0 status is preserved (201 stays 201) |
-| `watchEvents` | not carried (`ErrUnsupportedOverBDP` on the client); the call answers `not_offered` |
+| `watchEvents` | not a call (it streams). Its BDP form is the changefeed: `pull` on `{base}/sys/changes` (slice 4) |
 
 The golden request bodies are `internal/httpclient/testdata/bdp_call/*.golden` (#378). rust:v0 is
 the behavioural reference for everything else: how an argument lands as a path parameter, query
@@ -57,9 +57,9 @@ parameter or body member, how a v0 problem becomes a fault, and the per-op statu
   `TestServePackagesInitStaysUnderBudget` caps init), read the embedded `openapi.v0.yaml`
   (`internal/httpapi/spec`) and build, per `operationId`: the `routeTable` row, and where each
   parameter goes (path / query / body). A test holds the generated table to `routeTable`: every
-  row but `watchEvents` has a call, and nothing else does. A new v0 operation is then carried
-  automatically. That differs from bdp.md's "not exposed until someone names it", and Donna rules
-  on it (see Decisions).
+  row but `watchEvents` has a call, and nothing else does. A new v0 operation is carried
+  automatically, as on the client (ruled 2026-12-07). bdp.md's "not exposed until someone names
+  it" changes in the same slice.
 - **Run under the row's own posture.** The call mount resolves the row, then runs the row's own
   pipeline (credential, `Bd-Project-Id`, wire-revision floor, database slot, request
   log op) on a rebuilt `*http.Request`, captures the response, and wraps it. One slot and one
@@ -77,16 +77,21 @@ parameter or body member, how a v0 problem becomes a fault, and the per-op statu
    signpost and `/sys/capabilities` (advertising `call`); calls answer `not_offered`. It updates
    the mount census, the command-tree goldens and the SERVE_RUNBOOK.
 2. **The call layer.** The generated table, dispatch under the row's posture, the Reply envelope,
-   faults with the `v0` extension, and `watchEvents` refused. Unit tests per op family, plus a
-   round trip of #378's goldens against a live `httpapi` server.
+   and faults with the `v0` extension. Unit tests per op family, plus a round trip of #378's
+   goldens against a live `httpapi` server.
 3. **The test hook moves in-tree.** The served tiers take `BEADS_TEST_PROTOCOL=bdp`: the server
    listens with `--protocol both`, and the client connects with `--protocol bdp` to `{addr}/bdp`.
    `BEADS_TEST_BDP_FRONT` stays as the opt-in outside check. Rerun D and E, with the Rust-front
    results (#38) as the baseline.
-4. **Tiers A, B, C.** A is the e2e request lines. For B and C, `servedWireOptions` sets
+4. **Change events.** `bd serve` offers 0.2.3's changefeed: `/sys/changes`, read with `pull`
+   (bdp.md §9), fed from the same events journal v0's `watchEvents` streams. bd's client maps
+   `WatchEvents` onto it instead of refusing. It needs a served test that reads the feed over BDP
+   through bd's client. Today nothing does, which is why no tier noticed the gap (see below).
+5. **Tiers A, B, C.** A is the e2e request lines. For B and C, `servedWireOptions` sets
    `Protocol: ProtocolBDP`, and `servedProtocolForbids` takes the BDP rule.
-5. **Upstream.** Propose the result as #8319's `--protocol` slice. That needs the spec pin to
-   cover what bd serve advertises (see Decisions).
+
+**Not upstream yet** (Donna, 2026-12-07). Everything stays on donnabox/beads. Proposing it as
+#8319's `--protocol` slice comes later, at the earliest once change events work.
 
 ## Testing over BDP once the bridge is in-process
 
@@ -100,26 +105,38 @@ parameter or body member, how a v0 problem becomes a fault, and the per-op statu
   agree on a shape the spec doesn't say, and nothing in-repo would notice. The rust:v0 front stays
   as a cross-check: a lane, or the bdp-rs nightly, that runs bd's client against
   `bdp serve --scope rust:v0` and bd's server through bdp's client.
+- **Why no tier caught the missing change events.** No bd command consumes the v0 event stream:
+  `wire.Client.WatchEvents` has no caller outside tests. The events tests in `cmd/bd`
+  (`events_watch_http_e2e_test.go`, `events_http_e2e_test.go`) dial `GET /v0/beads/events:watch`
+  with raw HTTP against `bd serve`, not through `bd connect`. The served corpus has no streaming
+  shape. So every connect-mode tier passes whether events work over BDP or not, and the
+  scoping (bdp-rs#38) set events aside as "no served test streams". The consumers of the stream
+  are outside beads. Slice 4's test closes this, and "a tier passes" is not "the surface is
+  complete": the plan lists v0 operations with no connect-mode test separately.
 - **Count discipline as before.** Report pass/fail/skip per tier for v0 and BDP, and run a
   sabotage check per tier so a green can't be a pass by omission.
 
-## Decisions for Donna
+## Decisions
 
-1. **The base path.** Either `/bdp` (bdp.md; the client connects to `http://host/bdp`) or
-   the server root (calls at `/v0/<op>/-/call`, inside v0's namespace). Recommendation: `/bdp`.
-2. **Carry every v0 op automatically, or only named ones?** bdp.md says a new v0 op "is simply not
-   exposed over BDP until someone names it". Recommendation: automatic for the `v0/` family,
-   because the tunnel is mechanical by design; the table test makes any new op visible in review.
-3. **#373/#374.** They are not a base (see Prior art). Recommendation: leave both drafts untouched,
-   add a one-line comment on each pointing here, and close them only if you say so.
-4. **The spec pin.** beads pins `spec/sprint1-20261109`; this surface is 0.2.3 Core `call`
-   (RC3). Upstream needs a pin bump (Julian approves) before slice 5, and bdp.md's
-   "specRevision `bd serve` advertises equals the pin's" test lands with it. Open bdpbridge
-   issues touch the wire: envelope `value` vs `reply` (gastownhall/bdp#678), call addressing
+1. **The base path. OPEN.** Mounting at `/bdp` stutters: BDP reserves its own first segments
+   `bdp` and `sys` (core.lumen), so the paths become `/bdp/bdp/openapi` and `/bdp/sys/changes`.
+   Donna: confusing but acceptable; `v-bdp` or `v2.3` floated. Recommendation: not a version
+   number, since `v2.3` would move with every BDP release (the version is in the discovery
+   document already). Either `/bdp` as-is, or a name for what the mount is: a bd serve process is
+   one BDP Scope, so `/scope` gives `/scope/sys/changes` and `/scope/v0/getIssue/-/call`.
+2. **Carry every v0 op automatically. RULED (Donna, 2026-12-07):** yes, as the client does.
+3. **#373/#374. OPEN.** Not a base (see Prior art). Recommendation: close both with a comment
+   pointing here.
+4. **The spec pin. DONE:** donnabox/beads#383 moves it to `bdp-core-0.2.3-rc3.1` (specRevision
+   `5be1b20f`), with the vendor script and pin test taught 0.2.3's tags and rule. Open bdpbridge
+   issues touching the wire: envelope `value` vs `reply` (gastownhall/bdp#678), call addressing
    (#697).
+5. **Upstream. RULED (Donna, 2026-12-07):** not yet; change events come first.
 
 ## Done when
 
+- Change events reach a `bd connect --protocol bdp` client through `/sys/changes`, under a served
+  test.
 - `bd serve --protocol both` + `bd connect --protocol bdp` passes D and E in CI with no bdp binary,
   with v0 and BDP pass counts recorded and a sabotage run for each.
 - A, B and C have v0/BDP counts recorded, and each BDP-only failure is fixed or filed as a
