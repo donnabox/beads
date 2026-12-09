@@ -97,7 +97,7 @@ var ciScopeGateIDs = map[string]map[string][]string{
 		"platforms": {"TEST_WINDOWS_LIVENESS", "WORKTREE_REMOVE_WINDOWS", "CHECK_DOC_FRESHNESS_PLATFORMS", "PR_PREFLIGHT_PLATFORMS", "WINDOWS_MAKE_SHELL"},
 		"linux": {"FAST_CHECKS", "CHECK_MIGRATION_HYGIENE", "CHECK_NO_BEADS_CHANGES", "CHECK_DOC_FLAGS", "PACKAGE_MCP", "PACKAGE_NPM",
 			"BAZEL", "BAZEL_TEST", "BAZEL_PURE", "BAZEL_RELEASE_CROSS", "BAZEL_EMBEDDED", "BAZEL_INTEGRATION",
-			"BAZEL_DOLTSERVER", "BAZEL_PROXIED", "BAZEL_SERVER_STORAGE", "BAZEL_CMD_DOLT", "BAZEL_REMOTE"},
+			"BAZEL_DOLTSERVER", "BAZEL_PROXIED", "BAZEL_SERVER_STORAGE", "BAZEL_CMD_DOLT", "BAZEL_SERVED_BDP", "BAZEL_REMOTE"},
 	},
 	prRiskWorkflowName: {"platforms": {"TEST_NIX"}},
 }
@@ -105,12 +105,34 @@ var ciScopeGateIDs = map[string]map[string][]string{
 // bazelDoltTierGateIDs: the gate ids of bazel.yml's Dolt-tier lanes, which a
 // merge group skips. bazel-gate.sh excuses them only when the scope turned
 // the tiers off and the call reports it ran without them.
-var bazelDoltTierGateIDs = []string{"BAZEL_EMBEDDED", "BAZEL_DOLTSERVER", "BAZEL_PROXIED", "BAZEL_SERVER_STORAGE", "BAZEL_CMD_DOLT"}
+var bazelDoltTierGateIDs = []string{"BAZEL_EMBEDDED", "BAZEL_SERVED_BDP", "BAZEL_DOLTSERVER", "BAZEL_PROXIED", "BAZEL_SERVER_STORAGE", "BAZEL_CMD_DOLT"}
+
+// ciGateRequiredOnly: ids without a flag-gated lane's id while its committed
+// flag is not "true". pr.yml's gate never reads an advisory id, so it reports
+// only the others as accepted skips, although its skip lists name both.
+func ciGateRequiredOnly(ids []string) []string {
+	var required []string
+	for _, id := range ids {
+		advisory := false
+		for _, g := range bazelFlagGatedLanes {
+			if g.id == id && g.want != "true" {
+				advisory = true
+			}
+		}
+		if !advisory {
+			required = append(required, id)
+		}
+	}
+	return required
+}
+
+// bazelDoltTierRequiredGateIDs: the Dolt-tier ids pr.yml's gate requires.
+func bazelDoltTierRequiredGateIDs() []string { return ciGateRequiredOnly(bazelDoltTierGateIDs) }
 
 // bazelDoltTierLanes: the bazel.yml jobs a dolt-tiers "off" call skips in
 // every mode: the Dolt tiers' unions (mode remote) and their members (every
 // other mode), and the embedded tier.
-var bazelDoltTierLanes = []string{bazelEmbedJobName, bazelDoltJobName, bazelProxiedJobName, bazelDoltRaceJobName, bazelServerJobName, bazelCmdDoltJobName, bazelDoltIntJobName}
+var bazelDoltTierLanes = []string{bazelEmbedJobName, bazelServedBDPJobName, bazelDoltJobName, bazelProxiedJobName, bazelDoltRaceJobName, bazelServerJobName, bazelCmdDoltJobName, bazelDoltIntJobName}
 
 // withDoltTiers: a Dolt-tier lane's if, its own rule plus the caller's
 // dolt-tiers switch.
@@ -481,8 +503,8 @@ func TestCIScopePRGate(t *testing.T) {
 	required := strings.Fields(step.Env["CI_GATE_REQUIRED"])
 	wantSkips := map[string][]string{
 		"pull_request": nil,
-		"merge_group":  slices.Concat(ciScopeGateIDs["pr.yml"]["platforms"], bazelDoltTierGateIDs),
-		"push":         ciScopeGateIDs["pr.yml"]["linux"],
+		"merge_group":  slices.Concat(ciScopeGateIDs["pr.yml"]["platforms"], bazelDoltTierRequiredGateIDs()),
+		"push":         ciGateRequiredOnly(ciScopeGateIDs["pr.yml"]["linux"]),
 	}
 	for _, event := range ciScopeEvents() {
 		scope := ciScopeFor(t, event)
@@ -501,7 +523,13 @@ func TestCIScopePRGate(t *testing.T) {
 		}
 		ids := 0
 		for id, setter := range prGateSetters(t, step, lanes) {
-			if !contains(required, id) && !(id == bazelFlagGatedLanes[bazelCmdDoltJobName].id && base.flags[bazelFlagGatedLanes[bazelCmdDoltJobName].flag] == "true") {
+			flagRequires := false
+			for _, g := range bazelFlagGatedLanes {
+				if id == g.id && base.flags[g.flag] == "true" {
+					flagRequires = true
+				}
+			}
+			if !contains(required, id) && !flagRequires {
 				continue // advisory
 			}
 			if setter.bazel && base.callSkipped {
@@ -1029,7 +1057,7 @@ func TestCIScopeExcusedIDsRedTheirPushRun(t *testing.T) {
 			excused[id] = prRiskWorkflowName
 		}
 	}
-	if len(excused) != len(ciScopeGateIDs["pr.yml"]["platforms"])+len(ciScopeGateIDs[prRiskWorkflowName]["platforms"])+len(bazelDoltTierGateIDs) {
+	if len(excused) != len(ciScopeGateIDs["pr.yml"]["platforms"])+len(ciScopeGateIDs[prRiskWorkflowName]["platforms"])+len(bazelDoltTierRequiredGateIDs()) {
 		t.Fatalf("the merge group's gates excuse %v; want the Windows and macOS ids, TEST_NIX and the Dolt-tier ids", slices.Sorted(maps.Keys(excused)))
 	}
 

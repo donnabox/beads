@@ -142,6 +142,42 @@ test:doltserver --remote_download_regex=.*/test\.(log|xml)$
 # above.
 test:doltserver --norun_validations
 
+# The served tiers over BDP: bazel.yml's bazel-served-bdp job runs the four
+# served targets a second time with BEADS_TEST_PROTOCOL=bdp, so each test's
+# server serves `--protocol both` and its client connects to /v-bdp
+# (engdocs/design/bdp.md); the lanes above run the same targets over v0. The
+# targets are named on the command line, here and in the job:
+#
+#   bazel test --config=served-bdp \
+#       //backend/http:http_served_test \
+#       //backend/http/corpus:corpus_served_test \
+#       //internal/httpclient:httpclient_served_test \
+#       //internal/httpclient:httpclient_served_provider_test
+#
+# The lines are --config=embedded's (three of the targets are that tier's)
+# with three differences, and scripts/bazel_served_bdp_test.go holds them to
+# that: the tag filter also admits the dolt-server target
+# (httpclient_served_provider_test), the download regex takes test.log too
+# (--config=doltserver's, for the job's failure artifact), and the protocol
+# switch. --config=doltserver's other lines are all here but
+# --local_test_jobs (the job executes remotely only). So this build is the
+# race build those lanes share, and only the test actions, whose keys carry
+# the test env, are new. Not `//...`: the filter names two whole tiers.
+test:served-bdp --@rules_go//go/config:race
+test:served-bdp --test_tag_filters=embedded,dolt-server
+test:served-bdp --build_tests_only
+test:served-bdp --keep_going
+test:served-bdp --test_summary=terse
+test:served-bdp --test_timeout=-1,-1,-1,1200
+test:served-bdp --test_arg=-test.parallel=4
+test:served-bdp --test_env=GO_TEST_WRAP_TESTV=1
+test:served-bdp --test_env=BEADS_TEST_PROTOCOL=bdp
+test:served-bdp --remote_download_regex=.*/test\.(log|xml)$
+test:served-bdp --experimental_remote_cache_eviction_retries=0
+# Race-group nogo is owned by the `test` lane; see test:embedded's comment
+# above.
+test:served-bdp --norun_validations
+
 # Proxied-server tier: PR Risk's "Test (Proxied Dolt Cmd N/15)" jobs, as
 # //cmd/bd:bd_proxied_test and //cmd/bd:bd_managed_local_test (the
 # managed-local lifecycle in a loopback-only network namespace) (the
