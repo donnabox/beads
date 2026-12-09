@@ -56,6 +56,17 @@ env:
   # tier (the scope's dolt-tiers), and main's push run of bazel.yml fails on
   # a cmd/bd tier failure either way (bazel-dolt-int's last step).
   BAZEL_CMD_DOLT_REQUIRED: "true"
+  # bazel.yml's bazel-served-bdp lane (the served tiers a second time, over
+  # BDP: BEADS_TEST_PROTOCOL=bdp) is advisory while this is "false", the way
+  # bazel-cmd-dolt was: it runs and reports in the bazel call
+  # (continue-on-error), and ci-gate ignores its BAZEL_SERVED_BDP result.
+  # "true" adds BAZEL_SERVED_BDP to CI_GATE_REQUIRED in the "Evaluate CI
+  # gate" step's run script; bazel-gate.sh still accepts its skip in modes
+  # skip, local and cache, and on a merge group. Committed, not a repo
+  # variable, so a re-run can never change it. Before "true": the lane's
+  # skip census must gate, not report (bazel.yml's step comment;
+  # scripts/bazel_served_bdp_test.go fails otherwise).
+  BAZEL_SERVED_BDP_REQUIRED: "false"
 
 jobs:
 
@@ -1652,6 +1663,7 @@ jobs:
             BAZEL_PROXIED
             BAZEL_SERVER_STORAGE
             BAZEL_CMD_DOLT
+            BAZEL_SERVED_BDP
             BAZEL_REMOTE
           # fast-checks' two base-diff steps; each token reads that step's
           # outcome (via the job's outputs), with a 'skipped' fallback for a
@@ -1693,6 +1705,9 @@ jobs:
           # Advisory unless BAZEL_CMD_DOLT_REQUIRED (top of this file) is
           # "true": see the run script.
           BAZEL_CMD_DOLT: ${{ needs.bazel.outputs.bazel-cmd-dolt || 'skipped' }}
+          # Advisory unless BAZEL_SERVED_BDP_REQUIRED (top of this file) is
+          # "true": see the run script.
+          BAZEL_SERVED_BDP: ${{ needs.bazel.outputs.bazel-served-bdp || 'skipped' }}
           # Inputs of bazel-gate.sh, which sets BAZEL (the call's aggregate,
           # red on a missing or inconsistent mode) and BAZEL_REMOTE, and the
           # expected skips from bazel.yml's own rbe job decision and, for
@@ -1708,6 +1723,11 @@ jobs:
           # "true"; it is never in the static list above.
           if [[ "$BAZEL_CMD_DOLT_REQUIRED" == "true" ]]; then
             CI_GATE_REQUIRED="$CI_GATE_REQUIRED BAZEL_CMD_DOLT"
+          fi
+          # The served tiers over BDP (bazel.yml's bazel-served-bdp), the
+          # same way, behind BAZEL_SERVED_BDP_REQUIRED.
+          if [[ "$BAZEL_SERVED_BDP_REQUIRED" == "true" ]]; then
+            CI_GATE_REQUIRED="$CI_GATE_REQUIRED BAZEL_SERVED_BDP"
           fi
           export CI_GATE_REQUIRED
           # The scope: its result, and the jobs it turned off for this event

@@ -3,7 +3,7 @@
 # skip), plus one job per tier (pure-Go and js/wasm, the release
 # cross-compile, the dolt-server lane, the embedded-Dolt, proxied-server and
 # server-Dolt storage tiers that pr-risk.yml used to run, integration, the
-# cmd/bd Dolt-server tier).
+# cmd/bd Dolt-server tier, the served tiers over BDP).
 #
 # PRs and merge groups run it through pr.yml's `bazel` job (workflow_call).
 # The legacy go test jobs these lanes mirrored are retired (ga-96smfk.22),
@@ -11,8 +11,9 @@
 # and passed on every pull_request and merge group (BAZEL_REMOTE): modes
 # skip, local and cache are red there (scripts/pr_risk_bazel_coverage_test.go).
 # A merge group runs every lane but the Dolt tiers: pr.yml's scope passes
-# dolt-tiers "off" there, which skips bazel-embedded, bazel-dolt-race and
-# bazel-dolt-int (and their members outside mode remote), and the call
+# dolt-tiers "off" there, which skips bazel-embedded, bazel-served-bdp,
+# bazel-dolt-race and bazel-dolt-int (and their members outside mode
+# remote), and the call
 # reports it back (the dolt-tiers output) so pr.yml's gate excuses those
 # lanes only then. This file's own push run on main runs every lane (no
 # input there), so every lane runs on every push head on main: the merge
@@ -44,7 +45,9 @@
 # job-level continue-on-error, and pr.yml requires it only while its
 # BAZEL_CMD_DOLT_REQUIRED flag is "true" (pr.yml then also passes
 # cmd-dolt-required: true, and bazel-integration leaves //cmd/bd:bd_test,
-# which bazel-cmd-dolt runs too, to it);
+# which bazel-cmd-dolt runs too, to it); bazel-served-bdp (the served tiers
+# a second time, over BDP, BAZEL_SERVED_BDP) is advisory the same way, behind
+# pr.yml's BAZEL_SERVED_BDP_REQUIRED flag;
 # .github/scripts/bazel-gate.sh turns the rbe job's rbe-mode output into the
 # skips it accepts, so a lane skipped by its `if:` below passes and one that
 # should have run and failed, was cancelled or reported nothing fails the
@@ -92,7 +95,7 @@
 #     ("re-run all jobs").
 #   cache: rbe=cache dispatches only (a maintainer's fork simulation in
 #     this repository): local execution on the Blacksmith runner (mode
-#     remote's labels; bazel-embedded, bazel-proxied and
+#     remote's labels; bazel-embedded, bazel-served-bdp, bazel-proxied and
 #     bazel-server-storage skipped), plus rbe-west's anonymous read-only
 #     cache (rbe-cache, .bazelrc --config=fork-cache): hits for every action
 #     trusted CI already executed, no credentials, no uploads; and
@@ -112,8 +115,8 @@
 #     --config=fork-cache): local execution on the GitHub-hosted runner
 #     (ubuntu-latest, or ubuntu-24.04 in the lanes that read the remote repo
 #     contents cache in mode cache), slower but the same results, for every
-#     job but the remote-only ones (bazel-embedded, bazel-proxied,
-#     bazel-server-storage) and bazel-integration, which are skipped. These
+#     job but the remote-only ones (bazel-embedded, bazel-served-bdp,
+#     bazel-proxied, bazel-server-storage) and bazel-integration, which are skipped. These
 #     runs have no secrets and would otherwise read rbe-cache (mode cache)
 #     from GitHub-hosted runners, which it refuses (and, for a fork
 #     repository's own CI, on every push and PR within the fork, at the
@@ -321,8 +324,8 @@ on:
         required: false
         default: "off"
       # "off" (pr.yml on a merge group, from its scope job) skips the
-      # Dolt-tier lanes in every mode: bazel-embedded, bazel-dolt-race and
-      # bazel-dolt-int, and outside mode remote bazel-doltserver,
+      # Dolt-tier lanes in every mode: bazel-embedded, bazel-served-bdp,
+      # bazel-dolt-race and bazel-dolt-int, and outside mode remote bazel-doltserver,
       # bazel-proxied, bazel-server-storage and bazel-cmd-dolt. Anything
       # else runs them: a string, so push and dispatch (null) and every
       # other caller (the default) keep every lane. The dolt-tiers output
@@ -392,6 +395,9 @@ on:
       bazel-embedded:
         description: "bazel-embedded's job.status"
         value: ${{ jobs.bazel-embedded.outputs.result }}
+      bazel-served-bdp:
+        description: "the served tiers over BDP's job.status (advisory unless pr.yml's BAZEL_SERVED_BDP_REQUIRED is \"true\")"
+        value: ${{ jobs.bazel-served-bdp.outputs.result }}
       bazel-integration:
         description: "bazel-integration's job.status"
         value: ${{ jobs.bazel-integration.outputs.result }}
@@ -1821,6 +1827,216 @@ jobs:
       # Last step: the job's result as a workflow_call output for pr.yml's
       # ci-gate. always() runs it after a failure, a timeout or a
       # cancellation too.
+      - name: Record job result
+        id: result
+        if: ${{ always() }}
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: echo "result=$JOB_STATUS" >> "$GITHUB_OUTPUT"
+
+  # The served tiers a second time, over BDP (--config=served-bdp:
+  # BEADS_TEST_PROTOCOL=bdp, so each test's server serves `--protocol both`
+  # and its client connects to /v-bdp; engdocs/design/bdp.md). The four
+  # served targets, named in the step: bazel-embedded runs three of them and
+  # the dolt-server tier the fourth, over v0, so without this job the BDP
+  # route's only runs are a developer's. A job of its own rather than a
+  # second invocation in bazel-embedded: that lane is required and on the
+  # gate's critical path, and this one is advisory. The build is the race
+  # build those lanes share through the remote cache; only the 51 test
+  # actions (14 + 5 + 26 + 6 shards) are new.
+  # Remote execution only and a Dolt-tier lane, like bazel-embedded (the same
+  # if): 51 race shards do not fit one runner, a merge group skips it and
+  # main's push run runs it.
+  # Advisory: job-level continue-on-error keeps a failure out of this call's
+  # aggregate result (BAZEL), and pr.yml's ci-gate requires the lane's own
+  # result (BAZEL_SERVED_BDP) only once pr.yml's committed
+  # BAZEL_SERVED_BDP_REQUIRED flag is "true"
+  # (scripts/bazel_served_bdp_test.go).
+  bazel-served-bdp:
+    name: served tiers over BDP
+    needs: rbe
+    runs-on: ${{ (needs.rbe.outputs.mode == 'remote' || needs.rbe.outputs.mode == 'cache') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    if: ${{ needs.rbe.outputs.enabled == 'true' && inputs.dolt-tiers != 'off' }}
+    timeout-minutes: 60
+    continue-on-error: true
+    outputs:
+      result: ${{ steps.result.outputs.result }}
+    steps:
+      # inputs.checkout-sha: see the header (empty: the event's default ref).
+      # checkout v7 refuses a fork head on pull_request_target unless opted
+      # in; only bazel-farm.yml's authorized call opts in (false elsewhere).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.checkout-sha }}
+          persist-credentials: false
+          allow-unsafe-pr-checkout: ${{ inputs.fork-farm == 'authorized' && github.event_name == 'pull_request_target' }}
+
+      # The remote repo contents cache, read-only, as in bazel-test.
+      - name: Remote repo contents cache (read)
+        if: ${{ needs.rbe.outputs.mode == 'remote' && needs.rbe.outputs.rrc == 'on' }}
+        run: |
+          {
+            echo 'startup --experimental_remote_repo_contents_cache'
+            echo 'common --loading_phase_threads=64'
+          } >> .bazelrc.local
+
+      - name: Set up Bazel
+        id: bazel
+        uses: ./.github/actions/setup-bazel
+        env:
+          BAZEL_REMOTE_EXECUTOR: ${{ needs.rbe.outputs.mode == 'remote' && secrets.RBE_WEST_EXECUTOR || '' }}
+          RBE_TLS_CERT: ${{ needs.rbe.outputs.mode == 'remote' && secrets.RBE_TLS_CERT || '' }}
+          RBE_TLS_KEY: ${{ needs.rbe.outputs.mode == 'remote' && secrets.RBE_TLS_KEY || '' }}
+          RBE_TLS_CA: ${{ needs.rbe.outputs.mode == 'remote' && secrets.RBE_TLS_CA || '' }}
+          RBE_INSTANCE: ${{ needs.rbe.outputs.mode == 'remote' && 'oss' || '' }}
+          BAZEL_FORK_CACHE: ${{ needs.rbe.outputs.mode == 'cache' && 'true' || '' }}
+          BAZEL_RRC_READ: 'true' # mode cache reads the repo contents cache through rbe-cache
+          BAZEL_FORK_REMOTE: ${{ startsWith(needs.rbe.outputs.mode, 'fork-') && 'true' || '' }}
+          RBE_FORK_TIER: ${{ needs.rbe.outputs.tier }}
+          RBE_FORK_PR: ${{ github.event.pull_request.number }}
+
+      # The four served targets and no other: --config=served-bdp's tag
+      # filter names two whole tiers, so `//...` would run both over BDP.
+      # scripts TestBazelServedBDPRunsEveryServedTarget fails when a BUILD
+      # file gains a served target this list lacks. The timeouts are
+      # bazel-embedded's: the same executors, and a subset of its actions
+      # plus the dolt-server target's 6 shards.
+      - name: bazel test --config=served-bdp
+        id: test
+        timeout-minutes: 50
+        run: |
+          set -o pipefail
+          start=$(date +%s)
+          rc=0
+          bazel test --config=served-bdp ${BAZEL_FRESH:+"$BAZEL_FRESH"} \
+            //backend/http:http_served_test \
+            //backend/http/corpus:corpus_served_test \
+            //internal/httpclient:httpclient_served_test \
+            //internal/httpclient:httpclient_served_provider_test \
+            --build_event_json_file="$RUNNER_TEMP/bazel-bep.json" \
+            --execution_log_compact_file="$RUNNER_TEMP/bazel-exec.log.zst" \
+            --profile="$RUNNER_TEMP/bazel-profile.json" \
+            --experimental_build_event_upload_strategy=local \
+            2>&1 | tee "$RUNNER_TEMP/bazel-test.log" || rc=$?
+          echo "bazel test --config=served-bdp: exit $rc, $(( $(date +%s) - start ))s wall" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+
+      # As in bazel-embedded: every target and shard ran tests. The skip
+      # census only reports here. tools/bazel/skip_census.txt is one line per
+      # target and test, and these four targets' lines are what they skip
+      # over v0; over BDP at least
+      # TestServedReadsAndWritesRefuseAfterAPostHandshakeServerSwap skips as
+      # well (gastownhall/bdp#683), so gating on the v0 lines would fail every
+      # run, and listing the BDP skips would fail bazel-embedded. The
+      # step prints each difference as a note. The lane cannot become
+      # required like this: TestBazelServedBDPCensusReportsOnlyWhileAdvisory
+      # fails once BAZEL_SERVED_BDP_REQUIRED is "true" and this still only
+      # reports.
+      - name: Every target and shard ran tests
+        if: ${{ always() && steps.test.outcome != 'skipped' }}
+        env:
+          SKIP_CENSUS_REPORT_ONLY: 'true'
+        run: python3 tools/bazel/check_testcases.py --bep "$RUNNER_TEMP/bazel-bep.json" --skip-census tools/bazel/skip_census.txt ${SKIP_CENSUS_REPORT_ONLY:+--skip-census-report-only}
+
+      # No "Upload served test timings" step: bazel-embedded's
+      # bazel-embedded-served-testxml artifact is what the served targets'
+      # pinned shard manifests are sized from
+      # (tools/bazel/fetch_served_testxml.sh), and this run's test.xml would
+      # land under the same bazel-testlogs paths with the BDP route's
+      # durations (TestBazelServedBDPUploadsNoShardTimings).
+      - name: Upload test logs
+        if: ${{ failure() && steps.test.outcome != 'skipped' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          overwrite: true # a job re-run is the same run: replace, not 409
+          name: bazel-served-bdp-testlogs
+          path: |
+            bazel-testlogs/**/test.log
+            bazel-testlogs/**/test.xml
+          if-no-files-found: ignore
+          retention-days: 7
+
+      # Same redacted summary as bazel-test's; see its comment.
+      - name: CI analytics summary
+        id: ci-analytics
+        if: "!cancelled() && steps.test.outcome != 'skipped'"
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          LANE: served-bdp
+          MODE: ${{ needs.rbe.outputs.mode }}
+          CHECK_RUN_ID: ${{ job.check_run_id }}
+          PR_HINT: ${{ github.event.pull_request.number || 0 }}
+        run: |
+          [ -f "$RUNNER_TEMP/bazel-bep.json" ] || exit 0
+          zstd --version || echo "::warning::zstd missing: no per-mnemonic data in this lane's summary"
+          python3 tools/bazel/ci_analytics_extract.py \
+            --lane "$LANE" --mode "$MODE" --check-run-id "$CHECK_RUN_ID" --pr-hint "$PR_HINT" \
+            --invocation test "$RUNNER_TEMP/bazel-bep.json" "$RUNNER_TEMP/bazel-exec.log.zst" "$RUNNER_TEMP/bazel-profile.json" \
+            --out "$RUNNER_TEMP/ci-analytics/ci-analytics.json"
+
+      - name: Upload CI analytics summary
+        if: "!cancelled() && steps.ci-analytics.outcome == 'success'"
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          overwrite: true # a job re-run is the same run: replace, not 409
+          name: ci-analytics-served-bdp-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-analytics/ci-analytics.json
+          retention-days: 7
+          if-no-files-found: ignore
+
+      # This lane's profiles as flame graphs; see bazel-test's "Prepare Bazel
+      # profile artifact" comment.
+      - name: Prepare Bazel profile artifact
+        id: profile-artifact
+        if: "!cancelled() && steps.test.outcome != 'skipped'"
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          LANE: served-bdp
+        run: |
+          shopt -s nullglob
+          dst="$RUNNER_TEMP/profile-upload"
+          mkdir -p "$dst"
+          total=0
+          for src in "$RUNNER_TEMP"/bazel-profile*.json; do
+            [ -s "$src" ] || continue
+            out="$dst/bazel-profile-$LANE${src#"$RUNNER_TEMP"/bazel-profile}.gz"
+            rc=0
+            grep -q -i -E '://[^/" ]+@|-----BEGIN|(TOKEN|SECRET|PASSWORD|API_KEY)=|(ghs|ghp|gho|ghu|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|xox[abp]-|eyJ[A-Za-z0-9_-]{8,}\.eyJ|\.ops\.gascity\.com' "$src" || rc=$?
+            if [ "$rc" -ne 1 ]; then
+              echo "::warning title=bazel profile not uploaded::${src##*/}: secret-shaped content, or the scan failed (grep exit $rc)"
+              continue
+            fi
+            gzip -c "$src" > "$out"
+            size=$(wc -c < "$out")
+            if [ $((total + size)) -gt 20971520 ]; then
+              echo "::warning title=bazel profile not uploaded::${src##*/}: $size bytes gzipped would take this lane's profiles over the 20 MB cap"
+              rm -f "$out"
+              continue
+            fi
+            total=$((total + size))
+          done
+
+      - name: Upload Bazel profile
+        if: "!cancelled() && steps.profile-artifact.outcome == 'success'"
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          overwrite: true # a job re-run is the same run: replace, not 409
+          name: bazel-profile-served-bdp-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/profile-upload/
+          retention-days: 7
+          if-no-files-found: ignore
+          compression-level: 0
+
+      # Last step: the job's result as a workflow_call output for pr.yml's
+      # ci-gate. always() runs it after a failure, a timeout or a
+      # cancellation too; job.status is the steps' status, unaffected by the
+      # job-level continue-on-error.
       - name: Record job result
         id: result
         if: ${{ always() }}
