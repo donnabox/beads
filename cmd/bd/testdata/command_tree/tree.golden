@@ -690,6 +690,43 @@ bd bdp delete
   flag --if-revision type=string default="" usage="write only if the resource is at this revision (If-Match)"
   flag --precondition type=string default="" usage="write only if the resource matches this filter, a JSON array of conditions"
 
+bd bdp explain
+  use: "explain <show|list|create|update|delete> [that command's arguments and flags]"
+  short: "explain: what bd would send for a show, list, create, update or delete, and why"
+  hidden: false
+  runnable: true
+  annotations: {bd:skip_store="1"}
+  long:
+    | explain: what one bd show, list, create, update or delete command line
+    | would send to a BDP service, and why. It reads the service's capabilities
+    | and its reflected operations, and sends nothing else: the command itself is
+    | never run.
+    |
+    | It prints the service as bd sees it, the command line as a plan of steps
+    | (each with what it needs: a primitive, a standard-library operation, the
+    | issue package), and the route: the one request bd would send, or why bd
+    | would refuse (exit 3). One command is one request, so a command line no
+    | single request can carry is refused, never split.
+    |
+    | A service that hosts only bd's as-built package (bd serve) takes every
+    | command through it, as today.
+    |
+    | This is the routing design under review in gastownhall/bdp#737. The five
+    | commands themselves do not use it yet.
+    |
+    | Everything after the command name belongs to that command, so explain's own
+    | flags (--scope, --output-mode) go before it.
+    |
+    | Exit status: 0 the explanation was printed, whether or not bd would send
+    | the command; 5 bd could not read the command line or reach the service.
+    |
+    | Examples:
+    |   bd bdp explain show bd-12
+    |   bd bdp explain update bd-12 --status closed --title "New title"
+    |   bd bdp explain list --status open --sort priority
+    |   bd bdp explain --scope https://example.com/bdp delete bd-12 bd-13 --force
+    |   bd bdp explain --output-mode json create "A title" --labels bug
+
 bd bdp get
   use: "get <id>[@<rev>]"
   aliases: ["show"]

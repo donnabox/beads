@@ -1,0 +1,172 @@
+package bdproute
+
+import "strings"
+
+// Rules is the routing table: for each command, what each of its flags
+// (long name, no dashes) adds to a plan. It is static, as bd's flags are;
+// cmd/bd holds the test that every flag of the five commands has a rule
+// and every rule names a real flag.
+//
+// The classes and reasons are those of gastownhall/bdp#737's appendix.
+var Rules = map[string]map[string]Rule{}
+
+func add(command string, r Rule, flags string) {
+	if Rules[command] == nil {
+		Rules[command] = map[string]Rule{}
+	}
+	for _, f := range strings.Fields(flags) {
+		if _, dup := Rules[command][f]; dup {
+			panic("bdproute: two rules for " + command + " --" + f)
+		}
+		Rules[command][f] = r
+	}
+}
+
+// Aliases maps a command's hidden alias flags to the flag each stands for.
+// An alias has its flag's rule; it is kept apart so the totals count each
+// behavior once.
+var Aliases = map[string]map[string]string{}
+
+func alias(command, hidden, flag string) {
+	r, ok := Rules[command][flag]
+	if !ok {
+		panic("bdproute: alias of " + command + " --" + flag + ", which has no rule")
+	}
+	add(command, r, hidden)
+	if Aliases[command] == nil {
+		Aliases[command] = map[string]string{}
+	}
+	Aliases[command][hidden] = flag
+}
+
+const (
+	readOne     = "read one"
+	readSet     = "read set"
+	writeFields = "write fields"
+	guard       = "guard"
+	retire      = "retire"
+	annotate    = "annotate"
+	relate      = "relate"
+	act         = "act"
+)
+
+func init() {
+	// show
+	add("show", Rule{Class: ClientOnly, Why: "display, or how the id is spelled"},
+		"id brief-deps comments-tail head local-time long short watch")
+	add("show", Rule{Class: Primitive, Step: readOne, Needs: []string{"get.selector"}, Why: "expand=comments on the one get"},
+		"include-comments")
+	add("show", Rule{Class: Projection, Step: readOne, Needs: []string{"get.selector"}, Why: "expand of a computed children or dependents projection, which Issue does not declare yet"},
+		"children include-dependents")
+	add("show", Rule{Class: Generic, Step: readSet, Carrier: "graph", Why: "a reverse lookup or thread walk: the standard library's graph"},
+		"refs thread")
+	add("show", Rule{Class: Issue, Step: act, Carrier: CarrierUndeclared, Why: "the actor's active issue: claim state plus what this client last touched"},
+		"current")
+	add("show", Rule{Class: NotPortable, Why: "a Dolt commit; the portable form is ID@REV"},
+		"as-of")
+
+	// list
+	add("list", Rule{Class: Primitive, Step: readSet, Needs: []string{"list.conditions.compare"}, Why: "a compare condition"},
+		"assignee status type exclude-type priority priority-min priority-max external-ref mol-type wisp-type pinned no-pinned overdue spec id "+
+			"closed-after closed-before created-after created-before defer-after defer-before due-after due-before updated-after updated-before metadata-field")
+	add("list", Rule{Class: Primitive, Step: readSet, Needs: []string{"list.conditions.missing"}, Why: "a missing condition"},
+		"no-assignee")
+	add("list", Rule{Class: Primitive, Step: readSet, Needs: []string{"list.conditions.has"}, Why: "a has condition"},
+		"deferred has-metadata-key")
+	add("list", Rule{Class: Primitive, Step: readSet, Needs: []string{"list.conditions.matches"}, Why: "a matches condition (substring; the case rule is unspecified)"},
+		"title title-contains desc-contains notes-contains external-contains")
+	add("list", Rule{Class: Projection, Step: readSet, Why: "contains, containsAny, excludes or missing, once labels projects values instead of references"},
+		"label label-any exclude-label no-labels")
+	add("list", Rule{Class: Projection, Step: readSet, Why: "compare or missing on a computed parent projection, which Issue does not declare yet"},
+		"parent no-parent")
+	add("list", Rule{Class: Primitive, Step: readSet, Why: "the limit, or lifting a default condition"},
+		"limit all include-all-types include-ephemeral include-gates include-infra include-templates")
+	add("list", Rule{Class: Primitive, Step: readSet, Needs: []string{"list.sort"}, Else: "query", Why: "list's sort where the service advertises it, else the standard library's query"},
+		"sort reverse")
+	add("list", Rule{Class: Primitive, Step: readSet, Why: "a selector omit, which bd applies to the answer itself when the service has no selector"},
+		"brief skip-labels")
+	add("list", Rule{Class: Primitive, Step: readSet, Needs: []string{"list.selector"}, Why: "expand=dependencies or expand=comments on the one list"},
+		"deps format include-comments")
+	add("list", Rule{Class: ClientOnly, Why: "display, and client-side guards"},
+		"flat tree pretty long no-pager watch max-rows")
+	add("list", Rule{Class: Generic, Step: readSet, Carrier: "query", Why: "an OR, or a pattern over each label: the standard library's query"},
+		"empty-description label-pattern label-regex")
+	add("list", Rule{Class: Issue, Step: act, Carrier: "listReadyWork", Why: "readiness is the issue package's definition"},
+		"ready")
+	add("list", Rule{Class: NotPortable, Why: "Core pages by cursor only"},
+		"offset")
+
+	// create
+	add("create", Rule{Class: Primitive, Step: writeFields, Why: "a member of create's body"},
+		"title description design acceptance notes append-notes assignee priority estimate external-ref spec-id due defer context skills "+
+			"metadata type mol-type wisp-type event-actor event-category event-payload event-target id")
+	add("create", Rule{Class: Issue, Step: writeFields, Carrier: CarrierRoutine, Managed: true, Why: "a plain member for an open status; creating in a done status needs the close fields too"},
+		"status")
+	add("create", Rule{Class: ClientOnly, Why: "where the text comes from, what is printed, or a client-side preview"},
+		"body-file design-file stdin allow-empty-description silent dry-run")
+	add("create", Rule{Class: Generic, Step: writeFields, Carrier: CarrierUndeclared, Why: "one issue per heading is many creates in one request, and no operation takes them yet"},
+		"file")
+	add("create", Rule{Class: Generic, Step: annotate, Carrier: CarrierRoutine, Why: "label resources that need the new issue's id, in the same commit"},
+		"labels")
+	add("create", Rule{Class: Generic, Step: relate, Carrier: CarrierRoutine, Why: "edge resources that need the new issue's id, in the same commit"},
+		"deps")
+	add("create", Rule{Class: Generic, Step: relate, Carrier: CarrierUndeclared, Why: "many issues with edges among them: a batch whose items refer to each other (gastownhall/bdp#738)"},
+		"graph")
+	add("create", Rule{Class: Issue, Step: act, Carrier: CarrierUndeclared, Why: "child id derivation, label inheritance, a fan-out gate or template lint: the issue package names these create operations and declares none"},
+		"parent no-inherit-labels waits-for waits-for-gate validate")
+	add("create", Rule{Class: Issue, Step: act, Carrier: CarrierUndeclared, Why: "the storage class is set by the service in Core"},
+		"ephemeral no-history storage-class")
+	add("create", Rule{Class: NotPortable, Why: "repository routing, or a database-prefix override"},
+		"repo force")
+
+	// update
+	add("update", Rule{Class: Primitive, Step: writeFields, Why: "one JSON Patch operation on the body or the metadata"},
+		"title description design acceptance notes clear-notes priority estimate external-ref spec-id due type metadata set-metadata unset-metadata await-id")
+	add("update", Rule{Class: Primitive, Step: guard, Why: "a JSON Patch test in the same patch"},
+		"if-assignee if-status")
+	add("update", Rule{Class: Primitive, Step: guard, Needs: []string{"patch.ifRevision"}, Why: "If-Match on the one patch"},
+		"if-revision")
+	add("update", Rule{Class: ClientOnly, Why: "where the text comes from"},
+		"body-file design-file stdin allow-empty-description")
+	add("update", Rule{Class: Generic, Step: writeFields, Carrier: CarrierRoutine, Why: "appending to a text field: JSON Patch cannot, and read-then-write is two requests"},
+		"append-notes")
+	add("update", Rule{Class: Generic, Step: annotate, Carrier: CarrierRoutine, Why: "label resources beside the issue, in the same commit"},
+		"add-label remove-label set-labels")
+	add("update", Rule{Class: Generic, Step: relate, Carrier: CarrierRoutine, Why: "an edge resource beside the issue, in the same commit"},
+		"parent")
+	add("update", Rule{Class: Issue, Step: writeFields, Carrier: CarrierRoutine, Managed: true, Why: "entering or leaving a done status is a close or a reopen"},
+		"status")
+	add("update", Rule{Class: Issue, Step: writeFields, Carrier: CarrierRoutine, Managed: true, Why: "a live claim makes the assignee lease behavior"},
+		"assignee")
+	add("update", Rule{Class: Issue, Step: writeFields, Carrier: CarrierRoutine, Managed: true, Why: "clearing a deferral restores readiness"},
+		"defer")
+	add("update", Rule{Class: Issue, Step: act, Carrier: "claimIssue", Why: "a claim lease"},
+		"claim ttl")
+	add("update", Rule{Class: Issue, Step: act, Carrier: CarrierRoutine, Why: "who closed the issue, or overriding a close guard"},
+		"session force")
+	add("update", Rule{Class: Issue, Step: act, Carrier: CarrierUndeclared, Why: "a storage class change; the storage class is set by the service in Core"},
+		"ephemeral persistent no-history history")
+
+	// delete
+	add("delete", Rule{Class: Primitive, Step: retire, Needs: []string{"delete.dryRun"}, Why: "delete's own dryRun"},
+		"dry-run")
+	add("delete", Rule{Class: Primitive, Step: retire, Needs: []string{"delete.ifRevision"}, Why: "If-Match on the one delete"},
+		"if-revision")
+	add("delete", Rule{Class: Primitive, Step: retire, Why: "the confirmation gate, plus Core cascade=true: reap the edges that would otherwise block the delete"},
+		"force")
+	add("delete", Rule{Class: Issue, Step: act, Carrier: CarrierUndeclared, Why: "also delete the parent-child descendants; Core cascade reaps edges, never the issues at their far end"},
+		"cascade")
+	add("delete", Rule{Class: ClientOnly, Why: "where the ids come from"},
+		"from-file")
+
+	// Hidden aliases.
+	alias("list", "state", "status")
+	alias("list", "filter-parent", "parent")
+	alias("create", "label", "labels")
+	for _, command := range []string{"create", "update"} {
+		alias(command, "body", "description")
+		alias(command, "message", "description")
+		alias(command, "description-file", "body-file")
+	}
+	alias("update", "acceptance-criteria", "acceptance")
+}
