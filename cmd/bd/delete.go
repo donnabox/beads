@@ -62,6 +62,12 @@ Force: Delete and orphan dependents
 			}
 		}()
 
+		// On a native BDP service the command is routed to one request
+		// (bdp_routed.go).
+		if handled, err := runRouted(cmd, "delete", args); handled {
+			return err
+		}
+
 		if usesProxiedServer() {
 			return runDeleteProxiedServer(cmd, rootCtx, args)
 		}

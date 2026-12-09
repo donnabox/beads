@@ -3,16 +3,21 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "bdproute",
     srcs = [
+        "lower.go",
         "profile.go",
         "route.go",
         "rules.go",
     ],
     importpath = "github.com/steveyegge/beads/internal/bdproute",
     visibility = ["//:__subpackages__"],
+    deps = ["//internal/timeparsing"],
 )
 
 go_test(
     name = "bdproute_test",
-    srcs = ["route_test.go"],
+    srcs = [
+        "lower_test.go",
+        "route_test.go",
+    ],
     embed = [":bdproute"],
 )

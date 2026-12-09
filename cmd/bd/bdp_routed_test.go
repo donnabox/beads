@@ -1,0 +1,191 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/spf13/cobra"
+
+	"github.com/steveyegge/beads/internal/bdproute"
+)
+
+// Each request the router lowers a command to is sent as exactly one HTTP
+// request, in Core's wire form.
+func TestRoutedSendIsOneRequest(t *testing.T) {
+	type seen struct{ method, path, query, ctype, ifMatch, body string }
+	var got []seen
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		q, _ := url.QueryUnescape(r.URL.RawQuery)
+		got = append(got, seen{r.Method, r.URL.Path, q, r.Header.Get("Content-Type"), r.Header.Get("If-Match"), string(b)})
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/-/list":
+			_, _ = io.WriteString(w, `{"items":[],"head":true}`)
+		case r.Method == http.MethodGet:
+			_, _ = io.WriteString(w, `{"id":{"id":"bd-1"},"type":"issue","body":{"title":"T"}}`)
+		case r.Method == http.MethodDelete:
+			_, _ = io.WriteString(w, `{"rev":"r9","cascaded":[],"dryRun":false}`)
+		default:
+			_, _ = io.WriteString(w, `{"id":"bd-1","rev":"r1"}`)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	conn, serverURL, err := dialBDPScope(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	missingClosedAt := bdproute.Condition{"kind": "missing", "field": []string{"body", "closedAt"}}
+	for _, tc := range []struct {
+		name string
+		req  bdproute.Request
+		want seen
+	}{
+		{"get", bdproute.Request{Primitive: "get", ID: "bd-1"},
+			seen{method: "GET", path: "/bd-1"}},
+		{"list", bdproute.Request{Primitive: "list", Limit: 5, Where: []bdproute.Condition{missingClosedAt}},
+			seen{method: "GET", path: "/-/list", query: `limit=5&where=[{"field":["body","closedAt"],"kind":"missing"}]`}},
+		{"create", bdproute.Request{Primitive: "create", Type: "issue/bug", RequestedID: "bd-1",
+			Body: map[string]any{"title": "T", "status": "open", "priority": 2}, Metadata: map[string]any{"k": "v"}},
+			seen{method: "POST", path: "/-/create", ctype: "application/json",
+				body: `{"body":{"priority":2,"status":"open","title":"T"},"metadata":{"k":"v"},"requestedId":{"kind":"exact","value":"bd-1"},"type":"issue/bug"}`}},
+		{"patch with its guards", bdproute.Request{Primitive: "patch", ID: "bd-1", IfRevision: "r3",
+			Patch:        []bdproute.PatchOp{{"op": "add", "path": "/body/status", "value": "closed"}},
+			Precondition: []bdproute.Condition{missingClosedAt}},
+			seen{method: "PATCH", path: "/bd-1", query: `precondition=[{"field":["body","closedAt"],"kind":"missing"}]`,
+				ctype: "application/json-patch+json", ifMatch: `"r3"`, body: `[{"op":"add","path":"/body/status","value":"closed"}]`}},
+		{"delete as a dry run", bdproute.Request{Primitive: "delete", ID: "bd-1", DryRun: true},
+			seen{method: "DELETE", path: "/bd-1", query: "dryRun=true"}},
+		{"delete that reaps", bdproute.Request{Primitive: "delete", ID: "bd-1", Cascade: true},
+			seen{method: "DELETE", path: "/bd-1", query: "cascade=true"}},
+	} {
+		got = nil
+		var sendErr error
+		_ = captureStdout(t, func() error { sendErr = routedSend(context.Background(), conn, "raw", serverURL, tc.req); return nil })
+		if sendErr != nil {
+			t.Errorf("%s: %v", tc.name, sendErr)
+			continue
+		}
+		// Discovery is bd connect's; nothing but the request itself is sent.
+		if len(got) != 1 {
+			t.Errorf("%s: %d requests, want 1: %+v", tc.name, len(got), got)
+			continue
+		}
+		if got[0] != tc.want {
+			t.Errorf("%s:\n sent %+v\n want %+v", tc.name, got[0], tc.want)
+		}
+	}
+}
+
+func TestRoutedProfileRecord(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", home)
+	const service = "http://bdp.example"
+	if _, ok := loadRoutedProfile(service); ok {
+		t.Fatal("a record before any was saved")
+	}
+	saveRoutedProfile(routedProfileRecord{
+		Service: service,
+		Core:    map[string]json.RawMessage{"get": json.RawMessage(`{"selector":true}`), "list": json.RawMessage(`{"sort":false}`)},
+		Reflect: true,
+		Members: []bdproute.Member{{Authority: bdproute.AuthorityStdlib, Name: "reflect"}, {Authority: bdproute.AuthorityIssue, Name: "closeIssue"}},
+	})
+	rec, ok := loadRoutedProfile(service)
+	if !ok {
+		t.Fatal("no record after saving one")
+	}
+	pr := rec.profile()
+	if !pr.Advertises("get.selector") || pr.Advertises("list.sort") || pr.Model != bdproute.ModelIssue || !pr.HasOperation("closeIssue") {
+		t.Errorf("the record does not rebuild the profile: %+v", pr)
+	}
+	if _, ok := loadRoutedProfile("http://other.example"); ok {
+		t.Error("another service's record was loaded")
+	}
+	dropRoutedProfile(service)
+	if _, ok := loadRoutedProfile(service); ok {
+		t.Error("the record survived being dropped")
+	}
+}
+
+// routedInput reads a parsed command line: aliases become their flags,
+// client-only flags stay out of the request, and ids and the title come
+// from the arguments.
+func TestRoutedInput(t *testing.T) {
+	parse := func(t *testing.T, command string, argv ...string) (*cobra.Command, []string) {
+		t.Helper()
+		cmd := &cobra.Command{Use: command}
+		registerCommonIssueFlags(cmd)
+		cmd.Flags().String("status", "", "")
+		cmd.Flags().String("title", "", "")
+		cmd.Flags().StringSlice("add-label", nil, "")
+		cmd.Flags().StringArray("id", nil, "")
+		cmd.Flags().String("from-file", "", "")
+		cmd.Flags().Bool("allow-empty-description", false, "")
+		cmd.Flags().Bool("long", false, "")
+		if err := cmd.ParseFlags(argv); err != nil {
+			t.Fatal(err)
+		}
+		return cmd, cmd.Flags().Args()
+	}
+	flagsOf := func(in bdproute.Input) string {
+		var out []string
+		for f, v := range in.Flags {
+			out = append(out, f+"="+strings.Join(v, ","))
+		}
+		sort.Strings(out)
+		return strings.Join(out, " ")
+	}
+
+	cmd, args := parse(t, "update", "bd-1", "--message", "the text", "--status", "closed", "--add-label", "a,b", "--allow-empty-description")
+	in, plan, err := routedInput(cmd, "update", args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(plan)
+	if got := flagsOf(in); got != "add-label=a,b description=the text status=closed" {
+		t.Errorf("update flags: %s", got)
+	}
+	if got := strings.Join(plan, " "); got != "add-label allow-empty-description description status" {
+		t.Errorf("update plan flags: %s", got)
+	}
+	if len(in.IDs) != 1 || in.IDs[0] != "bd-1" {
+		t.Errorf("update ids: %q", in.IDs)
+	}
+
+	cmd, args = parse(t, "create", "A title", "--design", "the design")
+	in, plan, err = routedInput(cmd, "create", args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(plan)
+	if in.Title != "A title" || flagsOf(in) != "design=the design" || strings.Join(plan, " ") != "design title" {
+		t.Errorf("create: title %q flags %s plan %q", in.Title, flagsOf(in), plan)
+	}
+
+	cmd, args = parse(t, "show", "bd-1", "--id", "bd--2", "--long")
+	in, _, err = routedInput(cmd, "show", args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(in.IDs, " ") != "bd-1 bd--2" || len(in.Flags) != 0 {
+		t.Errorf("show: ids %q flags %s", in.IDs, flagsOf(in))
+	}
+
+	cmd, args = parse(t, "update")
+	if _, _, err := routedInput(cmd, "update", args); err == nil || !strings.Contains(err.Error(), "needs an id") {
+		t.Errorf("update with no id: %v", err)
+	}
+	cmd, args = parse(t, "list", "stray")
+	if _, _, err := routedInput(cmd, "list", args); err == nil || !strings.Contains(err.Error(), "no arguments") {
+		t.Errorf("list with an argument: %v", err)
+	}
+}

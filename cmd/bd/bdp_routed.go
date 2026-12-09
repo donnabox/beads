@@ -1,0 +1,390 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
+
+	"github.com/steveyegge/beads/internal/bdproute"
+	"github.com/steveyegge/beads/internal/httpclient"
+	"github.com/steveyegge/beads/internal/httpclient/wire"
+)
+
+// The five core commands on a native BDP service (gastownhall/bdp#737).
+//
+// A workspace connected over BDP to a service that offers none of bd's
+// as-built operations had no way to run show, list, create, update or
+// delete. Each is now routed: internal/bdproute reads the command line as a
+// plan, picks the one request that carries it on this service, and bd sends
+// that request. A command line no single request can carry is refused
+// (exit 3), never split into several.
+//
+// A service that offers the as-built operations (bd serve) is untouched:
+// its commands take the path they always have.
+
+// The record of what routing needs to know about a service is kept in the
+// user's cache directory, one file per service URL. bd connect writes it,
+// so a routed command is one request, not one request plus discovery. It
+// is a cache: a workspace with none reads the service once and keeps what
+// it said, and bd drops it when the service refuses what it promised.
+
+// routedProfilePath is the record's file for serverURL, or "" when there
+// is no user cache directory.
+func routedProfilePath(serverURL string) string {
+	dir, err := os.UserCacheDir()
+	if err != nil || dir == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(serverURL))
+	return filepath.Join(dir, "beads", "bdp-profile", hex.EncodeToString(sum[:16])+".json")
+}
+
+// routedProfileRecord is one such file.
+type routedProfileRecord struct {
+	// Service is the URL the record describes.
+	Service string `json:"service"`
+	// RecordedAt is when bd read the service.
+	RecordedAt string `json:"recorded_at"`
+	// Core is the service's Core capabilities, by primitive.
+	Core map[string]json.RawMessage `json:"core"`
+	// Reflect says the service answered stdlib reflect; Members is what it
+	// reflected.
+	Reflect bool              `json:"reflect"`
+	Members []bdproute.Member `json:"members,omitempty"`
+}
+
+func (r routedProfileRecord) profile() bdproute.Profile {
+	return bdproute.NewProfile(r.Service, r.Core, r.Reflect, r.Members)
+}
+
+// discoverRoutedProfile reads a service's capabilities and reflected
+// operations: the two discovery reads.
+func discoverRoutedProfile(ctx context.Context, conn *httpclient.Conn, serverURL string) (routedProfileRecord, error) {
+	rec := routedProfileRecord{Service: serverURL, RecordedAt: time.Now().UTC().Format(time.RFC3339)}
+	core, err := conn.CoreCapabilities(ctx)
+	if err != nil {
+		return rec, err
+	}
+	rec.Core = core
+	res, err := conn.Call(ctx, reflectOp, []wire.CallArgument{{Name: "memberType", Value: "operation"}})
+	if err != nil {
+		return rec, err
+	}
+	if res.Kind != "success" {
+		return rec, nil
+	}
+	var o struct {
+		Value []reflectedMember `json:"value"`
+	}
+	if err := json.Unmarshal(res.Outcome, &o); err != nil {
+		return rec, fmt.Errorf("%s at %s answered a value that is not a list of package members: %v", reflectOp, serverURL, err)
+	}
+	rec.Reflect = true
+	for _, m := range o.Value {
+		rec.Members = append(rec.Members, bdproute.Member{Authority: m.PackageAuthority.ID, Name: m.MemberName})
+	}
+	return rec, nil
+}
+
+// saveRoutedProfile writes the record. Failing to is not an error: the
+// next routed command reads the service again.
+func saveRoutedProfile(rec routedProfileRecord) {
+	path := routedProfilePath(rec.Service)
+	raw, err := json.MarshalIndent(rec, "", "  ")
+	if path == "" || err != nil {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return
+	}
+	_ = os.WriteFile(path, append(raw, '\n'), 0o600)
+}
+
+// loadRoutedProfile reads the record for serverURL. ok is false when
+// there is none.
+func loadRoutedProfile(serverURL string) (rec routedProfileRecord, ok bool) {
+	path := routedProfilePath(serverURL)
+	if path == "" {
+		return routedProfileRecord{}, false
+	}
+	// #nosec G304 - the path is under the user's own cache directory
+	raw, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(raw, &rec) != nil || rec.Service != serverURL {
+		return routedProfileRecord{}, false
+	}
+	return rec, true
+}
+
+// dropRoutedProfile removes the record, so the next routed command reads
+// the service again.
+func dropRoutedProfile(serverURL string) {
+	if path := routedProfilePath(serverURL); path != "" {
+		_ = os.Remove(path)
+	}
+}
+
+// recordRoutedProfile reads a native BDP service and records what it
+// offers. bd connect calls it; it is best effort.
+func recordRoutedProfile(ctx context.Context, target httpclient.Target) {
+	serverURL := target.String()
+	target.ExpectProjectID = ""
+	target.V0NotOffered = false
+	conn, err := httpclient.Dial(target, httpclient.DialOptions{
+		UserAgent: "bd/" + Version + " " + httpclient.WireUserAgentSuffix,
+	})
+	if err != nil {
+		return
+	}
+	if rec, err := discoverRoutedProfile(ctx, conn, serverURL); err == nil {
+		saveRoutedProfile(rec)
+	}
+}
+
+// runRouted runs command by the router when the workspace is connected to
+// a native BDP service. handled is false for every other workspace, and
+// the command then runs as it always has.
+func runRouted(cmd *cobra.Command, command string, args []string) (handled bool, err error) {
+	beadsDir := resolveInitBeadsDir()
+	if beadsDir == "" {
+		return false, nil
+	}
+	target, lerr := httpclient.LoadTarget(beadsDir)
+	if lerr != nil || target.Protocol != string(wire.ProtocolBDP) || !target.V0NotOffered {
+		return false, nil
+	}
+	return true, routedRun(cmd, command, args, target)
+}
+
+func routedRun(cmd *cobra.Command, command string, args []string, target httpclient.Target) error {
+	mode, err := bdpOutputMode(cmd)
+	if err != nil {
+		return bdpLocalError("%v", err)
+	}
+	in, planFlags, err := routedInput(cmd, command, args)
+	if err != nil {
+		return bdpLocalError("%v", err)
+	}
+	plan, err := bdproute.BuildPlan(command, planFlags, len(in.IDs))
+	if err != nil {
+		return bdpLocalError("%v", err)
+	}
+
+	// The primitives are BDP's own, not v0 operations: no project pin (a v0
+	// handshake check) applies.
+	serverURL := target.String()
+	target.ExpectProjectID = ""
+	target.V0NotOffered = false
+	conn, err := httpclient.Dial(target, httpclient.DialOptions{
+		UserAgent: "bd/" + Version + " " + httpclient.WireUserAgentSuffix,
+	})
+	if err != nil {
+		return bdpLocalError("%v", err)
+	}
+	ctx := context.Background()
+	rec, ok := loadRoutedProfile(serverURL)
+	if !ok {
+		// A workspace connected before bd recorded this: read the service
+		// once, and keep what it said.
+		if rec, err = discoverRoutedProfile(ctx, conn, serverURL); err != nil {
+			return bdpLocalError("reading what %s offers: %v", serverURL, err)
+		}
+		saveRoutedProfile(rec)
+	}
+	profile := rec.profile()
+
+	refuse := func(reasons ...string) error {
+		fmt.Fprintf(os.Stderr, "Error: bd %s cannot be sent to the BDP service at %s as one request:\n", command, serverURL)
+		for _, r := range reasons {
+			fmt.Fprintf(os.Stderr, "  %s\n", r)
+		}
+		fmt.Fprintf(os.Stderr, "(bd bdp explain %s ... shows the plan and what the service offers)\n", command)
+		return &exitError{Code: bdpExitNotSupported}
+	}
+	rt := bdproute.Choose(plan, profile)
+	if len(rt.Refused) > 0 {
+		return refuse(rt.Refused...)
+	}
+	if rt.Carrier != bdproute.Commands[command].Primitive {
+		return bdpLocalError("bd %s would be sent as %q, which bd does not send yet", command, rt.Carrier)
+	}
+	req, err := bdproute.Lower(in, profile)
+	var needs *bdproute.NeedsError
+	if errors.As(err, &needs) {
+		return refuse(needs.Error())
+	}
+	if err != nil {
+		return bdpLocalError("%v", err)
+	}
+	err = routedSend(ctx, conn, mode, serverURL, req)
+	var exit *exitError
+	if errors.As(err, &exit) && exit.Code == bdpExitNotSupported {
+		// The record said the service would take this. It is out of date.
+		dropRoutedProfile(serverURL)
+	}
+	return err
+}
+
+// routedInput reads the command line cobra parsed into the router's input:
+// the values of the flags it set, and the ids it names. planFlags is every
+// flag it set, for the plan; in.Flags leaves out the ones only bd reads.
+func routedInput(cmd *cobra.Command, command string, args []string) (in bdproute.Input, planFlags []string, err error) {
+	in = bdproute.Input{Command: command, Flags: map[string][]string{}, Now: time.Now()}
+	local := map[string]bool{}
+	cmd.LocalFlags().VisitAll(func(f *pflag.Flag) { local[f.Name] = true })
+	cmd.Flags().Visit(func(f *pflag.Flag) {
+		if !local[f.Name] || f.Name == "help" {
+			return
+		}
+		name := f.Name
+		if of, isAlias := bdproute.Aliases[command][name]; isAlias {
+			name = of
+		}
+		planFlags = append(planFlags, name)
+		if bdproute.Rules[command][name].Class == bdproute.ClientOnly {
+			return
+		}
+		var values []string
+		switch f.Value.Type() {
+		case "stringSlice":
+			values, _ = cmd.Flags().GetStringSlice(f.Name)
+		case "stringArray":
+			values, _ = cmd.Flags().GetStringArray(f.Name)
+		default:
+			values = []string{f.Value.String()}
+		}
+		in.Flags[name] = append(in.Flags[name], values...)
+	})
+
+	// Text that may come from a file or stdin is read here, once, and
+	// travels as its flag's value.
+	if command == "create" || command == "update" {
+		if text, changed, err := getDescriptionFlag(cmd); err != nil {
+			return in, nil, err
+		} else if changed {
+			in.Flags["description"] = []string{text}
+		}
+		if text, changed, err := getDesignFlag(cmd); err != nil {
+			return in, nil, err
+		} else if changed {
+			in.Flags["design"] = []string{text}
+		}
+	}
+
+	switch command {
+	case "create":
+		if len(args) > 1 {
+			return in, nil, fmt.Errorf("bd create takes one title; quote it if it has spaces")
+		}
+		if len(args) == 1 {
+			in.Title = args[0]
+			if len(in.Flags["title"]) == 0 {
+				planFlags = append(planFlags, "title")
+			}
+		}
+	case "list":
+		if len(args) > 0 {
+			return in, nil, fmt.Errorf("bd list takes no arguments, only flags")
+		}
+	case "show":
+		ids, _ := cmd.Flags().GetStringArray("id")
+		in.IDs = append(append(in.IDs, args...), ids...)
+	case "delete":
+		in.IDs = append(in.IDs, args...)
+		if file, _ := cmd.Flags().GetString("from-file"); file != "" {
+			fromFile, err := readIssueIDsFromFile(file)
+			if err != nil {
+				return in, nil, fmt.Errorf("--from-file: %v", err)
+			}
+			in.IDs = append(in.IDs, fromFile...)
+		}
+	default:
+		in.IDs = append(in.IDs, args...)
+	}
+	if bdproute.Commands[command].TakesIDs && len(in.IDs) == 0 {
+		return in, nil, fmt.Errorf("bd %s needs an id on a BDP service", command)
+	}
+	return in, planFlags, nil
+}
+
+// routedSend sends the one request and prints its answer.
+func routedSend(ctx context.Context, conn *httpclient.Conn, mode, serverURL string, req bdproute.Request) error {
+	guards := wire.WriteGuards{IfRevision: req.IfRevision}
+	if len(req.Precondition) > 0 {
+		guards.Precondition, _ = json.Marshal(req.Precondition)
+	}
+	switch req.Primitive {
+	case "get":
+		ref, err := wire.ParseRef(req.ID)
+		if err != nil {
+			return bdpLocalError("%v", err)
+		}
+		var sel json.RawMessage
+		if len(req.Expand) > 0 {
+			sel, _ = json.Marshal(map[string]any{"expand": req.Expand})
+		}
+		res, err := conn.GetSelect(ctx, ref, sel)
+		if err != nil {
+			return bdpLocalError("%v", err)
+		}
+		if res.Representation == nil {
+			return bdpReportProblem(os.Stdout, mode, "get", serverURL, res.Status, res.Problem)
+		}
+		if err := bdpPrint(os.Stdout, mode, res.Representation, false); err != nil {
+			return bdpLocalError("printing the answer: %v", err)
+		}
+		return nil
+
+	case "list":
+		params := wire.ListParams{Limit: req.Limit}
+		params.Where, _ = json.Marshal(req.Where)
+		res, err := conn.List(ctx, params)
+		if err != nil {
+			return bdpLocalError("%v", err)
+		}
+		if res.Page == nil {
+			return bdpReportProblem(os.Stdout, mode, "list", serverURL, res.Status, res.Problem)
+		}
+		if err := bdpPrint(os.Stdout, mode, res.Page, true); err != nil {
+			return bdpLocalError("printing the answer: %v", err)
+		}
+		return nil
+
+	case "create":
+		doc := map[string]any{"type": req.Type, "body": req.Body}
+		if req.Metadata != nil {
+			doc["metadata"] = req.Metadata
+		}
+		if req.RequestedID != "" {
+			doc["requestedId"] = map[string]any{"kind": "exact", "value": req.RequestedID}
+		}
+		raw, _ := json.Marshal(doc)
+		res, err := conn.Create(ctx, raw, "")
+		return bdpReportWrite(mode, "create", serverURL, res, err)
+
+	case "patch":
+		raw, _ := json.Marshal(req.Patch)
+		res, err := conn.Patch(ctx, req.ID, raw, guards)
+		if err == nil && res.Status == 412 && len(req.Precondition) > 0 {
+			fmt.Fprintf(os.Stderr, "Hint: bd guards a status change with \"the issue is not closed\"; %s may be closed already (bd show %s).\n", req.ID, req.ID)
+		}
+		return bdpReportWrite(mode, "patch", serverURL, res, err)
+
+	case "delete":
+		res, err := conn.Delete(ctx, req.ID, guards, wire.DeleteOptions{Cascade: req.Cascade, DryRun: req.DryRun})
+		if err == nil && res.Problem == nil && req.DryRun && mode == "text" {
+			fmt.Fprintf(os.Stdout, "Preview only: nothing was deleted. Pass --force to delete %s.\n", req.ID)
+		}
+		return bdpReportWrite(mode, "delete", serverURL, res, err)
+	}
+	return bdpLocalError("no way to send %q", strings.TrimSpace(req.Primitive))
+}

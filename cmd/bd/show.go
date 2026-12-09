@@ -163,6 +163,12 @@ var showCmd = &cobra.Command{
 			}
 		}()
 
+		// On a native BDP service the command is routed to one request
+		// (bdp_routed.go).
+		if handled, err := runRouted(cmd, "show", args); handled {
+			return err
+		}
+
 		// A selector holding "/" is a BDP path id (gastownhall/beads#8715),
 		// read with BDP get and never resolved as a bd ID.
 		pathIDFlags, _ := cmd.Flags().GetStringArray("id")

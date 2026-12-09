@@ -175,6 +175,12 @@ var listCmd = &cobra.Command{
 			}
 		}()
 
+		// On a native BDP service the command is routed to one request
+		// (bdp_routed.go).
+		if handled, err := runRouted(cmd, "list", args); handled {
+			return err
+		}
+
 		return runListCore(cmd, args)
 	},
 }

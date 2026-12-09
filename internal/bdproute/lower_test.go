@@ -1,0 +1,145 @@
+package bdproute
+
+import (
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+)
+
+var lowerNow = time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+
+func lowered(t *testing.T, pr Profile, command string, ids []string, title string, flags map[string][]string) (string, error) {
+	t.Helper()
+	req, err := Lower(Input{Command: command, IDs: ids, Title: title, Flags: flags, Now: lowerNow}, pr)
+	if err != nil {
+		return "", err
+	}
+	raw, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw), nil
+}
+
+// kebab is a service that advertises Core's condition spellings and guards.
+func kebab(t *testing.T) Profile {
+	return NewProfile("kebab", caps(t, `{"get":{"selector":true},"list":{"conditions":["compare","has","missing","is-type"]},
+		"create":{},"patch":{"ifRevision":true,"precondition":true},"delete":{"ifRevision":true,"precondition":true,"dryRun":true}}`), false, nil)
+}
+
+// cascading is a service that tracks structural edges and reaps them.
+func cascading(t *testing.T) Profile {
+	return NewProfile("cascading", caps(t, `{"delete":{"referentialIntegrity":true,"cascade":true}}`), false, nil)
+}
+
+func TestLowerRequests(t *testing.T) {
+	one := func(v string) []string { return []string{v} }
+	for _, tc := range []struct {
+		name    string
+		pr      func(*testing.T) Profile
+		command string
+		ids     []string
+		title   string
+		flags   map[string][]string
+		want    string
+	}{
+		{"show is a get of the id", kebab, "show", []string{"bd-1@r3"}, "", nil,
+			`{"primitive":"get","id":"bd-1@r3"}`},
+		{"show can expand comments", kebab, "show", []string{"bd-1"}, "", map[string][]string{"include-comments": one("true")},
+			`{"primitive":"get","id":"bd-1","expand":["comments"]}`},
+
+		{"a bare list is the open issues", kebab, "list", nil, "", nil,
+			`{"primitive":"list","where":[{"kind":"is-type","match":"is-a","type":{"type":"issue"}},{"field":["body","closedAt"],"kind":"missing"}],"limit":50}`},
+		{"a service that says isType gets its form", store, "list", nil, "", nil,
+			`{"primitive":"list","where":[{"exact":false,"kind":"isType","type":"issue"},{"field":["body","closedAt"],"kind":"missing"}],"limit":50}`},
+		{"a status condition shows closed issues too", kebab, "list", nil, "", map[string][]string{"status": one("closed"), "limit": one("5")},
+			`{"primitive":"list","where":[{"kind":"is-type","match":"is-a","type":{"type":"issue"}},{"field":["body","status"],"kind":"compare","op":"eq","value":"closed"}],"limit":5}`},
+		{"several statuses are one in", kebab, "list", nil, "", map[string][]string{"status": {"open,blocked", "in_progress"}},
+			`{"primitive":"list","where":[{"kind":"is-type","match":"is-a","type":{"type":"issue"}},{"field":["body","status"],"kind":"compare","op":"in","value":["open","blocked","in_progress"]}],"limit":50}`},
+		{"a type narrows the type condition", kebab, "list", nil, "", map[string][]string{"type": one("bug"), "priority-max": one("P1"), "all": one("true")},
+			`{"primitive":"list","where":[{"kind":"is-type","match":"is-a","type":{"type":"issue/bug"}},{"field":["body","priority"],"kind":"compare","op":"le","value":1}],"limit":50}`},
+		{"times compare the envelope or the body", kebab, "list", nil, "", map[string][]string{"created-after": one("2026-12-01"), "no-assignee": one("true")},
+			`{"primitive":"list","where":[{"kind":"is-type","match":"is-a","type":{"type":"issue"}},{"field":["createdAt"],"kind":"compare","op":"gt","value":"2026-12-01T00:00:00Z"},{"field":["body","assignee"],"kind":"missing"},{"field":["body","closedAt"],"kind":"missing"}],"limit":50}`},
+
+		{"create fills bd's defaults", kebab, "create", nil, "A title", nil,
+			`{"primitive":"create","type":"issue/task","body":{"priority":2,"status":"open","title":"A title"}}`},
+		{"create maps flags to Issue properties", kebab, "create", nil, "", map[string][]string{
+			"title": one("T"), "type": one("bug"), "priority": one("p0"), "acceptance": one("done when"), "estimate": one("90"),
+			"id": one("bd-7"), "due": one("2026-12-25"), "metadata": one(`{"k":1}`)},
+			`{"primitive":"create","type":"issue/bug","requestedId":"bd-7","body":{"acceptanceCriteria":"done when","dueAt":"2026-12-25T00:00:00Z","estimatedMinutes":90,"priority":0,"status":"open","title":"T"},"metadata":{"k":1}}`},
+		{"an issue created closed is created whole", kebab, "create", nil, "Done", map[string][]string{"status": one("closed")},
+			`{"primitive":"create","type":"issue/task","body":{"closedAt":"2026-12-09T10:00:00Z","priority":2,"status":"closed","title":"Done"}}`},
+
+		{"update is one patch, tests first", kebab, "update", []string{"bd-1"}, "", map[string][]string{
+			"title": one("New"), "priority": one("1"), "if-status": one("open"), "if-revision": one("r9"), "set-metadata": {"a/b=1"}},
+			`{"primitive":"patch","id":"bd-1","patch":[{"op":"test","path":"/body/status","value":"open"},{"op":"add","path":"/body/priority","value":1},{"op":"add","path":"/metadata/a~1b","value":"1"},{"op":"add","path":"/body/title","value":"New"}],"ifRevision":"r9"}`},
+		{"a type change patches /type", kebab, "update", []string{"bd-1"}, "", map[string][]string{"type": one("feature")},
+			`{"primitive":"patch","id":"bd-1","patch":[{"op":"add","path":"/type","value":"issue/feature"}]}`},
+		{"closing writes the close fields, guarded", kebab, "update", []string{"bd-1"}, "", map[string][]string{"status": one("closed")},
+			`{"primitive":"patch","id":"bd-1","patch":[{"op":"add","path":"/body/status","value":"closed"},{"op":"add","path":"/body/closedAt","value":"2026-12-09T10:00:00Z"}],"precondition":[{"field":["body","closedAt"],"kind":"missing"}]}`},
+		{"any other status is guarded against a closed issue", kebab, "update", []string{"bd-1"}, "", map[string][]string{"status": one("blocked")},
+			`{"primitive":"patch","id":"bd-1","patch":[{"op":"add","path":"/body/status","value":"blocked"}],"precondition":[{"field":["body","closedAt"],"kind":"missing"}]}`},
+		{"if-assignee empty is a precondition", kebab, "update", []string{"bd-1"}, "", map[string][]string{"assignee": one("me"), "if-assignee": one("")},
+			`{"primitive":"patch","id":"bd-1","patch":[{"op":"add","path":"/body/assignee","value":"me"}],"precondition":[{"field":["body","assignee"],"kind":"missing"}]}`},
+
+		{"delete without force is a dry run", kebab, "delete", []string{"bd-1"}, "", nil,
+			`{"primitive":"delete","id":"bd-1","dryRun":true}`},
+		{"delete --force is a plain delete where nothing is tracked", kebab, "delete", []string{"bd-1"}, "", map[string][]string{"force": one("true"), "if-revision": one("r2")},
+			`{"primitive":"delete","id":"bd-1","ifRevision":"r2"}`},
+		{"delete --force reaps the blocking edges where the service can", cascading, "delete", []string{"bd-1"}, "", map[string][]string{"force": one("true")},
+			`{"primitive":"delete","id":"bd-1","cascade":true}`},
+	} {
+		got, err := lowered(t, tc.pr(t), tc.command, tc.ids, tc.title, tc.flags)
+		if err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("%s:\n got %s\nwant %s", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestLowerRefusals(t *testing.T) {
+	one := func(v string) []string { return []string{v} }
+	// A service with no guards and no is-type.
+	bare := NewProfile("bare", caps(t, `{"list":{"conditions":["compare"]},"patch":{},"delete":{}}`), false, nil)
+	for _, tc := range []struct {
+		name    string
+		pr      Profile
+		command string
+		ids     []string
+		flags   map[string][]string
+		needs   bool
+		want    string
+	}{
+		{"listing issues needs a type condition", bare, "list", nil, nil, true, "list.conditions.is-type"},
+		{"a condition the service lacks", kebab(t), "list", nil, map[string][]string{"title-contains": one("x")}, true, "list.conditions.matches"},
+		{"a status change needs the guard", bare, "update", []string{"a"}, map[string][]string{"status": one("open")}, true, "patch.precondition"},
+		{"a preview needs the dry run", bare, "delete", []string{"a"}, nil, true, "delete.dryRun"},
+		{"two ids are not one request", kebab(t), "show", []string{"a", "b"}, nil, false, "takes one id"},
+		{"a flag bd has not mapped", kebab(t), "list", nil, map[string][]string{"overdue": one("true")}, false, "cannot send --overdue over BDP yet"},
+		{"a bad priority", kebab(t), "update", []string{"a"}, map[string][]string{"priority": one("9")}, false, "priority from 0 to 4"},
+		{"an update with nothing to change", kebab(t), "update", []string{"a"}, map[string][]string{"if-status": one("open")}, false, "something to change"},
+		{"a create with no title", kebab(t), "create", nil, nil, false, "needs a title"},
+	} {
+		_, err := lowered(t, tc.pr, tc.command, tc.ids, "", tc.flags)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: error %v, want one naming %q", tc.name, err, tc.want)
+			continue
+		}
+		var needs *NeedsError
+		if errors.As(err, &needs) != tc.needs {
+			t.Errorf("%s: a missing-capability error is %v, want %v (%v)", tc.name, !tc.needs, tc.needs, err)
+		}
+	}
+
+	// Where the issue package is hosted, bd adds no close fields and no
+	// guard of its own: the package manages status.
+	got, err := lowered(t, stage2(t), "update", []string{"a"}, "", map[string][]string{"title": one("x")})
+	if err != nil || strings.Contains(got, "precondition") {
+		t.Errorf("update on a hosting service: %s, %v", got, err)
+	}
+}
