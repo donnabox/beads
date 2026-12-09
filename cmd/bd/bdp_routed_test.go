@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"sort"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/steveyegge/beads/internal/bdproute"
+	"github.com/steveyegge/beads/internal/httpclient"
 )
 
 // Each request the router lowers a command to is sent as exactly one HTTP
@@ -82,6 +84,121 @@ func TestRoutedSendIsOneRequest(t *testing.T) {
 		if got[0] != tc.want {
 			t.Errorf("%s:\n sent %+v\n want %+v", tc.name, got[0], tc.want)
 		}
+	}
+}
+
+// A routed command, end to end against a service that offers Core's
+// primitives and nothing of bd's: the first command in a workspace reads
+// what the service offers, every later one is its one request, and a
+// command no single request can carry sends nothing.
+func TestRoutedRunAgainstANativeService(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", home)
+
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q, _ := url.QueryUnescape(r.URL.RawQuery)
+		b, _ := io.ReadAll(r.Body)
+		line := r.Method + " " + r.URL.Path
+		if q != "" {
+			line += "?" + q
+		}
+		if len(b) > 0 {
+			line += " " + string(b)
+		}
+		got = append(got, line)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/sys/capabilities":
+			_, _ = io.WriteString(w, `{"id":{"id":"sys/capabilities"},"type":"capabilities","body":{"core":{"get":{},
+				"list":{"conditions":["compare","has","missing","is-type"]},"create":{},
+				"patch":{"ifRevision":true,"precondition":true},"delete":{"ifRevision":true}}}}`)
+		case strings.HasSuffix(r.URL.Path, "/-/call"):
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"code":"resource-not-found","status":404}`)
+		case r.Method == http.MethodPatch && strings.Contains(q, `"closedAt"`):
+			w.WriteHeader(http.StatusPreconditionFailed)
+			_, _ = io.WriteString(w, `{"code":"precondition-failed","status":412}`)
+		default:
+			_, _ = io.WriteString(w, `{"id":"bd-1","rev":"r2"}`)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	base, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	run := func(t *testing.T, argv ...string) (requests []string, stderr string, code int) {
+		t.Helper()
+		got = nil
+		cmd := &cobra.Command{Use: "update"}
+		registerCommonIssueFlags(cmd)
+		cmd.Flags().String("status", "", "")
+		cmd.Flags().String("title", "", "")
+		cmd.Flags().String("if-status", "", "")
+		cmd.Flags().StringSlice("add-label", nil, "")
+		cmd.Flags().StringArray("id", nil, "")
+		cmd.Flags().String("from-file", "", "")
+		if err := cmd.ParseFlags(argv); err != nil {
+			t.Fatal(err)
+		}
+		// captureStdout holds the lock captureStderr would take, so stderr
+		// goes to a file for the length of the call.
+		errFile, err := os.CreateTemp(t.TempDir(), "stderr")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var runErr error
+		_ = captureStdout(t, func() error {
+			old := os.Stderr
+			os.Stderr = errFile
+			defer func() { os.Stderr = old }()
+			runErr = routedRun(cmd, "update", cmd.Flags().Args(), httpclient.Target{BaseURL: base, Protocol: "bdp", V0NotOffered: true})
+			return nil
+		})
+		_ = errFile.Close()
+		raw, _ := os.ReadFile(errFile.Name())
+		stderr = string(raw)
+		if runErr != nil {
+			c, ok := exitCodeFromError(runErr)
+			if !ok {
+				t.Fatalf("err %v is not an exit code", runErr)
+			}
+			code = c
+		}
+		return got, stderr, code
+	}
+
+	// The first command reads the service, then sends its request.
+	reqs, _, code := run(t, "bd-1", "--title", "New")
+	const patch = `PATCH /bd-1 [{"op":"add","path":"/body/title","value":"New"}]`
+	if code != 0 || len(reqs) != 3 || reqs[0] != "GET /sys/capabilities" || !strings.HasSuffix(strings.Fields(reqs[1])[1], "/-/call") || reqs[2] != patch {
+		t.Fatalf("first command: exit %d, requests %q", code, reqs)
+	}
+	// From then on a command is one request.
+	if reqs, _, code = run(t, "bd-1", "--title", "New"); code != 0 || len(reqs) != 1 || reqs[0] != patch {
+		t.Errorf("second command: exit %d, requests %q", code, reqs)
+	}
+	// A guard rides the same request.
+	reqs, _, code = run(t, "bd-1", "--title", "New", "--if-status", "open")
+	if code != 0 || len(reqs) != 1 || reqs[0] != `PATCH /bd-1?precondition=[{"field":["body","status"],"kind":"compare","op":"eq","value":"open"}] [{"op":"add","path":"/body/title","value":"New"}]` {
+		t.Errorf("guarded command: exit %d, requests %q", code, reqs)
+	}
+	// A status change carries bd's own guard, and a 412 says which.
+	reqs, stderr, code := run(t, "bd-1", "--status", "blocked")
+	if code != bdpExitClientError || len(reqs) != 1 || !strings.Contains(reqs[0], `precondition=[{"field":["body","closedAt"],"kind":"missing"}]`) ||
+		!strings.Contains(stderr, "only if it is not closed") {
+		t.Errorf("status change on a closed issue: exit %d, requests %q, stderr %s", code, reqs, stderr)
+	}
+	// What no single request carries is refused before anything is sent.
+	reqs, stderr, code = run(t, "bd-1", "--add-label", "x")
+	if code != bdpExitNotSupported || len(reqs) != 0 || !strings.Contains(stderr, "updateResource") {
+		t.Errorf("a label: exit %d, requests %q, stderr %s", code, reqs, stderr)
+	}
+	if reqs, stderr, code = run(t, "bd-1", "bd-2", "--title", "New"); code != bdpExitNotSupported || len(reqs) != 0 {
+		t.Errorf("two ids: exit %d, requests %q, stderr %s", code, reqs, stderr)
 	}
 }
 

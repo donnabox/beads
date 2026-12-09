@@ -374,8 +374,8 @@ func routedSend(ctx context.Context, conn *httpclient.Conn, mode, serverURL stri
 	case "patch":
 		raw, _ := json.Marshal(req.Patch)
 		res, err := conn.Patch(ctx, req.ID, raw, guards)
-		if err == nil && res.Status == 412 && len(req.Precondition) > 0 {
-			fmt.Fprintf(os.Stderr, "Hint: bd guards a status change with \"the issue is not closed\"; %s may be closed already (bd show %s).\n", req.ID, req.ID)
+		if err == nil && res.Status == 412 && len(req.Guards) > 0 {
+			fmt.Fprintf(os.Stderr, "Hint: bd sent this change to %s only if %s. bd show %s shows what it is now.\n", req.ID, strings.Join(req.Guards, ", and "), req.ID)
 		}
 		return bdpReportWrite(mode, "patch", serverURL, res, err)
 

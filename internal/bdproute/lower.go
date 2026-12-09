@@ -50,7 +50,10 @@ type Request struct {
 	// Patch, and the guards a write carries.
 	Patch        []PatchOp   `json:"patch,omitempty"`
 	Precondition []Condition `json:"precondition,omitempty"`
-	IfRevision   string      `json:"ifRevision,omitempty"`
+	// Guards says, in words, what each precondition requires, for the
+	// message when the service answers that one did not hold.
+	Guards     []string `json:"-"`
+	IfRevision string   `json:"ifRevision,omitempty"`
 
 	// List.
 	Where []Condition `json:"where,omitempty"`
@@ -406,21 +409,31 @@ func lowerUpdate(in Input, pr Profile, req *Request) error {
 	add := func(path string, value any) {
 		req.Patch = append(req.Patch, PatchOp{"op": "add", "path": path, "value": value})
 	}
-	test := func(path string, value any) {
-		req.Patch = append(req.Patch, PatchOp{"op": "test", "path": path, "value": value})
+	// A guard on a property's current value rides the write as a
+	// precondition, which a service answers 412 when it does not hold.
+	// Without that capability it is a JSON Patch test step, whose failure
+	// is a 400 (gastownhall/bdp#730).
+	guard := func(property string, value any) {
+		if pr.Advertises("patch.precondition") {
+			req.Precondition = append(req.Precondition, Condition{"kind": "compare", "field": body(property), "op": "eq", "value": value})
+			req.Guards = append(req.Guards, fmt.Sprintf("its %s is %v (--if-%s)", property, value, property))
+			return
+		}
+		req.Patch = append(req.Patch, PatchOp{"op": "test", "path": "/body/" + property, "value": value})
 	}
 	var writes []func()
 	for _, f := range flagNames(in) {
 		v := last(in.Flags[f])
 		switch f {
 		case "if-status":
-			test("/body/status", v)
+			guard("status", v)
 			continue
 		case "if-assignee":
 			if v == "" {
 				req.Precondition = append(req.Precondition, Condition{"kind": "missing", "field": body("assignee")})
+				req.Guards = append(req.Guards, "it has no assignee (--if-assignee \"\")")
 			} else {
-				test("/body/assignee", v)
+				guard("assignee", v)
 			}
 			continue
 		case "if-revision":
@@ -479,6 +492,7 @@ func lowerUpdate(in Input, pr Profile, req *Request) error {
 			return &NeedsError{"--status", "patch.precondition"}
 		}
 		req.Precondition = append(req.Precondition, Condition{"kind": "missing", "field": body("closedAt")})
+		req.Guards = append(req.Guards, "it is not closed (bd adds this to every status change here)")
 		if last(status) == DoneStatus {
 			add("/body/closedAt", in.Now.UTC().Format(time.RFC3339))
 		}

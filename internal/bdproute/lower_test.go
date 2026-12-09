@@ -29,6 +29,11 @@ func kebab(t *testing.T) Profile {
 		"create":{},"patch":{"ifRevision":true,"precondition":true},"delete":{"ifRevision":true,"precondition":true,"dryRun":true}}`), false, nil)
 }
 
+// unguarded is a service whose patch takes no precondition.
+func unguarded(t *testing.T) Profile {
+	return NewProfile("unguarded", caps(t, `{"patch":{}}`), false, nil)
+}
+
 // cascading is a service that tracks structural edges and reaps them.
 func cascading(t *testing.T) Profile {
 	return NewProfile("cascading", caps(t, `{"delete":{"referentialIntegrity":true,"cascade":true}}`), false, nil)
@@ -72,9 +77,11 @@ func TestLowerRequests(t *testing.T) {
 		{"an issue created closed is created whole", kebab, "create", nil, "Done", map[string][]string{"status": one("closed")},
 			`{"primitive":"create","type":"issue/task","body":{"closedAt":"2026-12-09T10:00:00Z","priority":2,"status":"closed","title":"Done"}}`},
 
-		{"update is one patch, tests first", kebab, "update", []string{"bd-1"}, "", map[string][]string{
+		{"update is one patch, its guards beside it", kebab, "update", []string{"bd-1"}, "", map[string][]string{
 			"title": one("New"), "priority": one("1"), "if-status": one("open"), "if-revision": one("r9"), "set-metadata": {"a/b=1"}},
-			`{"primitive":"patch","id":"bd-1","patch":[{"op":"test","path":"/body/status","value":"open"},{"op":"add","path":"/body/priority","value":1},{"op":"add","path":"/metadata/a~1b","value":"1"},{"op":"add","path":"/body/title","value":"New"}],"ifRevision":"r9"}`},
+			`{"primitive":"patch","id":"bd-1","patch":[{"op":"add","path":"/body/priority","value":1},{"op":"add","path":"/metadata/a~1b","value":"1"},{"op":"add","path":"/body/title","value":"New"}],"precondition":[{"field":["body","status"],"kind":"compare","op":"eq","value":"open"}],"ifRevision":"r9"}`},
+		{"a guard is a test step where no precondition is taken", unguarded, "update", []string{"bd-1"}, "", map[string][]string{"title": one("New"), "if-status": one("open"), "if-assignee": one("me")},
+			`{"primitive":"patch","id":"bd-1","patch":[{"op":"test","path":"/body/assignee","value":"me"},{"op":"test","path":"/body/status","value":"open"},{"op":"add","path":"/body/title","value":"New"}]}`},
 		{"a type change patches /type", kebab, "update", []string{"bd-1"}, "", map[string][]string{"type": one("feature")},
 			`{"primitive":"patch","id":"bd-1","patch":[{"op":"add","path":"/type","value":"issue/feature"}]}`},
 		{"closing writes the close fields, guarded", kebab, "update", []string{"bd-1"}, "", map[string][]string{"status": one("closed")},
