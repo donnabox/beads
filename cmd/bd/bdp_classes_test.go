@@ -1,6 +1,9 @@
 package main
 
 import (
+	"context"
+	"fmt"
+	"net/http"
 	"os"
 	"sort"
 	"strings"
@@ -8,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/steveyegge/beads/internal/bdproute"
 	"github.com/steveyegge/beads/internal/httpclient"
 )
 
@@ -146,6 +150,113 @@ func TestBDPClassGate(t *testing.T) {
 	for _, path := range []string{"compact", "rename", "sql"} {
 		if code, stderr := gate(path); code != 0 || stderr != "" {
 			t.Errorf("bd %s was refused outside a BDP workspace: exit %d, %q", path, code, stderr)
+		}
+	}
+}
+
+// bdpGenericSweepArgs is the arguments the sweep below gives a
+// class-generic command that needs some.
+var bdpGenericSweepArgs = map[string][]string{
+	"versions": {"bd-1"}, "search": {"x"}, "priority": {"bd-1", "1"}, "q": {"T"}, "note": {"bd-1", "text"},
+	"edit": {"bd-1"}, "tag": {"bd-1", "urgent"}, "comment": {"bd-1", "hello"}, "comments": {"bd-1"},
+	"comments add": {"bd-1", "hello"}, "kv get": {"k"}, "kv set": {"k", "v"}, "kv clear": {"k"},
+	"label add": {"bd-1", "urgent"}, "label remove": {"bd-1", "urgent"}, "label list": {"bd-1"},
+	"label rename": {"old", "new"}, "remember": {"Always run the gate first"}, "recall": {"gate"}, "forget": {"gate"},
+}
+
+// bdpGenericSweepExempt is the class-generic commands the sweep does not
+// run, each with the reason and where it is tested instead.
+var bdpGenericSweepExempt = map[string]string{
+	"info":        "answers about the workspace and opens no store",
+	"where":       "answers about the workspace and opens no store",
+	"context":     "answers about the workspace and opens no store",
+	"batch":       "reads its lines from stdin: TestGenericBatch",
+	"import":      "reads a stream from a file or stdin: TestGenericImport",
+	"create-form": "opens an interactive form: TestGenericCreateForm",
+	"status":      "also reads local git activity: TestGenericStatus",
+}
+
+// Every class-generic command, run in a workspace connected to a native
+// BDP service, either sends the service a request or refuses with exit 3.
+// One that does neither has reached bd's own store code, where it fails
+// with whatever the first store call says: it has a class and no BDP
+// form. A new generic command with no form fails here.
+func TestBDPGenericCommandsReachTheServiceOrRefuse(t *testing.T) {
+	const core = `{"call":{},"pull":{},"get":{},"put":{},"create":{},"patch":{},"delete":{"precondition":true},` +
+		`"revisions":{},"import":{},"export":{},"list":{"conditions":["compare","matches","has","missing","isType"]}}`
+	var members []bdproute.Member
+	for _, name := range []string{"query", "count", "getMany", "deleteMany", "batch", "duplicates", "similar", "lint"} {
+		members = append(members, bdproute.Member{Authority: stdlibAuthority, Name: name})
+	}
+	svc := newGenericService(t, core, members)
+	svc.answer = func(method, path, _ string) (int, string) {
+		switch {
+		case strings.HasSuffix(path, "/-/call"):
+			return 200, `{"outcome":{"kind":"success","value":[]}}`
+		case path == "/-/list" || strings.HasSuffix(path, "/-/revisions") || strings.HasSuffix(path, "/-/pull"):
+			return 200, `{"items":[],"head":true}`
+		case method == http.MethodGet && path != "/":
+			return 404, `{"code":"resource-not-found","status":404}`
+		}
+		return 200, `{"id":"x","rev":"r1"}`
+	}
+	oldCtx := rootCtx
+	t.Cleanup(func() { rootCtx = oldCtx })
+	rootCtx = context.Background()
+
+	ran := 0
+	var swept []string
+	tree := walkCommandPaths(rootCmd)
+	paths := make([]string, 0, len(tree))
+	for path := range tree {
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+	for _, path := range paths {
+		row, _ := bdpClassOf(path)
+		if row.Class != bdpClassGeneric || !tree[path] {
+			continue
+		}
+		if _, exempt := bdpGenericSweepExempt[path]; exempt {
+			continue
+		}
+		cmd, _, err := rootCmd.Find(strings.Fields(path))
+		if err != nil || commandRegistryPath(cmd) != path {
+			t.Fatalf("no command %q", path)
+		}
+		if cmd.RunE == nil {
+			t.Errorf("bd %s has no RunE, so the sweep cannot run it: give it one, or an exemption with a reason", path)
+			continue
+		}
+		var runErr error
+		reqs, _, _, _ := svc.run(false, func() (handled bool, err error) {
+			defer func() {
+				if r := recover(); r != nil {
+					runErr = fmt.Errorf("panic: %v", r)
+				}
+			}()
+			runErr = cmd.RunE(cmd, bdpGenericSweepArgs[path])
+			return true, nil
+		})
+		code, _ := exitCodeFromError(runErr)
+		if len(reqs) == 0 && code != bdpExitNotSupported {
+			t.Errorf("bd %s sent the BDP service nothing and did not refuse (err %v): it has class generic and no BDP form", path, runErr)
+		}
+		ran++
+		swept = append(swept, path)
+	}
+	t.Logf("swept %d: %s", ran, strings.Join(swept, ", "))
+	if ran < 25 {
+		t.Errorf("the sweep ran %d class-generic commands; the table has far more", ran)
+	}
+	for path := range bdpGenericSweepExempt {
+		if row, _ := bdpClassOf(path); row.Class != bdpClassGeneric || !tree[path] {
+			t.Errorf("sweep exemption for %q, which is not a runnable class-generic command", path)
+		}
+	}
+	for path := range bdpGenericSweepArgs {
+		if row, _ := bdpClassOf(path); row.Class != bdpClassGeneric || !tree[path] {
+			t.Errorf("sweep arguments for %q, which is not a runnable class-generic command", path)
 		}
 	}
 }
