@@ -48,6 +48,9 @@ type Profile struct {
 	// Stdlib and Issue are the operations each package offers, sorted.
 	Stdlib []string `json:"stdlib"`
 	Issue  []string `json:"issue"`
+	// Memory is the operations of the memory package the service
+	// reflects, sorted.
+	Memory []string `json:"memory,omitempty"`
 	// IssueProjections says the hosted Issue type projects what the
 	// Projection-class flags need (label names, parent, children,
 	// dependents). No published issue package does yet
@@ -80,6 +83,10 @@ func NewProfile(service string, core map[string]json.RawMessage, reflect bool, m
 	}
 	asbuilt := false
 	for _, m := range members {
+		if strings.HasSuffix(strings.TrimSuffix(m.Authority, ".md"), authorityMemorySuffix) {
+			pr.Memory = append(pr.Memory, m.Name)
+			continue
+		}
 		switch strings.TrimSuffix(m.Authority, ".md") {
 		case AuthorityStdlib:
 			pr.Stdlib = append(pr.Stdlib, m.Name)
@@ -91,6 +98,7 @@ func NewProfile(service string, core map[string]json.RawMessage, reflect bool, m
 	}
 	sort.Strings(pr.Stdlib)
 	sort.Strings(pr.Issue)
+	sort.Strings(pr.Memory)
 	switch {
 	case len(pr.Issue) > 0:
 		pr.Model = ModelIssue

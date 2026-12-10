@@ -4,6 +4,7 @@ go_library(
     name = "bdproute",
     srcs = [
         "export.go",
+        "generic.go",
         "lower.go",
         "profile.go",
         "query.go",
@@ -19,6 +20,7 @@ go_library(
 go_test(
     name = "bdproute_test",
     srcs = [
+        "generic_test.go",
         "lower_test.go",
         "query_test.go",
         "route_test.go",
