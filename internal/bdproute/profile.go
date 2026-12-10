@@ -62,6 +62,10 @@ type Profile struct {
 	// bdp.list-carrier setting turns it on.
 	ListAsOperation bool `json:"listAsOperation,omitempty"`
 
+	// sortViaQuery says the request being lowered goes as the standard
+	// library's query, which orders whatever the service's list does.
+	sortViaQuery bool
+
 	core map[string]map[string]any
 }
 
@@ -152,6 +156,12 @@ const CarrierListOperation = "call " + ListOperation
 func (pr Profile) reflectsStdlib(name string) bool {
 	i := sort.SearchStrings(pr.Stdlib, name)
 	return i < len(pr.Stdlib) && pr.Stdlib[i] == name
+}
+
+// ReflectsStdlib reports whether the service reflects the standard library
+// operation and offers call, which reaches it.
+func (pr Profile) ReflectsStdlib(name string) bool {
+	return pr.Offers("call") && pr.reflectsStdlib(name)
 }
 
 // MaxLimit is the largest page the service says the primitive gives, or 0

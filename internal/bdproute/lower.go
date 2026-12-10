@@ -94,6 +94,9 @@ type Request struct {
 
 	// Revisions asks an export for every revision, not the current state.
 	Revisions bool `json:"revisions,omitempty"`
+
+	// Refs is the ids a getMany reads.
+	Refs []string `json:"refs,omitempty"`
 }
 
 // SortKey is one ordering term of a list (core.lumen#SortKey). Direction is
@@ -591,7 +594,7 @@ func lowerList(in Input, pr Profile, req *Request) error {
 	// Order. Native bd list orders by priority, then id. bd asks for the
 	// same wherever the service sorts; elsewhere the order is the
 	// service's own, and a typed --sort or --reverse is refused.
-	if pr.Advertises("list.sort") {
+	if pr.Advertises("list.sort") || pr.sortViaQuery {
 		key := listSorts["priority"]
 		if sortBy != "" {
 			key = listSorts[sortBy]
@@ -658,6 +661,16 @@ func resumeList(in Input, req *Request) error {
 		v := last(in.Flags[f])
 		switch f {
 		case "cursor":
+			// A list that went as a query printed a query's cursor: its
+			// next page is a pull of the query's channel.
+			if strings.HasPrefix(strings.TrimSpace(v), resumePrefix) {
+				channel, after, err := DecodeResume(v)
+				if err != nil {
+					return err
+				}
+				req.Primitive, req.Channel, req.After = "pull", channel, after
+				continue
+			}
 			req.After = v
 		case "limit":
 			n, err := strconv.Atoi(v)
