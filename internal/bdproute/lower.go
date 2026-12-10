@@ -95,8 +95,13 @@ type Request struct {
 	// Revisions asks an export for every revision, not the current state.
 	Revisions bool `json:"revisions,omitempty"`
 
-	// Refs is the ids a getMany reads.
+	// Refs is the ids a getMany reads or a deleteMany removes.
 	Refs []string `json:"refs,omitempty"`
+
+	// Items is a batch's invocations, in order, and Atomic says all of
+	// them commit or none.
+	Items  []BatchItem `json:"items,omitempty"`
+	Atomic bool        `json:"atomic,omitempty"`
 }
 
 // SortKey is one ordering term of a list (core.lumen#SortKey). Direction is

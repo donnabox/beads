@@ -382,6 +382,17 @@ func Choose(p Plan, pr Profile) Route {
 		op = c.Routine
 	}
 	needing := flagsOf(carriers, sortedKeys(carriers))
+	if p.Command == "update" && p.IDs > 1 && len(carriers) == 1 && len(carriers[CarrierRoutine]) == 1 && len(issue) == 0 {
+		// Several ids and nothing else the primitive cannot carry: the same
+		// patch for each, as one atomic batch (gastownhall/bdp#810). The
+		// batch is in the standard library today; updateResource is not.
+		switch {
+		case pr.Reflect && pr.ReflectsStdlib(BatchOperation):
+			return Route{Carrier: "call " + BatchOperation, With: append(with, "one patch for each id, in one atomic batch: all change or none")}
+		case pr.Reflect && !pr.HasOperation(op):
+			return Route{Refused: []string{fmt.Sprintf("for %s bd needs the operation %s, one patch for each id, or %s, and this service offers neither", strings.Join(needing, ", "), BatchOperation, op)}}
+		}
+	}
 	if !pr.Reflect {
 		return Route{Refused: []string{fmt.Sprintf("for %s bd needs the operation %s, and this service has no reflect to say it offers one", strings.Join(needing, ", "), op)}}
 	}
