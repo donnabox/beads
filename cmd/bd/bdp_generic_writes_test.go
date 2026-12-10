@@ -334,8 +334,10 @@ func TestGenericImport(t *testing.T) {
 	svc.answers(200, `{"acceptedThrough":1,"credit":10,"results":[],"complete":true,"tallies":{"imported":2,"skipped":3,"conflicts":[]}}`)
 	reqs, out, _, code := run(stream, true, true, true, true)
 	expectOne(t, "import with a strategy", reqs, code, "POST /-/import?allowStale=true&dedup=true&dryRun=true "+stream, 0)
-	var result importResultJSON
-	if err := json.Unmarshal([]byte(out), &result); err != nil || result.Created != 2 || result.Skipped != 3 || !result.DryRun || result.Source != "in.jsonl" {
+	// The count is the records applied, under its own name: a service
+	// cannot say which were new, so the answer has no "created".
+	var result bdpImportResultJSON
+	if err := json.Unmarshal([]byte(out), &result); err != nil || result.Imported != 2 || result.Skipped != 3 || !result.DryRun || result.Source != "in.jsonl" || strings.Contains(out, `"created"`) {
 		t.Errorf("import --json printed %s", out)
 	}
 	// A record the service did not take is named, and the exit says so.

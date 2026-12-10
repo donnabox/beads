@@ -609,6 +609,17 @@ func bdpImportStream(r io.Reader) (stream []byte, partial bool, refusal string, 
 	return append(first, rest...), begin.Partial, "", nil
 }
 
+// bdpImportResultJSON is what bd import --json prints on a BDP service. It
+// is the native answer with one key renamed: a service counts the records
+// it applied (imported), and cannot say which of them made a new resource
+// and which rewrote one that was there, so bd does not call them created.
+type bdpImportResultJSON struct {
+	Source   string `json:"source"`
+	Imported int    `json:"imported"`
+	Skipped  int    `json:"skipped"`
+	DryRun   bool   `json:"dry_run,omitempty"`
+}
+
 // bdpImport is bd import: one POST of a BDP export stream to the service's
 // import. dedup, allowStale and dryRun are Core's ImportStrategy.
 func bdpImport(ctx context.Context, r io.Reader, source string, dedup, allowStale, dryRun bool) (handled bool, err error) {
@@ -642,7 +653,7 @@ func bdpImport(ctx context.Context, r io.Reader, source string, dedup, allowStal
 	if err := json.Unmarshal(res.Answer, &ack); err != nil {
 		return true, bdpLocalError("import at %s did not answer with an acknowledgement: %s", ws.serverURL, bytes.TrimSpace(res.Answer))
 	}
-	result := importResultJSON{Source: source, Created: ack.Tallies.Imported, Skipped: ack.Tallies.Skipped + len(ack.Tallies.Conflicts), DryRun: dryRun}
+	result := bdpImportResultJSON{Source: source, Imported: ack.Tallies.Imported, Skipped: ack.Tallies.Skipped + len(ack.Tallies.Conflicts), DryRun: dryRun}
 	if jsonOutput {
 		if err := outputJSON(result); err != nil {
 			return true, err
