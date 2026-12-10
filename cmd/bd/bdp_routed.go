@@ -272,10 +272,21 @@ func routedRun(cmd *cobra.Command, command string, args []string, target httpcli
 		// that continues it.
 		ownOperation := bdproute.Commands[command].Operation != "" &&
 			(rt.Carrier == "call "+bdproute.Commands[command].Operation || rt.Carrier == "pull")
-		if !listOperation && !ownOperation && rt.Carrier != bdproute.Commands[command].Primitive {
+		// A list the service's own list cannot order goes as the standard
+		// library's query, and several ids go as its getMany.
+		listQuery := command == "list" && rt.Carrier == "call "+bdproute.QueryOperation
+		showMany := command == "show" && rt.Carrier == "call "+bdproute.GetManyOperation
+		if !listOperation && !ownOperation && !listQuery && !showMany && rt.Carrier != bdproute.Commands[command].Primitive {
 			return req, false, nil, bdpLocalError("bd %s would be sent as %q, which bd does not send yet", command, rt.Carrier)
 		}
-		req, err = bdproute.Lower(in, profile)
+		switch {
+		case listQuery:
+			req, err = bdproute.LowerListAsQuery(in, profile)
+		case showMany:
+			req, err = bdproute.LowerShowMany(in)
+		default:
+			req, err = bdproute.Lower(in, profile)
+		}
 		var needs *bdproute.NeedsError
 		if errors.As(err, &needs) {
 			return req, false, []string{needs.Error()}, nil
@@ -454,8 +465,11 @@ func routedSend(ctx context.Context, conn *httpclient.Conn, mode, serverURL stri
 		return nil
 
 	case "call":
-		if req.Operation == bdproute.QueryOperation {
+		switch req.Operation {
+		case bdproute.QueryOperation:
 			return routedSendQuery(ctx, conn, mode, serverURL, req)
+		case bdproute.GetManyOperation:
+			return routedSendGetMany(ctx, conn, mode, serverURL, req)
 		}
 
 	case "pull":

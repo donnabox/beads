@@ -2,14 +2,18 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"sort"
 	"strings"
 
 	"github.com/steveyegge/beads/internal/bdpmd"
 	"github.com/steveyegge/beads/internal/bdproute"
+	"github.com/steveyegge/beads/internal/httpclient"
+	"github.com/steveyegge/beads/internal/httpclient/wire"
 	"github.com/steveyegge/beads/internal/types"
 	"github.com/steveyegge/beads/internal/ui"
 )
@@ -271,5 +275,78 @@ func routedPrintShow(out, errw io.Writer, mode string, req bdproute.Request, rep
 			fmt.Fprintf(out, "  %s\n", ui.RenderMuted(n))
 		}
 	}
+	return nil
+}
+
+// routedGetManyOp is the path of the standard library's getMany.
+const routedGetManyOp = wire.StdlibCallPrefix + bdproute.GetManyOperation
+
+// routedSendGetMany is bd show with several ids: one call of getMany. The
+// resources it found print one after another in text and markdown, and as
+// one JSON array in the JSON modes, in the order they were asked for. An
+// id that did not resolve is named on stderr, as natively, and the exit
+// is 1 only when none did.
+func routedSendGetMany(ctx context.Context, conn *httpclient.Conn, mode, serverURL string, req bdproute.Request) error {
+	refs := make([]map[string]string, 0, len(req.Refs))
+	for _, id := range req.Refs {
+		refs = append(refs, map[string]string{"id": id})
+	}
+	called, err := conn.Call(ctx, routedGetManyOp, []wire.CallArgument{{Name: "refs", Value: refs}})
+	if err != nil {
+		return bdpLocalError("%v", err)
+	}
+	if called.Problem != nil {
+		return bdpReportProblem(os.Stdout, mode, routedGetManyOp, serverURL, called.Status, called.Problem)
+	}
+	var outcome struct {
+		Value struct {
+			Found []struct {
+				Resource json.RawMessage `json:"resource"`
+			} `json:"found"`
+			Missing []struct {
+				Ref struct {
+					ID string `json:"id"`
+				} `json:"ref"`
+				Retired bool `json:"retired"`
+			} `json:"missing"`
+		} `json:"value"`
+	}
+	if called.Kind != "success" || json.Unmarshal(called.Outcome, &outcome) != nil {
+		return bdpLocalError("%s at %s did not answer with what it found: %s", routedGetManyOp, serverURL, bytes.TrimSpace(called.Outcome))
+	}
+	for _, m := range outcome.Value.Missing {
+		if m.Retired {
+			fmt.Fprintf(os.Stderr, "Issue %s not found: it was removed\n", m.Ref.ID)
+		} else {
+			fmt.Fprintf(os.Stderr, "Issue %s not found\n", m.Ref.ID)
+		}
+	}
+	found := outcome.Value.Found
+	if len(found) == 0 {
+		return &exitError{Code: 1}
+	}
+	if mode != "text" && mode != "markdown" {
+		all := make([]json.RawMessage, 0, len(found))
+		for _, hit := range found {
+			all = append(all, hit.Resource)
+		}
+		raw, _ := json.Marshal(all)
+		if err := bdpPrint(os.Stdout, mode, raw, false); err != nil {
+			return bdpLocalError("printing the answer: %v", err)
+		}
+		fmt.Fprintf(os.Stderr, "Note: relationships are not shown: %s.\n", req.NotShown)
+		return nil
+	}
+	one := req
+	one.NotShown = ""
+	for i, hit := range found {
+		if i > 0 {
+			fmt.Fprintln(os.Stdout)
+		}
+		if err := routedPrintShow(os.Stdout, os.Stderr, mode, one, hit.Resource); err != nil {
+			return bdpLocalError("printing the answer: %v", err)
+		}
+	}
+	fmt.Fprintf(os.Stdout, "\nNote: relationships are not shown: %s.\n", req.NotShown)
 	return nil
 }
