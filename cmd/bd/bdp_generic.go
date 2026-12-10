@@ -247,8 +247,20 @@ func (ws *bdpWorkspace) listAll(ctx context.Context, where []bdproute.Condition)
 }
 
 // call calls the operation and decodes its value into out. gone reports a
-// not-found failure, which the reads treat as "nothing there".
+// not-found failure, which the reads and the removals treat as "nothing
+// there".
 func (ws *bdpWorkspace) call(ctx context.Context, op string, args []wire.CallArgument, out any) (gone bool, err error) {
+	return ws.callOp(ctx, op, args, out, true)
+}
+
+// callWrite is call for an operation that stores something: a not-found
+// or removed answer is a refusal there, never "nothing there".
+func (ws *bdpWorkspace) callWrite(ctx context.Context, op string, args []wire.CallArgument, out any) error {
+	_, err := ws.callOp(ctx, op, args, out, false)
+	return err
+}
+
+func (ws *bdpWorkspace) callOp(ctx context.Context, op string, args []wire.CallArgument, out any, missingOK bool) (gone bool, err error) {
 	path := wire.PackagesPath + op
 	res, cerr := ws.conn.Call(ctx, path, args)
 	if cerr != nil {
@@ -262,7 +274,7 @@ func (ws *bdpWorkspace) call(ctx context.Context, op string, args []wire.CallArg
 			Code string `json:"code"`
 		}
 		_ = json.Unmarshal(res.Problem, &p)
-		if (res.Status == 404 && (!res.NotOffered || p.Code == "resource-not-found")) || res.Status == 410 {
+		if missingOK && ((res.Status == 404 && (!res.NotOffered || p.Code == "resource-not-found")) || res.Status == 410) {
 			return true, nil
 		}
 		return false, ws.problem(op, res.Status, res.Problem)
@@ -277,7 +289,7 @@ func (ws *bdpWorkspace) call(ctx context.Context, op string, args []wire.CallArg
 			Status int `json:"status"`
 		}
 		if o.Problem != nil && json.Unmarshal(o.Problem, &p) == nil {
-			if p.Status == 404 || p.Status == 410 {
+			if missingOK && (p.Status == 404 || p.Status == 410) {
 				return true, nil
 			}
 			return false, ws.problem(op, p.Status, o.Problem)

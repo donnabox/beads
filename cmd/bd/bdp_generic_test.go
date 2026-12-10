@@ -257,6 +257,12 @@ func TestGenericKVOnOperations(t *testing.T) {
 			t.Errorf("get of a key not set, answered %d: exit %d, %d requests, stderr %q", gone.status, code, len(reqs), errOut)
 		}
 	}
+	// A write the service refuses as removed is a refusal, not a success.
+	svc.answers(410, `{"code":"resource-erased","status":410}`)
+	_, out, _, code = svc.run(false, func() (bool, error) { return bdpKVSet(ctxGeneric, "color", "blue") })
+	if code != bdpExitClientError || strings.Contains(out, "Set color") {
+		t.Errorf("set refused as removed: exit %d, printed %q", code, out)
+	}
 	svc.answers(200, `{"outcome":{"kind":"success","value":{"key":"color","value":"blue"}}}`)
 	reqs, _, _, code = svc.run(false, func() (bool, error) { return bdpKVSet(ctxGeneric, "color", "blue") })
 	expectOne(t, "set", reqs, code, `POST /sys/packages/stdlib/kv/set/-/call {"arguments":[{"name":"key","value":"color"},{"name":"value","value":"blue"}]}`, 0)

@@ -76,7 +76,7 @@ func bdpKVSet(ctx context.Context, key, value string) (handled bool, err error) 
 		return true, err
 	}
 	if c.Operation != "" {
-		if _, err := ws.call(ctx, c.Operation, []wire.CallArgument{arg("key", key), arg("value", value)}, nil); err != nil {
+		if err := ws.callWrite(ctx, c.Operation, []wire.CallArgument{arg("key", key), arg("value", value)}, nil); err != nil {
 			return true, err
 		}
 		return true, printKVSetResult(key, value)
@@ -292,7 +292,7 @@ func bdpRemember(ctx context.Context, insight string) (handled bool, err error) 
 	const verb = "Remembered"
 	if c.Operation != "" {
 		args := []wire.CallArgument{arg("title", memoryTitle(insight)), arg("key", key), arg("body", insight)}
-		if _, err := ws.call(ctx, c.Operation, args, nil); err != nil {
+		if err := ws.callWrite(ctx, c.Operation, args, nil); err != nil {
 			return true, err
 		}
 		return true, printRememberResult(verb, key, insight, nil)
