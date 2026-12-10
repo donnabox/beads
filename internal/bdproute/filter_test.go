@@ -146,3 +146,24 @@ func TestGroupPath(t *testing.T) {
 		t.Error("label has a group path, and a label is not a property")
 	}
 }
+
+// What bd duplicates and bd find-duplicates send beside the filter: the
+// set is the issues that are not closed, said as a negation so an issue
+// with no status is kept, and "content" is native bd's own member lists.
+func TestDuplicateAndSimilarPieces(t *testing.T) {
+	got, err := json.Marshal(NotClosedNode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"expr":{"condition":{"field":["body","status"],"kind":"compare","op":"eq","value":"closed"},"kind":"cond"},"kind":"not"}`; string(got) != want {
+		t.Errorf("NotClosedNode\n got %s\nwant %s", got, want)
+	}
+	fields, _ := json.Marshal(DuplicateFields())
+	if want := `[["body","title"],["body","description"],["body","design"],["body","acceptanceCriteria"],["body","status"]]`; string(fields) != want {
+		t.Errorf("DuplicateFields\n got %s\nwant %s", fields, want)
+	}
+	fields, _ = json.Marshal(SimilarFields())
+	if want := `[["body","title"],["body","description"]]`; string(fields) != want {
+		t.Errorf("SimilarFields\n got %s\nwant %s", fields, want)
+	}
+}

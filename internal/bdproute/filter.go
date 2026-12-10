@@ -16,8 +16,11 @@ import (
 
 // The standard library operations those commands call.
 const (
-	CountOperation   = "count"
-	GetManyOperation = "getMany"
+	CountOperation      = "count"
+	GetManyOperation    = "getMany"
+	DuplicatesOperation = "duplicates"
+	SimilarOperation    = "similar"
+	LintOperation       = "lint"
 )
 
 // asQuery turns a lowered list into one call of the standard library's
@@ -186,4 +189,24 @@ func LowerShowMany(in Input) (Request, error) {
 	}
 	req.NotShown = "several resources are read in one request, and their relationships are not part of it"
 	return req, nil
+}
+
+// NotClosedNode is "not closed": the set bd duplicates and bd
+// find-duplicates look at unless a status is asked for. It is a negation
+// of an equality, so an issue that states no status is kept, as natively.
+func NotClosedNode() Node {
+	return queryNot(queryCond(Condition{"kind": "compare", "field": body("status"), "op": "eq", "value": "closed"}))
+}
+
+// DuplicateFields is what bd duplicates calls an issue's content: two
+// issues are duplicates when these members are identical. The status is
+// one of them, so an open issue is never grouped with one in progress.
+func DuplicateFields() [][]string {
+	return [][]string{body("title"), body("description"), body("design"), body("acceptanceCriteria"), body("status")}
+}
+
+// SimilarFields is the text bd find-duplicates compares: the title and
+// the description.
+func SimilarFields() [][]string {
+	return [][]string{body("title"), body("description")}
 }
