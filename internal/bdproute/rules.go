@@ -218,6 +218,8 @@ func init() {
 		"exclude-owner")
 	add("export", Rule{Class: NotPortable, Why: "bd remember's records are the local store's own; on a service, --all exports whatever it holds"},
 		"include-memories")
+	add("export", Rule{Class: ClientOnly, Why: "accepted as the other routed commands take it, and changes nothing: an export is the service's own stream in every mode"},
+		"output-mode")
 	add("export", Rule{Class: ClientOnly, Why: "where the stream is written, or a note about a flag that is not sent"},
 		"output verbose no-memories")
 

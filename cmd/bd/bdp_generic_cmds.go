@@ -48,7 +48,7 @@ func bdpKVGet(ctx context.Context, key string) (handled bool, err error) {
 		if _, err := ws.call(ctx, c.Operation, []wire.CallArgument{arg("key", key)}, &item); err != nil {
 			return true, err
 		}
-		return true, printKVGetResult(key, item.Value)
+		return true, ws.print(func() error { return printKVGetResult(key, item.Value) })
 	}
 	id, err := bdproute.KVID(key)
 	if err != nil {
@@ -62,7 +62,7 @@ func bdpKVGet(ctx context.Context, key string) (handled bool, err error) {
 	if found {
 		value = r.text("value")
 	}
-	return true, printKVGetResult(key, value)
+	return true, ws.print(func() error { return printKVGetResult(key, value) })
 }
 
 // bdpKVSet is bd kv set: stdlib/kv/set, or a put of the entry.
@@ -79,7 +79,7 @@ func bdpKVSet(ctx context.Context, key, value string) (handled bool, err error) 
 		if err := ws.callWrite(ctx, c.Operation, []wire.CallArgument{arg("key", key), arg("value", value)}, nil); err != nil {
 			return true, err
 		}
-		return true, printKVSetResult(key, value)
+		return true, ws.print(func() error { return printKVSetResult(key, value) })
 	}
 	id, err := bdproute.KVID(key)
 	if err != nil {
@@ -88,7 +88,7 @@ func bdpKVSet(ctx context.Context, key, value string) (handled bool, err error) 
 	if err := ws.putKeyed(ctx, id, writeBody(bdproute.TypeKvEntry, map[string]any{"value": value}), "the key "+key); err != nil {
 		return true, err
 	}
-	return true, printKVSetResult(key, value)
+	return true, ws.print(func() error { return printKVSetResult(key, value) })
 }
 
 // bdpKVClear is bd kv clear: stdlib/kv/clear, or a put of the empty value.
@@ -108,7 +108,7 @@ func bdpKVClear(ctx context.Context, key string) (handled bool, err error) {
 		if _, err := ws.call(ctx, c.Operation, []wire.CallArgument{arg("key", key)}, nil); err != nil {
 			return true, err
 		}
-		return true, printKVClearResult(key)
+		return true, ws.print(func() error { return printKVClearResult(key) })
 	}
 	id, err := bdproute.KVID(key)
 	if err != nil {
@@ -117,7 +117,7 @@ func bdpKVClear(ctx context.Context, key string) (handled bool, err error) {
 	if err := ws.putKeyed(ctx, id, writeBody(bdproute.TypeKvEntry, map[string]any{"value": ""}), "the key "+key); err != nil {
 		return true, err
 	}
-	return true, printKVClearResult(key)
+	return true, ws.print(func() error { return printKVClearResult(key) })
 }
 
 // bdpKVList is bd kv list: stdlib/kv/list, or a list of every entry. The
@@ -165,21 +165,23 @@ func bdpKVList(ctx context.Context, prefix string) (handled bool, err error) {
 			delete(pairs, key)
 		}
 	}
-	return true, printKVListResult(pairs)
+	return true, ws.print(func() error { return printKVListResult(pairs) })
 }
 
-// get reads one resource. found is false when the service has none at id.
+// get reads one resource. found is false when the service has none at id;
+// a command that prints the service's own answer reports that miss instead.
 func (ws *bdpWorkspace) get(ctx context.Context, id string) (r bdpResource, found bool, err error) {
 	res, gerr := ws.conn.Get(ctx, id)
 	if gerr != nil {
 		return r, false, bdpLocalError("%v", gerr)
 	}
 	if res.Representation == nil {
-		if res.Status == 404 || res.Status == 410 {
+		if ws.out == "" && (res.Status == 404 || res.Status == 410) {
 			return r, false, nil
 		}
 		return r, false, ws.problem("get", res.Status, res.Problem)
 	}
+	ws.took(res.Representation)
 	if err := json.Unmarshal(res.Representation, &r); err != nil {
 		return r, false, bdpLocalError("get at %s did not answer with a resource: %v", ws.serverURL, err)
 	}
@@ -217,6 +219,7 @@ func (ws *bdpWorkspace) wrote(what string, res *wire.WriteResult, err error) err
 	if res.Problem != nil {
 		return ws.problem(what, res.Status, res.Problem)
 	}
+	ws.took(res.Answer)
 	return nil
 }
 
@@ -273,7 +276,7 @@ func bdpRemember(ctx context.Context, insight string) (handled bool, err error) 
 		if err != nil {
 			return true, err
 		}
-		return true, rememberBareKeyPath(insight, insight, value, found, "")
+		return true, ws.print(func() error { return rememberBareKeyPath(insight, insight, value, found, "") })
 	}
 	key, err := memoryapi.ResolveKey(memoryKeyFlag, insight)
 	if err != nil {
@@ -295,7 +298,7 @@ func bdpRemember(ctx context.Context, insight string) (handled bool, err error) 
 		if err := ws.callWrite(ctx, c.Operation, args, nil); err != nil {
 			return true, err
 		}
-		return true, printRememberResult(verb, key, insight, nil)
+		return true, ws.print(func() error { return printRememberResult(verb, key, insight, nil) })
 	}
 	// A put answers the same whether it made the memory or replaced it,
 	// so on this path bd cannot say "Updated".
@@ -303,7 +306,7 @@ func bdpRemember(ctx context.Context, insight string) (handled bool, err error) 
 	if err := ws.putKeyed(ctx, key, writeBody(bdproute.TypeMemory, body), "the memory key "+key); err != nil {
 		return true, err
 	}
-	return true, printRememberResult(verb, key, insight, nil)
+	return true, ws.print(func() error { return printRememberResult(verb, key, insight, nil) })
 }
 
 // bdpRecall is bd recall.
@@ -316,7 +319,7 @@ func bdpRecall(ctx context.Context, key string) (handled bool, err error) {
 	if err != nil {
 		return true, err
 	}
-	return true, printRecallResult(key, value, found)
+	return true, ws.print(func() error { return printRecallResult(key, value, found) })
 }
 
 // bdpMemories is bd memories: memory/memories, or a list of every memory.
@@ -359,7 +362,9 @@ func bdpMemories(ctx context.Context, search string) (handled bool, err error) {
 			all[r.ID.ID] = r.text("body")
 		}
 	}
-	return true, printMemoriesResult(memoryapi.FilterMemories(all, search), strings.ToLower(search))
+	return true, ws.print(func() error {
+		return printMemoriesResult(memoryapi.FilterMemories(all, search), strings.ToLower(search))
+	})
 }
 
 // bdpForget is bd forget: memory/forget, or a delete at the key that the
@@ -384,9 +389,9 @@ func bdpForget(ctx context.Context, key string) (handled bool, err error) {
 			return true, err
 		}
 		if gone {
-			return true, printForgetNotFound(key)
+			return true, ws.print(func() error { return printForgetNotFound(key) })
 		}
-		return true, printForgetResult(key, "", nil)
+		return true, ws.print(func() error { return printForgetResult(key, "", nil) })
 	}
 	if !ws.profile.Advertises("delete.precondition") {
 		ws.refresh(ctx)
@@ -400,18 +405,18 @@ func bdpForget(ctx context.Context, key string) (handled bool, err error) {
 	}
 	guard, _ := json.Marshal(append(where, ws.liveGuard("body")...))
 	res, derr := ws.conn.Delete(ctx, key, wire.WriteGuards{Precondition: guard}, wire.DeleteOptions{})
-	if derr == nil && res.Status == 412 {
+	if derr == nil && res.Status == 412 && ws.out == "" {
 		// Nothing live has that id, or what has it is not a memory.
-		return true, printForgetNotFound(key)
+		return true, ws.print(func() error { return printForgetNotFound(key) })
 	}
 	status, err := ws.written("delete", res, derr)
 	if err != nil {
 		return true, err
 	}
 	if status == 404 || status == 410 {
-		return true, printForgetNotFound(key)
+		return true, ws.print(func() error { return printForgetNotFound(key) })
 	}
-	return true, printForgetResult(key, "", nil)
+	return true, ws.print(func() error { return printForgetResult(key, "", nil) })
 }
 
 // isType reports whether the resource's type is typ. A type is a path, or
@@ -467,7 +472,7 @@ func bdpComments(ctx context.Context, issueID string, localTime bool) (handled b
 		}
 		return comments[i].ID < comments[j].ID
 	})
-	return true, printCommentsList(issueID, comments, localTime)
+	return true, ws.print(func() error { return printCommentsList(issueID, comments, localTime) })
 }
 
 // bdpCommentAdd is bd comment and bd comments add: a create of one
@@ -499,7 +504,7 @@ func bdpCommentAdd(ctx context.Context, command, issueID, author, text string, p
 	// The answer names the new comment. Its author and birth time are the
 	// service's; bd reports the time it was sent.
 	comment := &types.Comment{ID: writtenID(res.Answer), IssueID: issueID, Text: text, CreatedAt: time.Now().UTC().Truncate(time.Second)}
-	return true, printed(comment)
+	return true, ws.print(func() error { return printed(comment) })
 }
 
 // writtenID is the id a write's answer names: a bare id, or a reference.
@@ -559,7 +564,7 @@ func bdpLabelEdit(ctx context.Context, command string, issueIDs, labels []string
 			guards.Precondition, _ = json.Marshal(live)
 		}
 		res, derr := ws.conn.Delete(ctx, id, guards, wire.DeleteOptions{})
-		if derr == nil && res.Status == 412 {
+		if derr == nil && res.Status == 412 && ws.out == "" {
 			changed = false
 		} else {
 			status, err := ws.written("delete", res, derr)
@@ -575,7 +580,7 @@ func bdpLabelEdit(ctx context.Context, command string, issueIDs, labels []string
 		}
 	}
 	outcome := labelEditOutcome{issueID: issueIDs[0], labels: labels, changed: []bool{changed}}
-	return true, reportLabelEdit([]labelEditOutcome{outcome}, operation, jsonOutput)
+	return true, ws.print(func() error { return reportLabelEdit([]labelEditOutcome{outcome}, operation, jsonOutput) })
 }
 
 // labelNames lists the labels on target ("" for every label), by name.
@@ -608,7 +613,7 @@ func bdpLabelList(ctx context.Context, issueID string) (handled bool, err error)
 		return true, err
 	}
 	sort.Strings(names)
-	return true, printLabelList(issueID, names)
+	return true, ws.print(func() error { return printLabelList(issueID, names) })
 }
 
 // bdpLabelListAll is bd label list-all: every label, counted by name.
@@ -625,7 +630,7 @@ func bdpLabelListAll(ctx context.Context) (handled bool, err error) {
 	for _, name := range names {
 		counts[name]++
 	}
-	return true, printLabelListAll(counts)
+	return true, ws.print(func() error { return printLabelListAll(counts) })
 }
 
 // bdpLabelRefused refuses a label command that has no single request on a
@@ -661,13 +666,15 @@ func bdpTag(ctx context.Context, issueID, label string) (handled bool, err error
 	if err := ws.putKeyed(ctx, id, writeBody(bdproute.TypeLabel, body), fmt.Sprintf("the label %q on %s", label, issueID)); err != nil {
 		return true, err
 	}
-	if jsonOutput {
-		// Natively this is the whole issue, which is another read. The
-		// label command's own answer says the same thing in one request.
-		return true, outputJSON([]map[string]interface{}{{"status": "added", "issue_id": issueID, "label": label}})
-	}
-	fmt.Printf("%s Added label %q to %s\n", ui.RenderPass("✓"), label, formatFeedbackID(issueID, ""))
-	return true, nil
+	return true, ws.print(func() error {
+		if jsonOutput {
+			// Natively this is the whole issue, which is another read. The
+			// label command's own answer says the same thing in one request.
+			return outputJSON([]map[string]interface{}{{"status": "added", "issue_id": issueID, "label": label}})
+		}
+		fmt.Printf("%s Added label %q to %s\n", ui.RenderPass("✓"), label, formatFeedbackID(issueID, ""))
+		return nil
+	})
 }
 
 // bdpVersions is bd versions ID: the resource's revisions, read to the
@@ -692,7 +699,7 @@ func bdpVersions(ctx context.Context, issueID string) (handled bool, err error) 
 	revisions, err := ws.readPages("revisions",
 		func() (*wire.ListResult, error) {
 			res, err := ws.conn.Revisions(ctx, issueID, wire.RevisionsParams{})
-			if err == nil && res.Page == nil && res.Status == 404 {
+			if err == nil && res.Page == nil && res.Status == 404 && ws.out == "" {
 				// An empty page ends the read; the miss is reported below.
 				missing = true
 				res = &wire.ListResult{Status: 200, Page: json.RawMessage(`{"items":[]}`)}
@@ -719,20 +726,28 @@ func bdpVersions(ctx context.Context, issueID string) (handled bool, err error) 
 		versions[i].Revision = int64(len(versions) - i)
 	}
 	outcome := versionsOutcome{Versions: versions, Recording: true}
-	if jsonOutput {
-		return true, outputJSON(outcome)
-	}
-	printVersions(issueID, outcome)
-	return true, nil
+	return true, ws.print(func() error {
+		if jsonOutput {
+			return outputJSON(outcome)
+		}
+		printVersions(issueID, outcome)
+		return nil
+	})
 }
 
 // bdpPing is bd ping: one read of the service's signpost, GET /, which
 // every BDP scope answers. It reads nothing about what the service offers.
+// Under --output-mode json it prints the signpost.
 func bdpPing(ctx context.Context) (handled bool, err error) {
 	start := time.Now()
 	target, ok := bdpNativeTarget()
 	if !ok {
-		return false, nil
+		err = bdpOutputModeElsewhere()
+		return err != nil, err
+	}
+	out, err := bdpGenericOutputMode()
+	if err != nil {
+		return true, bdpLocalError("%v", err)
 	}
 	resolveMs := time.Since(start).Milliseconds()
 	target.ExpectProjectID = ""
@@ -744,8 +759,16 @@ func bdpPing(ctx context.Context) (handled bool, err error) {
 		return true, pingFail(start, fmt.Sprintf("store not initialized: %v", err))
 	}
 	storeMs := time.Since(start).Milliseconds()
-	if _, err := conn.Descriptor(ctx); err != nil {
+	signpost, err := conn.Descriptor(ctx)
+	if err != nil {
 		return true, pingFail(start, fmt.Sprintf("query failed: %v", err))
+	}
+	if out != "" {
+		// The signpost is the answer: what the scope says of itself.
+		if err := bdpPrint(os.Stdout, out, signpost, false); err != nil {
+			return true, bdpLocalError("printing the answer: %v", err)
+		}
+		return true, nil
 	}
 	totalMs := time.Since(start).Milliseconds()
 	if jsonOutput {

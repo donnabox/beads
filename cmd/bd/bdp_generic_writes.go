@@ -56,34 +56,35 @@ type bdpProblemReporter func(what string, status int, problem json.RawMessage) e
 // bdpSendBatch sends items as one batch and returns one result for each,
 // in item order. atomic says all of them commit or none; without it each
 // item stands alone. A refusal of the whole request is reported and
-// returned as the error.
-func bdpSendBatch(ctx context.Context, conn *httpclient.Conn, serverURL string, items []bdproute.BatchItem, atomic bool, report bdpProblemReporter) ([]bdpBatchResult, error) {
+// returned as the error. value is the call's value as the service wrote it.
+func bdpSendBatch(ctx context.Context, conn *httpclient.Conn, serverURL string, items []bdproute.BatchItem, atomic bool, report bdpProblemReporter) (results []bdpBatchResult, value json.RawMessage, err error) {
 	args := []wire.CallArgument{{Name: "items", Value: items}}
 	if atomic {
 		args = append(args, wire.CallArgument{Name: "atomic", Value: true})
 	}
 	called, err := conn.Call(ctx, bdpBatchOp, args)
 	if err != nil {
-		return nil, bdpLocalError("%v", err)
+		return nil, nil, bdpLocalError("%v", err)
 	}
 	if called.Problem != nil {
-		return nil, report(bdpBatchOp, called.Status, called.Problem)
+		return nil, nil, report(bdpBatchOp, called.Status, called.Problem)
 	}
 	var outcome struct {
-		Value []bdpBatchResult `json:"value"`
+		Value json.RawMessage `json:"value"`
 	}
-	short := func() ([]bdpBatchResult, error) {
-		return nil, bdpLocalError("%s at %s did not answer with one result for each of the %d items: %s", bdpBatchOp, serverURL, len(items), bytes.TrimSpace(called.Outcome))
+	var answered []bdpBatchResult
+	short := func() ([]bdpBatchResult, json.RawMessage, error) {
+		return nil, nil, bdpLocalError("%s at %s did not answer with one result for each of the %d items: %s", bdpBatchOp, serverURL, len(items), bytes.TrimSpace(called.Outcome))
 	}
-	if called.Kind != "success" || json.Unmarshal(called.Outcome, &outcome) != nil || len(outcome.Value) != len(items) {
+	if called.Kind != "success" || json.Unmarshal(called.Outcome, &outcome) != nil || json.Unmarshal(outcome.Value, &answered) != nil || len(answered) != len(items) {
 		return short()
 	}
 	// A result names its item by the id bd gave it, whatever the order.
 	byID := map[string]bdpBatchResult{}
-	for _, r := range outcome.Value {
+	for _, r := range answered {
 		byID[r.ID] = r
 	}
-	results := make([]bdpBatchResult, 0, len(items))
+	results = make([]bdpBatchResult, 0, len(items))
 	for _, it := range items {
 		r, ok := byID[it.ID]
 		if !ok {
@@ -91,7 +92,7 @@ func bdpSendBatch(ctx context.Context, conn *httpclient.Conn, serverURL string, 
 		}
 		results = append(results, r)
 	}
-	return results, nil
+	return results, outcome.Value, nil
 }
 
 // bdpBatchFailed is the place of the item that made an atomic batch fail:
@@ -172,7 +173,7 @@ func batchItemResource(it bdproute.BatchItem) string {
 // one patch each. Every id changes or none does.
 func routedSendUpdateMany(ctx context.Context, conn *httpclient.Conn, mode, serverURL string, req bdproute.Request) error {
 	report := routedReporter(mode, serverURL)
-	results, err := bdpSendBatch(ctx, conn, serverURL, req.Items, true, report)
+	results, _, err := bdpSendBatch(ctx, conn, serverURL, req.Items, true, report)
 	if err != nil {
 		return err
 	}
@@ -280,13 +281,35 @@ func routedSendDeleteMany(ctx context.Context, conn *httpclient.Conn, mode, serv
 	return nil
 }
 
+// bdpRouterMode is the output mode of a command that is another command's
+// routed form (bd priority, bd q, bd create-form): --output-mode when it is
+// given, else underJSON under --json, else the bdp.output-mode setting when
+// it asks for the service's answer, else text.
+func bdpRouterMode(underJSON string) (string, error) {
+	out, err := bdpGenericOutputMode()
+	switch {
+	case err != nil:
+		return "", err
+	case out != "":
+		return out, nil
+	case jsonOutput:
+		return underJSON, nil
+	}
+	return "text", nil
+}
+
 // bdpPriority is bd priority ID N: bd update ID --priority N, through the
 // same router and as the same one patch. The text line is the native one,
 // without the issue's title, which is another read.
 func bdpPriority(args []string) (handled bool, err error) {
 	target, ok := bdpNativeTarget()
 	if !ok {
-		return false, nil
+		err = bdpOutputModeElsewhere()
+		return err != nil, err
+	}
+	mode, err := bdpRouterMode("raw")
+	if err != nil {
+		return true, bdpLocalError("%v", err)
 	}
 	priority, err := validation.ValidatePriority(args[1])
 	if err != nil {
@@ -294,10 +317,6 @@ func bdpPriority(args []string) (handled bool, err error) {
 	}
 	in := bdproute.Input{Command: "update", IDs: []string{args[0]}, Now: time.Now(),
 		Flags: map[string][]string{"priority": {strconv.Itoa(priority)}}}
-	mode := "text"
-	if jsonOutput {
-		mode = "raw"
-	}
 	send := func(ctx context.Context, conn *httpclient.Conn, mode, serverURL string, req bdproute.Request) error {
 		raw, _ := json.Marshal(req.Patch)
 		res, err := conn.Patch(ctx, req.ID, raw, wire.WriteGuards{})
@@ -316,7 +335,13 @@ func bdpPriority(args []string) (handled bool, err error) {
 func bdpQuick(cmd *cobra.Command, args []string) (handled bool, err error) {
 	target, ok := bdpNativeTarget()
 	if !ok {
-		return false, nil
+		err = bdpOutputModeElsewhere()
+		return err != nil, err
+	}
+	// --json has never changed what bd q prints: the new id.
+	mode, err := bdpRouterMode("text")
+	if err != nil {
+		return true, bdpLocalError("%v", err)
 	}
 	priorityStr, _ := cmd.Flags().GetString("priority")
 	priority, err := validation.ValidatePriority(priorityStr)
@@ -338,7 +363,7 @@ func bdpQuick(cmd *cobra.Command, args []string) (handled bool, err error) {
 	}
 	send := func(ctx context.Context, conn *httpclient.Conn, mode, serverURL string, req bdproute.Request) error {
 		res, err := conn.Create(ctx, routedCreateDoc(req), "")
-		if err != nil || res.Problem != nil {
+		if err != nil || res.Problem != nil || mode != "text" {
 			return bdpReportWrite(mode, "create", serverURL, res, err)
 		}
 		id := writtenID(res.Answer)
@@ -348,7 +373,7 @@ func bdpQuick(cmd *cobra.Command, args []string) (handled bool, err error) {
 		fmt.Println(id)
 		return nil
 	}
-	return true, routedRunInput("text", "create", in, planFlags, target, send)
+	return true, routedRunInput(mode, "create", in, planFlags, target, send)
 }
 
 // needBatch refuses unless the service reflects the standard library's
@@ -397,10 +422,11 @@ func (ws *bdpWorkspace) labelEditMany(ctx context.Context, issueIDs, labels []st
 			pairs = append(pairs, fmt.Sprintf("the label %q on %s", label, issueID))
 		}
 	}
-	results, err := bdpSendBatch(ctx, ws.conn, ws.serverURL, items, !remove, ws.problem)
+	results, value, err := bdpSendBatch(ctx, ws.conn, ws.serverURL, items, !remove, ws.problem)
 	if err != nil {
 		return err
 	}
+	ws.took(value)
 	if i := bdpBatchFailed(results); i >= 0 && !remove {
 		return bdpReportBatchFailure(results[i], pairs[i], ws.problem)
 	}
@@ -427,7 +453,7 @@ func (ws *bdpWorkspace) labelEditMany(ctx context.Context, issueIDs, labels []st
 	if failed != nil {
 		return failed
 	}
-	return reportLabelEdit(outcomes, operation, jsonOutput)
+	return ws.print(func() error { return reportLabelEdit(outcomes, operation, jsonOutput) })
 }
 
 // bdpBatchLower turns bd batch's parsed lines into batch items: an update
@@ -538,10 +564,11 @@ func bdpBatch(ctx context.Context, ops []batchOp, messageGiven bool) (handled bo
 	if err := ws.needBatch(ctx, "its lines are several writes in one commit, which"); err != nil {
 		return true, err
 	}
-	results, err := bdpSendBatch(ctx, ws.conn, ws.serverURL, items, true, ws.problem)
+	results, value, err := bdpSendBatch(ctx, ws.conn, ws.serverURL, items, true, ws.problem)
 	if err != nil {
 		return true, err
 	}
+	ws.took(value)
 	if i := bdpBatchFailed(results); i >= 0 {
 		return true, bdpReportBatchFailure(results[i], fmt.Sprintf("line %d (%s)", ops[i].line, ops[i].raw), ws.problem)
 	}
@@ -553,14 +580,16 @@ func bdpBatch(ctx context.Context, ops []batchOp, messageGiven bool) (handled bo
 		}
 		out = append(out, batchOpResult{Line: op.line, Op: op.cmd, Target: target})
 	}
-	if jsonOutput {
-		return true, outputJSON(map[string]interface{}{"operations": len(out), "status": "ok", "results": out})
-	}
-	fmt.Printf("batch: %d operations committed\n", len(out))
-	for _, r := range out {
-		fmt.Printf("  line %d: %s %s\n", r.Line, r.Op, r.Target)
-	}
-	return true, nil
+	return true, ws.print(func() error {
+		if jsonOutput {
+			return outputJSON(map[string]interface{}{"operations": len(out), "status": "ok", "results": out})
+		}
+		fmt.Printf("batch: %d operations committed\n", len(out))
+		for _, r := range out {
+			fmt.Printf("  line %d: %s %s\n", r.Line, r.Op, r.Target)
+		}
+		return nil
+	})
 }
 
 // bdpImportAck is what import answers (core.lumen#ImportAck), as far as bd
@@ -654,11 +683,18 @@ func bdpImport(ctx context.Context, r io.Reader, source string, dedup, allowStal
 		return true, bdpLocalError("import at %s did not answer with an acknowledgement: %s", ws.serverURL, bytes.TrimSpace(res.Answer))
 	}
 	result := bdpImportResultJSON{Source: source, Imported: ack.Tallies.Imported, Skipped: ack.Tallies.Skipped + len(ack.Tallies.Conflicts), DryRun: dryRun}
-	if jsonOutput {
+	switch {
+	case ws.out != "":
+		// The acknowledgement is the answer. What bd says about rejected
+		// records and a stream cut short still goes to stderr, below.
+		if err := ws.printAnswer(); err != nil {
+			return true, err
+		}
+	case jsonOutput:
 		if err := outputJSON(result); err != nil {
 			return true, err
 		}
-	} else {
+	default:
 		verb := "Imported"
 		if dryRun {
 			verb = "Would import"
@@ -799,8 +835,10 @@ func bdpEdit(ctx context.Context, id, field string) (handled bool, err error) {
 	}
 	if edited == current {
 		_ = os.Remove(path)
-		fmt.Println("No changes made")
-		return true, nil
+		return true, ws.print(func() error {
+			fmt.Println("No changes made")
+			return nil
+		})
 	}
 	if field == "title" && edited == "" {
 		return true, bdpLocalError("title cannot be empty")
@@ -821,8 +859,10 @@ func bdpEdit(ctx context.Context, id, field string) (handled bool, err error) {
 	if field == "title" {
 		title = edited
 	}
-	fmt.Printf("%s Updated %s for issue: %s\n", ui.RenderPass("✓"), strings.ReplaceAll(field, "_", " "), formatFeedbackID(id, title))
-	return true, nil
+	return true, ws.print(func() error {
+		fmt.Printf("%s Updated %s for issue: %s\n", ui.RenderPass("✓"), strings.ReplaceAll(field, "_", " "), formatFeedbackID(id, title))
+		return nil
+	})
 }
 
 // bdpNoteRefused is bd note on a native BDP service: refused, saying what
@@ -843,7 +883,12 @@ func bdpNoteRefused(id string) (handled bool, err error) {
 func bdpCreateForm(fv *createFormValues) (handled bool, err error) {
 	target, ok := bdpNativeTarget()
 	if !ok {
-		return false, nil
+		err = bdpOutputModeElsewhere()
+		return err != nil, err
+	}
+	mode, err := bdpRouterMode("raw")
+	if err != nil {
+		return true, bdpLocalError("%v", err)
 	}
 	in := bdproute.Input{Command: "create", Title: fv.Title, Now: time.Now(),
 		Flags: map[string][]string{"type": {fv.IssueType}, "priority": {strconv.Itoa(fv.Priority)}}}
@@ -861,10 +906,6 @@ func bdpCreateForm(fv *createFormValues) (handled bool, err error) {
 		}
 		in.Flags[f.flag] = f.values
 		planFlags = append(planFlags, f.flag)
-	}
-	mode := "text"
-	if jsonOutput {
-		mode = "raw"
 	}
 	send := func(ctx context.Context, conn *httpclient.Conn, mode, serverURL string, req bdproute.Request) error {
 		res, err := conn.Create(ctx, routedCreateDoc(req), "")

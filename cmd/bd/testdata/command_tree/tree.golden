@@ -562,6 +562,7 @@ bd batch
   flag --dry-run type=bool default="false" usage="Parse input and echo commands without executing"
   flag --file -f type=string default="" usage="Read commands from file instead of stdin"
   flag --message -m type=string default="" usage="DOLT_COMMIT message (default: 'bd: batch N ops by <actor>')"
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (this command's own output), json (the service's answer itself, pretty) or raw (the same, compact); default: the bdp.output-mode setting, else text"
 
 bd bdp
   use: "bdp"
@@ -1140,6 +1141,7 @@ bd comment
     | Note: "comment" (singular) only adds a comment — it has no "list" subcommand.
     | To list comments on an issue, use the plural form: bd comments <id>
   flag --file type=string default="" annotations={cobra_annotation_mutually_exclusive=["stdin file"]} usage="Read comment text from file"
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (this command's own output), json (the service's answer itself, pretty) or raw (the same, compact); default: the bdp.output-mode setting, else text"
   flag --stdin type=bool default="false" annotations={cobra_annotation_mutually_exclusive=["stdin file"]} usage="Read comment text from stdin"
 
 bd comments
@@ -1164,6 +1166,7 @@ bd comments
     |   # Add a comment from a file
     |   bd comments add bd-123 -f notes.txt
   flag --local-time type=bool default="false" usage="Show timestamps in local time instead of UTC"
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (this command's own output), json (the service's answer itself, pretty) or raw (the same, compact); default: the bdp.output-mode setting, else text"
 
 bd comments add
   use: "add [issue-id] [text...]"
@@ -1181,6 +1184,7 @@ bd comments add
     |   bd comments add bd-123 -f notes.txt
   flag --author -a type=string default="" usage="Add author to comment"
   flag --file -f type=string default="" usage="Read comment text from file"
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (this command's own output), json (the service's answer itself, pretty) or raw (the same, compact); default: the bdp.output-mode setting, else text"
 
 bd comments list
   use: "list"
@@ -1846,6 +1850,7 @@ bd count
   flag --no-labels type=bool default="false" usage="Filter issues with no labels"
   flag --no-parent type=bool default="false" usage="Count only top-level issues (exclude child issues)"
   flag --notes-contains type=string default="" usage="Filter by notes substring"
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (this command's own output), json (the service's answer itself, pretty) or raw (the same, compact); default: the bdp.output-mode setting, else text"
   flag --parent type=string default="" usage="Filter by parent issue ID (count children of specified issue)"
   flag --priority -p type=int default="0" usage="Filter by priority (0-4: 0=critical, 1=high, 2=medium, 3=low, 4=backlog)"
   flag --priority-max type=int default="0" usage="Filter by maximum priority (inclusive)"
@@ -1935,6 +1940,7 @@ bd create-form
     |   - Enter: Submit the form (on the last field or submit button)
     |   - Ctrl+C: Cancel and exit
     |   - Arrow keys: Navigate within select fields
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (this command's own output), json (the service's answer itself, pretty) or raw (the same, compact); default: the bdp.output-mode setting, else text"
   flag --parent type=string default="" usage="Parent issue ID for creating a hierarchical child (e.g., 'bd-a3f8e9')"
 
 bd cursor-hook
@@ -2840,6 +2846,7 @@ bd duplicates
     |   bd duplicates --dry-run          # Show what would be merged
   flag --auto-merge type=bool default="false" usage="Automatically merge all duplicates"
   flag --dry-run type=bool default="false" usage="Show what would be merged without making changes"
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (this command's own output), json (the service's answer itself, pretty) or raw (the same, compact); default: the bdp.output-mode setting, else text"
 
 bd edit
   use: "edit [id]"
@@ -2862,6 +2869,7 @@ bd edit
   flag --description type=bool default="false" usage="Edit the description (default)"
   flag --design type=bool default="false" usage="Edit the design notes"
   flag --notes type=bool default="false" usage="Edit the notes"
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (this command's own output), json (the service's answer itself, pretty) or raw (the same, compact); default: the bdp.output-mode setting, else text"
   flag --title type=bool default="false" usage="Edit the title"
 
 bd epic
@@ -2957,6 +2965,7 @@ bd events export
     | Equivalent to 'bd events tail --since 0'. Like tail, it FAILS rather than
     | present a pruned journal's surviving suffix as a complete history.
   flag --limit type=int default="0" usage="maximum number of records to return (0 = no limit)"
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (this command's own output), json (the service's answer itself, pretty) or raw (the same, compact); default: the bdp.output-mode setting, else text"
 
 bd events prune
   use: "prune"
@@ -3042,6 +3051,7 @@ bd events tail
   flag --exit-on-stdin-eof type=bool default="false" usage="with --follow, exit when stdin closes (for parent-process lifecycle tracking)"
   flag --follow type=bool default="false" usage="keep printing new records as they are committed (Ctrl-C to stop)"
   flag --limit type=int default="0" usage="maximum number of records to return (0 = no limit)"
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (this command's own output), json (the service's answer itself, pretty) or raw (the same, compact); default: the bdp.output-mode setting, else text"
   flag --since type=int64 default="0" usage="return records with seq greater than this value"
 
 bd export
@@ -3083,6 +3093,7 @@ bd export
   flag --limit type=int default="0" usage="On a BDP service, the most records one answer holds; the rest is continued with --cursor"
   flag --no-memories type=bool default="false" hidden usage="Exclude persistent memories (deprecated: now the default)"
   flag --output -o type=string default="" usage="Output file path (default: stdout)"
+  flag --output-mode type=string default="" usage="Accepted on a BDP service as the other commands take it, and changes nothing: an export is the service's own stream, written as it came, in every mode"
   flag --revisions type=bool default="false" usage="On a BDP service, export every revision of every resource, not the current state"
   flag --scrub type=bool default="false" usage="Exclude test/pollution records"
   flag --verbose type=bool default="false" usage="Print filtered issue count when owners are excluded"
@@ -3219,6 +3230,7 @@ bd find-duplicates
   flag --max-rows type=int default="0" usage="Hard upper bound on rows fetched from storage. Returns a non-zero exit (code 2) and an error to stderr if exceeded. 0 disables (the default). Overrides BEADS_MAX_ROWS for this invocation. Useful in CI/agent rigs that want a circuit breaker against pathological queries. Not supported under --proxied-server: an explicit --max-rows or BEADS_MAX_ROWS cap errors out rather than silently going unenforced."
   flag --method type=string default="mechanical" usage="Detection method: mechanical, ai"
   flag --model type=string default="" usage="AI model to use (only with --method ai; default from config ai.model)"
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (this command's own output), json (the service's answer itself, pretty) or raw (the same, compact); default: the bdp.output-mode setting, else text"
   flag --status -s type=string default="" usage="Filter by status (default: non-closed)"
   flag --threshold type=float64 default="0.5" usage="Similarity threshold (0.0-1.0, lower = more results)"
 
@@ -3287,6 +3299,7 @@ bd forget
     | Examples:
     |   bd forget dolt-phantoms
     |   bd forget auth-jwt
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (this command's own output), json (the service's answer itself, pretty) or raw (the same, compact); default: the bdp.output-mode setting, else text"
 
 bd formula
   use: "formula"
@@ -4210,6 +4223,7 @@ bd import
   flag --dedup type=bool default="false" usage="Skip lines whose title matches an existing open issue"
   flag --dry-run type=bool default="false" usage="Show what would be imported without importing"
   flag --input -i type=string default="" usage="Read JSONL from a specific file"
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (this command's own output), json (the service's answer itself, pretty) or raw (the same, compact); default: the bdp.output-mode setting, else text"
 
 bd info
   use: "info"
@@ -4601,6 +4615,7 @@ bd kv clear
     | Examples:
     |   bd kv clear feature_flag
     |   bd kv clear api_endpoint
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (this command's own output), json (the service's answer itself, pretty) or raw (the same, compact); default: the bdp.output-mode setting, else text"
 
 bd kv get
   use: "get <key>"
@@ -4613,6 +4628,7 @@ bd kv get
     | Examples:
     |   bd kv get feature_flag
     |   bd kv get api_endpoint
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (this command's own output), json (the service's answer itself, pretty) or raw (the same, compact); default: the bdp.output-mode setting, else text"
 
 bd kv list
   use: "list"
@@ -4630,6 +4646,7 @@ bd kv list
     |   bd kv list
     |   bd kv list --json
     |   bd kv list --prefix mail.dog. --json
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (this command's own output), json (the service's answer itself, pretty) or raw (the same, compact); default: the bdp.output-mode setting, else text"
   flag --prefix type=string default="" usage="list only keys starting with this prefix (filtered in SQL where supported)"
 
 bd kv set
@@ -4647,6 +4664,7 @@ bd kv set
     |   bd kv set feature_flag true
     |   bd kv set api_endpoint https://api.example.com
     |   bd kv set max_retries 3
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (this command's own output), json (the service's answer itself, pretty) or raw (the same, compact); default: the bdp.output-mode setting, else text"
 
 bd label
   use: "label"
@@ -4662,18 +4680,21 @@ bd label add
   runnable: true
   long:
     | Add labels to issues. Issue IDs come first; the final argument is the label. Pass multiple labels comma-separated: bd label add bd-123 label1,label2
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (this command's own output), json (the service's answer itself, pretty) or raw (the same, compact); default: the bdp.output-mode setting, else text"
 
 bd label list
   use: "list [issue-id]"
   short: "List labels for an issue"
   hidden: false
   runnable: true
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (this command's own output), json (the service's answer itself, pretty) or raw (the same, compact); default: the bdp.output-mode setting, else text"
 
 bd label list-all
   use: "list-all"
   short: "List all unique labels in the database"
   hidden: false
   runnable: true
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (this command's own output), json (the service's answer itself, pretty) or raw (the same, compact); default: the bdp.output-mode setting, else text"
 
 bd label propagate
   use: "propagate [parent-id] [label]"
@@ -4692,6 +4713,7 @@ bd label remove
     | Remove labels from issues. Issue IDs come first; the final argument is the label. Pass multiple labels comma-separated: bd label remove bd-123 label1,label2
     |
     | With --prefix, no label argument is needed: every label on the given issue(s) starting with the prefix is removed, e.g. bd label remove bd-123 --prefix pool:refused:
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (this command's own output), json (the service's answer itself, pretty) or raw (the same, compact); default: the bdp.output-mode setting, else text"
   flag --prefix type=string default="" usage="Remove every label matching this prefix instead of an exact label (e.g., 'pool:refused:' removes all pool:refused:* labels). No label positional argument is needed when set. CAUTION: a short prefix removes every match on an issue in a single edit, including labels you may not have meant to touch (e.g. --prefix t removes both 'tier:opus' and 'test-needed') — check `bd label list <issue-id>` first if unsure. State-dimension labels (e.g. 'launch:', 'scalegate:') should move via `bd set-state` instead, which this flag bypasses without its event-bead audit trail."
 
 bd label rename
@@ -4954,6 +4976,7 @@ bd lint
     |   bd lint --type bug         # Lint only bugs
     |   bd lint --status all       # Lint all issues (including closed)
     |
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (this command's own output), json (the service's answer itself, pretty) or raw (the same, compact); default: the bdp.output-mode setting, else text"
   flag --status -s type=string default="" usage="Filter by status (default: open, use 'all' for all)"
   flag --type -t type=string default="" usage="Filter by issue type (bug, task, feature, epic, decision, spike, story, chore, milestone)"
 
@@ -5077,6 +5100,7 @@ bd memories
     |   bd memories              # list all memories
     |   bd memories dolt         # search for memories about dolt
     |   bd memories "race flag"  # search for a phrase
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (this command's own output), json (the service's answer itself, pretty) or raw (the same, compact); default: the bdp.output-mode setting, else text"
 
 bd merge-slot
   use: "merge-slot"
@@ -6219,6 +6243,7 @@ bd ping
     | Examples:
     |   bd ping              # Quick connectivity check
     |   bd ping --json       # Structured output for automation
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (this command's own output), json (the service's answer itself, pretty) or raw (the same, compact); default: the bdp.output-mode setting, else text"
 
 bd preflight
   use: "preflight"
@@ -6336,6 +6361,7 @@ bd priority
     | Examples:
     |   bd priority bd-123 0    # Critical
     |   bd priority bd-123 2    # Medium
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (this command's own output), json (the service's answer itself, pretty) or raw (the same, compact); default: the bdp.output-mode setting, else text"
 
 bd promote
   use: "promote <wisp-id>"
@@ -6580,6 +6606,7 @@ bd q
     |   bd q "Task" | xargs bd show    # Pipe to other commands
     |   bd q "Subtask" --parent=bd-a1b2  # Hierarchical child (outputs: bd-a1b2.1)
   flag --labels -l type=stringSlice default="[]" usage="Labels"
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (this command's own output), json (the service's answer itself, pretty) or raw (the same, compact); default: the bdp.output-mode setting, else text"
   flag --parent type=string default="" usage="Parent issue ID for hierarchical child (e.g., 'bd-a3f8e9')"
   flag --priority -p type=string default="2" usage="Priority (0-4 or P0-P4)"
   flag --type -t type=string default="task" usage="Issue type"
@@ -6734,6 +6761,7 @@ bd recall
     | Examples:
     |   bd recall dolt-phantoms
     |   bd recall auth-jwt
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (this command's own output), json (the service's answer itself, pretty) or raw (the same, compact); default: the bdp.output-mode setting, else text"
 
 bd reclaim
   use: "reclaim"
@@ -6916,6 +6944,7 @@ bd remember
     |   bd remember dolt-phantoms        # bare existing key: reads it (= bd recall)
   flag --force type=bool default="false" usage="Store even when the write would cross the memories.budget-chars corpus budget (no effect when the budget is unset)"
   flag --key type=string default="" usage="Explicit key for the memory (auto-generated from content if not set). If a memory with this key already exists, it will be updated in place"
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (this command's own output), json (the service's answer itself, pretty) or raw (the same, compact); default: the bdp.output-mode setting, else text"
 
 bd rename
   use: "rename <old-id> <new-id>"
@@ -7237,6 +7266,7 @@ bd search
   flag --no-assignee type=bool default="false" usage="Filter issues with no assignee"
   flag --no-labels type=bool default="false" usage="Filter issues with no labels"
   flag --notes-contains type=string default="" usage="Filter by notes substring (case-insensitive)"
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (this command's own output), json (the service's answer itself, pretty) or raw (the same, compact); default: the bdp.output-mode setting, else text"
   flag --priority-max type=string default="" usage="Filter by maximum priority (inclusive, 0-4 or P0-P4)"
   flag --priority-min type=string default="" usage="Filter by minimum priority (inclusive, 0-4 or P0-P4)"
   flag --query type=string default="" usage="Search query (alternative to positional argument)"
@@ -7529,6 +7559,7 @@ bd stale
   flag --label -l type=stringSlice default="[]" usage="Filter by labels (AND: must have ALL). Can combine with --label-any"
   flag --label-any type=stringSlice default="[]" usage="Filter by labels (OR: must have AT LEAST ONE). Can combine with --label"
   flag --limit -n type=int default="50" usage="Maximum issues to show"
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (this command's own output), json (the service's answer itself, pretty) or raw (the same, compact); default: the bdp.output-mode setting, else text"
   flag --status -s type=string default="" usage="Filter by status (open|in_progress|blocked|deferred)"
 
 bd state
@@ -7605,6 +7636,7 @@ bd status
   flag --assigned type=bool default="false" usage="Show issues assigned to current user"
   flag --no-activity type=bool default="false" usage="Skip git activity summary (faster)"
   flag --no-blocked type=bool default="false" usage="Skip blocked-count computation (faster on large rigs; not supported in proxied-server mode)"
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (this command's own output), json (the service's answer itself, pretty) or raw (the same, compact); default: the bdp.output-mode setting, else text"
 
 bd statuses
   use: "statuses"
@@ -7868,6 +7900,7 @@ bd tag
     | Examples:
     |   bd tag bd-123 bug
     |   bd tag bd-123 needs-review
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (this command's own output), json (the service's answer itself, pretty) or raw (the same, compact); default: the bdp.output-mode setting, else text"
 
 bd todo
   use: "todo"
@@ -8232,6 +8265,7 @@ bd versions
     | Examples:
     |   bd versions bd-123
     |   bd versions bd-123 --json
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (this command's own output), json (the service's answer itself, pretty) or raw (the same, compact); default: the bdp.output-mode setting, else text"
 
 bd where
   use: "where"

@@ -33,6 +33,7 @@ const routedQueryOp = wire.StdlibCallPrefix + bdproute.QueryOperation
 func init() {
 	queryCmd.Flags().StringVar(&bdpOutputModeFlag, "output-mode", "", "How a BDP service's answer is printed: text (shape-aware), markdown (experimental), json (pretty) or raw (compact); default: the bdp.output-mode setting, else text")
 	queryCmd.Flags().String("cursor", "", "Continue an earlier query on a BDP service after this cursor, the one its last page printed. The expression and the order are not given again")
+	exportCmd.Flags().StringVar(&bdpOutputModeFlag, "output-mode", "", "Accepted on a BDP service as the other commands take it, and changes nothing: an export is the service's own stream, written as it came, in every mode")
 	exportCmd.Flags().StringArray("where", nil, "On a BDP service, export only what passes this test, written FIELD OP VALUE as bd list --where takes it (repeatable)")
 	exportCmd.Flags().Bool("revisions", false, "On a BDP service, export every revision of every resource, not the current state")
 	exportCmd.Flags().Int("limit", 0, "On a BDP service, the most records one answer holds; the rest is continued with --cursor")

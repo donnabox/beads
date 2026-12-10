@@ -138,6 +138,15 @@ func (ws *bdpWorkspace) queryRows(ctx context.Context, op string, req bdproute.R
 		return nil, err
 	}
 	rows := value.Initial
+	if ws.out != "" {
+		// The rows are printed as one page: the reply's own, and then the
+		// channel's, as bd query prints them.
+		var raw struct {
+			Initial []json.RawMessage `json:"initial"`
+		}
+		_ = json.Unmarshal(ws.answer, &raw)
+		ws.tookItems(raw.Initial)
+	}
 	if req.Limit > 0 || value.Channel == nil || value.Channel.ID == "" {
 		return rows, nil
 	}
@@ -240,19 +249,21 @@ func bdpCount(ctx context.Context, cmd *cobra.Command) (handled bool, err error)
 		if err := ws.callWrite(ctx, op, args, &total); err != nil {
 			return true, err
 		}
-		if jsonOutput {
-			return true, outputJSON(struct {
-				Count int64 `json:"count"`
-			}{Count: total})
-		}
-		fmt.Println(total)
-		return true, nil
+		return true, ws.print(func() error {
+			if jsonOutput {
+				return outputJSON(struct {
+					Count int64 `json:"count"`
+				}{Count: total})
+			}
+			fmt.Println(total)
+			return nil
+		})
 	}
 	total, groups, err := ws.groupedCount(ctx, op, append(args, arg("groupBy", groupBy)), by)
 	if err != nil {
 		return true, err
 	}
-	return true, printCountGroups(total, groups)
+	return true, ws.print(func() error { return printCountGroups(total, groups) })
 }
 
 // groupedCount sends the trial's grouped count and reads its answer:
@@ -332,16 +343,18 @@ func bdpSearch(ctx context.Context, cmd *cobra.Command, text string) (handled bo
 	for _, r := range rows {
 		issues = append(issues, bdpIssueOf(r))
 	}
-	if jsonOutput {
-		items := make([]*types.IssueWithCounts, 0, len(issues))
-		for _, issue := range issues {
-			items = append(items, &types.IssueWithCounts{Issue: issue})
+	return true, ws.print(func() error {
+		if jsonOutput {
+			items := make([]*types.IssueWithCounts, 0, len(issues))
+			for _, issue := range issues {
+				items = append(items, &types.IssueWithCounts{Issue: issue})
+			}
+			return outputJSON(items)
 		}
-		return true, outputJSON(items)
-	}
-	longFormat, _ := cmd.Flags().GetBool("long")
-	outputSearchResults(issues, text, longFormat)
-	return true, nil
+		longFormat, _ := cmd.Flags().GetBool("long")
+		outputSearchResults(issues, text, longFormat)
+		return nil
+	})
 }
 
 // bdpStale is bd stale: the issues not closed and not written for days
@@ -380,7 +393,7 @@ func bdpStale(ctx context.Context, cmd *cobra.Command, days int, status string, 
 	for _, r := range rows {
 		issues = append(issues, bdpIssueOf(r))
 	}
-	return true, renderStale(issues, days)
+	return true, ws.print(func() error { return renderStale(issues, days) })
 }
 
 // listRows sends flags as the one list they are on bd list, and returns
@@ -401,6 +414,8 @@ func (ws *bdpWorkspace) listRows(ctx context.Context, flags map[string][]string,
 	if res.Page == nil {
 		return nil, ws.problem("list", res.Status, res.Problem)
 	}
+	// The page is the answer, as the service wrote it.
+	ws.took(res.Page)
 	var page struct {
 		Items []bdpResource `json:"items"`
 	}
@@ -449,7 +464,7 @@ func bdpStatus(ctx context.Context, assigned bool) (handled bool, err error) {
 		ClosedIssues:     groups[string(types.StatusClosed)],
 		DeferredIssues:   groups[string(types.StatusDeferred)],
 	}
-	return true, renderStatus(stats, nil)
+	return true, ws.print(func() error { return renderStatus(stats, nil) })
 }
 
 // bdpChangesChannel is the channel a BDP scope's changes are read from.
@@ -458,7 +473,8 @@ const bdpChangesChannel = "sys/changes"
 // bdpEvents is bd events tail and bd events export: the scope's change
 // feed, read with pull. Each change prints as the service wrote it, one a
 // line: it is Core's change record, not the native journal's. With no
-// limit the feed is read to its end, each page continuing the last.
+// limit the feed is read to its end, each page continuing the last. Under
+// --output-mode json the changes print as one {"items": [...]}.
 //
 // since is the native --since, a sequence number. A position in a BDP
 // feed is a cursor, which a number cannot hold, so only 0 (the start) is
@@ -482,6 +498,23 @@ func bdpEvents(ctx context.Context, command string, since int64, limit int, foll
 	}
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetEscapeHTML(false)
+	// emit prints one change, or keeps it for the one object printed at
+	// the end.
+	emit := func(item json.RawMessage) error {
+		if ws.out != "" {
+			ws.tookItems([]json.RawMessage{item})
+			return nil
+		}
+		return enc.Encode(item)
+	}
+	// done prints what was kept, when the changes print as one object.
+	done := func() error {
+		if ws.out == "" {
+			return nil
+		}
+		ws.paged = true
+		return ws.printAnswer()
+	}
 	printed, cursor := 0, ""
 	for page := 0; ; page++ {
 		if page == bdpListAllPages {
@@ -509,15 +542,15 @@ func bdpEvents(ctx context.Context, command string, since int64, limit int, foll
 		}
 		for _, item := range p.Items {
 			if limit > 0 && printed == limit {
-				return true, nil
+				return true, done()
 			}
-			if err := enc.Encode(item); err != nil {
+			if err := emit(item); err != nil {
 				return true, err
 			}
 			printed++
 		}
 		if p.Cursor == "" || p.Head || len(p.Items) == 0 || (limit > 0 && printed >= limit) {
-			return true, nil
+			return true, done()
 		}
 		cursor = p.Cursor
 	}

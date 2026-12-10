@@ -84,9 +84,9 @@ func bdpDuplicates(ctx context.Context, autoMerge, dryRun bool) (handled bool, e
 		}
 	}
 	if len(groups) == 0 {
-		return true, outputNoDuplicates()
+		return true, ws.print(outputNoDuplicates)
 	}
-	return true, bdpPrintDuplicates(groups, autoMerge, dryRun)
+	return true, ws.print(func() error { return bdpPrintDuplicates(groups, autoMerge, dryRun) })
 }
 
 // bdpPrintDuplicates prints the groups in bd duplicates' shape. A group
@@ -229,7 +229,7 @@ func bdpFindDuplicates(ctx context.Context, cmd *cobra.Command, method string, t
 	if limit > 0 && len(pairs) > limit {
 		pairs = pairs[:limit]
 	}
-	return true, printDuplicatePairs(pairs, method, threshold)
+	return true, ws.print(func() error { return printDuplicatePairs(pairs, method, threshold) })
 }
 
 // bdpLint is bd lint: one call of the standard library's lint. With ids
@@ -296,5 +296,5 @@ func bdpLint(ctx context.Context, ids []string, typeFilter, statusFilter string)
 	}
 	// How many issues were checked is not in the answer: it holds only
 	// the ones with findings.
-	return true, printLintResults(results, total, -1)
+	return true, ws.print(func() error { return printLintResults(results, total, -1) })
 }

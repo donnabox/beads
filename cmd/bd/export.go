@@ -92,7 +92,7 @@ func runExport(cmd *cobra.Command, args []string) error {
 	if handled, err := runRouted(cmd, "export", args); handled {
 		return err
 	}
-	if err := routedOnlyFlags(cmd, "where", "revisions", "limit", "cursor"); err != nil {
+	if err := routedOnlyFlags(cmd, "where", "revisions", "limit", "cursor", "output-mode"); err != nil {
 		return err
 	}
 
