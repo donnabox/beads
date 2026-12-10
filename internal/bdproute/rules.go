@@ -70,15 +70,19 @@ func init() {
 		"as-of")
 
 	// list
-	add("list", Rule{Class: Primitive, Step: readSet, Needs: []string{"list.conditions.compare"}, Why: "a compare condition"},
-		"assignee status type exclude-type priority priority-min priority-max external-ref mol-type pinned overdue spec id "+
-			"closed-after closed-before created-after created-before defer-after defer-before due-after due-before updated-after updated-before metadata-field")
-	add("list", Rule{Class: Primitive, Step: readSet, Needs: []string{"list.conditions.missing"}, Why: "a missing condition"},
-		"no-assignee")
-	add("list", Rule{Class: Primitive, Step: readSet, Needs: []string{"list.conditions.has"}, Why: "a has condition"},
-		"deferred has-metadata-key")
-	add("list", Rule{Class: Primitive, Step: readSet, Needs: []string{"list.conditions.matches"}, Why: "a matches condition (substring; the case rule is unspecified)"},
-		"title title-contains desc-contains notes-contains external-contains")
+	// Most of list's filter flags are shorthand for one test on one
+	// property (listTests in where.go). Each needs the condition its test
+	// becomes. --where is the general form: any test on any property.
+	for _, kind := range []string{"compare", "matches", "has", "missing"} {
+		add("list", Rule{Class: Primitive, Step: readSet, Needs: []string{"list.conditions." + kind}, Why: "one test on one property, a " + kind + " condition, which --where also says"},
+			shorthandFlags(kind))
+	}
+	add("list", Rule{Class: Primitive, Step: readSet, Why: "any test on any property; each needs the condition it becomes"},
+		"where")
+	add("list", Rule{Class: Primitive, Step: readSet, Needs: []string{"list.conditions.compare"}, Why: "compare conditions that take more than the one value: a set, a type, a range, or a key with its value"},
+		"status type exclude-type overdue spec id metadata-field")
+	add("list", Rule{Class: Primitive, Step: readSet, Needs: []string{"list.conditions.has"}, Why: "a has condition on the metadata key named"},
+		"has-metadata-key")
 	add("list", Rule{Class: Projection, Step: readSet, Why: "compare on a wisp type, which no type in the issue package declares"},
 		"wisp-type")
 	add("list", Rule{Class: Projection, Step: readSet, Why: "contains, containsAny, excludes or missing, once labels projects values instead of references"},

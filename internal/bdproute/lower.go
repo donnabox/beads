@@ -403,52 +403,20 @@ func lowerList(in Input, pr Profile, req *Request) error {
 			// 0 asks for everything: the service's own page size then applies.
 			req.Limit = n
 		case "status":
-			showClosed = true
 			statuses := splitList(values)
 			if len(statuses) == 1 {
 				compare(body("status"), "eq", statuses[0])
 			} else {
 				compare(body("status"), "in", statuses)
 			}
-		case "assignee":
-			compare(body("assignee"), "eq", v)
-		case "no-assignee":
-			where = append(where, Condition{"kind": "missing", "field": body("assignee")})
 		case "type":
 			t, err := subtype(v)
 			if err != nil {
 				return err
 			}
 			typ = t
-		case "priority", "priority-min", "priority-max":
-			n, err := convert(f, v, "priority", in.Now)
-			if err != nil {
-				return err
-			}
-			compare(body("priority"), map[string]string{"priority": "eq", "priority-min": "ge", "priority-max": "le"}[f], n)
-		case "external-ref":
-			compare(body("externalRef"), "eq", v)
 		case "id":
 			compare([]string{"id"}, "in", splitList(values))
-		case "title", "title-contains", "desc-contains", "notes-contains", "external-contains":
-			field := map[string]string{"title": "title", "title-contains": "title", "desc-contains": "description",
-				"notes-contains": "notes", "external-contains": "externalRef"}[f]
-			where = append(where, Condition{"kind": "matches", "field": body(field), "pattern": v, "using": "substring"})
-		case "created-after", "created-before", "updated-after", "updated-before", "closed-after", "closed-before",
-			"due-after", "due-before", "defer-after", "defer-before":
-			t, err := convert(f, v, "time", in.Now)
-			if err != nil {
-				return err
-			}
-			what, when, _ := strings.Cut(f, "-")
-			field := map[string][]string{"created": {"createdAt"}, "updated": {"provenance", "committedAt"},
-				"closed": body("closedAt"), "due": body("dueAt"), "defer": body("deferUntil")}[what]
-			if what == "closed" {
-				showClosed = true
-			}
-			compare(field, map[string]string{"after": "gt", "before": "lt"}[when], t)
-		case "deferred":
-			where = append(where, Condition{"kind": "has", "field": body("deferUntil")})
 		case "has-metadata-key":
 			where = append(where, Condition{"kind": "has", "field": []string{"metadata", v}})
 		case "metadata-field":
@@ -467,8 +435,6 @@ func lowerList(in Input, pr Profile, req *Request) error {
 				}
 				excluded = append(excluded, t)
 			}
-		case "pinned":
-			compare(body("pinned"), "eq", true)
 		case "overdue":
 			overdue = true
 			compare(body("dueAt"), "lt", in.Now.UTC().Format(time.RFC3339))
@@ -484,11 +450,6 @@ func lowerList(in Input, pr Profile, req *Request) error {
 			if end := prefixEnd(v); end != "" {
 				compare(body("specId"), "lt", end)
 			}
-		case "mol-type":
-			if !molTypes[v] {
-				return fmt.Errorf("--mol-type %q: want swarm, patrol or work", v)
-			}
-			compare(body("molType"), "eq", v)
 		case "include-all-types":
 			showGates, showInfra = true, true
 		case "include-gates":
@@ -521,9 +482,32 @@ func lowerList(in Input, pr Profile, req *Request) error {
 			req.Expand = append(req.Expand, "comments")
 		case "format":
 			return &NotLoweredError{f, "bd does not draw the dependency graph from a BDP answer yet"}
+		case "where":
+			for _, text := range values {
+				c, err := ParseWhere(text)
+				if err != nil {
+					return err
+				}
+				where = append(where, c)
+			}
 		default:
-			return &NotLoweredError{f, "list sends only the conditions bd has mapped so far"}
+			// Every other filter flag is shorthand for one test on one
+			// property (listTests).
+			t, ok := listTests[f]
+			if !ok {
+				return &NotLoweredError{f, "list sends only the conditions bd has mapped so far"}
+			}
+			c, err := t.lower(f, v, in.Now)
+			if err != nil {
+				return err
+			}
+			where = append(where, c)
 		}
+	}
+	// A test on status or on when an issue closed is about closed issues
+	// too, however it was typed.
+	for _, c := range where {
+		showClosed = showClosed || showsClosed(c)
 	}
 	// An open issue is one with no closedAt: that is the issue package's
 	// own test, and the one signal bd keeps true on every service.

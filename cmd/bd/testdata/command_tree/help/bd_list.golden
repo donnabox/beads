@@ -70,6 +70,7 @@ Flags:
       --updated-after string         Filter issues updated after date (YYYY-MM-DD or RFC3339)
       --updated-before string        Filter issues updated before date (YYYY-MM-DD or RFC3339)
   -w, --watch                        Watch for changes and auto-update display (implies --pretty)
+      --where stringArray            Keep the issues that pass this test on one property, written FIELD OP VALUE (repeatable; all must hold). BDP services only, for now. OP is one of = != < <= > >= in matches contains excludes; "has FIELD" and "missing FIELD" test whether a property is there. FIELD is a property of the issue (priority, assignee), or a path from the resource's root when it starts with / (/type, /createdAt, /metadata/team). VALUE is a number, true, false or null when it reads as one, and text otherwise; quote it to keep it text (title='"42"'). Examples: --where 'priority<=1' --where 'status in open,blocked' --where 'missing assignee' --where 'title matches importer'. A test on status or closedAt shows closed issues too. != does not match an issue that lacks the property
       --wisp-type string             Filter by wisp type: heartbeat, ping, patrol, gc_report, recovery, error, escalation
 
 Global Flags:

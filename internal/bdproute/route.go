@@ -258,7 +258,12 @@ func Choose(p Plan, pr Profile) Route {
 		missing := ""
 		for _, need := range r.Needs {
 			if pr.Advertises(need) {
-				with = append(with, flag+" as "+need)
+				if spelled := Spelling(f); p.Command == "list" && spelled != "" {
+					// A shorthand flag: say the test it stands for.
+					with = append(with, fmt.Sprintf("%s is --where '%s', as %s", flag, spelled, need))
+				} else {
+					with = append(with, flag+" as "+need)
+				}
 				continue
 			}
 			if r.Else == "" {

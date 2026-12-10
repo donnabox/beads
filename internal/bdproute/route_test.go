@@ -236,10 +236,11 @@ func TestBuildPlan(t *testing.T) {
 // Building bd list's flags (2026-12-10) moved two of them out of the
 // primitive class: --wisp-type, since no type in the issue package declares
 // a wisp type, and --no-pinned, since "false or not there" is an OR.
+// --where, the general filter, is one more primitive flag.
 func TestRuleTotals(t *testing.T) {
 	want := map[string]map[Class]int{
 		"show":   {Primitive: 5, Projection: 1, Generic: 2, Issue: 1, ClientOnly: 8, NotPortable: 1},
-		"list":   {Primitive: 46, Projection: 7, Generic: 4, Issue: 1, ClientOnly: 7, NotPortable: 1},
+		"list":   {Primitive: 47, Projection: 7, Generic: 4, Issue: 1, ClientOnly: 7, NotPortable: 1},
 		"create": {Primitive: 24, Generic: 4, Issue: 9, ClientOnly: 6, NotPortable: 2},
 		"update": {Primitive: 19, Generic: 5, Issue: 11, ClientOnly: 4},
 		"delete": {Primitive: 3, Issue: 1, ClientOnly: 1},
