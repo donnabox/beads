@@ -292,7 +292,7 @@ func TestShowRouteNamesItsRelationships(t *testing.T) {
 
 // The trial of list as an operation (gastownhall/bdp#804) is the client's
 // choice. It changes how bd list is carried and nothing else, and only
-// where the service reflects the operation and offers call and pull.
+// where the service reflects the operation and offers call.
 func TestChooseListAsOperation(t *testing.T) {
 	plan, err := BuildPlan("list", []string{"priority-max"}, 0)
 	if err != nil {
@@ -304,7 +304,7 @@ func TestChooseListAsOperation(t *testing.T) {
 		return out
 	}
 	const lists = `"list":{"conditions":` + allConditions + `,"selector":true,"sort":true}`
-	offered := with(store(t), `{"call":{},"pull":{},`+lists+`}`, Member{AuthorityStdlib, "reflect"}, Member{AuthorityStdlib, ListOperation})
+	offered := with(store(t), `{"call":{},`+lists+`}`, Member{AuthorityStdlib, "reflect"}, Member{AuthorityStdlib, ListOperation})
 
 	off := offered
 	off.ListAsOperation = false
@@ -316,14 +316,14 @@ func TestChooseListAsOperation(t *testing.T) {
 	if rt.Carrier != CarrierListOperation || len(rt.Refused) != 0 {
 		t.Fatalf("carrier %q, refused %v; want %q", rt.Carrier, rt.Refused, CarrierListOperation)
 	}
-	// The route still says what each flag became, and says it is two requests.
-	if len(rt.With) != 2 || !strings.Contains(rt.With[0], "--priority-max") || !strings.Contains(rt.With[1], "two requests") {
+	// The route still says what each flag became, and says what comes back.
+	if len(rt.With) != 2 || !strings.Contains(rt.With[0], "--priority-max") || !strings.Contains(rt.With[1], "a channel only when more remain") {
 		t.Errorf("with %q", rt.With)
 	}
 
 	for name, pr := range map[string]Profile{
-		"not reflected": with(store(t), `{"call":{},"pull":{},`+lists+`}`, Member{AuthorityStdlib, "reflect"}),
-		"no pull":       with(store(t), `{"call":{},`+lists+`}`, Member{AuthorityStdlib, "reflect"}, Member{AuthorityStdlib, ListOperation}),
+		"not reflected": with(store(t), `{"call":{},`+lists+`}`, Member{AuthorityStdlib, "reflect"}),
+		"no call":       with(store(t), `{`+lists+`}`, Member{AuthorityStdlib, "reflect"}, Member{AuthorityStdlib, ListOperation}),
 	} {
 		if rt := Choose(plan, pr); rt.Carrier != "" || len(rt.Refused) != 1 {
 			t.Errorf("%s: carrier %q, refused %v; want one refusal", name, rt.Carrier, rt.Refused)

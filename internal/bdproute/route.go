@@ -315,15 +315,15 @@ func Choose(p Plan, pr Profile) Route {
 
 	names := sortedKeys(carriers)
 	if len(names) == 0 && p.Command == "list" && pr.ListAsOperation {
-		// The trial: the same list, as an operation that returns a
-		// channel. It is two requests by design.
+		// The trial: the same list, as an operation. It is one request,
+		// as the primitive is.
 		switch {
 		case !pr.reflectsStdlib(ListOperation):
 			return Route{Refused: []string{"the bdp.list-carrier setting asks for the standard library's list operation, which this service does not reflect"}}
-		case !pr.Offers("call") || !pr.Offers("pull"):
-			return Route{Refused: []string{"the standard library's list operation is reached with call and read with pull, and this service does not offer both"}}
+		case !pr.Offers("call"):
+			return Route{Refused: []string{"the standard library's list operation is reached with call, which this service does not offer"}}
 		}
-		with = append(with, "two requests: the call returns a channel, and one pull reads its first page (a trial, gastownhall/bdp#804)")
+		with = append(with, "the reply holds the first rows, and names a channel only when more remain (a trial, gastownhall/bdp#804)")
 		return Route{Carrier: CarrierListOperation, With: with}
 	}
 	if len(names) == 0 {

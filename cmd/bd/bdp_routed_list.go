@@ -58,23 +58,27 @@ func routedPrintPage(mode string, req bdproute.Request, page json.RawMessage) er
 }
 
 // routedListCarrierKey is the setting that picks how bd list is sent to a
-// BDP service: "primitive", the default, is Core's list, one request.
-// "operation" is a trial of the standard library's experimental list
-// operation (gastownhall/bdp#804), which returns a channel that bd then
-// reads with one pull: two requests. It is read as BD_BDP_LIST_CARRIER too.
+// BDP service: "primitive", the default, is Core's list. "operation" is a
+// trial of the standard library's experimental list operation
+// (gastownhall/bdp#804). Either is one request. It is read as
+// BD_BDP_LIST_CARRIER too.
 const routedListCarrierKey = "bdp.list-carrier"
 
-// routedListOp is the operation's path, as the specification gives it.
-const routedListOp = "stdlib/" + bdproute.ListOperation
+// routedListOp is the operation's path: where every operation of the
+// standard library is called, reflect included.
+const routedListOp = wire.StdlibCallPrefix + bdproute.ListOperation
 
 func routedListAsOperation() bool {
 	return strings.TrimSpace(config.GetString(routedListCarrierKey)) == "operation"
 }
 
-// routedSendListOperation sends a list as the trial's two requests: the
-// call, which carries the filter, the order and the selector once and
-// answers with a reference to a channel, and one pull of that channel's
-// first page. The page prints as the primitive's does.
+// routedSendListOperation sends a list as the trial's one call. The filter,
+// the order, the selector and the page size are its arguments. The reply
+// holds the first resources (`initial`) and, only when more remain, a
+// reference to a channel that carries the rest.
+//
+// What prints is a page, as the primitive's answer is: `items` is the
+// reply's `initial`, and `channel` is there when the service named one.
 func routedSendListOperation(ctx context.Context, conn *httpclient.Conn, mode, serverURL string, req bdproute.Request) error {
 	var args []wire.CallArgument
 	if len(req.Where) > 0 {
@@ -86,6 +90,10 @@ func routedSendListOperation(ctx context.Context, conn *httpclient.Conn, mode, s
 	if selector := routedListSelector(req); len(selector) > 0 {
 		args = append(args, wire.CallArgument{Name: "select", Value: selector})
 	}
+	// A limit of 0 would ask for no rows here, so it is sent only when set.
+	if req.Limit > 0 {
+		args = append(args, wire.CallArgument{Name: "limit", Value: req.Limit})
+	}
 	called, err := conn.Call(ctx, routedListOp, args)
 	if err != nil {
 		return bdpLocalError("%v", err)
@@ -95,30 +103,34 @@ func routedSendListOperation(ctx context.Context, conn *httpclient.Conn, mode, s
 	}
 	var outcome struct {
 		Value struct {
-			ID string `json:"id"`
+			Initial json.RawMessage `json:"initial"`
+			Channel json.RawMessage `json:"channel"`
 		} `json:"value"`
 	}
-	if called.Kind != "success" || json.Unmarshal(called.Outcome, &outcome) != nil || outcome.Value.ID == "" {
-		return bdpLocalError("%s at %s did not answer with a reference to a channel: %s", routedListOp, serverURL, bytes.TrimSpace(called.Outcome))
+	var initial []byte
+	if called.Kind == "success" && json.Unmarshal(called.Outcome, &outcome) == nil {
+		initial = bytes.TrimSpace(outcome.Value.Initial)
 	}
-	channel := outcome.Value.ID
-	res, err := conn.PullPage(ctx, channel, req.Limit, "")
-	if err != nil {
-		return bdpLocalError("%v", err)
+	if !bytes.HasPrefix(initial, []byte("[")) {
+		return bdpLocalError("%s at %s did not answer with its first resources: %s", routedListOp, serverURL, bytes.TrimSpace(called.Outcome))
 	}
-	if res.Page == nil {
-		return bdpReportProblem(os.Stdout, mode, "pull", serverURL, res.Status, res.Problem)
+	var channel struct {
+		ID string `json:"id"`
 	}
-	if err := routedPrintPage(mode, req, res.Page); err != nil {
+	more := len(outcome.Value.Channel) > 0 && string(bytes.TrimSpace(outcome.Value.Channel)) != "null"
+	if more && (json.Unmarshal(outcome.Value.Channel, &channel) != nil || channel.ID == "") {
+		return bdpLocalError("%s at %s named a channel that is not a reference: %s", routedListOp, serverURL, outcome.Value.Channel)
+	}
+	page := append([]byte(`{"items":`), initial...)
+	if more {
+		page = append(append(page, `,"channel":`...), bytes.TrimSpace(outcome.Value.Channel)...)
+	}
+	page = append(page, '}')
+	if err := routedPrintPage(mode, req, page); err != nil {
 		return err
 	}
-	// A cursor means nothing without its channel, so bd names the channel
-	// whenever more remains.
-	var page struct {
-		Cursor string `json:"cursor"`
-	}
-	if json.Unmarshal(res.Page, &page) == nil && page.Cursor != "" {
-		fmt.Fprintf(os.Stderr, "More remain on channel %s, which the service may retire.\n", channel)
+	if more {
+		fmt.Fprintf(os.Stderr, "More remain on channel %s, which the service may retire.\n", channel.ID)
 	}
 	return nil
 }

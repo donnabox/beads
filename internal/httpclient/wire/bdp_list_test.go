@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strings"
 	"testing"
 )
 
@@ -91,54 +90,5 @@ func TestBDPListIsBDPOnly(t *testing.T) {
 	}
 	if rec.count() != 0 {
 		t.Errorf("a v0 client made %d requests", rec.count())
-	}
-}
-
-// A page of a channel is read with pull in the page pattern, and answers
-// as list does: the page, or the service's Problem.
-func TestBDPPullPage(t *testing.T) {
-	const page = `{"items":[{"id":{"id":"a"},"type":"t","body":{}}],"cursor":"c2"}`
-	status, body := http.StatusOK, page
-	c, rec := newTestClient(t, Options{Protocol: ProtocolBDP}, nil, func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(status)
-		_, _ = io.WriteString(w, body)
-	})
-	res, err := c.PullPage(context.Background(), "sys/channels/list/abc", 50, "c1")
-	if err != nil {
-		t.Fatalf("PullPage: %v", err)
-	}
-	if res.Status != 200 || string(res.Page) != page || res.Problem != nil {
-		t.Errorf("got status %d page %s problem %s", res.Status, res.Page, res.Problem)
-	}
-	got := rec.at(t, 0)
-	if got.method != http.MethodGet || got.rawPath != "/sys/channels/list/abc/-/pull" {
-		t.Errorf("sent %s %s, want GET /sys/channels/list/abc/-/pull", got.method, got.rawPath)
-	}
-	if q, _ := url.ParseQuery(got.rawQuery); q.Get("format") != "page" || q.Get("limit") != "50" || q.Get("after") != "c1" || len(q) != 3 {
-		t.Errorf("query %q, want format=page, limit=50 and after=c1 only", got.rawQuery)
-	}
-
-	// A first read names no position.
-	if _, err := c.PullPage(context.Background(), "sys/channels/list/abc", 0, ""); err != nil {
-		t.Fatalf("PullPage: %v", err)
-	}
-	if got := rec.at(t, 1); got.rawQuery != "format=page" {
-		t.Errorf("a first read sent %q, want format=page", got.rawQuery)
-	}
-
-	// A retired channel is the service's Problem, kept for the caller.
-	status, body = http.StatusGone, `{"type":"tag:bdp.dev,2026:problem/resource-erased","code":"resource-erased","status":410,"title":"gone","retry":"never"}`
-	res, err = c.PullPage(context.Background(), "sys/channels/list/abc", 50, "")
-	if err != nil {
-		t.Fatalf("PullPage on a retired channel: %v", err)
-	}
-	if res.Status != http.StatusGone || res.Page != nil || !strings.Contains(string(res.Problem), "resource-erased") {
-		t.Errorf("got status %d page %s problem %s", res.Status, res.Page, res.Problem)
-	}
-
-	v0, _ := newTestClient(t, Options{}, nil, func(http.ResponseWriter, *http.Request) {})
-	if _, err := v0.PullPage(context.Background(), "x", 0, ""); err == nil {
-		t.Error("a v0 client read a channel")
 	}
 }

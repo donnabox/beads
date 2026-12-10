@@ -74,26 +74,21 @@ func TestRoutedListParams(t *testing.T) {
 	}
 }
 
-// The trial of list as an operation (gastownhall/bdp#804) is two requests:
-// the call carries the filter, the order and the selector once, in its
-// body, and one pull reads the first page of the channel it names.
-func TestRoutedSendListOperationIsTwoRequests(t *testing.T) {
+// The trial of list as an operation (gastownhall/bdp#804) is one request:
+// the call carries the filter, the order, the selector and the page size
+// in its body, and its reply holds the first resources.
+func TestRoutedSendListOperationIsOneCall(t *testing.T) {
 	type seen struct{ method, path, query, body string }
 	var got []seen
-	pulled := `{"items":[{"id":{"id":"bd-1"},"type":"issue","body":{"title":"T","notes":"n"}}],"cursor":"c2"}`
-	called := `{"outcome":{"kind":"success","value":{"id":"sys/channels/list/abc"}},"callId":"k"}`
-	pullStatus := http.StatusOK
+	const first = `[{"id":{"id":"bd-1"},"type":"issue","body":{"title":"T","notes":"n"}}]`
+	status, reply := http.StatusOK, `{"outcome":{"kind":"success","value":{"initial":`+first+`,"channel":{"id":"sys/channels/abc"}}},"callId":"k"}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		q, _ := url.QueryUnescape(r.URL.RawQuery)
 		got = append(got, seen{r.Method, r.URL.Path, q, string(b)})
 		w.Header().Set("Content-Type", "application/json")
-		if r.Method == http.MethodPost {
-			_, _ = io.WriteString(w, called)
-			return
-		}
-		w.WriteHeader(pullStatus)
-		_, _ = io.WriteString(w, pulled)
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, reply)
 	}))
 	t.Cleanup(srv.Close)
 	conn, serverURL, err := dialBDPScope(srv.URL)
@@ -129,52 +124,68 @@ func TestRoutedSendListOperationIsTwoRequests(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return stdout, string(stderr), sendErr
+		return strings.TrimSpace(stdout), string(stderr), sendErr
+	}
+	arguments := func() map[string]string {
+		var call struct {
+			Arguments []struct {
+				Name  string          `json:"name"`
+				Value json.RawMessage `json:"value"`
+			} `json:"arguments"`
+		}
+		if err := json.Unmarshal([]byte(got[0].body), &call); err != nil {
+			t.Fatalf("the call's body %s: %v", got[0].body, err)
+		}
+		args := map[string]string{}
+		for _, a := range call.Arguments {
+			args[a.Name] = string(a.Value)
+		}
+		return args
 	}
 
 	stdout, stderr, err := send()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 {
-		t.Fatalf("%d requests, want 2: %+v", len(got), got)
-	}
-	if got[0].method != "POST" || got[0].path != "/stdlib/list/-/call" || got[0].query != "" {
-		t.Errorf("the call was %s %s?%s", got[0].method, got[0].path, got[0].query)
-	}
-	var call struct {
-		Arguments []struct {
-			Name  string          `json:"name"`
-			Value json.RawMessage `json:"value"`
-		} `json:"arguments"`
-	}
-	if err := json.Unmarshal([]byte(got[0].body), &call); err != nil {
-		t.Fatalf("the call's body %s: %v", got[0].body, err)
-	}
-	args := map[string]string{}
-	for _, a := range call.Arguments {
-		args[a.Name] = string(a.Value)
+	// One request, and never a pull: the first rows came with the reply.
+	if len(got) != 1 || got[0].method != "POST" || got[0].path != "/sys/packages/stdlib/list/-/call" || got[0].query != "" {
+		t.Fatalf("sent %+v, want one POST /sys/packages/stdlib/list/-/call", got)
 	}
 	// No scope is sent: left out, it is the store bd is talking to.
 	want := map[string]string{
 		"where":  `[{"field":["body","closedAt"],"kind":"missing"}]`,
 		"sort":   `[{"field":["body","priority"],"direction":"asc"}]`,
 		"select": `{"omit":["/body/notes"]}`,
+		"limit":  `50`,
 	}
-	if !reflect.DeepEqual(args, want) {
+	if args := arguments(); !reflect.DeepEqual(args, want) {
 		t.Errorf("the call's arguments\n sent %v\n want %v", args, want)
 	}
-	// The page size goes on the pull, and the filter does not go again.
-	if (got[1] != seen{"GET", "/sys/channels/list/abc/-/pull", "format=page&limit=50", ""}) {
-		t.Errorf("the pull was %+v", got[1])
+	// What prints is a page: the first rows as its items, and the channel.
+	if stdout != `{"items":`+first+`,"channel":{"id":"sys/channels/abc"}}` {
+		t.Errorf("printed %s", stdout)
 	}
-	if strings.TrimSpace(stdout) != pulled {
-		t.Errorf("printed %s, want the page as the service wrote it", stdout)
-	}
-	// A cursor means nothing without its channel.
-	if !strings.Contains(stderr, "sys/channels/list/abc") {
+	if !strings.Contains(stderr, "sys/channels/abc") {
 		t.Errorf("more remain and stderr does not name the channel: %q", stderr)
 	}
+
+	// No channel: the first rows are the whole result, and nothing is said.
+	reply = `{"outcome":{"kind":"success","value":{"initial":` + first + `}}}`
+	stdout, stderr, err = send()
+	if err != nil || stdout != `{"items":`+first+`}` || stderr != "" {
+		t.Errorf("the whole result: err %v, printed %s, stderr %q", err, stdout, stderr)
+	}
+
+	// A limit of 0 would ask the operation for no rows, so an unset limit
+	// is left out.
+	req.Limit = 0
+	if _, _, err = send(); err != nil {
+		t.Fatal(err)
+	}
+	if _, sent := arguments()["limit"]; sent {
+		t.Errorf("an unset limit was sent: %s", got[0].body)
+	}
+	req.Limit = 50
 
 	// A service with no selector: bd leaves the members out itself, as it
 	// does for the primitive, and sends no selector.
@@ -183,31 +194,28 @@ func TestRoutedSendListOperationIsTwoRequests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(got[0].body, "select") || strings.Contains(stdout, "notes") || !strings.Contains(stdout, `"title":"T"`) {
+	if _, sent := arguments()["select"]; sent || strings.Contains(stdout, "notes") || !strings.Contains(stdout, `"title":"T"`) {
 		t.Errorf("with the selector applied here: call %s, printed %s", got[0].body, stdout)
 	}
 	req.OmitHere = false
 
-	// The last page has no cursor, and then nothing is said of the channel.
-	pulled = `{"items":[]}`
-	if _, stderr, err = send(); err != nil || stderr != "" {
-		t.Errorf("the last page: err %v, stderr %q", err, stderr)
-	}
-
-	// A channel retired before it was read is the service's Problem.
-	pullStatus, pulled = http.StatusGone, `{"type":"tag:bdp.dev,2026:problem/resource-erased","code":"resource-erased","status":410,"title":"gone","retry":"never"}`
+	// An argument the service will not take is its Problem, on the call.
+	status, reply = http.StatusBadRequest, `{"type":"tag:bdp.dev,2026:problem/invalid-parameter","code":"invalid-parameter","status":400,"title":"bad","retry":"never"}`
 	stdout, _, err = send()
 	var exit *exitError
-	if !errors.As(err, &exit) || !strings.Contains(stdout, "resource-erased") {
-		t.Errorf("a retired channel: err %v, printed %s", err, stdout)
+	if !errors.As(err, &exit) || !strings.Contains(stdout, "invalid-parameter") {
+		t.Errorf("a refused argument: err %v, printed %s", err, stdout)
 	}
-	pullStatus = http.StatusOK
+	status = http.StatusOK
 
-	// An answer that is not a reference to a channel is refused here, and
-	// nothing is pulled.
-	called = `{"outcome":{"kind":"success","value":{"items":[]}}}`
-	_, _, err = send()
-	if !errors.As(err, &exit) || exit.Code != bdpExitLocal || len(got) != 1 {
-		t.Errorf("a call that names no channel: err %v, %d requests", err, len(got))
+	// An answer that is not the operation's result is refused here.
+	for _, bad := range []string{
+		`{"outcome":{"kind":"success","value":{"id":"sys/channels/abc"}}}`,
+		`{"outcome":{"kind":"success","value":{"initial":[],"channel":"sys/channels/abc"}}}`,
+	} {
+		reply = bad
+		if _, _, err = send(); !errors.As(err, &exit) || exit.Code != bdpExitLocal {
+			t.Errorf("%s: err %v, want a local refusal", bad, err)
+		}
 	}
 }
