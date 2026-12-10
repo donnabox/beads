@@ -60,11 +60,53 @@ type Request struct {
 	Limit int         `json:"limit,omitempty"`
 	// Expand names the references a read asks the service to inline.
 	Expand []string `json:"expand,omitempty"`
+	// Outbound and Inbound ask a get to also return the relationships
+	// that start or end at the resource.
+	Outbound *EdgeSelect `json:"outbound,omitempty"`
+	Inbound  *EdgeSelect `json:"inbound,omitempty"`
+	// NotShown says, in words, why bd show left relationships out when
+	// nobody asked it to. It is not sent.
+	NotShown string `json:"notShown,omitempty"`
 
 	// Delete.
 	Cascade bool `json:"cascade,omitempty"`
 	DryRun  bool `json:"dryRun,omitempty"`
 }
+
+// EdgeSelect is one relationships clause of a get's selector: which edges on
+// one side of the resource to return, and how much of the resource at the
+// far end of each. It is the sketch on gastownhall/bdp#770, not Core.
+type EdgeSelect struct {
+	// Limit is the most edges the service returns. It answers with the
+	// true total beside them.
+	Limit int `json:"limit,omitempty"`
+	// Far shapes the resource at the far end. Nil asks for a reference
+	// to it and nothing more.
+	Far *FarSelect `json:"far,omitempty"`
+}
+
+// FarSelect is the selector applied to the far end of each edge.
+type FarSelect struct {
+	Include []string `json:"include"`
+}
+
+// The capability names the #770 sketch uses, under `core.get`. A service
+// that advertises the first takes the outbound and inbound clauses; one
+// that also advertises the second takes `far` in them. Neither name is
+// Core's: Core has no such capability yet.
+const (
+	CapRelationships    = "get.relationships"
+	CapRelationshipsFar = "get.relationshipsFar"
+)
+
+// RelationshipLimit is the most relationships bd show asks for in each
+// direction. An issue can have thousands of inbound edges; the answer
+// carries the true total, so a cut list is never passed off as whole.
+const RelationshipLimit = 50
+
+// farSummary is what bd show prints of the resource at the far end of an
+// edge: with its id and type, the line native bd show prints.
+var farSummary = []string{"/body/title", "/body/status", "/body/priority"}
 
 // IssueType is the issue package's root type path. A subtype is one
 // segment under it (issue/bug): a type path is the single-is chain.
@@ -144,7 +186,7 @@ func Lower(in Input, pr Profile) (Request, error) {
 	var err error
 	switch in.Command {
 	case "show":
-		err = lowerShow(in, &req)
+		err = lowerShow(in, pr, &req)
 	case "list":
 		err = lowerList(in, pr, &req)
 	case "create":
@@ -217,14 +259,55 @@ func subtype(name string) (string, error) {
 	return IssueType + "/" + name, nil
 }
 
-func lowerShow(in Input, req *Request) error {
+// lowerShow builds bd show's one get. By default it asks for every
+// relationship of the resource, in both directions, with a short summary of
+// the resource at the far end of each. Flags leave a direction out. Where
+// the service cannot return relationships with the resource, bd show still
+// sends the get and says what it left out (req.NotShown).
+func lowerShow(in Input, pr Profile, req *Request) error {
+	outbound, inbound := true, true
 	for _, f := range flagNames(in) {
 		switch f {
 		case "include-comments":
 			req.Expand = append(req.Expand, "comments")
+		case "no-relationships":
+			outbound, inbound = false, false
+		case "no-outbound":
+			outbound = false
+		case "no-inbound":
+			inbound = false
+		case "include-dependents":
+			// The default already asks for them. Typed, it is a demand:
+			// the plan refuses it where the service cannot answer.
 		default:
-			return &NotLoweredError{f, "show sends only the get and its comments expansion so far"}
+			return &NotLoweredError{f, "show sends only the get, its comments expansion and its relationships so far"}
 		}
+	}
+	if !outbound && !inbound {
+		return nil
+	}
+	if !pr.Advertises(CapRelationships) {
+		req.NotShown = "this service has no way to return a resource's relationships with it in one request"
+		return nil
+	}
+	// An edge is its own resource and never touches its ends' revisions,
+	// so an old revision of the resource has no edges of its own to show.
+	if _, rev, pinned := strings.Cut(req.ID, "@"); pinned && rev != "current" {
+		req.NotShown = "relationships are read at the current revision only, and this names an older one"
+		return nil
+	}
+	clause := func() *EdgeSelect {
+		c := &EdgeSelect{Limit: RelationshipLimit}
+		if pr.Advertises(CapRelationshipsFar) {
+			c.Far = &FarSelect{Include: farSummary}
+		}
+		return c
+	}
+	if outbound {
+		req.Outbound = clause()
+	}
+	if inbound {
+		req.Inbound = clause()
 	}
 	return nil
 }

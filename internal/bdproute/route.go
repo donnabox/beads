@@ -279,6 +279,31 @@ func Choose(p Plan, pr Profile) Route {
 	if c.TakesIDs && p.IDs > 1 {
 		carriers[CarrierRoutine] = append(carriers[CarrierRoutine], fmt.Sprintf("%d ids", p.IDs))
 	}
+	// bd show reads the resource's relationships with it unless told not
+	// to. That is part of the route, so the route says which way it went.
+	if p.Command == "show" && p.IDs == 1 {
+		set := map[string]bool{}
+		for _, f := range p.flags {
+			set[f] = true
+		}
+		switch {
+		case set["no-relationships"] || (set["no-inbound"] && set["no-outbound"]):
+		case !pr.Advertises(CapRelationships):
+			with = append(with, "relationships not shown, and bd show says so: this service does not advertise "+CapRelationships)
+		default:
+			which := "inbound and outbound"
+			if set["no-inbound"] {
+				which = "outbound"
+			} else if set["no-outbound"] {
+				which = "inbound"
+			}
+			detail := "a reference to the far end of each"
+			if pr.Advertises(CapRelationshipsFar) {
+				detail = "the title, status and priority of the far end of each"
+			}
+			with = append(with, fmt.Sprintf("its %s relationships as %s, at most %d each way, with %s", which, CapRelationships, RelationshipLimit, detail))
+		}
+	}
 	if len(refused) > 0 {
 		return Route{Refused: refused}
 	}

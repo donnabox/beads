@@ -29,6 +29,17 @@ func kebab(t *testing.T) Profile {
 		"create":{},"patch":{"ifRevision":true,"precondition":true},"delete":{"ifRevision":true,"precondition":true,"dryRun":true}}`), false, nil)
 }
 
+// edged is a service that returns a resource's relationships with it, and a
+// summary of the resource at the far end of each (the gastownhall/bdp#770
+// sketch). narrow returns a reference to the far end and nothing more.
+func edged(t *testing.T) Profile {
+	return NewProfile("edged", caps(t, `{"get":{"selector":true,"relationships":true,"relationshipsFar":true}}`), false, nil)
+}
+
+func narrow(t *testing.T) Profile {
+	return NewProfile("narrow", caps(t, `{"get":{"selector":true,"relationships":true}}`), false, nil)
+}
+
 // unguarded is a service whose patch takes no precondition.
 func unguarded(t *testing.T) Profile {
 	return NewProfile("unguarded", caps(t, `{"patch":{}}`), false, nil)
@@ -50,9 +61,31 @@ func TestLowerRequests(t *testing.T) {
 		flags   map[string][]string
 		want    string
 	}{
-		{"show is a get of the id", kebab, "show", []string{"bd-1@r3"}, "", nil,
-			`{"primitive":"get","id":"bd-1@r3"}`},
-		{"show can expand comments", kebab, "show", []string{"bd-1"}, "", map[string][]string{"include-comments": one("true")},
+		{"show asks for every relationship, both ways, with a summary of each far end", edged, "show", []string{"bd-1"}, "", nil,
+			`{"primitive":"get","id":"bd-1",` +
+				`"outbound":{"limit":50,"far":{"include":["/body/title","/body/status","/body/priority"]}},` +
+				`"inbound":{"limit":50,"far":{"include":["/body/title","/body/status","/body/priority"]}}}`},
+		{"a service that returns references only is not asked for more", narrow, "show", []string{"bd-1"}, "", nil,
+			`{"primitive":"get","id":"bd-1","outbound":{"limit":50},"inbound":{"limit":50}}`},
+		{"--no-inbound leaves that direction off", narrow, "show", []string{"bd-1"}, "", map[string][]string{"no-inbound": one("true")},
+			`{"primitive":"get","id":"bd-1","outbound":{"limit":50}}`},
+		{"--no-outbound leaves that direction off", narrow, "show", []string{"bd-1"}, "", map[string][]string{"no-outbound": one("true")},
+			`{"primitive":"get","id":"bd-1","inbound":{"limit":50}}`},
+		{"--no-relationships is the bare get", edged, "show", []string{"bd-1"}, "", map[string][]string{"no-relationships": one("true")},
+			`{"primitive":"get","id":"bd-1"}`},
+		{"both directions off is the bare get too", edged, "show", []string{"bd-1"}, "", map[string][]string{"no-inbound": one("true"), "no-outbound": one("true")},
+			`{"primitive":"get","id":"bd-1"}`},
+		{"--include-dependents adds nothing to the default", narrow, "show", []string{"bd-1"}, "", map[string][]string{"include-dependents": one("true")},
+			`{"primitive":"get","id":"bd-1","outbound":{"limit":50},"inbound":{"limit":50}}`},
+		{"where the service cannot return relationships, show is still sent, and says so", kebab, "show", []string{"bd-1"}, "", nil,
+			`{"primitive":"get","id":"bd-1","notShown":"this service has no way to return a resource's relationships with it in one request"}`},
+		{"nothing is left out when nothing was wanted", kebab, "show", []string{"bd-1"}, "", map[string][]string{"no-relationships": one("true")},
+			`{"primitive":"get","id":"bd-1"}`},
+		{"an older revision has no relationships of its own", edged, "show", []string{"bd-1@r3"}, "", nil,
+			`{"primitive":"get","id":"bd-1@r3","notShown":"relationships are read at the current revision only, and this names an older one"}`},
+		{"@current is the current revision", narrow, "show", []string{"bd-1@current"}, "", nil,
+			`{"primitive":"get","id":"bd-1@current","outbound":{"limit":50},"inbound":{"limit":50}}`},
+		{"show can expand comments", kebab, "show", []string{"bd-1"}, "", map[string][]string{"include-comments": one("true"), "no-relationships": one("true")},
 			`{"primitive":"get","id":"bd-1","expand":["comments"]}`},
 
 		{"a bare list is the open issues", kebab, "list", nil, "", nil,

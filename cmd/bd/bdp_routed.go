@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/steveyegge/beads/internal/bdproute"
 	"github.com/steveyegge/beads/internal/httpclient"
 	"github.com/steveyegge/beads/internal/httpclient/wire"
+	"github.com/steveyegge/beads/internal/remedy"
 )
 
 // The five core commands on a native BDP service (gastownhall/bdp#737).
@@ -328,18 +330,14 @@ func routedSend(ctx context.Context, conn *httpclient.Conn, mode, serverURL stri
 		if err != nil {
 			return bdpLocalError("%v", err)
 		}
-		var sel json.RawMessage
-		if len(req.Expand) > 0 {
-			sel, _ = json.Marshal(map[string]any{"expand": req.Expand})
-		}
-		res, err := conn.GetSelect(ctx, ref, sel)
+		res, err := conn.GetSelect(ctx, ref, routedShowSelector(req))
 		if err != nil {
 			return bdpLocalError("%v", err)
 		}
 		if res.Representation == nil {
 			return bdpReportProblem(os.Stdout, mode, "get", serverURL, res.Status, res.Problem)
 		}
-		if err := bdpPrint(os.Stdout, mode, res.Representation, false); err != nil {
+		if err := routedPrintShow(os.Stdout, os.Stderr, mode, req, res.Representation); err != nil {
 			return bdpLocalError("printing the answer: %v", err)
 		}
 		return nil
@@ -375,7 +373,10 @@ func routedSend(ctx context.Context, conn *httpclient.Conn, mode, serverURL stri
 		raw, _ := json.Marshal(req.Patch)
 		res, err := conn.Patch(ctx, req.ID, raw, guards)
 		if err == nil && res.Status == 412 && len(req.Guards) > 0 {
-			fmt.Fprintf(os.Stderr, "Hint: bd sent this change to %s only if %s. bd show %s shows what it is now.\n", req.ID, strings.Join(req.Guards, ", and "), req.ID)
+			// The id goes into a command the user may paste, so it is
+			// spelled as one shell argument.
+			idArg, note := remedy.CommandArg(runtime.GOOS, req.ID, "<id>")
+			fmt.Fprintf(os.Stderr, "Hint: bd sent this change only if %s. To see what the issue is now: bd show %s%s\n", strings.Join(req.Guards, ", and "), idArg, note)
 		}
 		return bdpReportWrite(mode, "patch", serverURL, res, err)
 

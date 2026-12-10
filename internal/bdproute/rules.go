@@ -56,8 +56,12 @@ func init() {
 		"id brief-deps comments-tail head local-time long short watch")
 	add("show", Rule{Class: Primitive, Step: readOne, Needs: []string{"get.selector"}, Why: "expand=comments on the one get"},
 		"include-comments")
-	add("show", Rule{Class: Projection, Step: readOne, Needs: []string{"get.selector"}, Why: "expand of a computed children or dependents projection, which Issue does not declare yet"},
-		"children include-dependents")
+	add("show", Rule{Class: Primitive, Step: readOne, Why: "leaves relationships, or one direction of them, off the one get"},
+		"no-relationships no-inbound no-outbound")
+	add("show", Rule{Class: Primitive, Step: readOne, Needs: []string{CapRelationships}, Why: "the inbound relationships clause on the one get, which bd show asks for by default"},
+		"include-dependents")
+	add("show", Rule{Class: Projection, Step: readOne, Needs: []string{"get.selector"}, Why: "expand of a computed children projection, which Issue does not declare yet"},
+		"children")
 	add("show", Rule{Class: Generic, Step: readSet, Carrier: "graph", Why: "a reverse lookup or thread walk: the standard library's graph"},
 		"refs thread")
 	add("show", Rule{Class: Issue, Step: act, Carrier: CarrierUndeclared, Why: "the actor's active issue: claim state plus what this client last touched"},

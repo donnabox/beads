@@ -104,6 +104,10 @@ func TestChoose(t *testing.T) {
 			"read-only": "refuse: no reflect", "store": "refuse: needs the operation getMany, which this service does not offer", "stage 2": "call getMany"}},
 		{"comments ride the selector", "show", "include-comments", 1, map[string]string{
 			"read-only": "get", "store": "refuse: get.selector", "stage 2": "get"}},
+		{"relationships can be turned off on any service", "show", "no-inbound no-outbound no-relationships", 1, map[string]string{
+			"read-only": "get", "store": "get", "stage 2": "get"}},
+		{"dependents typed as a demand need a service that returns them", "show", "include-dependents", 1, map[string]string{
+			"read-only": "refuse: get.relationships", "store": "refuse: get.relationships"}},
 		{"children wait on the issue package", "show", "children", 1, map[string]string{
 			"read-only": "refuse: does not project yet", "stage 2": "refuse: does not project yet"}},
 		{"as-of has no BDP form", "show", "as-of", 1, map[string]string{
@@ -230,7 +234,7 @@ func TestBuildPlan(t *testing.T) {
 // aliases are not counted: the report covers the flags help shows.
 func TestRuleTotals(t *testing.T) {
 	want := map[string]map[Class]int{
-		"show":   {Primitive: 1, Projection: 2, Generic: 2, Issue: 1, ClientOnly: 8, NotPortable: 1},
+		"show":   {Primitive: 5, Projection: 1, Generic: 2, Issue: 1, ClientOnly: 8, NotPortable: 1},
 		"list":   {Primitive: 48, Projection: 6, Generic: 3, Issue: 1, ClientOnly: 7, NotPortable: 1},
 		"create": {Primitive: 24, Generic: 4, Issue: 9, ClientOnly: 6, NotPortable: 2},
 		"update": {Primitive: 19, Generic: 5, Issue: 11, ClientOnly: 4},
@@ -247,6 +251,36 @@ func TestRuleTotals(t *testing.T) {
 			if got[class] != classes[class] {
 				t.Errorf("%s class %s: %d flags, want %d", command, class, got[class], classes[class])
 			}
+		}
+	}
+}
+
+// A show's route says whether the resource's relationships ride the get,
+// and when they do not, that bd show will say so.
+func TestShowRouteNamesItsRelationships(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		pr    func(*testing.T) Profile
+		flags []string
+		want  string
+	}{
+		{"both ways, with a summary", edged, nil,
+			"its inbound and outbound relationships as get.relationships, at most 50 each way, with the title, status and priority of the far end of each"},
+		{"references only", narrow, nil, "with a reference to the far end of each"},
+		{"one direction", narrow, []string{"no-inbound"}, "its outbound relationships"},
+		{"the other direction", narrow, []string{"no-outbound"}, "its inbound relationships"},
+		{"a service that cannot", kebab, nil, "relationships not shown, and bd show says so"},
+		{"turned off", edged, []string{"no-relationships"}, ""},
+		{"both directions turned off", edged, []string{"no-inbound", "no-outbound"}, ""},
+	} {
+		plan, err := BuildPlan("show", tc.flags, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rt := Choose(plan, tc.pr(t))
+		got := strings.Join(rt.With, "\n")
+		if rt.Carrier != "get" || (tc.want == "") != (!strings.Contains(got, "relationships")) || !strings.Contains(got, tc.want) {
+			t.Errorf("%s: carrier %q with %q, want a get naming %q", tc.name, rt.Carrier, got, tc.want)
 		}
 	}
 }
