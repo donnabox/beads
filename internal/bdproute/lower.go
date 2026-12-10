@@ -147,6 +147,12 @@ var (
 // briefOmit is the free-form text --brief leaves out of each row.
 var briefOmit = []string{"/body/description", "/body/design", "/body/acceptanceCriteria", "/body/notes", "/body/payload", "/body/waiters"}
 
+// resourceID is the path to a resource's own id. The envelope's id member
+// is a reference, an object, and the id is the text inside it: a test on
+// the member itself matches nothing, since a text is never equal to an
+// object.
+var resourceID = []string{"id", "id"}
+
 // listSorts maps bd list's --sort names to the field each orders by and
 // the direction native bd gives it.
 var listSorts = map[string]SortKey{
@@ -155,7 +161,7 @@ var listSorts = map[string]SortKey{
 	"updated":  {Field: []string{"provenance", "committedAt"}, Direction: "desc"},
 	"closed":   {Field: []string{"body", "closedAt"}, Direction: "desc"},
 	"status":   {Field: []string{"body", "status"}},
-	"id":       {Field: []string{"id"}},
+	"id":       {Field: resourceID},
 	"title":    {Field: []string{"body", "title"}},
 	"type":     {Field: []string{"type"}},
 	"assignee": {Field: []string{"body", "assignee"}},
@@ -416,7 +422,7 @@ func lowerList(in Input, pr Profile, req *Request) error {
 			}
 			typ = t
 		case "id":
-			compare([]string{"id"}, "in", splitList(values))
+			compare(resourceID, "in", splitList(values))
 		case "has-metadata-key":
 			where = append(where, Condition{"kind": "has", "field": []string{"metadata", v}})
 		case "metadata-field":
