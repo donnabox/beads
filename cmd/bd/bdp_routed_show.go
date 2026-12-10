@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/steveyegge/beads/internal/bdpmd"
 	"github.com/steveyegge/beads/internal/bdproute"
 	"github.com/steveyegge/beads/internal/types"
 	"github.com/steveyegge/beads/internal/ui"
@@ -77,11 +78,12 @@ func lastSegment(typePath string) string {
 // routedPrintShow prints a show's answer. In the JSON modes that is the
 // answer as the service gave it, relationships included. In text it is the
 // resource's property view, then its relationships in the sections native
-// bd show prints. When bd show left relationships out without being asked
-// to, it says so: on out in text, on errw in the JSON modes, where out
-// holds only the answer.
+// bd show prints; in markdown, the resource as markdown, then a table for
+// each of those sections. When bd show left relationships out without being
+// asked to, it says so: on out in text and markdown, on errw in the JSON
+// modes, where out holds only the answer.
 func routedPrintShow(out, errw io.Writer, mode string, req bdproute.Request, rep json.RawMessage) error {
-	if mode != "text" {
+	if mode != "text" && mode != "markdown" {
 		if err := bdpPrint(out, mode, rep, false); err != nil {
 			return err
 		}
@@ -97,15 +99,25 @@ func routedPrintShow(out, errw io.Writer, mode string, req bdproute.Request, rep
 		return fmt.Errorf("the answer is not an object: %v", err)
 	}
 	returned := map[string]*routedEdges{}
+	reps := map[string][]json.RawMessage{}
 	var resource bytes.Buffer
 	resource.WriteByte('{')
 	for _, p := range props {
 		if p.key == "outbound" || p.key == "inbound" {
 			var edges routedEdges
+			var raw struct {
+				Items []struct {
+					Rep json.RawMessage `json:"rep"`
+				} `json:"items"`
+			}
 			if err := json.Unmarshal(p.value, &edges); err != nil {
 				return fmt.Errorf("the answer's %s relationships are not in a form bd reads: %v", p.key, err)
 			}
+			_ = json.Unmarshal(p.value, &raw)
 			returned[p.key] = &edges
+			for _, it := range raw.Items {
+				reps[p.key] = append(reps[p.key], it.Rep)
+			}
 			continue
 		}
 		if resource.Len() > 1 {
@@ -117,27 +129,31 @@ func routedPrintShow(out, errw io.Writer, mode string, req bdproute.Request, rep
 		resource.Write(p.value)
 	}
 	resource.WriteByte('}')
-	if err := bdpPrintPropertyView(out, resource.Bytes()); err != nil {
-		return err
-	}
 
 	// bare holds the edges whose far end came back as a reference only.
 	// plain holds those whose far end has a summary but is not an issue:
-	// it has no status and no priority, so it prints without them.
-	bare := map[*types.IssueWithDependencyMetadata]bool{}
-	plain := map[*types.IssueWithDependencyMetadata]bool{}
+	// it has no status and no priority, so it prints without them. from is
+	// the direction each came in, and far its far end as the service gave
+	// it, or a bare reference to it.
+	type dependency = types.IssueWithDependencyMetadata
+	bare := map[*dependency]bool{}
+	plain := map[*dependency]bool{}
+	from := map[*dependency]string{}
+	far := map[*dependency]json.RawMessage{}
 	asked := map[string]*bdproute.EdgeSelect{"outbound": req.Outbound, "inbound": req.Inbound}
-	deps := func(direction string) []*types.IssueWithDependencyMetadata {
+	deps := func(direction string) []*dependency {
 		edges := returned[direction]
 		if asked[direction] == nil || edges == nil {
 			return nil
 		}
-		list := make([]*types.IssueWithDependencyMetadata, 0, len(edges.Items))
-		for _, e := range edges.Items {
-			dep := &types.IssueWithDependencyMetadata{DependencyType: types.DependencyType(lastSegment(e.Type))}
+		list := make([]*dependency, 0, len(edges.Items))
+		for i, e := range edges.Items {
+			dep := &dependency{DependencyType: types.DependencyType(lastSegment(e.Type))}
 			dep.ID = e.Far.ID
+			from[dep] = direction
 			if e.Rep == nil {
 				bare[dep] = true
+				far[dep], _ = json.Marshal(map[string]any{"id": map[string]string{"id": e.Far.ID}})
 			} else {
 				dep.Title = e.Rep.Body.Title
 				dep.Status = types.Status(e.Rep.Body.Status)
@@ -146,43 +162,29 @@ func routedPrintShow(out, errw io.Writer, mode string, req bdproute.Request, rep
 					dep.Priority = *e.Rep.Body.Priority
 				}
 				plain[dep] = e.Rep.Body.Status == "" && e.Rep.Body.Priority == nil
+				far[dep] = reps[direction][i]
 			}
 			list = append(list, dep)
 		}
 		return list
 	}
-	line := func(glyph string, dep *types.IssueWithDependencyMetadata, direction string) string {
-		switch {
-		case plain[dep] && dep.Title != "":
-			return fmt.Sprintf("  %s %s: %s", glyph, dep.ID, dep.Title)
-		case plain[dep]:
-			return fmt.Sprintf("  %s %s", glyph, dep.ID)
-		case !bare[dep]:
-			return formatDependencyLine(glyph, dep)
-		case asked[direction].Far != nil:
-			// bd asked for a summary and got none: the far end is
-			// retired, or the service will not show it.
-			return fmt.Sprintf("  %s %s %s", glyph, dep.ID, ui.RenderMuted("(cannot be read)"))
-		}
-		return fmt.Sprintf("  %s %s", glyph, dep.ID)
+	// unread reports a far end bd asked for a summary of and got none: it
+	// is retired, or the service will not show it.
+	unread := func(dep *dependency) bool {
+		return bare[dep] && asked[from[dep]].Far != nil
 	}
 
-	// One RELATED section for both directions, as in native bd show: the
-	// relationship reads the same from either end.
-	related := map[string]*types.IssueWithDependencyMetadata{}
-	relatedFrom := map[string]string{}
+	// The sections, as native bd show has them, with one RELATED section
+	// for both directions: the relationship reads the same from either end.
+	type section struct {
+		heading, glyph string
+		deps           []*dependency
+	}
+	var sections []section
+	related := map[string]*dependency{}
 	for _, direction := range []string{"outbound", "inbound"} {
-		list := deps(direction)
-		for _, dep := range list {
-			if dep.DependencyType == types.DepRelated || dep.DependencyType == types.DepRelatesTo {
-				relatedFrom[dep.ID] = direction
-			}
-		}
-		for _, sec := range groupDepSections(list, direction == "outbound", related) {
-			fmt.Fprintf(out, "\n%s\n", ui.RenderBold(sec.Heading))
-			for _, dep := range sec.Deps {
-				fmt.Fprintln(out, line(sec.Glyph, dep, direction))
-			}
+		for _, sec := range groupDepSections(deps(direction), direction == "outbound", related) {
+			sections = append(sections, section{sec.Heading, sec.Glyph, sec.Deps})
 		}
 	}
 	if len(related) > 0 {
@@ -191,10 +193,11 @@ func routedPrintShow(out, errw io.Writer, mode string, req bdproute.Request, rep
 			ids = append(ids, id)
 		}
 		sort.Strings(ids)
-		fmt.Fprintf(out, "\n%s\n", ui.RenderBold("RELATED"))
+		sec := section{heading: "RELATED", glyph: "↔"}
 		for _, id := range ids {
-			fmt.Fprintln(out, line("↔", related[id], relatedFrom[id]))
+			sec.deps = append(sec.deps, related[id])
 		}
+		sections = append(sections, sec)
 	}
 
 	// What is not on the page is said, never left to be read as "none".
@@ -211,6 +214,53 @@ func routedPrintShow(out, errw io.Writer, mode string, req bdproute.Request, rep
 	}
 	if req.NotShown != "" {
 		notes = append(notes, "not shown: "+req.NotShown)
+	}
+
+	if mode == "markdown" {
+		opts := bdpmd.Options{Scope: bdpAnswerScope}
+		var extra []bdpmd.Section
+		for _, sec := range sections {
+			items := make([]json.RawMessage, len(sec.deps))
+			for i, dep := range sec.deps {
+				items[i] = far[dep]
+				if unread(dep) {
+					notes = append(notes, dep.ID+": cannot be read")
+				}
+			}
+			table, err := bdpmd.ResourceTable(items, opts)
+			if err != nil {
+				return err
+			}
+			extra = append(extra, bdpmd.Section{Heading: sec.heading, Body: table})
+		}
+		extra = append(extra, bdpmd.Section{Heading: "RELATIONSHIPS", Body: bdpmd.Bullets(notes)})
+		md, err := bdpmd.RenderWith(resource.Bytes(), opts, extra...)
+		if err != nil {
+			return err
+		}
+		_, err = out.Write(md)
+		return err
+	}
+
+	if err := bdpPrintPropertyView(out, resource.Bytes()); err != nil {
+		return err
+	}
+	for _, sec := range sections {
+		fmt.Fprintf(out, "\n%s\n", ui.RenderBold(sec.heading))
+		for _, dep := range sec.deps {
+			switch {
+			case plain[dep] && dep.Title != "":
+				fmt.Fprintf(out, "  %s %s: %s\n", sec.glyph, dep.ID, dep.Title)
+			case plain[dep]:
+				fmt.Fprintf(out, "  %s %s\n", sec.glyph, dep.ID)
+			case !bare[dep]:
+				fmt.Fprintln(out, formatDependencyLine(sec.glyph, dep))
+			case unread(dep):
+				fmt.Fprintf(out, "  %s %s %s\n", sec.glyph, dep.ID, ui.RenderMuted("(cannot be read)"))
+			default:
+				fmt.Fprintf(out, "  %s %s\n", sec.glyph, dep.ID)
+			}
+		}
 	}
 	if len(notes) > 0 {
 		fmt.Fprintf(out, "\n%s\n", ui.RenderBold("RELATIONSHIPS"))

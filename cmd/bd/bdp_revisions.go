@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/steveyegge/beads/internal/bdpmd"
 	"github.com/steveyegge/beads/internal/httpclient/wire"
 )
 
@@ -108,9 +109,15 @@ Examples:
 				return bdpLocalError("projecting the answer: %v", err)
 			}
 		}
-		if mode == "text" {
+		switch mode {
+		case "text":
 			err = bdpPrintResourceTable(os.Stdout, page, true)
-		} else {
+		case "markdown":
+			var md []byte
+			if md, err = bdpmd.Render(page, bdpmd.Options{Scope: bdpAnswerScope, Page: true, History: true}); err == nil {
+				_, err = os.Stdout.Write(md)
+			}
+		default:
 			err = bdpPrint(os.Stdout, mode, page, true)
 		}
 		if err != nil {

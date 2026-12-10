@@ -184,6 +184,7 @@ func routedRun(cmd *cobra.Command, command string, args []string, target httpcli
 	// The primitives are BDP's own, not v0 operations: no project pin (a v0
 	// handshake check) applies.
 	serverURL := target.String()
+	bdpAnswerScope = serverURL
 	target.ExpectProjectID = ""
 	target.V0NotOffered = false
 	conn, err := httpclient.Dial(target, httpclient.DialOptions{
@@ -382,7 +383,7 @@ func routedSend(ctx context.Context, conn *httpclient.Conn, mode, serverURL stri
 
 	case "delete":
 		res, err := conn.Delete(ctx, req.ID, guards, wire.DeleteOptions{Cascade: req.Cascade, DryRun: req.DryRun})
-		if err == nil && res.Problem == nil && req.DryRun && mode == "text" {
+		if err == nil && res.Problem == nil && req.DryRun && (mode == "text" || mode == "markdown") {
 			fmt.Fprintf(os.Stdout, "Preview only: nothing was deleted. Pass --force to delete %s.\n", req.ID)
 		}
 		return bdpReportWrite(mode, "delete", serverURL, res, err)

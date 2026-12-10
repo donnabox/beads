@@ -585,6 +585,8 @@ bd bdp
     |
     | Output (--output-mode): text (the default: a table for a list, a property
     | view for one resource), json (pretty) or raw (compact JSON). --json is raw.
+    | markdown is an experiment: the answer as markdown, nested values and mixed
+    | lists included, derived from the answer alone.
     | Change the default with the bdp.output-mode setting: for every workspace,
     | 'output-mode: json' under 'bdp:' in ~/.config/bd/config.yaml; for one
     | workspace that has a config.yaml, 'bd config set bdp.output-mode json'; or
@@ -594,7 +596,7 @@ bd bdp
     | refused the request (a 4xx); 5 anything else, including a request bd refused
     | before sending. call and pull keep bd call's and bd pull's: 1, not 5, for a
     | request bd could not make.
-  persistent-flag --output-mode type=string default="" usage="text (shape-aware), json (pretty) or raw (compact); default: the bdp.output-mode setting, else text"
+  persistent-flag --output-mode type=string default="" usage="text (shape-aware), markdown (experimental), json (pretty) or raw (compact); default: the bdp.output-mode setting, else text"
   persistent-flag --scope type=string default="" usage="the BDP scope, by URL (default: the BDP service this workspace is connected to)"
 
 bd bdp call
@@ -1047,7 +1049,7 @@ bd call
     |
   flag --arg type=stringArray default="[]" usage="one argument as name=value, its value a string (repeatable; wins over an --arguments member of the same name)"
   flag --arguments type=string default="" usage="a JSON object whose members are the call's arguments"
-  flag --output-mode type=string default="" usage="text (shape-aware), json (pretty) or raw (compact); default: the bdp.output-mode setting, else text"
+  flag --output-mode type=string default="" usage="text (shape-aware), markdown (experimental), json (pretty) or raw (compact); default: the bdp.output-mode setting, else text"
 
 bd children
   use: "children <parent-id>"
@@ -6483,7 +6485,7 @@ bd pull
     |   bd pull --after 120
     |   bd pull sys/changes
   flag --after type=string default="" usage="resume after this cursor (exclusive)"
-  flag --output-mode type=string default="" usage="text (shape-aware), json (pretty) or raw (compact); default: the bdp.output-mode setting, else text"
+  flag --output-mode type=string default="" usage="text (shape-aware), markdown (experimental), json (pretty) or raw (compact); default: the bdp.output-mode setting, else text"
 
 bd purge
   use: "purge"
@@ -6862,7 +6864,7 @@ bd reflect
     |   bd reflect --memberType operation --authority https://github.com/gastownhall/beads/blob/main/internal/httpapi/spec/openapi.v0.yaml
   flag --authority type=string default="" usage="only members of the package this authority URL names"
   flag --memberType type=string default="" usage="only members of this kind: operation, type or channel"
-  flag --output-mode type=string default="" usage="text (shape-aware), json (pretty) or raw (compact); default: the bdp.output-mode setting, else text"
+  flag --output-mode type=string default="" usage="text (shape-aware), markdown (experimental), json (pretty) or raw (compact); default: the bdp.output-mode setting, else text"
 
 bd remember
   use: "remember \"<insight>\""
