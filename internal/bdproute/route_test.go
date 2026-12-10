@@ -289,3 +289,54 @@ func TestShowRouteNamesItsRelationships(t *testing.T) {
 		}
 	}
 }
+
+// The trial of list as an operation (gastownhall/bdp#804) is the client's
+// choice. It changes how bd list is carried and nothing else, and only
+// where the service reflects the operation and offers call and pull.
+func TestChooseListAsOperation(t *testing.T) {
+	plan, err := BuildPlan("list", []string{"priority-max"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	with := func(pr Profile, core string, members ...Member) Profile {
+		out := NewProfile(pr.Service, caps(t, core), true, members)
+		out.ListAsOperation = true
+		return out
+	}
+	const lists = `"list":{"conditions":` + allConditions + `,"selector":true,"sort":true}`
+	offered := with(store(t), `{"call":{},"pull":{},`+lists+`}`, Member{AuthorityStdlib, "reflect"}, Member{AuthorityStdlib, ListOperation})
+
+	off := offered
+	off.ListAsOperation = false
+	if rt := Choose(plan, off); rt.Carrier != "list" {
+		t.Errorf("with the setting off, the carrier is %q (refused %v), want list", rt.Carrier, rt.Refused)
+	}
+
+	rt := Choose(plan, offered)
+	if rt.Carrier != CarrierListOperation || len(rt.Refused) != 0 {
+		t.Fatalf("carrier %q, refused %v; want %q", rt.Carrier, rt.Refused, CarrierListOperation)
+	}
+	// The route still says what each flag became, and says it is two requests.
+	if len(rt.With) != 2 || !strings.Contains(rt.With[0], "--priority-max") || !strings.Contains(rt.With[1], "two requests") {
+		t.Errorf("with %q", rt.With)
+	}
+
+	for name, pr := range map[string]Profile{
+		"not reflected": with(store(t), `{"call":{},"pull":{},`+lists+`}`, Member{AuthorityStdlib, "reflect"}),
+		"no pull":       with(store(t), `{"call":{},`+lists+`}`, Member{AuthorityStdlib, "reflect"}, Member{AuthorityStdlib, ListOperation}),
+	} {
+		if rt := Choose(plan, pr); rt.Carrier != "" || len(rt.Refused) != 1 {
+			t.Errorf("%s: carrier %q, refused %v; want one refusal", name, rt.Carrier, rt.Refused)
+		}
+	}
+
+	// A flag no single request carries is refused as before: the trial
+	// does not widen what bd list can say.
+	ready, err := BuildPlan("list", []string{"ready"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rt := Choose(ready, offered); rt.Carrier == CarrierListOperation {
+		t.Errorf("--ready went to the list operation: %+v", rt)
+	}
+}

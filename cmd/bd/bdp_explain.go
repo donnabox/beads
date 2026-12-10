@@ -79,6 +79,7 @@ Examples:
 		if err != nil {
 			return bdpLocalError("%v", err)
 		}
+		profile.ListAsOperation = routedListAsOperation()
 		line := explainLine(args)
 		if err := explainPrint(os.Stdout, mode, line, profile, plan, bdproute.Choose(plan, profile)); err != nil {
 			return bdpLocalError("printing the explanation: %v", err)

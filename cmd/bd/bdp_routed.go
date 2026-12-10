@@ -66,7 +66,9 @@ type routedProfileRecord struct {
 }
 
 func (r routedProfileRecord) profile() bdproute.Profile {
-	return bdproute.NewProfile(r.Service, r.Core, r.Reflect, r.Members)
+	pr := bdproute.NewProfile(r.Service, r.Core, r.Reflect, r.Members)
+	pr.ListAsOperation = routedListAsOperation()
+	return pr
 }
 
 // discoverRoutedProfile reads a service's capabilities and reflected
@@ -217,7 +219,8 @@ func routedRun(cmd *cobra.Command, command string, args []string, target httpcli
 	if len(rt.Refused) > 0 {
 		return refuse(rt.Refused...)
 	}
-	if rt.Carrier != bdproute.Commands[command].Primitive {
+	listOperation := rt.Carrier == bdproute.CarrierListOperation
+	if !listOperation && rt.Carrier != bdproute.Commands[command].Primitive {
 		return bdpLocalError("bd %s would be sent as %q, which bd does not send yet", command, rt.Carrier)
 	}
 	req, err := bdproute.Lower(in, profile)
@@ -228,7 +231,11 @@ func routedRun(cmd *cobra.Command, command string, args []string, target httpcli
 	if err != nil {
 		return bdpLocalError("%v", err)
 	}
-	err = routedSend(ctx, conn, mode, serverURL, req)
+	if listOperation {
+		err = routedSendListOperation(ctx, conn, mode, serverURL, req)
+	} else {
+		err = routedSend(ctx, conn, mode, serverURL, req)
+	}
 	var exit *exitError
 	if errors.As(err, &exit) && exit.Code == bdpExitNotSupported {
 		// The record said the service would take this. It is out of date.
@@ -351,16 +358,7 @@ func routedSend(ctx context.Context, conn *httpclient.Conn, mode, serverURL stri
 		if res.Page == nil {
 			return bdpReportProblem(os.Stdout, mode, "list", serverURL, res.Status, res.Problem)
 		}
-		page := res.Page
-		if req.OmitHere {
-			if page, err = routedOmit(page, req.Omit); err != nil {
-				return bdpLocalError("reading the answer: %v", err)
-			}
-		}
-		if err := bdpPrint(os.Stdout, mode, page, true); err != nil {
-			return bdpLocalError("printing the answer: %v", err)
-		}
-		return nil
+		return routedPrintPage(mode, req, res.Page)
 
 	case "create":
 		doc := map[string]any{"type": req.Type, "body": req.Body}

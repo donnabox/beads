@@ -75,6 +75,30 @@ func (c *Client) list(ctx context.Context, p ListParams) (*ListResult, error) {
 	return c.readPage(ctx, "list", BDPListPath, query)
 }
 
+// PullPage reads one page of a channel with BDP `pull`, in the page
+// pattern: GET {channel}/-/pull. after resumes after a cursor an earlier page
+// gave; a read with none starts at the channel's first event. Any answer the
+// service gives is a ListResult; an error is returned only when no answer
+// could be read. It is meaningful only for a ProtocolBDP client.
+func (c *Client) PullPage(ctx context.Context, channel string, limit int, after string) (*ListResult, error) {
+	if c.protocol != ProtocolBDP {
+		return nil, fmt.Errorf("%s: the client speaks %s, not %s", OpPull, c.Protocol(), ProtocolBDP)
+	}
+	id, err := ParsePathID(channel)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", OpPull, err)
+	}
+	query := url.Values{"format": {"page"}}
+	if limit > 0 {
+		query.Set("limit", strconv.Itoa(limit))
+	}
+	if after != "" {
+		query.Set("after", after)
+	}
+	res, err := c.readPage(ctx, OpPull, id+"/-/pull", query)
+	return res, c.relabel(err)
+}
+
 // readPage sends one windowed read (list, revisions) and returns the page on
 // a 2xx, otherwise the service's Problem, retrying once after a credential
 // refresh on 401. An error is returned only when no answer was read.

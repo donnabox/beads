@@ -2,12 +2,16 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/steveyegge/beads/internal/bdproute"
+	"github.com/steveyegge/beads/internal/config"
+	"github.com/steveyegge/beads/internal/httpclient"
 	"github.com/steveyegge/beads/internal/httpclient/wire"
 )
 
@@ -19,6 +23,15 @@ func routedListParams(req bdproute.Request) wire.ListParams {
 	if len(req.Sort) > 0 {
 		params.Sort, _ = json.Marshal(req.Sort)
 	}
+	if selector := routedListSelector(req); len(selector) > 0 {
+		params.Select, _ = json.Marshal(selector)
+	}
+	return params
+}
+
+// routedListSelector is the selector a list sends: what to leave out of
+// each resource, unless bd does that itself, and what to expand.
+func routedListSelector(req bdproute.Request) map[string][]string {
 	selector := map[string][]string{}
 	if len(req.Omit) > 0 && !req.OmitHere {
 		selector["omit"] = req.Omit
@@ -26,10 +39,88 @@ func routedListParams(req bdproute.Request) wire.ListParams {
 	if len(req.Expand) > 0 {
 		selector["expand"] = req.Expand
 	}
-	if len(selector) > 0 {
-		params.Select, _ = json.Marshal(selector)
+	return selector
+}
+
+// routedPrintPage prints a page of resources, after leaving out of each
+// what the service could not.
+func routedPrintPage(mode string, req bdproute.Request, page json.RawMessage) error {
+	if req.OmitHere {
+		var err error
+		if page, err = routedOmit(page, req.Omit); err != nil {
+			return bdpLocalError("reading the answer: %v", err)
+		}
 	}
-	return params
+	if err := bdpPrint(os.Stdout, mode, page, true); err != nil {
+		return bdpLocalError("printing the answer: %v", err)
+	}
+	return nil
+}
+
+// routedListCarrierKey is the setting that picks how bd list is sent to a
+// BDP service: "primitive", the default, is Core's list, one request.
+// "operation" is a trial of the standard library's experimental list
+// operation (gastownhall/bdp#804), which returns a channel that bd then
+// reads with one pull: two requests. It is read as BD_BDP_LIST_CARRIER too.
+const routedListCarrierKey = "bdp.list-carrier"
+
+// routedListOp is the operation's path, as the specification gives it.
+const routedListOp = "stdlib/" + bdproute.ListOperation
+
+func routedListAsOperation() bool {
+	return strings.TrimSpace(config.GetString(routedListCarrierKey)) == "operation"
+}
+
+// routedSendListOperation sends a list as the trial's two requests: the
+// call, which carries the filter, the order and the selector once and
+// answers with a reference to a channel, and one pull of that channel's
+// first page. The page prints as the primitive's does.
+func routedSendListOperation(ctx context.Context, conn *httpclient.Conn, mode, serverURL string, req bdproute.Request) error {
+	var args []wire.CallArgument
+	if len(req.Where) > 0 {
+		args = append(args, wire.CallArgument{Name: "where", Value: req.Where})
+	}
+	if len(req.Sort) > 0 {
+		args = append(args, wire.CallArgument{Name: "sort", Value: req.Sort})
+	}
+	if selector := routedListSelector(req); len(selector) > 0 {
+		args = append(args, wire.CallArgument{Name: "select", Value: selector})
+	}
+	called, err := conn.Call(ctx, routedListOp, args)
+	if err != nil {
+		return bdpLocalError("%v", err)
+	}
+	if called.Problem != nil {
+		return bdpReportProblem(os.Stdout, mode, routedListOp, serverURL, called.Status, called.Problem)
+	}
+	var outcome struct {
+		Value struct {
+			ID string `json:"id"`
+		} `json:"value"`
+	}
+	if called.Kind != "success" || json.Unmarshal(called.Outcome, &outcome) != nil || outcome.Value.ID == "" {
+		return bdpLocalError("%s at %s did not answer with a reference to a channel: %s", routedListOp, serverURL, bytes.TrimSpace(called.Outcome))
+	}
+	channel := outcome.Value.ID
+	res, err := conn.PullPage(ctx, channel, req.Limit, "")
+	if err != nil {
+		return bdpLocalError("%v", err)
+	}
+	if res.Page == nil {
+		return bdpReportProblem(os.Stdout, mode, "pull", serverURL, res.Status, res.Problem)
+	}
+	if err := routedPrintPage(mode, req, res.Page); err != nil {
+		return err
+	}
+	// A cursor means nothing without its channel, so bd names the channel
+	// whenever more remains.
+	var page struct {
+		Cursor string `json:"cursor"`
+	}
+	if json.Unmarshal(res.Page, &page) == nil && page.Cursor != "" {
+		fmt.Fprintf(os.Stderr, "More remain on channel %s, which the service may retire.\n", channel)
+	}
+	return nil
 }
 
 // routedOmit returns page with the members the pointers name left out of

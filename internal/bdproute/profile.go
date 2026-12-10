@@ -53,6 +53,11 @@ type Profile struct {
 	// dependents). No published issue package does yet
 	// (gastownhall/bdp#737, section 6), so NewProfile leaves it false.
 	IssueProjections bool `json:"issueProjections"`
+	// ListAsOperation is the client's choice, not the service's: send bd
+	// list as the standard library's list operation and one pull, where
+	// the service reflects it. It is a trial, off unless the user's
+	// bdp.list-carrier setting turns it on.
+	ListAsOperation bool `json:"listAsOperation,omitempty"`
 
 	core map[string]map[string]any
 }
@@ -124,6 +129,22 @@ func (pr Profile) Advertises(need string) bool {
 		}
 	}
 	return false
+}
+
+// ListOperation is the standard library's experimental list operation
+// (stdlib section 2.7, gastownhall/bdp#804): it returns a channel, which
+// the caller reads with pull.
+const ListOperation = "list"
+
+// CarrierListOperation is the route of a bd list sent that way: two
+// requests, where every other route is one.
+const CarrierListOperation = "call " + ListOperation + ", then pull"
+
+// reflectsStdlib reports whether the service reflects the standard library
+// operation.
+func (pr Profile) reflectsStdlib(name string) bool {
+	i := sort.SearchStrings(pr.Stdlib, name)
+	return i < len(pr.Stdlib) && pr.Stdlib[i] == name
 }
 
 // MaxLimit is the largest page the service says the primitive gives, or 0
