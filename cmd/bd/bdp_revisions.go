@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 
 	"github.com/spf13/cobra"
@@ -122,7 +123,7 @@ Examples:
 func bdpPrintHistory(mode string, page json.RawMessage) error {
 	switch mode {
 	case "text":
-		return bdpPrintResourceTable(os.Stdout, page, true)
+		return bdpSanitized(os.Stdout, func(w io.Writer) error { return bdpPrintResourceTable(w, page, true) })
 	case "markdown":
 		md, err := bdpmd.Render(page, bdpmd.Options{Scope: bdpAnswerScope, Page: true, History: true})
 		if err != nil {
