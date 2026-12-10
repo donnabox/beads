@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/steveyegge/beads/internal/timeparsing"
 )
@@ -60,6 +61,13 @@ type Request struct {
 	Limit int         `json:"limit,omitempty"`
 	// Expand names the references a read asks the service to inline.
 	Expand []string `json:"expand,omitempty"`
+	// Sort is list's ordering, first key first.
+	Sort []SortKey `json:"sort,omitempty"`
+	// Omit names the members a list leaves out of each resource, as JSON
+	// Pointers. Where OmitHere is set the service takes no selector on
+	// list, so bd leaves them out of the answer itself.
+	Omit     []string `json:"omit,omitempty"`
+	OmitHere bool     `json:"omitHere,omitempty"`
 	// Outbound and Inbound ask a get to also return the relationships
 	// that start or end at the resource.
 	Outbound *EdgeSelect `json:"outbound,omitempty"`
@@ -71,6 +79,13 @@ type Request struct {
 	// Delete.
 	Cascade bool `json:"cascade,omitempty"`
 	DryRun  bool `json:"dryRun,omitempty"`
+}
+
+// SortKey is one ordering term of a list (core.lumen#SortKey). Direction is
+// empty for ascending, which is Core's default.
+type SortKey struct {
+	Field     []string `json:"field"`
+	Direction string   `json:"direction,omitempty"`
 }
 
 // EdgeSelect is one relationships clause of a get's selector: which edges on
@@ -119,6 +134,35 @@ const DoneStatus = "closed"
 
 // DefaultListLimit is bd list's page size when --limit is not given.
 const DefaultListLimit = 50
+
+// gateType and infraTypes are the issue types bd list leaves out unless a
+// flag asks for them, as native bd does. Each is left out by its exact type
+// path. Native bd reads the infrastructure set from the workspace's
+// configuration; over BDP it is this fixed set.
+var (
+	gateType   = IssueType + "/gate"
+	infraTypes = []string{IssueType + "/agent", IssueType + "/role", IssueType + "/message"}
+)
+
+// briefOmit is the free-form text --brief leaves out of each row.
+var briefOmit = []string{"/body/description", "/body/design", "/body/acceptanceCriteria", "/body/notes", "/body/payload", "/body/waiters"}
+
+// listSorts maps bd list's --sort names to the field each orders by and
+// the direction native bd gives it.
+var listSorts = map[string]SortKey{
+	"priority": {Field: []string{"body", "priority"}},
+	"created":  {Field: []string{"createdAt"}, Direction: "desc"},
+	"updated":  {Field: []string{"provenance", "committedAt"}, Direction: "desc"},
+	"closed":   {Field: []string{"body", "closedAt"}, Direction: "desc"},
+	"status":   {Field: []string{"body", "status"}},
+	"id":       {Field: []string{"id"}},
+	"title":    {Field: []string{"body", "title"}},
+	"type":     {Field: []string{"type"}},
+	"assignee": {Field: []string{"body", "assignee"}},
+}
+
+// molTypes is the molecule types --mol-type takes (issue.lumen#MolType).
+var molTypes = map[string]bool{"swarm": true, "patrol": true, "work": true}
 
 // property is where a flag's value lives in an Issue, and how the text the
 // user typed becomes its JSON value.
@@ -332,6 +376,13 @@ func lowerList(in Input, pr Profile, req *Request) error {
 	typ := IssueType
 	showClosed := false
 	req.Limit = DefaultListLimit
+	// all lifts the limit unless --limit is typed. overdue keeps closed
+	// issues out whatever else is said. The three hide flags say which of
+	// bd list's default type exclusions to lift.
+	all, limited, overdue := false, false, false
+	showGates, showInfra := false, false
+	var excluded []string
+	sortBy, reverse, sorted := "", false, false
 	var where []Condition
 	compare := func(field []string, op string, value any) {
 		where = append(where, Condition{"kind": "compare", "field": field, "op": op, "value": value})
@@ -342,7 +393,9 @@ func lowerList(in Input, pr Profile, req *Request) error {
 		switch f {
 		case "all":
 			showClosed = true
+			all = true
 		case "limit":
+			limited = true
 			n, err := strconv.Atoi(v)
 			if err != nil || n < 0 {
 				return fmt.Errorf("--limit %q: want a count of 0 or more", v)
@@ -406,20 +459,131 @@ func lowerList(in Input, pr Profile, req *Request) error {
 				}
 				compare([]string{"metadata", k}, "eq", val)
 			}
+		case "exclude-type":
+			for _, name := range splitList(values) {
+				t, err := subtype(name)
+				if err != nil {
+					return err
+				}
+				excluded = append(excluded, t)
+			}
+		case "pinned":
+			compare(body("pinned"), "eq", true)
+		case "overdue":
+			overdue = true
+			compare(body("dueAt"), "lt", in.Now.UTC().Format(time.RFC3339))
+		case "spec":
+			// A prefix, as a range. Core orders strings by code point, so
+			// the strings that start with v are those from v up to, but
+			// not including, v with its last character stepped up by
+			// one. Two compares say it, with no pattern dialect.
+			if v == "" {
+				return fmt.Errorf("--spec: want a spec id prefix")
+			}
+			compare(body("specId"), "ge", v)
+			if end := prefixEnd(v); end != "" {
+				compare(body("specId"), "lt", end)
+			}
+		case "mol-type":
+			if !molTypes[v] {
+				return fmt.Errorf("--mol-type %q: want swarm, patrol or work", v)
+			}
+			compare(body("molType"), "eq", v)
+		case "include-all-types":
+			showGates, showInfra = true, true
+		case "include-gates":
+			showGates = true
+		case "include-infra":
+			showInfra = true
+		case "include-templates", "include-ephemeral":
+			// Nothing to lift: over BDP bd hides neither. A template is
+			// one whose isTemplate is true, and "false or not there"
+			// is an OR, which one flat filter cannot say. The storage
+			// class is optional on the wire, so a condition on it would
+			// drop every resource that does not state one.
+		case "sort":
+			if _, ok := listSorts[v]; !ok {
+				return fmt.Errorf("--sort %q: want priority, created, updated, closed, status, id, title, type or assignee", v)
+			}
+			sortBy, sorted = v, true
+		case "reverse":
+			reverse, sorted = true, true
+		case "brief":
+			req.Omit = append(req.Omit, briefOmit...)
+		case "skip-labels":
+			req.Omit = append(req.Omit, "/body/labels")
+		case "deps":
+			if v != "" && v != "scheduling" && v != "all" {
+				return fmt.Errorf("--deps %q: want scheduling or all", v)
+			}
+			req.Expand = append(req.Expand, "dependencies")
+		case "include-comments":
+			req.Expand = append(req.Expand, "comments")
+		case "format":
+			return &NotLoweredError{f, "bd does not draw the dependency graph from a BDP answer yet"}
 		default:
 			return &NotLoweredError{f, "list sends only the conditions bd has mapped so far"}
 		}
 	}
 	// An open issue is one with no closedAt: that is the issue package's
 	// own test, and the one signal bd keeps true on every service.
-	if !showClosed {
+	if !showClosed || overdue {
 		where = append(where, Condition{"kind": "missing", "field": body("closedAt")})
+	}
+	if all && !limited {
+		// Native --all is every row. One request is one page, so bd asks
+		// for the largest page the service says it gives.
+		req.Limit = pr.MaxLimit("list")
 	}
 	tc, err := typeCondition(pr, typ)
 	if err != nil {
 		return err
 	}
-	req.Where = append([]Condition{tc}, where...)
+	// The default type exclusions apply to a list of every issue type. A
+	// --type has already narrowed the list to one type and its subtypes.
+	if typ == IssueType {
+		if !showGates {
+			excluded = append(excluded, gateType)
+		}
+		if !showInfra {
+			excluded = append(excluded, infraTypes...)
+		}
+	}
+	hidden := make([]Condition, 0, len(excluded))
+	seen := map[string]bool{}
+	for _, t := range excluded {
+		if !seen[t] {
+			seen[t] = true
+			hidden = append(hidden, Condition{"kind": "compare", "field": []string{"type"}, "op": "ne", "value": t})
+		}
+	}
+	req.Where = append(append([]Condition{tc}, hidden...), where...)
+
+	// Order. Native bd list orders by priority, then id. bd asks for the
+	// same wherever the service sorts; elsewhere the order is the
+	// service's own, and a typed --sort or --reverse is refused.
+	if pr.Advertises("list.sort") {
+		key := listSorts["priority"]
+		if sortBy != "" {
+			key = listSorts[sortBy]
+		}
+		if reverse {
+			key.Direction = map[string]string{"": "desc", "desc": ""}[key.Direction]
+		}
+		req.Sort = []SortKey{key}
+		if sortBy != "id" {
+			req.Sort = append(req.Sort, listSorts["id"])
+		}
+	} else if sorted {
+		return &NeedsError{"ordering this bd list", "list.sort"}
+	}
+
+	// The selector. Expanding needs the service; leaving members out bd
+	// can do itself on the answer.
+	if len(req.Expand) > 0 && !pr.Advertises("list.selector") {
+		return &NeedsError{"this bd list", "list.selector"}
+	}
+	req.OmitHere = len(req.Omit) > 0 && !pr.Advertises("list.selector")
 	for _, c := range req.Where {
 		kind, _ := c["kind"].(string)
 		if kind != "is-type" && kind != "isType" && !pr.Advertises("list.conditions."+kind) {
@@ -427,6 +591,25 @@ func lowerList(in Input, pr Profile, req *Request) error {
 		}
 	}
 	return nil
+}
+
+// prefixEnd is the least string, in code point order, that is greater than
+// every string starting with prefix: prefix with its last character stepped
+// up by one. A last character with nothing above it is dropped and the one
+// before it stepped instead. It is empty when no string is greater.
+func prefixEnd(prefix string) string {
+	runes := []rune(prefix)
+	for i := len(runes) - 1; i >= 0; i-- {
+		next := runes[i] + 1
+		// The surrogate range holds no characters.
+		if next >= 0xD800 && next <= 0xDFFF {
+			next = 0xE000
+		}
+		if next <= unicode.MaxRune {
+			return string(runes[:i]) + string(next)
+		}
+	}
+	return ""
 }
 
 // splitList flattens repeated and comma-separated values.

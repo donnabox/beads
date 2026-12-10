@@ -126,6 +126,16 @@ func (pr Profile) Advertises(need string) bool {
 	return false
 }
 
+// MaxLimit is the largest page the service says the primitive gives, or 0
+// when it states none.
+func (pr Profile) MaxLimit(primitive string) int {
+	n, _ := pr.core[primitive]["maxLimit"].(float64)
+	if n < 0 {
+		return 0
+	}
+	return int(n)
+}
+
 // HasOperation reports whether the service reflects the operation, in the
 // standard library or the issue package.
 func (pr Profile) HasOperation(name string) bool {

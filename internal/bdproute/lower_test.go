@@ -29,6 +29,20 @@ func kebab(t *testing.T) Profile {
 		"create":{},"patch":{"ifRevision":true,"precondition":true},"delete":{"ifRevision":true,"precondition":true,"dryRun":true}}`), false, nil)
 }
 
+// capped is a service whose list sorts, takes a selector and states its
+// largest page.
+func capped(t *testing.T) Profile {
+	return NewProfile("capped", caps(t, `{"list":{"conditions":["compare","has","missing","is-type"],"selector":true,"sort":true,"maxLimit":200}}`), false, nil)
+}
+
+// hiddenInfra is the infrastructure types bd list leaves out by default,
+// and hidden is those and gates: what a list of every issue type carries
+// after its type condition.
+const (
+	hiddenInfra = `{"field":["type"],"kind":"compare","op":"ne","value":"issue/agent"},{"field":["type"],"kind":"compare","op":"ne","value":"issue/role"},{"field":["type"],"kind":"compare","op":"ne","value":"issue/message"}`
+	hidden      = `{"field":["type"],"kind":"compare","op":"ne","value":"issue/gate"},` + hiddenInfra
+)
+
 // edged is a service that returns a resource's relationships with it, and a
 // summary of the resource at the far end of each (the gastownhall/bdp#770
 // sketch). narrow returns a reference to the far end and nothing more.
@@ -89,17 +103,38 @@ func TestLowerRequests(t *testing.T) {
 			`{"primitive":"get","id":"bd-1","expand":["comments"]}`},
 
 		{"a bare list is the open issues", kebab, "list", nil, "", nil,
-			`{"primitive":"list","where":[{"kind":"is-type","match":"is-a","type":{"type":"issue"}},{"field":["body","closedAt"],"kind":"missing"}],"limit":50}`},
+			`{"primitive":"list","where":[{"kind":"is-type","match":"is-a","type":{"type":"issue"}},` + hidden + `,{"field":["body","closedAt"],"kind":"missing"}],"limit":50}`},
 		{"a service that says isType gets its form", store, "list", nil, "", nil,
-			`{"primitive":"list","where":[{"exact":false,"kind":"isType","type":"issue"},{"field":["body","closedAt"],"kind":"missing"}],"limit":50}`},
+			`{"primitive":"list","where":[{"exact":false,"kind":"isType","type":"issue"},` + hidden + `,{"field":["body","closedAt"],"kind":"missing"}],"limit":50}`},
 		{"a status condition shows closed issues too", kebab, "list", nil, "", map[string][]string{"status": one("closed"), "limit": one("5")},
-			`{"primitive":"list","where":[{"kind":"is-type","match":"is-a","type":{"type":"issue"}},{"field":["body","status"],"kind":"compare","op":"eq","value":"closed"}],"limit":5}`},
+			`{"primitive":"list","where":[{"kind":"is-type","match":"is-a","type":{"type":"issue"}},` + hidden + `,{"field":["body","status"],"kind":"compare","op":"eq","value":"closed"}],"limit":5}`},
 		{"several statuses are one in", kebab, "list", nil, "", map[string][]string{"status": {"open,blocked", "in_progress"}},
-			`{"primitive":"list","where":[{"kind":"is-type","match":"is-a","type":{"type":"issue"}},{"field":["body","status"],"kind":"compare","op":"in","value":["open","blocked","in_progress"]}],"limit":50}`},
+			`{"primitive":"list","where":[{"kind":"is-type","match":"is-a","type":{"type":"issue"}},` + hidden + `,{"field":["body","status"],"kind":"compare","op":"in","value":["open","blocked","in_progress"]}],"limit":50}`},
+		// A --type names one type, so the default exclusions are not sent.
+		// --all with no --limit lifts the page size; kebab states no largest page.
 		{"a type narrows the type condition", kebab, "list", nil, "", map[string][]string{"type": one("bug"), "priority-max": one("P1"), "all": one("true")},
-			`{"primitive":"list","where":[{"kind":"is-type","match":"is-a","type":{"type":"issue/bug"}},{"field":["body","priority"],"kind":"compare","op":"le","value":1}],"limit":50}`},
+			`{"primitive":"list","where":[{"kind":"is-type","match":"is-a","type":{"type":"issue/bug"}},{"field":["body","priority"],"kind":"compare","op":"le","value":1}]}`},
 		{"times compare the envelope or the body", kebab, "list", nil, "", map[string][]string{"created-after": one("2026-12-01"), "no-assignee": one("true")},
-			`{"primitive":"list","where":[{"kind":"is-type","match":"is-a","type":{"type":"issue"}},{"field":["createdAt"],"kind":"compare","op":"gt","value":"2026-12-01T00:00:00Z"},{"field":["body","assignee"],"kind":"missing"},{"field":["body","closedAt"],"kind":"missing"}],"limit":50}`},
+			`{"primitive":"list","where":[{"kind":"is-type","match":"is-a","type":{"type":"issue"}},` + hidden + `,{"field":["createdAt"],"kind":"compare","op":"gt","value":"2026-12-01T00:00:00Z"},{"field":["body","assignee"],"kind":"missing"},{"field":["body","closedAt"],"kind":"missing"}],"limit":50}`},
+		{"exclude-type adds to the hidden types, and include-gates lifts one", kebab, "list", nil, "", map[string][]string{"exclude-type": {"bug,epic"}, "include-gates": one("true")},
+			`{"primitive":"list","where":[{"kind":"is-type","match":"is-a","type":{"type":"issue"}},{"field":["type"],"kind":"compare","op":"ne","value":"issue/bug"},{"field":["type"],"kind":"compare","op":"ne","value":"issue/epic"},` + hiddenInfra + `,{"field":["body","closedAt"],"kind":"missing"}],"limit":50}`},
+		{"include-all-types hides nothing", kebab, "list", nil, "", map[string][]string{"include-all-types": one("true"), "include-templates": one("true"), "include-ephemeral": one("true")},
+			`{"primitive":"list","where":[{"kind":"is-type","match":"is-a","type":{"type":"issue"}},{"field":["body","closedAt"],"kind":"missing"}],"limit":50}`},
+		{"pinned, a molecule type, a spec prefix and overdue are compares", kebab, "list", nil, "", map[string][]string{
+			"all": one("true"), "mol-type": one("swarm"), "overdue": one("true"), "pinned": one("true"), "spec": one("docs/")},
+			`{"primitive":"list","where":[{"kind":"is-type","match":"is-a","type":{"type":"issue"}},` + hidden + `,{"field":["body","molType"],"kind":"compare","op":"eq","value":"swarm"},{"field":["body","dueAt"],"kind":"compare","op":"lt","value":"2026-12-09T10:00:00Z"},{"field":["body","pinned"],"kind":"compare","op":"eq","value":true},{"field":["body","specId"],"kind":"compare","op":"ge","value":"docs/"},{"field":["body","specId"],"kind":"compare","op":"lt","value":"docs0"},{"field":["body","closedAt"],"kind":"missing"}]}`},
+		{"where the service sorts, the order is native bd's, and --all asks for its largest page", capped, "list", nil, "", map[string][]string{"all": one("true")},
+			`{"primitive":"list","where":[{"kind":"is-type","match":"is-a","type":{"type":"issue"}},` + hidden + `],"limit":200,"sort":[{"field":["body","priority"]},{"field":["id"]}]}`},
+		{"--sort created is newest first, and --reverse turns it round", capped, "list", nil, "", map[string][]string{"sort": one("created"), "reverse": one("true"), "status": one("open")},
+			`{"primitive":"list","where":[{"kind":"is-type","match":"is-a","type":{"type":"issue"}},` + hidden + `,{"field":["body","status"],"kind":"compare","op":"eq","value":"open"}],"limit":50,"sort":[{"field":["createdAt"]},{"field":["id"]}]}`},
+		{"--sort id needs no tie-break", capped, "list", nil, "", map[string][]string{"sort": one("id"), "reverse": one("true"), "type": one("bug")},
+			`{"primitive":"list","where":[{"kind":"is-type","match":"is-a","type":{"type":"issue/bug"}},{"field":["body","closedAt"],"kind":"missing"}],"limit":50,"sort":[{"field":["id"],"direction":"desc"}]}`},
+		{"--brief is the selector's omit where list takes a selector", capped, "list", nil, "", map[string][]string{"brief": one("true"), "skip-labels": one("true"), "type": one("bug")},
+			`{"primitive":"list","where":[{"kind":"is-type","match":"is-a","type":{"type":"issue/bug"}},{"field":["body","closedAt"],"kind":"missing"}],"limit":50,"sort":[{"field":["body","priority"]},{"field":["id"]}],"omit":["/body/description","/body/design","/body/acceptanceCriteria","/body/notes","/body/payload","/body/waiters","/body/labels"]}`},
+		{"elsewhere bd leaves the members out of the answer itself", kebab, "list", nil, "", map[string][]string{"skip-labels": one("true"), "type": one("bug")},
+			`{"primitive":"list","where":[{"kind":"is-type","match":"is-a","type":{"type":"issue/bug"}},{"field":["body","closedAt"],"kind":"missing"}],"limit":50,"omit":["/body/labels"],"omitHere":true}`},
+		{"--deps and --include-comments expand on the one list", capped, "list", nil, "", map[string][]string{"deps": one("all"), "include-comments": one("true"), "type": one("bug"), "sort": one("priority")},
+			`{"primitive":"list","where":[{"kind":"is-type","match":"is-a","type":{"type":"issue/bug"}},{"field":["body","closedAt"],"kind":"missing"}],"limit":50,"expand":["dependencies","comments"],"sort":[{"field":["body","priority"]},{"field":["id"]}]}`},
 
 		{"create fills bd's defaults", kebab, "create", nil, "A title", nil,
 			`{"primitive":"create","type":"issue/task","body":{"priority":2,"status":"open","title":"A title"}}`},
@@ -160,7 +195,12 @@ func TestLowerRefusals(t *testing.T) {
 		{"a status change needs the guard", bare, "update", []string{"a"}, map[string][]string{"status": one("open")}, true, "patch.precondition"},
 		{"a preview needs the dry run", bare, "delete", []string{"a"}, nil, true, "delete.dryRun"},
 		{"two ids are not one request", kebab(t), "show", []string{"a", "b"}, nil, false, "takes one id"},
-		{"a flag bd has not mapped", kebab(t), "list", nil, map[string][]string{"overdue": one("true")}, false, "cannot send --overdue over BDP yet"},
+		{"a flag bd has not built", capped(t), "list", nil, map[string][]string{"format": one("dot")}, false, "cannot send --format over BDP yet"},
+		{"an order where the service does not sort", kebab(t), "list", nil, map[string][]string{"reverse": one("true")}, true, "list.sort"},
+		{"an expansion where list takes no selector", kebab(t), "list", nil, map[string][]string{"deps": one("")}, true, "list.selector"},
+		{"a molecule type that is none", kebab(t), "list", nil, map[string][]string{"mol-type": one("herd")}, false, "want swarm, patrol or work"},
+		{"a sort field that is none", capped(t), "list", nil, map[string][]string{"sort": one("mood")}, false, "--sort \"mood\""},
+		{"a type to exclude that is no type", kebab(t), "list", nil, map[string][]string{"exclude-type": one("a/b")}, false, "want one issue type"},
 		{"a bad priority", kebab(t), "update", []string{"a"}, map[string][]string{"priority": one("9")}, false, "priority from 0 to 4"},
 		{"an update with nothing to change", kebab(t), "update", []string{"a"}, map[string][]string{"if-status": one("open")}, false, "something to change"},
 		{"a create with no title", kebab(t), "create", nil, nil, false, "needs a title"},
@@ -181,5 +221,25 @@ func TestLowerRefusals(t *testing.T) {
 	got, err := lowered(t, stage2(t), "update", []string{"a"}, "", map[string][]string{"title": one("x")})
 	if err != nil || strings.Contains(got, "precondition") {
 		t.Errorf("update on a hosting service: %s, %v", got, err)
+	}
+}
+
+func TestPrefixEnd(t *testing.T) {
+	for prefix, want := range map[string]string{
+		"docs/":                "docs0",
+		"a":                    "b",
+		"a\U0010FFFF":          "b",
+		"\U0010FFFF":           "",
+		"a\uD7FF":              "a\uE000",
+		"spec-\u00e9":          "spec-\u00ea",
+		"\U0010FFFF\U0010FFFF": "",
+	} {
+		if got := prefixEnd(prefix); got != want {
+			t.Errorf("prefixEnd(%q) = %q, want %q", prefix, got, want)
+		}
+		// Every string that starts with the prefix sorts below its end.
+		if want != "" && !(prefix+"\U0010FFFF" < want) {
+			t.Errorf("prefixEnd(%q) = %q does not bound the prefix", prefix, want)
+		}
 	}
 }

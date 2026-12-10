@@ -27,6 +27,9 @@ type ListParams struct {
 	// Select is the selector (core.lumen#selector), as JSON: the complete
 	// form, which carries include, omit and expand together.
 	Select json.RawMessage
+	// Sort is the ordering ([core.lumen#SortKey]), as JSON. A service
+	// that does not advertise sort refuses it.
+	Sort json.RawMessage
 	// Limit caps the page; 0 sends none, so the service's maxLimit bounds it.
 	Limit int
 	// After resumes after this cursor (exclusive).
@@ -59,6 +62,9 @@ func (c *Client) list(ctx context.Context, p ListParams) (*ListResult, error) {
 	}
 	if len(p.Select) > 0 {
 		query.Set("select", string(p.Select))
+	}
+	if len(p.Sort) > 0 {
+		query.Set("sort", string(p.Sort))
 	}
 	if p.Limit > 0 {
 		query.Set("limit", strconv.Itoa(p.Limit))

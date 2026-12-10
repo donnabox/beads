@@ -344,16 +344,20 @@ func routedSend(ctx context.Context, conn *httpclient.Conn, mode, serverURL stri
 		return nil
 
 	case "list":
-		params := wire.ListParams{Limit: req.Limit}
-		params.Where, _ = json.Marshal(req.Where)
-		res, err := conn.List(ctx, params)
+		res, err := conn.List(ctx, routedListParams(req))
 		if err != nil {
 			return bdpLocalError("%v", err)
 		}
 		if res.Page == nil {
 			return bdpReportProblem(os.Stdout, mode, "list", serverURL, res.Status, res.Problem)
 		}
-		if err := bdpPrint(os.Stdout, mode, res.Page, true); err != nil {
+		page := res.Page
+		if req.OmitHere {
+			if page, err = routedOmit(page, req.Omit); err != nil {
+				return bdpLocalError("reading the answer: %v", err)
+			}
+		}
+		if err := bdpPrint(os.Stdout, mode, page, true); err != nil {
 			return bdpLocalError("printing the answer: %v", err)
 		}
 		return nil

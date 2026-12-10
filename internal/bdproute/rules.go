@@ -71,7 +71,7 @@ func init() {
 
 	// list
 	add("list", Rule{Class: Primitive, Step: readSet, Needs: []string{"list.conditions.compare"}, Why: "a compare condition"},
-		"assignee status type exclude-type priority priority-min priority-max external-ref mol-type wisp-type pinned no-pinned overdue spec id "+
+		"assignee status type exclude-type priority priority-min priority-max external-ref mol-type pinned overdue spec id "+
 			"closed-after closed-before created-after created-before defer-after defer-before due-after due-before updated-after updated-before metadata-field")
 	add("list", Rule{Class: Primitive, Step: readSet, Needs: []string{"list.conditions.missing"}, Why: "a missing condition"},
 		"no-assignee")
@@ -79,6 +79,8 @@ func init() {
 		"deferred has-metadata-key")
 	add("list", Rule{Class: Primitive, Step: readSet, Needs: []string{"list.conditions.matches"}, Why: "a matches condition (substring; the case rule is unspecified)"},
 		"title title-contains desc-contains notes-contains external-contains")
+	add("list", Rule{Class: Projection, Step: readSet, Why: "compare on a wisp type, which no type in the issue package declares"},
+		"wisp-type")
 	add("list", Rule{Class: Projection, Step: readSet, Why: "contains, containsAny, excludes or missing, once labels projects values instead of references"},
 		"label label-any exclude-label no-labels")
 	add("list", Rule{Class: Projection, Step: readSet, Why: "compare or missing on a computed parent projection, which Issue does not declare yet"},
@@ -94,7 +96,7 @@ func init() {
 	add("list", Rule{Class: ClientOnly, Why: "display, and client-side guards"},
 		"flat tree pretty long no-pager watch max-rows")
 	add("list", Rule{Class: Generic, Step: readSet, Carrier: "query", Why: "an OR, or a pattern over each label: the standard library's query"},
-		"empty-description label-pattern label-regex")
+		"empty-description label-pattern label-regex no-pinned")
 	add("list", Rule{Class: Issue, Step: act, Carrier: "listReadyWork", Why: "readiness is the issue package's definition"},
 		"ready")
 	add("list", Rule{Class: NotPortable, Why: "Core pages by cursor only"},
