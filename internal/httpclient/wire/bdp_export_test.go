@@ -136,3 +136,31 @@ func TestBDPIDPercentIsLiteral(t *testing.T) {
 		}
 	}
 }
+
+// An import is one POST of the stream as JSON lines, with Core's strategy
+// as query parameters; a false member is not sent.
+func TestBDPImportSendsTheStreamAndItsStrategy(t *testing.T) {
+	const stream = `{"kind":"export-begin"}` + "\n" + `{"id":{"id":"a"}}` + "\n" + `{"kind":"export-end","count":1}` + "\n"
+	c, rec := newTestClient(t, Options{Protocol: ProtocolBDP}, nil, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"acceptedThrough":1,"complete":true}`)
+	})
+	res, err := c.Import(context.Background(), []byte(stream), ImportOptions{Dedup: true, DryRun: true})
+	if err != nil {
+		t.Fatalf("Import: %v", err)
+	}
+	if string(res.Answer) != `{"acceptedThrough":1,"complete":true}` || res.Problem != nil {
+		t.Errorf("answer %s, problem %s", res.Answer, res.Problem)
+	}
+	got := rec.at(t, 0)
+	if got.method != http.MethodPost || got.rawPath != "/-/import" || got.rawQuery != "dedup=true&dryRun=true" ||
+		got.header.Get("Content-Type") != "application/jsonl" || string(got.body) != stream {
+		t.Errorf("sent %s %s?%s as %s: %q", got.method, got.rawPath, got.rawQuery, got.header.Get("Content-Type"), got.body)
+	}
+	if _, err := c.Import(context.Background(), []byte(stream), ImportOptions{AllowStale: true}); err != nil {
+		t.Fatalf("Import: %v", err)
+	}
+	if got := rec.at(t, 1); got.rawQuery != "allowStale=true" {
+		t.Errorf("an import that admits stale records sent the query %q", got.rawQuery)
+	}
+}
