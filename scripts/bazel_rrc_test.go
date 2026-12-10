@@ -51,7 +51,7 @@ const (
 var bazelRRCReadLanes = []string{
 	"bazel-cmd-dolt", "bazel-dolt-int", "bazel-dolt-race", "bazel-doltserver",
 	"bazel-embedded", "bazel-integration", "bazel-proxied", "bazel-pure",
-	"bazel-server-storage", "bazel-test",
+	"bazel-served-bdp", "bazel-server-storage", "bazel-test",
 }
 
 // bazelRRCReadLines: the reader's .bazelrc.local lines; both are key neutral

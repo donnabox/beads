@@ -404,9 +404,9 @@ type nogoConfigurationRow struct {
 var nogoConfigurations = []nogoConfigurationRow{
 	{
 		name:      "race",
-		configs:   []string{"ci", "embedded", "doltserver", "doltserver-proxied", "dolt-race"},
+		configs:   []string{"ci", "embedded", "doltserver", "doltserver-proxied", "dolt-race", "served-bdp"},
 		owner:     bazelJobName,
-		nonOwners: []string{bazelEmbedJobName, bazelDoltJobName, bazelProxiedJobName, bazelDoltRaceJobName},
+		nonOwners: []string{bazelEmbedJobName, bazelDoltJobName, bazelProxiedJobName, bazelDoltRaceJobName, bazelServedBDPJobName},
 	},
 	{
 		name:                "integ",
