@@ -244,7 +244,7 @@
 
 ### `bd export`: one `export`
 
-12 flags: 6 primitive, 3 client only, 3 not portable.
+13 flags: 6 primitive, 4 client only, 3 not portable.
 
 | Flag | Kind | Needs | What it is |
 |---|---|---|---|
@@ -256,6 +256,7 @@
 | `--where` | primitive |  | one test in the one export's where, written FIELD OP VALUE |
 | `--no-memories` | client only |  | where the stream is written, or a note about a flag that is not sent |
 | `--output` | client only |  | where the stream is written, or a note about a flag that is not sent |
+| `--output-mode` | client only |  | accepted as the other routed commands take it, and changes nothing: an export is the service's own stream in every mode |
 | `--verbose` | client only |  | where the stream is written, or a note about a flag that is not sent |
 | `--exclude-owner` | not portable |  | who created an issue is in its provenance, which has no portable test yet |
 | `--include-memories` | not portable |  | bd remember's records are the local store's own; on a service, --all exports whatever it holds |

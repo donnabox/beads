@@ -250,7 +250,7 @@ func TestRuleTotals(t *testing.T) {
 		// query's own flags are arguments of the operation it calls; its
 		// --cursor is a pull.
 		"query":  {Primitive: 1, Generic: 4, ClientOnly: 3, NotPortable: 1},
-		"export": {Primitive: 6, ClientOnly: 3, NotPortable: 3},
+		"export": {Primitive: 6, ClientOnly: 4, NotPortable: 3},
 	}
 	for command, classes := range want {
 		got := map[Class]int{}
