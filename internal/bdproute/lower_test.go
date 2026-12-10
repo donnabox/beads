@@ -206,6 +206,7 @@ func TestLowerRefusals(t *testing.T) {
 		want    string
 	}{
 		{"listing issues needs a type condition", bare, "list", nil, nil, true, "list.conditions.is-type"},
+		{"a set of ids needs the in comparison, which is compare", NewProfile("no compare", caps(t, `{"list":{"conditions":["is-type","missing"]}}`), false, nil), "list", nil, map[string][]string{"id": {"a", "b"}}, true, "list.conditions.compare"},
 		{"a resumed list takes no filter again", bare, "list", nil, map[string][]string{"cursor": one("c1"), "priority-max": one("1")}, false, "--priority-max cannot be given with it"},
 		{"nor an order", bare, "list", nil, map[string][]string{"cursor": one("c1"), "sort": one("title")}, false, "--sort cannot be given with it"},
 		{"history has no audit events over BDP", bare, "history", []string{"a"}, map[string][]string{"events": one("true")}, false, "--events"},

@@ -430,7 +430,13 @@ func lowerList(in Input, pr Profile, req *Request) error {
 			}
 			typ = t
 		case "id":
-			compare(resourceID, "in", splitList(values))
+			// One id is an equality, which every service takes; a set
+			// needs "in".
+			if wanted := splitList(values); len(wanted) == 1 {
+				compare(resourceID, "eq", wanted[0])
+			} else {
+				compare(resourceID, "in", wanted)
+			}
 		case "has-metadata-key":
 			where = append(where, Condition{"kind": "has", "field": []string{"metadata", v}})
 		case "metadata-field":

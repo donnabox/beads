@@ -129,3 +129,22 @@ func TestListShorthand(t *testing.T) {
 		}
 	}
 }
+
+// One id is an equality on the text of the resource's id; several are a
+// set. Neither tests the id member itself, which is an object.
+func TestListByID(t *testing.T) {
+	pr := NewProfile("s", caps(t, `{"list":{"conditions":["compare","missing","is-type"]}}`), false, nil)
+	for want, ids := range map[string][]string{
+		`{"field":["id","id"],"kind":"compare","op":"eq","value":"a"}`:       {"a"},
+		`{"field":["id","id"],"kind":"compare","op":"in","value":["a","b"]}`: {"a,b"},
+	} {
+		req, err := Lower(Input{Command: "list", Flags: map[string][]string{"id": ids}}, pr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(req.Where)
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("--id %v lowered to %s, want a condition %s", ids, raw, want)
+		}
+	}
+}
