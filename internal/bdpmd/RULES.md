@@ -1,5 +1,10 @@
 # How an answer becomes markdown
 
+> **Parked, 2026-12-10.** This stays an experiment on this branch. `text` stays the default.
+> It is not in `bdp-cli.md` and not in 0.2.3. A rule is added only when someone using the
+> mode meets a real answer that reads badly, not from discussion. It is looked at again after
+> a few weeks of use.
+
 An experiment. `bd --output-mode markdown` prints a BDP answer as markdown. The idea is Chris
 Sells's. This file is the rule set as built, so it can be argued with. Nothing here is in
 `bdp-cli.md`, and nothing here touches the wire.
@@ -70,6 +75,13 @@ is cut, unreadable or not shown. The heading is in capitals. A member's heading 
 the member is, so the two cannot be confused.
 
 ## What is not settled
+
+- **A mixed list of resources.** Rule 9 gives every list of resources the summary table.
+  When the items share nothing, that is `id` and `type` and no more. Proposed, not built: the
+  table only when every item has a title or a name; otherwise each item prints as a labeled
+  entry (its id and type, then the members that fit on a line). No column is inferred.
+- **`status` and `priority` are issue-shaped names.** Without a schema the summary cannot do
+  better. A type that names its own summary members is what removes the guess.
 
 - **Rule 1, no escaping.** A `*` or `_` in a title can change how it renders. The other
   choice is to escape every string, which is exact when rendered and noisy when read raw.
