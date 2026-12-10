@@ -140,6 +140,18 @@ func TestRoutedPrintShow(t *testing.T) {
 		}
 	})
 
+	t.Run("a far end that is not an issue prints without a status or a priority", func(t *testing.T) {
+		answer := `{"id":{"id":"c/1"},"type":"collection","body":{},
+			"outbound":{"total":2,"items":[
+				{"type":"rel/entry","id":{"id":"e1"},"far":{"id":"posts/a"},"rep":{"id":{"id":"posts/a"},"type":"post","body":{"title":"A post"}}},
+				{"type":"rel/entry","id":{"id":"e2"},"far":{"id":"posts/b"},"rep":{"id":{"id":"posts/b"},"type":"post","body":{}}}]},
+			"inbound":{"total":0,"items":[]}}`
+		out, _ := print(t, "text", bothWays(true), answer)
+		if !strings.Contains(out, "ENTRY\n  → posts/a: A post\n  → posts/b\n") {
+			t.Errorf("plain far ends:\n%s", out)
+		}
+	})
+
 	t.Run("a cut list says how many there are", func(t *testing.T) {
 		answer := `{"id":{"id":"bd-1"},"type":"issue/task","body":{},
 			"outbound":{"total":0,"items":[]},

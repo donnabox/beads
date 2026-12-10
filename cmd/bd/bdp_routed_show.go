@@ -122,7 +122,10 @@ func routedPrintShow(out, errw io.Writer, mode string, req bdproute.Request, rep
 	}
 
 	// bare holds the edges whose far end came back as a reference only.
+	// plain holds those whose far end has a summary but is not an issue:
+	// it has no status and no priority, so it prints without them.
 	bare := map[*types.IssueWithDependencyMetadata]bool{}
+	plain := map[*types.IssueWithDependencyMetadata]bool{}
 	asked := map[string]*bdproute.EdgeSelect{"outbound": req.Outbound, "inbound": req.Inbound}
 	deps := func(direction string) []*types.IssueWithDependencyMetadata {
 		edges := returned[direction]
@@ -142,6 +145,7 @@ func routedPrintShow(out, errw io.Writer, mode string, req bdproute.Request, rep
 				if e.Rep.Body.Priority != nil {
 					dep.Priority = *e.Rep.Body.Priority
 				}
+				plain[dep] = e.Rep.Body.Status == "" && e.Rep.Body.Priority == nil
 			}
 			list = append(list, dep)
 		}
@@ -149,6 +153,10 @@ func routedPrintShow(out, errw io.Writer, mode string, req bdproute.Request, rep
 	}
 	line := func(glyph string, dep *types.IssueWithDependencyMetadata, direction string) string {
 		switch {
+		case plain[dep] && dep.Title != "":
+			return fmt.Sprintf("  %s %s: %s", glyph, dep.ID, dep.Title)
+		case plain[dep]:
+			return fmt.Sprintf("  %s %s", glyph, dep.ID)
 		case !bare[dep]:
 			return formatDependencyLine(glyph, dep)
 		case asked[direction].Far != nil:
