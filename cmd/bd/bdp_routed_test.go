@@ -92,6 +92,39 @@ func TestRoutedSendIsOneRequest(t *testing.T) {
 	}
 }
 
+// bd history's rows are one resource's revisions, so in text they lead
+// with what differs between them: the revision and when it was committed.
+func TestRoutedHistoryTextLeadsWithTheRevision(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"items":[
+			{"id":{"id":"bd-1","rev":"r1"},"type":"issue","body":{"title":"T"},"provenance":{"committedAt":"2026-12-10T11:57:34Z"}},
+			{"id":{"id":"bd-1","rev":"r2"},"type":"issue","body":{"title":"T"},"provenance":{"committedAt":"2026-12-10T12:03:15Z"}}],"head":true}`)
+	}))
+	t.Cleanup(srv.Close)
+	conn, serverURL, err := dialBDPScope(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sendErr error
+	out := captureStdout(t, func() error {
+		sendErr = routedSend(context.Background(), conn, "text", serverURL, bdproute.Request{Primitive: "revisions", ID: "bd-1"})
+		return nil
+	})
+	if sendErr != nil {
+		t.Fatal(sendErr)
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) < 3 || !strings.HasPrefix(lines[0], "REV") || !strings.Contains(lines[0], "COMMITTED") {
+		t.Fatalf("want a header that leads with REV and has COMMITTED, got:\n%s", out)
+	}
+	for i, want := range []string{"r1", "r2"} {
+		if !strings.HasPrefix(lines[i+1], want) || !strings.Contains(lines[i+1], "2026-12-10T1") {
+			t.Errorf("row %d: want it to lead with %s and carry its commit time, got %q", i+1, want, lines[i+1])
+		}
+	}
+}
+
 // A routed command, end to end against a service that offers Core's
 // primitives and nothing of bd's: the first command in a workspace reads
 // what the service offers, every later one is its one request, and a

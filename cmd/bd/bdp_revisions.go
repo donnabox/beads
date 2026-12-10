@@ -109,22 +109,28 @@ Examples:
 				return bdpLocalError("projecting the answer: %v", err)
 			}
 		}
-		switch mode {
-		case "text":
-			err = bdpPrintResourceTable(os.Stdout, page, true)
-		case "markdown":
-			var md []byte
-			if md, err = bdpmd.Render(page, bdpmd.Options{Scope: bdpAnswerScope, Page: true, History: true}); err == nil {
-				err = bdpWriteMarkdown(os.Stdout, md)
-			}
-		default:
-			err = bdpPrint(os.Stdout, mode, page, true)
-		}
-		if err != nil {
+		if err := bdpPrintHistory(mode, page); err != nil {
 			return bdpLocalError("printing the answer: %v", err)
 		}
 		return nil
 	},
+}
+
+// bdpPrintHistory prints a page of one resource's revisions. Every row is
+// the same resource, so text and markdown lead with what differs: the
+// revision, when it was committed and by whom.
+func bdpPrintHistory(mode string, page json.RawMessage) error {
+	switch mode {
+	case "text":
+		return bdpPrintResourceTable(os.Stdout, page, true)
+	case "markdown":
+		md, err := bdpmd.Render(page, bdpmd.Options{Scope: bdpAnswerScope, Page: true, History: true})
+		if err != nil {
+			return err
+		}
+		return bdpWriteMarkdown(os.Stdout, md)
+	}
+	return bdpPrint(os.Stdout, mode, page, true)
 }
 
 func init() {

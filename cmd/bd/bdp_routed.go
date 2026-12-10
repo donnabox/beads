@@ -384,7 +384,7 @@ func routedSend(ctx context.Context, conn *httpclient.Conn, mode, serverURL stri
 		if res.Page == nil {
 			return bdpReportProblem(os.Stdout, mode, "revisions", serverURL, res.Status, res.Problem)
 		}
-		if err := bdpPrint(os.Stdout, mode, res.Page, true); err != nil {
+		if err := bdpPrintHistory(mode, res.Page); err != nil {
 			return bdpLocalError("printing the answer: %v", err)
 		}
 		return nil
