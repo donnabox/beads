@@ -106,6 +106,7 @@ func explainLine(args []string) string {
 func explainCommands() map[string]*cobra.Command {
 	return map[string]*cobra.Command{
 		"show": showCmd, "list": listCmd, "create": createCmd, "update": updateCmd, "delete": deleteCmd,
+		"history": historyCmd,
 	}
 }
 

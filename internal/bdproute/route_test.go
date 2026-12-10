@@ -239,11 +239,14 @@ func TestBuildPlan(t *testing.T) {
 // --where, the general filter, is one more primitive flag.
 func TestRuleTotals(t *testing.T) {
 	want := map[string]map[Class]int{
-		"show":   {Primitive: 5, Projection: 1, Generic: 2, Issue: 1, ClientOnly: 8, NotPortable: 1},
-		"list":   {Primitive: 47, Projection: 7, Generic: 4, Issue: 1, ClientOnly: 7, NotPortable: 1},
-		"create": {Primitive: 24, Generic: 4, Issue: 9, ClientOnly: 6, NotPortable: 2},
-		"update": {Primitive: 19, Generic: 5, Issue: 11, ClientOnly: 4},
-		"delete": {Primitive: 3, Issue: 1, ClientOnly: 1},
+		// --output-mode is one client-only flag on each. list and history
+		// have --cursor, a primitive flag.
+		"show":    {Primitive: 5, Projection: 1, Generic: 2, Issue: 1, ClientOnly: 9, NotPortable: 1},
+		"list":    {Primitive: 48, Projection: 7, Generic: 4, Issue: 1, ClientOnly: 8, NotPortable: 1},
+		"create":  {Primitive: 24, Generic: 4, Issue: 9, ClientOnly: 7, NotPortable: 2},
+		"update":  {Primitive: 19, Generic: 5, Issue: 11, ClientOnly: 5},
+		"delete":  {Primitive: 3, Issue: 1, ClientOnly: 2},
+		"history": {Primitive: 2, ClientOnly: 1, NotPortable: 1},
 	}
 	for command, classes := range want {
 		got := map[Class]int{}

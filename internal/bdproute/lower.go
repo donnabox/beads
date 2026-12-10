@@ -36,7 +36,7 @@ type PatchOp map[string]any
 
 // Request is the one primitive request a command line lowers to.
 type Request struct {
-	// Primitive is get, list, create, patch or delete.
+	// Primitive is get, list, revisions, create, patch or delete.
 	Primitive string `json:"primitive"`
 	// ID is the resource the request names (get, patch, delete), which
 	// may pin a revision for get (ID@REV).
@@ -56,9 +56,12 @@ type Request struct {
 	Guards     []string `json:"-"`
 	IfRevision string   `json:"ifRevision,omitempty"`
 
-	// List.
+	// List, and revisions.
 	Where []Condition `json:"where,omitempty"`
 	Limit int         `json:"limit,omitempty"`
+	// After resumes a list or a history after a cursor an earlier page
+	// gave. The cursor is all that is sent: the service keeps the rest.
+	After string `json:"after,omitempty"`
 	// Expand names the references a read asks the service to inline.
 	Expand []string `json:"expand,omitempty"`
 	// Sort is list's ordering, first key first.
@@ -239,6 +242,8 @@ func Lower(in Input, pr Profile) (Request, error) {
 		err = lowerShow(in, pr, &req)
 	case "list":
 		err = lowerList(in, pr, &req)
+	case "history":
+		err = lowerHistory(in, &req)
 	case "create":
 		err = lowerCreate(in, &req)
 	case "update":
@@ -379,6 +384,9 @@ func typeCondition(pr Profile, typ string) (Condition, error) {
 func body(name string) []string { return []string{"body", name} }
 
 func lowerList(in Input, pr Profile, req *Request) error {
+	if _, resumes := in.Flags["cursor"]; resumes {
+		return resumeList(in, req)
+	}
 	typ := IssueType
 	showClosed := false
 	req.Limit = DefaultListLimit
@@ -587,6 +595,52 @@ func lowerList(in Input, pr Profile, req *Request) error {
 // every string starting with prefix: prefix with its last character stepped
 // up by one. A last character with nothing above it is dropped and the one
 // before it stepped instead. It is empty when no string is greater.
+// lowerHistory is bd history: one page of the resource's revisions. A
+// cursor resumes an earlier page and is all the service needs to do so.
+func lowerHistory(in Input, req *Request) error {
+	for _, f := range flagNames(in) {
+		v := last(in.Flags[f])
+		switch f {
+		case "limit":
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 0 {
+				return fmt.Errorf("--limit %q: want a count of 0 or more", v)
+			}
+			// 0 is every entry natively: the service's own page size here.
+			req.Limit = n
+		case "cursor":
+			req.After = v
+		default:
+			return &NotLoweredError{Flag: f, Why: Rules["history"][f].Why}
+		}
+	}
+	return nil
+}
+
+// resumeList is bd list --cursor: the next page of an earlier list. The
+// filter, the order and the selector were sent with the first request and
+// the service keeps them with the cursor, so none is sent again, and a
+// flag that would send one is refused: it could only disagree.
+func resumeList(in Input, req *Request) error {
+	req.Limit = DefaultListLimit
+	for _, f := range flagNames(in) {
+		v := last(in.Flags[f])
+		switch f {
+		case "cursor":
+			req.After = v
+		case "limit":
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 0 {
+				return fmt.Errorf("--limit %q: want a count of 0 or more", v)
+			}
+			req.Limit = n
+		default:
+			return fmt.Errorf("--cursor continues an earlier list, whose filter, order and selector the service already has: --%s cannot be given with it", f)
+		}
+	}
+	return nil
+}
+
 func prefixEnd(prefix string) string {
 	runes := []rune(prefix)
 	for i := len(runes) - 1; i >= 0; i-- {

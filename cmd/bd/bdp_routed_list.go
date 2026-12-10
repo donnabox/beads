@@ -19,13 +19,17 @@ import (
 // its page size, and the selector where the service takes one.
 func routedListParams(req bdproute.Request) wire.ListParams {
 	params := wire.ListParams{Limit: req.Limit}
-	params.Where, _ = json.Marshal(req.Where)
+	// A page after the first carries its cursor and nothing of the query.
+	if len(req.Where) > 0 {
+		params.Where, _ = json.Marshal(req.Where)
+	}
 	if len(req.Sort) > 0 {
 		params.Sort, _ = json.Marshal(req.Sort)
 	}
 	if selector := routedListSelector(req); len(selector) > 0 {
 		params.Select, _ = json.Marshal(selector)
 	}
+	params.After = req.After
 	return params
 }
 

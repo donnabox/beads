@@ -4,7 +4,7 @@ import "strings"
 
 // Rules is the routing table: for each command, what each of its flags
 // (long name, no dashes) adds to a plan. It is static, as bd's flags are;
-// cmd/bd holds the test that every flag of the five commands has a rule
+// cmd/bd holds the test that every flag of the routed commands has a rule
 // and every rule names a real flag.
 //
 // The classes and reasons are those of gastownhall/bdp#737's appendix.
@@ -69,7 +69,23 @@ func init() {
 	add("show", Rule{Class: NotPortable, Why: "a Dolt commit; the portable form is ID@REV"},
 		"as-of")
 
+	// history
+	add("history", Rule{Class: Primitive, Step: readOne, Why: "the page size of the one revisions read"},
+		"limit")
+	add("history", Rule{Class: Primitive, Step: readOne, Why: "the next page of an earlier history: the cursor alone"},
+		"cursor")
+	add("history", Rule{Class: NotPortable, Why: "the database's own audit events; a BDP service's history is the resource's revisions"},
+		"events")
+
+	// Output. Every routed command prints the service's answer in the
+	// mode --output-mode names, as bd bdp does.
+	for _, command := range []string{"show", "list", "create", "update", "delete", "history"} {
+		add(command, Rule{Class: ClientOnly, Why: "how the answer is printed: text, markdown, json or raw"}, "output-mode")
+	}
+
 	// list
+	add("list", Rule{Class: Primitive, Step: readSet, Why: "the next page of an earlier list: the cursor alone, since the filter, the order and the selector travel only on the first request"},
+		"cursor")
 	// Most of list's filter flags are shorthand for one test on one
 	// property (listTests in where.go). Each needs the condition its test
 	// becomes. --where is the general form: any test on any property.

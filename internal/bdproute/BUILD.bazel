@@ -19,8 +19,10 @@ go_test(
     srcs = [
         "lower_test.go",
         "route_test.go",
+        "table_test.go",
         "where_test.go",
     ],
+    data = glob(["testdata/**"]),
     embed = [":bdproute"],
 )
 

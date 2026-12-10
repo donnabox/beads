@@ -168,6 +168,9 @@ var showCmd = &cobra.Command{
 		if handled, err := runRouted(cmd, "show", args); handled {
 			return err
 		}
+		if err := routedOnlyFlags(cmd, "output-mode"); err != nil {
+			return err
+		}
 		// The flags that leave relationships out exist only on that route
 		// so far. Here bd show prints what it always has, so a flag that
 		// would be ignored is refused.

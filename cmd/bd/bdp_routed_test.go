@@ -29,7 +29,7 @@ func TestRoutedSendIsOneRequest(t *testing.T) {
 		got = append(got, seen{r.Method, r.URL.Path, q, r.Header.Get("Content-Type"), r.Header.Get("If-Match"), string(b)})
 		w.Header().Set("Content-Type", "application/json")
 		switch {
-		case r.URL.Path == "/-/list":
+		case r.URL.Path == "/-/list" || strings.HasSuffix(r.URL.Path, "/-/revisions"):
 			_, _ = io.WriteString(w, `{"items":[],"head":true}`)
 		case r.Method == http.MethodGet:
 			_, _ = io.WriteString(w, `{"id":{"id":"bd-1"},"type":"issue","body":{"title":"T"}}`)
@@ -55,6 +55,11 @@ func TestRoutedSendIsOneRequest(t *testing.T) {
 			seen{method: "GET", path: "/bd-1"}},
 		{"list", bdproute.Request{Primitive: "list", Limit: 5, Where: []bdproute.Condition{missingClosedAt}},
 			seen{method: "GET", path: "/-/list", query: `limit=5&where=[{"field":["body","closedAt"],"kind":"missing"}]`}},
+		// A later page carries its cursor and nothing of the query.
+		{"list resumed", bdproute.Request{Primitive: "list", Limit: 5, After: "c1"},
+			seen{method: "GET", path: "/-/list", query: `after=c1&limit=5`}},
+		{"revisions", bdproute.Request{Primitive: "revisions", ID: "bd-1", Limit: 3, After: "c2"},
+			seen{method: "GET", path: "/bd-1/-/revisions", query: `after=c2&limit=3`}},
 		{"create", bdproute.Request{Primitive: "create", Type: "issue/bug", RequestedID: "bd-1",
 			Body: map[string]any{"title": "T", "status": "open", "priority": 2}, Metadata: map[string]any{"k": "v"}},
 			seen{method: "POST", path: "/-/create", ctype: "application/json",

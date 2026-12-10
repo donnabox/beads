@@ -15,7 +15,7 @@ import (
 )
 
 // The routing table is static, so it can drift from the commands. Every
-// flag of the five commands has a rule, and every rule names a real flag.
+// flag of the routed commands has a rule, and every rule names a real flag.
 func TestExplainRulesCoverEveryFlag(t *testing.T) {
 	for name, cmd := range explainCommands() {
 		real := map[string]bool{}

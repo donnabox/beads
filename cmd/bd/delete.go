@@ -67,6 +67,9 @@ Force: Delete and orphan dependents
 		if handled, err := runRouted(cmd, "delete", args); handled {
 			return err
 		}
+		if err := routedOnlyFlags(cmd, "output-mode"); err != nil {
+			return err
+		}
 
 		if usesProxiedServer() {
 			return runDeleteProxiedServer(cmd, rootCtx, args)

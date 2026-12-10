@@ -72,6 +72,9 @@ var createCmd = &cobra.Command{
 		if handled, err := runRouted(cmd, "create", args); handled {
 			return err
 		}
+		if err := routedOnlyFlags(cmd, "output-mode"); err != nil {
+			return err
+		}
 
 		if usesProxiedServer() {
 			in, err := gatherCreateInput(cmd, args)

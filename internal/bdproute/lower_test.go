@@ -75,6 +75,14 @@ func TestLowerRequests(t *testing.T) {
 		flags   map[string][]string
 		want    string
 	}{
+		{"history is one page of the resource's revisions", edged, "history", []string{"bd-1"}, "", nil,
+			`{"primitive":"revisions","id":"bd-1"}`},
+		{"history with a page size, resumed", edged, "history", []string{"bd-1"}, "", map[string][]string{"limit": one("5"), "cursor": one("c1")},
+			`{"primitive":"revisions","id":"bd-1","limit":5,"after":"c1"}`},
+		{"a list resumed sends its cursor and a page size, and nothing of the query", edged, "list", nil, "", map[string][]string{"cursor": one("c1")},
+			`{"primitive":"list","limit":50,"after":"c1"}`},
+		{"the page size may differ on a later page", edged, "list", nil, "", map[string][]string{"cursor": one("c1"), "limit": one("7")},
+			`{"primitive":"list","limit":7,"after":"c1"}`},
 		{"show asks for every relationship, both ways, with a summary of each far end", edged, "show", []string{"bd-1"}, "", nil,
 			`{"primitive":"get","id":"bd-1",` +
 				`"outbound":{"limit":50,"far":{"include":["/body/title","/body/status","/body/priority"]}},` +
@@ -198,6 +206,9 @@ func TestLowerRefusals(t *testing.T) {
 		want    string
 	}{
 		{"listing issues needs a type condition", bare, "list", nil, nil, true, "list.conditions.is-type"},
+		{"a resumed list takes no filter again", bare, "list", nil, map[string][]string{"cursor": one("c1"), "priority-max": one("1")}, false, "--priority-max cannot be given with it"},
+		{"nor an order", bare, "list", nil, map[string][]string{"cursor": one("c1"), "sort": one("title")}, false, "--sort cannot be given with it"},
+		{"history has no audit events over BDP", bare, "history", []string{"a"}, map[string][]string{"events": one("true")}, false, "--events"},
 		{"a condition the service lacks", kebab(t), "list", nil, map[string][]string{"title-contains": one("x")}, true, "list.conditions.matches"},
 		{"a status change needs the guard", bare, "update", []string{"a"}, map[string][]string{"status": one("open")}, true, "patch.precondition"},
 		{"a preview needs the dry run", bare, "delete", []string{"a"}, nil, true, "delete.dryRun"},

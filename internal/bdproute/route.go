@@ -88,7 +88,7 @@ type Rule struct {
 	Why string
 }
 
-// Command is one of the five commands' fixed shape.
+// Command is one routed command's fixed shape.
 type Command struct {
 	// Primitive is the Core primitive the command lowers to.
 	Primitive string
@@ -101,13 +101,15 @@ type Command struct {
 	TakesIDs bool
 }
 
-// Commands is the five commands, by name.
+// Commands is the routed commands, by name: create, read (show, list),
+// update and delete, and history, a resource's revisions.
 var Commands = map[string]Command{
-	"show":   {Primitive: "get", Routine: "getMany", Step: "read one", TakesIDs: true},
-	"list":   {Primitive: "list", Routine: "query", Step: "read set"},
-	"create": {Primitive: "create", Routine: "createResource", Step: "write fields"},
-	"update": {Primitive: "patch", Routine: "updateResource", Step: "write fields", TakesIDs: true},
-	"delete": {Primitive: "delete", Routine: "deleteMany", Step: "retire", TakesIDs: true},
+	"history": {Primitive: "revisions", Step: "read one", TakesIDs: true},
+	"show":    {Primitive: "get", Routine: "getMany", Step: "read one", TakesIDs: true},
+	"list":    {Primitive: "list", Routine: "query", Step: "read set"},
+	"create":  {Primitive: "create", Routine: "createResource", Step: "write fields"},
+	"update":  {Primitive: "patch", Routine: "updateResource", Step: "write fields", TakesIDs: true},
+	"delete":  {Primitive: "delete", Routine: "deleteMany", Step: "retire", TakesIDs: true},
 }
 
 // Step is one line of a plan.

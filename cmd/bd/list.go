@@ -182,8 +182,8 @@ var listCmd = &cobra.Command{
 		}
 		// --where exists only on that route so far. Here bd list filters
 		// with its own flags, so a filter that would be ignored is refused.
-		if cmd.Flags().Changed("where") {
-			return HandleErrorRespectJSON("--where applies only in a workspace connected to a BDP service, for now")
+		if err := routedOnlyFlags(cmd, "where", "cursor", "output-mode"); err != nil {
+			return err
 		}
 
 		return runListCore(cmd, args)

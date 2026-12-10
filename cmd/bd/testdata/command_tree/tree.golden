@@ -1898,6 +1898,7 @@ bd create
   flag --no-history type=bool default="false" usage="Skip Dolt commit history without making GC-eligible (for permanent agent beads)"
   flag --no-inherit-labels type=bool default="false" usage="Don't inherit labels from parent issue"
   flag --notes type=string default="" usage="Notes"
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (shape-aware), markdown (experimental), json (pretty) or raw (compact); default: the bdp.output-mode setting, else text"
   flag --parent type=string default="" usage="Parent issue ID for hierarchical child (e.g., 'bd-a3f8e9')"
   flag --priority -p type=string default="2" usage="Priority (0-4 or P0-P4, 0=highest)"
   flag --repo type=string default="" usage="Target repository for issue (overrides auto-routing)"
@@ -2034,6 +2035,7 @@ bd delete
   flag --force -f type=bool default="false" usage="Actually delete (without this flag, shows preview)"
   flag --from-file type=string default="" usage="Read issue IDs from file (one per line)"
   flag --if-revision type=string default="" usage="Apply the write only if the issue's current revision equals this value (the decimal int64 from `bd show --json`'s \"revision\" field). One id only: refused before any write when combined with more than one issue id. A mismatch writes nothing and exits 13 (vs 1 for other failures)."
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (shape-aware), markdown (experimental), json (pretty) or raw (compact); default: the bdp.output-mode setting, else text"
 
 bd dep
   use: "dep [issue-id]"
@@ -3931,8 +3933,10 @@ bd history
     |   bd history bd-123           # Show all history for issue bd-123
     |   bd history bd-123 --limit 5 # Show last 5 changes
     |   bd history bd-123 --events  # Show database audit events
+  flag --cursor type=string default="" usage="Continue an earlier history on a BDP service after this cursor, the one its last page printed"
   flag --events type=bool default="false" usage="Show database audit events instead of commit snapshots"
   flag --limit type=int default="0" usage="Limit number of history entries (0 = all)"
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (shape-aware), markdown (experimental), json (pretty) or raw (compact); default: the bdp.output-mode setting, else text"
 
 bd hooks
   use: "hooks"
@@ -4962,6 +4966,7 @@ bd list
   flag --closed-before type=string default="" usage="Filter issues closed before date (YYYY-MM-DD or RFC3339)"
   flag --created-after type=string default="" usage="Filter issues created after date (YYYY-MM-DD or RFC3339)"
   flag --created-before type=string default="" usage="Filter issues created before date (YYYY-MM-DD or RFC3339)"
+  flag --cursor type=string default="" usage="Continue an earlier list on a BDP service after this cursor, the one its last page printed. The filter, order and selector are not given again"
   flag --defer-after type=string default="" usage="Filter issues deferred after date (supports relative: +6h, tomorrow)"
   flag --defer-before type=string default="" usage="Filter issues deferred before date (supports relative: +6h, tomorrow)"
   flag --deferred type=bool default="false" usage="Show only issues with defer_until set"
@@ -5001,6 +5006,7 @@ bd list
   flag --no-pinned type=bool default="false" usage="Exclude pinned issues"
   flag --notes-contains type=string default="" usage="Filter by notes substring (case-insensitive)"
   flag --offset type=int default="0" usage="Skip the first N matching results (0-based). Only supported under --proxied-server."
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (shape-aware), markdown (experimental), json (pretty) or raw (compact); default: the bdp.output-mode setting, else text"
   flag --overdue type=bool default="false" usage="Show only issues with due_at in the past (not closed)"
   flag --parent type=string default="" usage="Filter by parent issue ID (shows children of specified issue)"
   flag --pinned type=bool default="false" usage="Show only pinned issues"
@@ -7442,6 +7448,7 @@ bd show
   flag --no-inbound type=bool default="false" usage="Leave out the relationships that end at this issue, such as what it blocks (BDP services only, for now)"
   flag --no-outbound type=bool default="false" usage="Leave out the relationships that start at this issue, such as what it depends on (BDP services only, for now)"
   flag --no-relationships type=bool default="false" usage="Leave the issue's relationships out (BDP services only, for now: there bd show prints every relationship, inbound and outbound, by default)"
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (shape-aware), markdown (experimental), json (pretty) or raw (compact); default: the bdp.output-mode setting, else text"
   flag --refs type=bool default="false" usage="Show issues that reference this issue (reverse lookup)"
   flag --short type=bool default="false" usage="Show compact one-line output per issue"
   flag --thread type=bool default="false" usage="Show full conversation thread (for messages)"
@@ -8011,6 +8018,7 @@ bd update
   flag --metadata type=string default="" usage="Set custom metadata (JSON object, or @file.json to read from file)"
   flag --no-history type=bool default="false" usage="Mark issue as no-history (skip Dolt commits, not GC-eligible)"
   flag --notes type=string default="" annotations={cobra_annotation_mutually_exclusive=["clear-notes notes"]} usage="Replace the notes field (requires --force over existing non-empty notes; --clear-notes clears; --append-notes appends instead)"
+  flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (shape-aware), markdown (experimental), json (pretty) or raw (compact); default: the bdp.output-mode setting, else text"
   flag --parent type=string default="" usage="New parent issue ID (reparents the issue, use empty string to remove parent)"
   flag --persistent type=bool default="false" usage="Mark issue as persistent (promote wisp to regular issue)"
   flag --priority -p type=string default="" usage="Priority (0-4 or P0-P4, 0=highest)"

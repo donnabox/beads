@@ -154,6 +154,28 @@ func recordRoutedProfile(ctx context.Context, target httpclient.Target) {
 	}
 }
 
+// The flags the routed commands have only for a BDP service. Each is
+// refused in any other workspace, where it would be ignored.
+func init() {
+	for _, cmd := range []*cobra.Command{showCmd, listCmd, createCmd, updateCmd, deleteCmd, historyCmd} {
+		cmd.Flags().StringVar(&bdpOutputModeFlag, "output-mode", "", "How a BDP service's answer is printed: text (shape-aware), markdown (experimental), json (pretty) or raw (compact); default: the bdp.output-mode setting, else text")
+	}
+	listCmd.Flags().String("cursor", "", "Continue an earlier list on a BDP service after this cursor, the one its last page printed. The filter, order and selector are not given again")
+	historyCmd.Flags().String("cursor", "", "Continue an earlier history on a BDP service after this cursor, the one its last page printed")
+}
+
+// routedOnlyFlags refuses the named flags outside a workspace connected to
+// a BDP service: there the command runs as it always has and would ignore
+// them.
+func routedOnlyFlags(cmd *cobra.Command, names ...string) error {
+	for _, name := range names {
+		if f := cmd.Flags().Lookup(name); f != nil && f.Changed {
+			return HandleErrorRespectJSON("--%s applies only in a workspace connected to a BDP service, for now", name)
+		}
+	}
+	return nil
+}
+
 // runRouted runs command by the router when the workspace is connected to
 // a native BDP service. handled is false for every other workspace, and
 // the command then runs as it always has.
@@ -346,6 +368,23 @@ func routedSend(ctx context.Context, conn *httpclient.Conn, mode, serverURL stri
 			return bdpReportProblem(os.Stdout, mode, "get", serverURL, res.Status, res.Problem)
 		}
 		if err := routedPrintShow(os.Stdout, os.Stderr, mode, req, res.Representation); err != nil {
+			return bdpLocalError("printing the answer: %v", err)
+		}
+		return nil
+
+	case "revisions":
+		ref, err := wire.ParseRef(req.ID)
+		if err != nil {
+			return bdpLocalError("%v", err)
+		}
+		res, err := conn.Revisions(ctx, ref.ID, wire.RevisionsParams{Limit: req.Limit, After: req.After})
+		if err != nil {
+			return bdpLocalError("%v", err)
+		}
+		if res.Page == nil {
+			return bdpReportProblem(os.Stdout, mode, "revisions", serverURL, res.Status, res.Problem)
+		}
+		if err := bdpPrint(os.Stdout, mode, res.Page, true); err != nil {
 			return bdpLocalError("printing the answer: %v", err)
 		}
 		return nil
