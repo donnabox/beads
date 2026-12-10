@@ -255,7 +255,14 @@ func (ws *bdpWorkspace) call(ctx context.Context, op string, args []wire.CallArg
 		return false, bdpLocalError("%v", cerr)
 	}
 	if res.Problem != nil {
-		if res.Status == 404 && !res.NotOffered {
+		// Not there, or removed: one answer for bd. The code tells a
+		// resource that is not there from an operation that is not there,
+		// which is a bare 404 too.
+		var p struct {
+			Code string `json:"code"`
+		}
+		_ = json.Unmarshal(res.Problem, &p)
+		if (res.Status == 404 && (!res.NotOffered || p.Code == "resource-not-found")) || res.Status == 410 {
 			return true, nil
 		}
 		return false, ws.problem(op, res.Status, res.Problem)

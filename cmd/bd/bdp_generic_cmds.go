@@ -91,14 +91,16 @@ func bdpKVSet(ctx context.Context, key, value string) (handled bool, err error) 
 	return true, printKVSetResult(key, value)
 }
 
-// bdpKVClear is bd kv clear: stdlib/kv/clear, or a delete of the entry. A
-// key that was never set is cleared, as natively.
+// bdpKVClear is bd kv clear: stdlib/kv/clear, or a put of the empty value.
+// An empty value is "not set", as it is natively (bd kv get). It is not a
+// delete: a service that keeps revisions never reuses the id of a removed
+// resource, so a deleted key could never be set again.
 func bdpKVClear(ctx context.Context, key string) (handled bool, err error) {
 	ws, err := openBDPWorkspace("kv clear")
 	if ws == nil {
 		return err != nil, err
 	}
-	c, err := ws.pick(ctx, "stdlib", "kv/clear", "delete")
+	c, err := ws.pick(ctx, "stdlib", "kv/clear", "put")
 	if err != nil {
 		return true, err
 	}
@@ -112,8 +114,7 @@ func bdpKVClear(ctx context.Context, key string) (handled bool, err error) {
 	if err != nil {
 		return true, bdpLocalError("%v", err)
 	}
-	res, derr := ws.conn.Delete(ctx, id, wire.WriteGuards{}, wire.DeleteOptions{})
-	if _, err := ws.written("delete", res, derr); err != nil {
+	if err := ws.putKeyed(ctx, id, writeBody(bdproute.TypeKvEntry, map[string]any{"value": ""}), "the key "+key); err != nil {
 		return true, err
 	}
 	return true, printKVClearResult(key)
@@ -158,8 +159,9 @@ func bdpKVList(ctx context.Context, prefix string) (handled bool, err error) {
 			}
 		}
 	}
-	for key := range pairs {
-		if !strings.HasPrefix(key, prefix) {
+	// A cleared key holds the empty value, which is "not set".
+	for key, value := range pairs {
+		if value == "" || !strings.HasPrefix(key, prefix) {
 			delete(pairs, key)
 		}
 	}
@@ -660,7 +662,9 @@ func bdpTag(ctx context.Context, issueID, label string) (handled bool, err error
 		return true, err
 	}
 	if jsonOutput {
-		return true, nil
+		// Natively this is the whole issue, which is another read. The
+		// label command's own answer says the same thing in one request.
+		return true, outputJSON([]map[string]interface{}{{"status": "added", "issue_id": issueID, "label": label}})
 	}
 	fmt.Printf("%s Added label %q to %s\n", ui.RenderPass("✓"), label, formatFeedbackID(issueID, ""))
 	return true, nil

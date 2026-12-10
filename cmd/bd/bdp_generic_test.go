@@ -191,9 +191,11 @@ func TestGenericKVOnPrimitives(t *testing.T) {
 	if out != "" || !strings.Contains(errOut, "none (not set)") {
 		t.Errorf("get of a key not set printed %q and %q", out, errOut)
 	}
-	// Clearing a key that was never set is cleared, as natively.
+	// Clearing writes the empty value, which is "not set": a delete would
+	// spend the id for good on a service that keeps revisions.
+	svc.answers(200, `{"id":"kv/none"}`)
 	reqs, out, _, code = svc.run(false, func() (bool, error) { return bdpKVClear(ctxGeneric, "none") })
-	expectOne(t, "clear", reqs, code, `DELETE /kv/none`, 0)
+	expectOne(t, "clear", reqs, code, `PUT /kv/none {"body":{"value":""},"type":"stdlib/KvEntry"}`, 0)
 	if out != "Cleared none\n" {
 		t.Errorf("clear printed %q", out)
 	}
@@ -202,7 +204,8 @@ func TestGenericKVOnPrimitives(t *testing.T) {
 	// only, and the cursor carries it from there.
 	svc.answer = func(_, _, query string) (int, string) {
 		if strings.Contains(query, "after=") {
-			return 200, `{"items":[{"id":{"id":"kv/app.b"},"type":"stdlib/KvEntry","body":{"value":"2"}}],"head":true}`
+			return 200, `{"items":[{"id":{"id":"kv/app.b"},"type":"stdlib/KvEntry","body":{"value":"2"}},
+				{"id":{"id":"kv/app.cleared"},"type":"stdlib/KvEntry","body":{"value":""}}],"head":true}`
 		}
 		return 200, `{"items":[{"id":{"id":"kv/app.a"},"type":"stdlib/KvEntry","body":{"value":"1"}},
 			{"id":{"id":"kv/other"},"type":"stdlib/KvEntry","body":{"value":"9"}}],"cursor":"c2"}`
@@ -213,7 +216,7 @@ func TestGenericKVOnPrimitives(t *testing.T) {
 		t.Errorf("list: exit %d, requests %q", code, reqs)
 	}
 	var pairs map[string]any
-	if err := json.Unmarshal([]byte(out), &pairs); err != nil || pairs["app.a"] != "1" || pairs["app.b"] != "2" || pairs["other"] != nil {
+	if err := json.Unmarshal([]byte(out), &pairs); err != nil || pairs["app.a"] != "1" || pairs["app.b"] != "2" || pairs["other"] != nil || pairs["app.cleared"] != nil {
 		t.Errorf("list --prefix app. --json printed %s", out)
 	}
 
@@ -239,6 +242,22 @@ func TestGenericKVOnOperations(t *testing.T) {
 	if out != "blue\n" {
 		t.Errorf("get printed %q", out)
 	}
+	// The operation says a key is not set the way get says a resource is
+	// not there. That is "not set", not "no such operation".
+	for _, gone := range []struct {
+		status int
+		body   string
+	}{
+		{404, `{"code":"resource-not-found","status":404}`},
+		{410, `{"code":"resource-erased","status":410}`},
+	} {
+		svc.answers(gone.status, gone.body)
+		reqs, _, errOut, code := svc.run(false, func() (bool, error) { return bdpKVGet(ctxGeneric, "none") })
+		if code != 1 || len(reqs) != 1 || !strings.Contains(errOut, "none (not set)") {
+			t.Errorf("get of a key not set, answered %d: exit %d, %d requests, stderr %q", gone.status, code, len(reqs), errOut)
+		}
+	}
+	svc.answers(200, `{"outcome":{"kind":"success","value":{"key":"color","value":"blue"}}}`)
 	reqs, _, _, code = svc.run(false, func() (bool, error) { return bdpKVSet(ctxGeneric, "color", "blue") })
 	expectOne(t, "set", reqs, code, `POST /sys/packages/stdlib/kv/set/-/call {"arguments":[{"name":"key","value":"color"},{"name":"value","value":"blue"}]}`, 0)
 	reqs, _, _, code = svc.run(false, func() (bool, error) { return bdpKVClear(ctxGeneric, "color") })
@@ -656,7 +675,7 @@ func TestGenericCommandsAreWired(t *testing.T) {
 	}{
 		{kvSetCmd, []string{"k", "v"}, "PUT /kv/k"},
 		{kvGetCmd, []string{"k"}, "GET /kv/k"},
-		{kvClearCmd, []string{"k"}, "DELETE /kv/k"},
+		{kvClearCmd, []string{"k"}, "PUT /kv/k"},
 		{kvListCmd, nil, "GET /-/list"},
 		{rememberCmd, []string{"Always run the gate first"}, "PUT /always-run-the-gate-first"},
 		{recallCmd, []string{"gate"}, "GET /gate"},
