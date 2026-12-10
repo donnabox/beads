@@ -67,6 +67,13 @@ func RenderWith(v []byte, o Options, extra ...Section) ([]byte, error) {
 // resource fills. It is the table a page of resources prints as, for a
 // caller that composes its own sections.
 func ResourceTable(items []json.RawMessage, o Options) (string, error) {
+	return LabeledResourceTable("", nil, items, o)
+}
+
+// LabeledResourceTable is ResourceTable with a first column of the caller's
+// own: its header, and a label for each resource. bd show uses it to say how
+// each related resource is related.
+func LabeledResourceTable(header string, labels []string, items []json.RawMessage, o Options) (string, error) {
 	nodes := make([]node, len(items))
 	for i, it := range items {
 		n, err := parse(it)
@@ -76,7 +83,7 @@ func ResourceTable(items []json.RawMessage, o Options) (string, error) {
 		nodes[i] = n
 	}
 	r := renderer{o: o}
-	return r.resourceTable(nodes), nil
+	return r.resourceTable(nodes, header, labels), nil
 }
 
 // Bullets is lines as a bullet list.
@@ -411,8 +418,13 @@ func (r *renderer) sections(extra []Section, level int) {
 	}
 }
 
-// resource prints a representation: its title, its id and type, its body,
-// then the rest of its envelope below a rule.
+// quiet are the envelope members a resource's rendering leaves out: they
+// say how the resource is kept, not what it is. The JSON modes have them.
+var quiet = map[string]bool{"authority": true, "provenance": true, "createdAt": true, "storageClass": true}
+
+// resource prints a representation: its title, a line with its id, type
+// and revision, then its body. Of the rest of the envelope, what is not
+// quiet goes below a rule.
 func (r *renderer) resource(n node, extra []Section) {
 	id, _ := n.get("id")
 	body, _ := n.get("body")
@@ -432,18 +444,19 @@ func (r *renderer) resource(n node, extra []Section) {
 		}
 	}
 	ident, _ := r.ref(bare)
-	r.add(ident + " · " + n.str("type"))
+	ident += " · " + n.str("type")
+	if rev := id.str("rev"); rev != "" {
+		ident += " · rev " + code(rev)
+	}
+	r.add(ident)
 
 	r.object(body, 1, titleKey)
 
 	// The envelope: what does not fit in a bullet gets a section of its
 	// own, the rest goes below the rule.
 	var foot []string
-	if rev := id.str("rev"); rev != "" {
-		foot = append(foot, "- **rev:** "+code(rev))
-	}
 	for _, m := range n.members {
-		if m.key == "id" || m.key == "type" || m.key == "body" || m.val.empty() {
+		if m.key == "id" || m.key == "type" || m.key == "body" || quiet[m.key] || m.val.empty() {
 			continue
 		}
 		if r.nests(m.val) {
@@ -540,7 +553,7 @@ func (r *renderer) list(items []node) {
 	}
 	switch {
 	case resources || r.o.History:
-		r.add(r.resourceTable(items))
+		r.add(r.resourceTable(items, "", nil))
 	case cells:
 		var cols []string
 		have := map[string]bool{}
@@ -649,10 +662,13 @@ func (r *renderer) nested(n node) []string {
 // would replace it.
 var summary = [][]string{{"title", "name"}, {"status"}, {"priority"}}
 
-func (r *renderer) resourceTable(items []node) string {
+func (r *renderer) resourceTable(items []node, header string, labels []string) string {
 	var cols []string
+	if header != "" {
+		cols = []string{header}
+	}
 	if r.o.History {
-		cols = []string{"rev", "committed"}
+		cols = append(cols, "rev", "committed")
 	}
 	cols = append(cols, "id", "type")
 	for _, keys := range summary {
@@ -661,6 +677,9 @@ func (r *renderer) resourceTable(items []node) string {
 	rows := make([]map[string]string, len(items))
 	for i, it := range items {
 		row := map[string]string{}
+		if header != "" && i < len(labels) {
+			row[header] = labels[i]
+		}
 		id, _ := it.get("id")
 		bare := node{kind: kObject}
 		for _, m := range id.members {

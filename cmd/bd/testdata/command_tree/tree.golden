@@ -586,7 +586,8 @@ bd bdp
     | Output (--output-mode): text (the default: a table for a list, a property
     | view for one resource), json (pretty) or raw (compact JSON). --json is raw.
     | markdown is an experiment: the answer as markdown, nested values and mixed
-    | lists included, derived from the answer alone.
+    | lists included, derived from the answer alone. A terminal shows it rendered;
+    | a pipe, a file and an agent (BD_AGENT_MODE=1) get the markdown itself.
     | Change the default with the bdp.output-mode setting: for every workspace,
     | 'output-mode: json' under 'bdp:' in ~/.config/bd/config.yaml; for one
     | workspace that has a config.yaml, 'bd config set bdp.output-mode json'; or

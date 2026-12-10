@@ -78,8 +78,8 @@ func lastSegment(typePath string) string {
 // routedPrintShow prints a show's answer. In the JSON modes that is the
 // answer as the service gave it, relationships included. In text it is the
 // resource's property view, then its relationships in the sections native
-// bd show prints; in markdown, the resource as markdown, then a table for
-// each of those sections. When bd show left relationships out without being
+// bd show prints; in markdown, the resource as markdown, then one table of
+// its relationships, each row led by how it is related. When bd show left relationships out without being
 // asked to, it says so: on out in text and markdown, on errw in the JSON
 // modes, where out holds only the answer.
 func routedPrintShow(out, errw io.Writer, mode string, req bdproute.Request, rep json.RawMessage) error {
@@ -217,29 +217,32 @@ func routedPrintShow(out, errw io.Writer, mode string, req bdproute.Request, rep
 	}
 
 	if mode == "markdown" {
+		// One table for every relationship, each row led by how it is
+		// related, in the order of the native sections.
 		opts := bdpmd.Options{Scope: bdpAnswerScope}
-		var extra []bdpmd.Section
+		var relations []string
+		var items []json.RawMessage
 		for _, sec := range sections {
-			items := make([]json.RawMessage, len(sec.deps))
-			for i, dep := range sec.deps {
-				items[i] = far[dep]
+			for _, dep := range sec.deps {
+				relations = append(relations, strings.ToLower(sec.heading))
+				items = append(items, far[dep])
 				if unread(dep) {
 					notes = append(notes, dep.ID+": cannot be read")
 				}
 			}
-			table, err := bdpmd.ResourceTable(items, opts)
-			if err != nil {
-				return err
-			}
-			extra = append(extra, bdpmd.Section{Heading: sec.heading, Body: table})
 		}
-		extra = append(extra, bdpmd.Section{Heading: "RELATIONSHIPS", Body: bdpmd.Bullets(notes)})
-		md, err := bdpmd.RenderWith(resource.Bytes(), opts, extra...)
+		body, err := bdpmd.LabeledResourceTable("relation", relations, items, opts)
 		if err != nil {
 			return err
 		}
-		_, err = out.Write(md)
-		return err
+		if len(notes) > 0 {
+			body = strings.TrimLeft(body+"\n\n"+bdpmd.Bullets(notes), "\n")
+		}
+		md, err := bdpmd.RenderWith(resource.Bytes(), opts, bdpmd.Section{Heading: "RELATIONSHIPS", Body: body})
+		if err != nil {
+			return err
+		}
+		return bdpWriteMarkdown(out, md)
 	}
 
 	if err := bdpPrintPropertyView(out, resource.Bytes()); err != nil {

@@ -1,6 +1,6 @@
 # Import drops the last row
 
-`bd-42` · issue/bug
+`bd-42` · issue/bug · rev `r7`
 
 - **status:** open
 - **priority:** 1
@@ -25,12 +25,3 @@ The last row of a CSV is dropped when the file has no trailing newline.
 # this line is code, not a heading
 printf 'a,b\n1,2' > two.csv
 ```
-
----
-
-- **rev:** `r7`
-- **provenance:**
-  - **committedAt:** 2026-12-09T18:00:00Z
-  - **actor:** `people/ana`
-- **createdAt:** 2026-12-01T09:30:00Z
-- **storageClass:** durable

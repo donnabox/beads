@@ -115,7 +115,7 @@ Examples:
 		case "markdown":
 			var md []byte
 			if md, err = bdpmd.Render(page, bdpmd.Options{Scope: bdpAnswerScope, Page: true, History: true}); err == nil {
-				_, err = os.Stdout.Write(md)
+				err = bdpWriteMarkdown(os.Stdout, md)
 			}
 		default:
 			err = bdpPrint(os.Stdout, mode, page, true)

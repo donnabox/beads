@@ -190,31 +190,18 @@ func TestRoutedPrintShow(t *testing.T) {
 		}
 	})
 
-	t.Run("markdown prints the resource, then a table for each native section", func(t *testing.T) {
+	t.Run("markdown prints the resource, then one table of its relationships", func(t *testing.T) {
 		out, errOut := print(t, "markdown", bothWays(true), showAnswer)
-		const want = "# Write rows\n\n`bd-1` · issue/task\n\n- **status:** open\n- **priority:** 2\n\n" +
-			"## PARENT\n\n" +
-			"| id     | type       | title             | status | priority |\n" +
-			"| ------ | ---------- | ----------------- | ------ | -------- |\n" +
-			"| `bd-9` | issue/epic | Ship the importer | open   | 1        |\n\n" +
-			"## DEPENDS ON\n\n" +
-			"| id     | type       | title           | status | priority |\n" +
-			"| ------ | ---------- | --------------- | ------ | -------- |\n" +
-			"| `bd-2` | issue/task | Parse the file  | closed | 1        |\n" +
-			"| `bd-3` | issue/bug  | Schema is wrong | open   | 0        |\n\n" +
-			"## BLOCKS\n\n" +
-			"| id     | type       | title       | status | priority |\n" +
-			"| ------ | ---------- | ----------- | ------ | -------- |\n" +
-			"| `bd-4` | issue/task | Document it | open   | 3        |\n\n" +
-			"## DISCOVERED\n\n" +
-			"| id     | type      | title           | status | priority |\n" +
-			"| ------ | --------- | --------------- | ------ | -------- |\n" +
-			"| `bd-3` | issue/bug | Schema is wrong | open   | 0        |\n\n" +
-			"## RELATED\n\n" +
-			"| id     | type       | title     | status | priority |\n" +
-			"| ------ | ---------- | --------- | ------ | -------- |\n" +
-			"| `bd-6` | issue/task | Old notes | open   | 4        |\n\n" +
-			"---\n\n- **rev:** `r1`\n"
+		const want = "# Write rows\n\n`bd-1` · issue/task · rev `r1`\n\n- **status:** open\n- **priority:** 2\n\n" +
+			"## RELATIONSHIPS\n\n" +
+			"| relation   | id     | type       | title             | status | priority |\n" +
+			"| ---------- | ------ | ---------- | ----------------- | ------ | -------- |\n" +
+			"| parent     | `bd-9` | issue/epic | Ship the importer | open   | 1        |\n" +
+			"| depends on | `bd-2` | issue/task | Parse the file    | closed | 1        |\n" +
+			"| depends on | `bd-3` | issue/bug  | Schema is wrong   | open   | 0        |\n" +
+			"| blocks     | `bd-4` | issue/task | Document it       | open   | 3        |\n" +
+			"| discovered | `bd-3` | issue/bug  | Schema is wrong   | open   | 0        |\n" +
+			"| related    | `bd-6` | issue/task | Old notes         | open   | 4        |\n"
 		if out != want || errOut != "" {
 			t.Errorf("markdown:\n%s\nwant:\n%s\nstderr: %s", out, want, errOut)
 		}
@@ -226,15 +213,24 @@ func TestRoutedPrintShow(t *testing.T) {
 			"inbound":{"total":2311,"items":[{"type":"rel/custom/mentions","id":{"id":"e2"},"far":{"id":"bd-7"}}]}}`
 		out, _ := print(t, "markdown", bothWays(true), answer)
 		const want = "# bd-1\n\n`bd-1` · issue/task\n\n" +
-			"## DEPENDS ON\n\n- `bd-2`\n\n" +
-			"## MENTIONS (INBOUND)\n\n- `bd-7`\n\n" +
-			"## RELATIONSHIPS\n\n- inbound: 1 of 2311 shown\n- bd-2: cannot be read\n- bd-7: cannot be read\n"
+			"## RELATIONSHIPS\n\n" +
+			"| relation           | id     |\n" +
+			"| ------------------ | ------ |\n" +
+			"| depends on         | `bd-2` |\n" +
+			"| mentions (inbound) | `bd-7` |\n\n" +
+			"- inbound: 1 of 2311 shown\n- bd-2: cannot be read\n- bd-7: cannot be read\n"
 		if out != want {
 			t.Errorf("markdown:\n%s\nwant:\n%s", out, want)
 		}
+		// With nothing to list, the section holds the note alone, and with
+		// nothing to say there is no section.
 		out, errOut := print(t, "markdown", bdproute.Request{Primitive: "get", ID: "bd-1", NotShown: "this service cannot"}, bare)
-		if !strings.HasSuffix(out, "## RELATIONSHIPS\n\n- not shown: this service cannot\n") || errOut != "" {
+		if !strings.HasSuffix(out, "\n\n## RELATIONSHIPS\n\n- not shown: this service cannot\n") || errOut != "" {
 			t.Errorf("markdown:\n%s\nstderr: %s", out, errOut)
+		}
+		out, _ = print(t, "markdown", bothWays(true), `{"id":{"id":"bd-1"},"type":"issue/task","body":{"title":"T"},"outbound":{"total":0,"items":[]},"inbound":{"total":0,"items":[]}}`)
+		if out != "# T\n\n`bd-1` · issue/task\n" {
+			t.Errorf("markdown, no relationships:\n%s", out)
 		}
 	})
 

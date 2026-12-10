@@ -18,6 +18,8 @@ import (
 	"github.com/steveyegge/beads/internal/config"
 	"github.com/steveyegge/beads/internal/httpclient"
 	"github.com/steveyegge/beads/internal/httpclient/wire"
+	"github.com/steveyegge/beads/internal/ui"
+	"github.com/steveyegge/beads/internal/uimd"
 )
 
 // bd bdp: the BDP primitives, one command each, as the bdp CLI specifies
@@ -71,7 +73,8 @@ are the top-level aliases of.
 Output (--output-mode): text (the default: a table for a list, a property
 view for one resource), json (pretty) or raw (compact JSON). --json is raw.
 markdown is an experiment: the answer as markdown, nested values and mixed
-lists included, derived from the answer alone.
+lists included, derived from the answer alone. A terminal shows it rendered;
+a pipe, a file and an agent (BD_AGENT_MODE=1) get the markdown itself.
 Change the default with the bdp.output-mode setting: for every workspace,
 'output-mode: json' under 'bdp:' in ~/.config/bd/config.yaml; for one
 workspace that has a config.yaml, 'bd config set bdp.output-mode json'; or
@@ -335,8 +338,7 @@ func bdpPrint(w io.Writer, mode string, v json.RawMessage, isPage bool) error {
 		if err != nil {
 			return err
 		}
-		_, err = w.Write(md)
-		return err
+		return bdpWriteMarkdown(w, md)
 	case mode == "text" && isPage:
 		return bdpPrintPageTable(w, v)
 	case mode == "text" && bytes.HasPrefix(bytes.TrimSpace(v), []byte("{")):
@@ -352,6 +354,18 @@ func bdpPrint(w io.Writer, mode string, v json.RawMessage, isPage bool) error {
 	}
 	buf.WriteByte('\n')
 	_, err := w.Write(buf.Bytes())
+	return err
+}
+
+// bdpWriteMarkdown writes md. The markdown itself is the output: a pipe, a
+// file and an agent get it as it is. On a terminal a person gets it
+// rendered, by the renderer native bd show uses for a description.
+func bdpWriteMarkdown(w io.Writer, md []byte) error {
+	if w == io.Writer(os.Stdout) && ui.IsTerminal() && !ui.IsAgentMode() {
+		_, err := io.WriteString(w, uimd.RenderMarkdown(string(md)))
+		return err
+	}
+	_, err := w.Write(md)
 	return err
 }
 

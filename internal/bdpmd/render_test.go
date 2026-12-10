@@ -96,9 +96,11 @@ func TestRenderRefusesWhatIsNotJSON(t *testing.T) {
 	}
 }
 
-// A caller's own sections sit after the resource's and before its envelope.
+// A caller's own sections sit after the resource's and before what is shown
+// of its envelope. The revision is on the line with the id, and the members
+// that say how the resource is kept (storageClass here) are left out.
 func TestRenderWithSections(t *testing.T) {
-	const in = `{"id":{"id":"a","rev":"r1"},"type":"note","body":{"title":"T","text":"one\ntwo"},"storageClass":"durable"}`
+	const in = `{"id":{"id":"a","rev":"r1"},"type":"note","body":{"title":"T","text":"one\ntwo"},"storageClass":"durable","metadata":{"owner":"ana"}}`
 	table, err := ResourceTable([]json.RawMessage{
 		json.RawMessage(`{"id":{"id":"b"},"type":"note","body":{"title":"B"}}`),
 		json.RawMessage(`{"id":{"id":"c"}}`),
@@ -110,10 +112,22 @@ func TestRenderWithSections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = "# T\n\n`a` · note\n\n## text\n\none\ntwo\n\n## BLOCKS\n\n" +
+	const want = "# T\n\n`a` · note · rev `r1`\n\n## text\n\none\ntwo\n\n## BLOCKS\n\n" +
 		"| id  | type | title |\n| --- | ---- | ----- |\n| `b` | note | B     |\n| `c` |      |       |\n\n" +
-		"---\n\n- **rev:** `r1`\n- **storageClass:** durable\n"
+		"---\n\n- **metadata:**\n  - **owner:** ana\n"
 	if string(out) != want {
 		t.Errorf("got:\n%s\nwant:\n%s", out, want)
+	}
+}
+
+// A table of resources can lead each row with a label of the caller's.
+func TestLabeledResourceTable(t *testing.T) {
+	got, err := LabeledResourceTable("relation", []string{"blocks", "parent"}, []json.RawMessage{
+		json.RawMessage(`{"id":{"id":"b"},"type":"note","body":{"title":"B"}}`),
+		json.RawMessage(`{"id":{"id":"c"}}`),
+	}, Options{})
+	const want = "| relation | id  | type | title |\n| -------- | --- | ---- | ----- |\n| blocks   | `b` | note | B     |\n| parent   | `c` |      |       |"
+	if err != nil || got != want {
+		t.Errorf("err = %v, got:\n%s\nwant:\n%s", err, got, want)
 	}
 }

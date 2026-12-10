@@ -14,7 +14,9 @@ Each pair of files under `testdata/` is one input and its exact output.
 - **For reading.** JSON is the form to parse. Markdown leaves things out (rule 2, rule 9) and
   is not meant to be read back.
 - **The same bytes every time.** The same value and the same options give the same output.
-  A terminal may add color later. It must not change the characters.
+- **The markdown is the output.** A pipe, a file and an agent get it as it is. On a
+  terminal, bd shows a person a rendering of it, made by the renderer native `bd show`
+  already uses for a description. The rules below are about the markdown.
 
 The only things it knows besides the value: the URL of the scope the answer came from, whether
 the value is a page, and whether the page is one resource's history.
@@ -52,17 +54,20 @@ the value is a page, and whether the page is one resource's history.
 10. **Any other list is numbered items,** each item's value nested in it by rules 4 and 5.
     This is the form a mixed list takes.
 11. **A resource is a document.** Its title (or name, or id) is the top heading. The next
-    line is its id and type. Then its body, by rules 4 to 10. Then a rule, and under it the
-    revision and the rest of the envelope.
+    line is its id, type and revision. Then its body, by rules 4 to 10. Four envelope
+    members say how the resource is kept, not what it is, and are left out: `authority`,
+    `provenance`, `createdAt`, `storageClass`. Anything else in the envelope (`metadata`,
+    `retired`, a member this client does not know) goes below a rule at the end.
 12. **A page is its items** as a list (rules 8 to 10), then a line: how many are shown, and
     the cursor when more remain. One resource's history leads each row with the revision and
     when it was committed.
 13. **Headings stop at six.** Below that a heading is a bold line.
 
-`bd show` adds its own sections after the resource's: one table for each relationship group
-native `bd show` prints (`DEPENDS ON`, `BLOCKS`, `PARENT`, ...), and `RELATIONSHIPS` for what
-is cut, unreadable or not shown. Those headings are in capitals. A member's heading is spelled
-as the member is, so the two cannot be confused.
+`bd show` adds one section of its own after the resource's, `RELATIONSHIPS`: a summary table
+(rule 9) of the related resources, each row led by how it is related (`depends on`, `blocks`,
+`parent`, ...), in the order native `bd show` prints its groups. Under the table it says what
+is cut, unreadable or not shown. The heading is in capitals. A member's heading is spelled as
+the member is, so the two cannot be confused.
 
 ## What is not settled
 
@@ -80,6 +85,9 @@ as the member is, so the two cannot be confused.
   not depend on where it is read.
 - **One mode or two.** If markdown is liked, it should become what `text` means. Two human
   modes would mean two specs.
-- **No color.** The output is plain markdown, on a terminal too.
+- **Which envelope members are quiet** (rule 11). The four are named in the transform, and
+  only the JSON modes show them. Should a flag bring them back?
+- **The terminal rendering** is bd's existing one, unchanged. Its look for tables and nested
+  bullets has not been tuned for this.
 - **`bd pull`** prints one line for each event in markdown mode, as in text. A stream has no
   document to lay out.

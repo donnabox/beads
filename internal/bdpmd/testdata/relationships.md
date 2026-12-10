@@ -1,6 +1,6 @@
 # Write rows
 
-`imp-write` · issue/task
+`imp-write` · issue/task · rev `39cad219`
 
 - **status:** open
 - **priority:** 2
@@ -35,7 +35,3 @@
 | ------------------------------ | ----------------------------------------------------- | ------------ |
 | rel/dependency/blocks          | `edges/imp-docs.blocks.imp-write@86e77b10`            | `imp-docs`   |
 | rel/dependency/discovered-from | `edges/imp-schema.discovered-from.imp-write@cbc81267` | `imp-schema` |
-
----
-
-- **rev:** `39cad219`

@@ -23,9 +23,3 @@
 | ------------ | ------------- | ---------- | ----- |
 | `sources/a1` | First \| post | 2002-10-17 |       |
 | `sources/a2` | Second post   | 2002-11-02 | true  |
-
----
-
-- **authority:** `packages/blog@2.0.0`
-- **storageClass:**
-  - **kind:** intrinsic
