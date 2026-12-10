@@ -23,6 +23,10 @@ const BDPExportPath = "-/export"
 // BDPCursorHeader carries the resume cursor of a jsonl read.
 const BDPCursorHeader = "BDP-Cursor"
 
+// BDPHeadHeader says, beside a page sent as its items alone, whether the
+// page reached the head of what it reads.
+const BDPHeadHeader = "BDP-Head"
+
 // ExportParams are the query parameters of one `export` request. A zero
 // field is not sent.
 type ExportParams struct {

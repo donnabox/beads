@@ -89,6 +89,32 @@ func TestBDPPullPage(t *testing.T) {
 
 // An id is a string, not an encoded path: its "%" reaches the service as a
 // percent sign, so the id a%2Fb is not read there as a/b.
+// A service may answer a pull with the items alone, and name the next page
+// in the BDP-Cursor header. It reads as the same page.
+func TestBDPPullPageReadsItemsAloneWithTheCursorHeader(t *testing.T) {
+	c, _ := newTestClient(t, Options{Protocol: ProtocolBDP}, nil, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set(BDPCursorHeader, "MQ")
+		w.Header().Set(BDPHeadHeader, "false")
+		_, _ = io.WriteString(w, `[{"ordinal":1}]`)
+	})
+	res, err := c.PullPage(context.Background(), "sys/changes", "", 1)
+	if err != nil {
+		t.Fatalf("PullPage: %v", err)
+	}
+	var page struct {
+		Items  []json.RawMessage `json:"items"`
+		Cursor string            `json:"cursor"`
+		Head   *bool             `json:"head"`
+	}
+	if err := json.Unmarshal(res.Page, &page); err != nil || len(page.Items) != 1 || page.Cursor != "MQ" || page.Head == nil || *page.Head {
+		t.Errorf("page is %s (%v)", res.Page, err)
+	}
+	// A list is a page object or nothing: the items alone are not one.
+	if _, err := c.List(context.Background(), ListParams{}); err == nil {
+		t.Error("a list answered with a bare array was read as a page")
+	}
+}
+
 func TestBDPIDPercentIsLiteral(t *testing.T) {
 	c, rec := newTestClient(t, Options{Protocol: ProtocolBDP}, nil, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

@@ -107,6 +107,20 @@ func (c *Client) readPage(ctx context.Context, op, path string, query url.Values
 	out := &ListResult{Status: res.status}
 	body := bytes.TrimSpace(res.body)
 	if res.status >= 200 && res.status < 300 {
+		if op == "pull" && bytes.HasPrefix(body, []byte("[")) && json.Valid(body) {
+			// Some services answer a pull with the items alone, and name
+			// where the next page starts in the BDP-Cursor header, as an
+			// export does. It is the same page.
+			page := map[string]any{"items": json.RawMessage(body)}
+			if cursor := res.header.Get(BDPCursorHeader); cursor != "" {
+				page["cursor"] = cursor
+			}
+			if head := res.header.Get(BDPHeadHeader); head != "" {
+				page["head"] = head == "true"
+			}
+			out.Page, _ = json.Marshal(page)
+			return out, nil
+		}
 		if !bytes.HasPrefix(body, []byte("{")) || !json.Valid(body) {
 			return nil, fmt.Errorf("%s: the BDP service answered with something that is not a page (status %d)", op, res.status)
 		}
