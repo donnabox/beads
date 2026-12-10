@@ -43,6 +43,18 @@ func ParsePathID(id string) (string, error) {
 	return id, nil
 }
 
+// idPath is the URL path that names the resource id: the id, checked as
+// ParsePathID checks it, with each literal "%" spelled "%25". An id is a
+// string, not an encoded path, so its "%" is a percent sign: without this
+// the id a%2Fb would be read by the service as a/b, another resource.
+func idPath(id string) (string, error) {
+	path, err := ParsePathID(id)
+	if err != nil {
+		return "", err
+	}
+	return strings.ReplaceAll(path, "%", "%25"), nil
+}
+
 // GetResult is the service's answer to a BDP `get`: the representation on a
 // 2xx, otherwise the Problem it answered with.
 type GetResult struct {
@@ -88,7 +100,7 @@ func (c *Client) get(ctx context.Context, ref Ref, sel json.RawMessage) (*GetRes
 	if c.protocol != ProtocolBDP {
 		return nil, fmt.Errorf("get %s: the client speaks %s, not %s", ref, c.Protocol(), ProtocolBDP)
 	}
-	id, err := ParsePathID(ref.ID)
+	id, err := idPath(ref.ID)
 	if err != nil {
 		return nil, err
 	}

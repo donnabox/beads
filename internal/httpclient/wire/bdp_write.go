@@ -67,7 +67,7 @@ func (c *Client) Create(ctx context.Context, body json.RawMessage, idempotencyKe
 
 // Put sends body (a WriteBody) to put at path id id.
 func (c *Client) Put(ctx context.Context, id string, body json.RawMessage, g WriteGuards) (*WriteResult, error) {
-	path, err := ParsePathID(id)
+	path, err := idPath(id)
 	if err != nil {
 		return nil, fmt.Errorf("put: %w", err)
 	}
@@ -82,7 +82,7 @@ func (c *Client) Put(ctx context.Context, id string, body json.RawMessage, g Wri
 // Patch sends patch (an RFC 6902 JSON Patch, root-addressed) to the
 // resource at path id id.
 func (c *Client) Patch(ctx context.Context, id string, patch json.RawMessage, g WriteGuards) (*WriteResult, error) {
-	path, err := ParsePathID(id)
+	path, err := idPath(id)
 	if err != nil {
 		return nil, fmt.Errorf("patch: %w", err)
 	}
@@ -94,7 +94,7 @@ func (c *Client) Patch(ctx context.Context, id string, patch json.RawMessage, g 
 
 // Delete retires the resource at path id id.
 func (c *Client) Delete(ctx context.Context, id string, g WriteGuards, o DeleteOptions) (*WriteResult, error) {
-	path, err := ParsePathID(id)
+	path, err := idPath(id)
 	if err != nil {
 		return nil, fmt.Errorf("delete: %w", err)
 	}

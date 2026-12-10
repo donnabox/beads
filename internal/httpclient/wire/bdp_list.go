@@ -132,7 +132,7 @@ func (c *Client) PullPage(ctx context.Context, channel, after string, limit int)
 	if c.protocol != ProtocolBDP {
 		return nil, fmt.Errorf("pull: the client speaks %s, not %s", c.Protocol(), ProtocolBDP)
 	}
-	path, err := ParsePathID(channel)
+	path, err := idPath(channel)
 	if err != nil {
 		return nil, fmt.Errorf("pull: %w", err)
 	}

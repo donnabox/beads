@@ -86,3 +86,27 @@ func TestBDPPullPage(t *testing.T) {
 		t.Error("a channel id with a leading slash was sent")
 	}
 }
+
+// An id is a string, not an encoded path: its "%" reaches the service as a
+// percent sign, so the id a%2Fb is not read there as a/b.
+func TestBDPIDPercentIsLiteral(t *testing.T) {
+	c, rec := newTestClient(t, Options{Protocol: ProtocolBDP}, nil, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"x","rev":"r1"}`)
+	})
+	ctx := context.Background()
+	if _, err := c.Put(ctx, "labels/a%2Fb/c", json.RawMessage(`{}`), WriteGuards{}); err != nil {
+		t.Fatalf("Put: %v", err)
+	}
+	if _, err := c.Delete(ctx, "labels/a%2Fb/50%25", WriteGuards{}, DeleteOptions{}); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if _, err := c.Get(ctx, "plain/id with space"); err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	for i, want := range []string{"/labels/a%252Fb/c", "/labels/a%252Fb/50%2525", "/plain/id%20with%20space"} {
+		if got := rec.at(t, i); got.rawPath != want {
+			t.Errorf("request %d went to %s, want %s", i, got.rawPath, want)
+		}
+	}
+}
