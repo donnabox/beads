@@ -531,7 +531,7 @@ func bdpLabelEdit(ctx context.Context, command string, issueIDs, labels []string
 		return err != nil, err
 	}
 	if len(issueIDs) != 1 || len(labels) != 1 {
-		return true, ws.refuse("several issues or several labels are several writes, which need the standard library's operation batch; bd does not send it yet. Give one issue and one label")
+		return true, ws.labelEditMany(ctx, issueIDs, labels, operation)
 	}
 	id, err := bdproute.LabelID(issueIDs[0], labels[0])
 	if err != nil {

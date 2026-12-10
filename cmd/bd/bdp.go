@@ -238,7 +238,7 @@ func bdpOutputMode(cmd *cobra.Command) (string, error) {
 // bdpLocalError reports a refusal that never reached the scope and exits
 // bdpExitLocal (bdp-cli.md §10: it has no Problem to print).
 func bdpLocalError(format string, args ...any) error {
-	fmt.Fprintf(os.Stderr, "Error: "+format+"\n", args...)
+	fmt.Fprintf(os.Stderr, "Error: "+format+"\n", args...) //nolint:gosec // G705: a terminal, not a browser context
 	return &exitError{Code: bdpExitLocal}
 }
 
@@ -323,7 +323,7 @@ func bdpReportProblem(w io.Writer, mode, primitive, serverURL string, status int
 	case status >= 400 && status < 500:
 		code = bdpExitClientError
 	}
-	fmt.Fprintf(os.Stderr, "Error: the BDP service at %s refused %s (%d%s)\n", serverURL, primitive, status, problemSummary(problem))
+	fmt.Fprintf(os.Stderr, "Error: the BDP service at %s refused %s (%d%s)\n", serverURL, primitive, status, problemSummary(problem)) //nolint:gosec // G705: a terminal, not a browser context
 	return &exitError{Code: code}
 }
 
@@ -362,7 +362,7 @@ func bdpPrint(w io.Writer, mode string, v json.RawMessage, isPage bool) error {
 // rendered, by the renderer native bd show uses for a description.
 func bdpWriteMarkdown(w io.Writer, md []byte) error {
 	if w == io.Writer(os.Stdout) && ui.IsTerminal() && !ui.IsAgentMode() {
-		_, err := io.WriteString(w, uimd.RenderMarkdown(string(md)))
+		_, err := io.WriteString(w, uimd.RenderMarkdown(string(md))) //nolint:gosec // G705: a terminal, not a browser context
 		return err
 	}
 	_, err := w.Write(md)

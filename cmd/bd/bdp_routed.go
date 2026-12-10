@@ -223,6 +223,17 @@ func routedRun(cmd *cobra.Command, command string, args []string, target httpcli
 	if err != nil {
 		return bdpLocalError("%v", err)
 	}
+	return routedRunInput(mode, command, in, planFlags, target, routedSend)
+}
+
+// routedSender sends the one request a routed command was lowered to and
+// prints its answer.
+type routedSender func(ctx context.Context, conn *httpclient.Conn, mode, serverURL string, req bdproute.Request) error
+
+// routedRunInput routes in, the command line as the router reads it, and
+// sends it with send. bd priority and bd q are another command's routed
+// form: they build the input themselves and come in here.
+func routedRunInput(mode, command string, in bdproute.Input, planFlags []string, target httpclient.Target, send routedSender) error {
 	plan, err := bdproute.BuildPlan(command, planFlags, len(in.IDs))
 	if err != nil {
 		return bdpLocalError("%v", err)
@@ -276,7 +287,11 @@ func routedRun(cmd *cobra.Command, command string, args []string, target httpcli
 		// library's query, and several ids go as its getMany.
 		listQuery := command == "list" && rt.Carrier == "call "+bdproute.QueryOperation
 		showMany := command == "show" && rt.Carrier == "call "+bdproute.GetManyOperation
-		if !listOperation && !ownOperation && !listQuery && !showMany && rt.Carrier != bdproute.Commands[command].Primitive {
+		// Several ids to delete go as the standard library's deleteMany,
+		// and several to update as one atomic batch of patches.
+		deleteMany := command == "delete" && rt.Carrier == "call "+bdproute.DeleteManyOperation
+		updateMany := command == "update" && rt.Carrier == "call "+bdproute.BatchOperation
+		if !listOperation && !ownOperation && !listQuery && !showMany && !deleteMany && !updateMany && rt.Carrier != bdproute.Commands[command].Primitive {
 			return req, false, nil, bdpLocalError("bd %s would be sent as %q, which bd does not send yet", command, rt.Carrier)
 		}
 		switch {
@@ -284,6 +299,10 @@ func routedRun(cmd *cobra.Command, command string, args []string, target httpcli
 			req, err = bdproute.LowerListAsQuery(in, profile)
 		case showMany:
 			req, err = bdproute.LowerShowMany(in)
+		case deleteMany:
+			req, err = bdproute.LowerDeleteMany(in, profile)
+		case updateMany:
+			req, err = bdproute.LowerUpdateMany(in, profile)
 		default:
 			req, err = bdproute.Lower(in, profile)
 		}
@@ -317,7 +336,7 @@ func routedRun(cmd *cobra.Command, command string, args []string, target httpcli
 	if listOperation {
 		err = routedSendListOperation(ctx, conn, mode, serverURL, req)
 	} else {
-		err = routedSend(ctx, conn, mode, serverURL, req)
+		err = send(ctx, conn, mode, serverURL, req)
 	}
 	var exit *exitError
 	if errors.As(err, &exit) && exit.Code == bdpExitNotSupported {
@@ -423,6 +442,19 @@ func routedInput(cmd *cobra.Command, command string, args []string) (in bdproute
 	return in, planFlags, nil
 }
 
+// routedCreateDoc is the body of a create's request.
+func routedCreateDoc(req bdproute.Request) json.RawMessage {
+	doc := map[string]any{"type": req.Type, "body": req.Body}
+	if req.Metadata != nil {
+		doc["metadata"] = req.Metadata
+	}
+	if req.RequestedID != "" {
+		doc["requestedId"] = map[string]any{"kind": "exact", "value": req.RequestedID}
+	}
+	raw, _ := json.Marshal(doc)
+	return raw
+}
+
 // routedSend sends the one request and prints its answer.
 func routedSend(ctx context.Context, conn *httpclient.Conn, mode, serverURL string, req bdproute.Request) error {
 	guards := wire.WriteGuards{IfRevision: req.IfRevision}
@@ -470,6 +502,10 @@ func routedSend(ctx context.Context, conn *httpclient.Conn, mode, serverURL stri
 			return routedSendQuery(ctx, conn, mode, serverURL, req)
 		case bdproute.GetManyOperation:
 			return routedSendGetMany(ctx, conn, mode, serverURL, req)
+		case bdproute.DeleteManyOperation:
+			return routedSendDeleteMany(ctx, conn, mode, serverURL, req)
+		case bdproute.BatchOperation:
+			return routedSendUpdateMany(ctx, conn, mode, serverURL, req)
 		}
 
 	case "pull":
@@ -489,15 +525,7 @@ func routedSend(ctx context.Context, conn *httpclient.Conn, mode, serverURL stri
 		return routedPrintPage(mode, req, res.Page)
 
 	case "create":
-		doc := map[string]any{"type": req.Type, "body": req.Body}
-		if req.Metadata != nil {
-			doc["metadata"] = req.Metadata
-		}
-		if req.RequestedID != "" {
-			doc["requestedId"] = map[string]any{"kind": "exact", "value": req.RequestedID}
-		}
-		raw, _ := json.Marshal(doc)
-		res, err := conn.Create(ctx, raw, "")
+		res, err := conn.Create(ctx, routedCreateDoc(req), "")
 		return bdpReportWrite(mode, "create", serverURL, res, err)
 
 	case "patch":

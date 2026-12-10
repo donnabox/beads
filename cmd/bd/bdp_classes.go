@@ -3,7 +3,11 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
+
+	"github.com/steveyegge/beads/internal/httpclient"
+	"github.com/steveyegge/beads/internal/httpclient/wire"
 
 	"github.com/spf13/cobra"
 )
@@ -144,6 +148,9 @@ func bdpClassGate(cmd *cobra.Command) error {
 	if !ok || bdpAnswers(path) {
 		return nil
 	}
+	if row.Class == bdpClassRouted || row.Class == bdpClassGeneric {
+		return bdpFlagGate(cmd, path)
+	}
 	why := row.Why
 	switch row.Class {
 	case bdpClassOps:
@@ -164,4 +171,66 @@ func bdpClassGate(cmd *cobra.Command) error {
 	}
 	fmt.Fprintf(os.Stderr, "Error: bd %s does not run in a workspace connected to the BDP service at %s:\n  %s\n", path, target.String(), why)
 	return &exitError{Code: bdpExitNotSupported}
+}
+
+// bdpLocalBackendFlags is the global flags that are about a local
+// database. A workspace connected to a BDP service has none.
+var bdpLocalBackendFlags = []string{"db", "database", "global", "dolt-auto-commit", "sandbox", "ignore-schema-skew"}
+
+// bdpWritingCommands is the commands this design carries that write, by
+// path: the ones --actor would name an author for.
+var bdpWritingCommands = map[string]bool{
+	"create": true, "update": true, "delete": true, "import": true, "batch": true, "edit": true, "q": true,
+	"create-form": true, "priority": true, "note": true, "tag": true, "kv set": true, "kv clear": true,
+	"comment": true, "comments add": true, "label add": true, "label remove": true, "label rename": true,
+	"remember": true, "forget": true,
+}
+
+// bdpNativeHere is bdpNativeTarget for a command line that gave --db,
+// which moves the workspace bd resolves away from the one the command was
+// run in: the directory the command was run in is looked at too.
+func bdpNativeHere(dbGiven bool) (target httpclient.Target, ok bool) {
+	if target, ok = bdpNativeTarget(); ok || !dbGiven {
+		return target, ok
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return target, false
+	}
+	target, err = httpclient.LoadTarget(filepath.Join(cwd, ".beads"))
+	if err != nil || target.Protocol != string(wire.ProtocolBDP) || !target.V0NotOffered {
+		return target, false
+	}
+	return target, true
+}
+
+// bdpFlagGate refuses, on a command this design sends to a BDP service,
+// the global flags that cannot mean there what they mean natively: a flag
+// about a local database, and --actor on a command that writes. Only a
+// flag given on the command line counts; a default or an environment
+// variable does not.
+func bdpFlagGate(cmd *cobra.Command, path string) error {
+	given := func(name string) bool {
+		f := cmd.Flag(name)
+		return f != nil && f.Changed
+	}
+	refuse := func(target httpclient.Target, flag, why string) error {
+		fmt.Fprintf(os.Stderr, "Error: bd %s does not take --%s in a workspace connected to the BDP service at %s:\n  %s\n", path, flag, target.String(), why)
+		return &exitError{Code: bdpExitNotSupported}
+	}
+	for _, name := range bdpLocalBackendFlags {
+		if !given(name) {
+			continue
+		}
+		if target, native := bdpNativeHere(name == "db"); native {
+			return refuse(target, name, "it is about a local database, and this workspace has none: its issues are the service's")
+		}
+		return nil
+	}
+	if given("actor") && bdpWritingCommands[path] {
+		if target, native := bdpNativeTarget(); native {
+			return refuse(target, "actor", "the service decides who the caller is, and BDP has no way for a caller to name another actor yet (gastownhall/bdp#810, gap 6). Leave --actor out")
+		}
+	}
+	return nil
 }

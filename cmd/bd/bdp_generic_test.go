@@ -27,6 +27,8 @@ type genericService struct {
 	target  httpclient.Target
 	service string
 	got     []string
+	// ifMatch is the If-Match header of each request in got.
+	ifMatch []string
 	// core is what the service says it offers when it is asked.
 	core string
 	// answer answers every request that is not a discovery read.
@@ -60,6 +62,7 @@ func newGenericService(t *testing.T, core string, members []bdproute.Member) *ge
 			line += " " + string(b)
 		}
 		svc.got = append(svc.got, line)
+		svc.ifMatch = append(svc.ifMatch, r.Header.Get("If-Match"))
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.URL.Path == "/sys/capabilities":
@@ -112,7 +115,7 @@ func (svc *genericService) answers(status int, body string) {
 func (svc *genericService) run(jsonOut bool, fn func() (bool, error)) (reqs []string, stdout, stderr string, code int) {
 	t := svc.t
 	t.Helper()
-	svc.got = nil
+	svc.got, svc.ifMatch = nil, nil
 	oldJSON := jsonOutput
 	jsonOutput = jsonOut
 	defer func() { jsonOutput = oldJSON }()
