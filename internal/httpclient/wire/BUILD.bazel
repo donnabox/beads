@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "bdp_call.go",
         "bdp_dispatch.go",
+        "bdp_export.go",
         "bdp_generic_call.go",
         "bdp_get.go",
         "bdp_list.go",
@@ -44,6 +45,7 @@ go_test(
     srcs = [
         "bdp_generic_call_test.go",
         "bdp_get_test.go",
+        "bdp_export_test.go",
         "bdp_list_test.go",
         "bdp_pull_test.go",
         "bdp_ref_test.go",

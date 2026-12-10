@@ -242,13 +242,21 @@ func routedRun(cmd *cobra.Command, command string, args []string, target httpcli
 		return refuse(rt.Refused...)
 	}
 	listOperation := rt.Carrier == bdproute.CarrierListOperation
-	if !listOperation && rt.Carrier != bdproute.Commands[command].Primitive {
+	// A command that is an operation is sent as its call, or as the pull
+	// that continues it.
+	ownOperation := bdproute.Commands[command].Operation != "" &&
+		(rt.Carrier == "call "+bdproute.Commands[command].Operation || rt.Carrier == "pull")
+	if !listOperation && !ownOperation && rt.Carrier != bdproute.Commands[command].Primitive {
 		return bdpLocalError("bd %s would be sent as %q, which bd does not send yet", command, rt.Carrier)
 	}
 	req, err := bdproute.Lower(in, profile)
 	var needs *bdproute.NeedsError
 	if errors.As(err, &needs) {
 		return refuse(needs.Error())
+	}
+	var refusal *bdproute.RefusalError
+	if errors.As(err, &refusal) {
+		return refuse(refusal.Reason)
 	}
 	if err != nil {
 		return bdpLocalError("%v", err)
@@ -327,6 +335,20 @@ func routedInput(cmd *cobra.Command, command string, args []string) (in bdproute
 		if len(args) > 0 {
 			return in, nil, fmt.Errorf("bd list takes no arguments, only flags")
 		}
+	case "query":
+		// With --cursor there is no expression: the service has it.
+		if len(args) > 0 {
+			if in.Query, err = routedParseQuery(args); err != nil {
+				return in, nil, err
+			}
+		} else if !cmd.Flags().Changed("cursor") {
+			return in, nil, fmt.Errorf("bd query needs an expression, such as \"status=open AND priority<2\"")
+		}
+	case "export":
+		if len(args) > 0 {
+			return in, nil, fmt.Errorf("bd export takes no arguments, only flags")
+		}
+		routedExportFlags(cmd)
 	case "show":
 		ids, _ := cmd.Flags().GetStringArray("id")
 		in.IDs = append(append(in.IDs, args...), ids...)
@@ -388,6 +410,17 @@ func routedSend(ctx context.Context, conn *httpclient.Conn, mode, serverURL stri
 			return bdpLocalError("printing the answer: %v", err)
 		}
 		return nil
+
+	case "call":
+		if req.Operation == bdproute.QueryOperation {
+			return routedSendQuery(ctx, conn, mode, serverURL, req)
+		}
+
+	case "pull":
+		return routedSendQueryResume(ctx, conn, mode, serverURL, req)
+
+	case "export":
+		return routedSendExport(ctx, conn, mode, serverURL, req)
 
 	case "list":
 		res, err := conn.List(ctx, routedListParams(req))

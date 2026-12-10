@@ -225,3 +225,38 @@
 | `--limit` | primitive |  | the page size of the one revisions read |
 | `--output-mode` | client only |  | how the answer is printed: text, markdown, json or raw |
 | `--events` | not portable |  | the database's own audit events; a BDP service's history is the resource's revisions |
+
+### `bd query`: one `call`
+
+9 flags: 1 primitive, 3 client only, 4 stdlib, 1 not portable.
+
+| Flag | Kind | Needs | What it is |
+|---|---|---|---|
+| `--cursor` | primitive |  | the next page of an earlier query: one pull of its channel, by the channel and the cursor alone |
+| `--long` | client only |  | display, or a check of the expression that sends nothing |
+| `--output-mode` | client only |  | display, or a check of the expression that sends nothing |
+| `--parse-only` | client only |  | display, or a check of the expression that sends nothing |
+| `--all` | stdlib |  | closed issues too: one test fewer in the call's predicate |
+| `--limit` | stdlib |  | the call's own limit: how many rows the reply holds |
+| `--reverse` | stdlib |  | the call's own sort |
+| `--sort` | stdlib |  | the call's own sort |
+| `--offset` | not portable |  | a position in a result is its cursor's; a count of rows to skip is not sent |
+
+### `bd export`: one `export`
+
+12 flags: 6 primitive, 3 client only, 3 not portable.
+
+| Flag | Kind | Needs | What it is |
+|---|---|---|---|
+| `--all` | primitive |  | leaves bd's default type tests off the one export's where: every resource, a true backup |
+| `--cursor` | primitive |  | the next part of an earlier export: the cursor alone, since the filter travels only on the first request |
+| `--include-infra` | primitive |  | leaves the infrastructure types in: fewer tests in the one export's where |
+| `--limit` | primitive |  | export's own limit: how many records one answer holds |
+| `--revisions` | primitive | `export.revisions` | export's own revisions: every revision, not the current state |
+| `--where` | primitive |  | one test in the one export's where, written FIELD OP VALUE |
+| `--no-memories` | client only |  | where the stream is written, or a note about a flag that is not sent |
+| `--output` | client only |  | where the stream is written, or a note about a flag that is not sent |
+| `--verbose` | client only |  | where the stream is written, or a note about a flag that is not sent |
+| `--exclude-owner` | not portable |  | who created an issue is in its provenance, which has no portable test yet |
+| `--include-memories` | not portable |  | bd remember's records are the local store's own; on a service, --all exports whatever it holds |
+| `--scrub` | not portable |  | bd's own heuristic for test records, run over the local store |

@@ -185,6 +185,42 @@ func init() {
 	add("delete", Rule{Class: ClientOnly, Why: "where the ids come from"},
 		"from-file")
 
+	// query
+	add("query", Rule{Class: Generic, Step: readSet, Why: "closed issues too: one test fewer in the call's predicate"},
+		"all")
+	add("query", Rule{Class: Generic, Step: readSet, Why: "the call's own limit: how many rows the reply holds"},
+		"limit")
+	add("query", Rule{Class: Generic, Step: readSet, Why: "the call's own sort"},
+		"sort reverse")
+	add("query", Rule{Class: Primitive, Step: readSet, Why: "the next page of an earlier query: one pull of its channel, by the channel and the cursor alone"},
+		"cursor")
+	add("query", Rule{Class: NotPortable, Why: "a position in a result is its cursor's; a count of rows to skip is not sent"},
+		"offset")
+	add("query", Rule{Class: ClientOnly, Why: "display, or a check of the expression that sends nothing"},
+		"long parse-only output-mode")
+
+	// export
+	add("export", Rule{Class: Primitive, Step: readSet, Why: "leaves bd's default type tests off the one export's where: every resource, a true backup"},
+		"all")
+	add("export", Rule{Class: Primitive, Step: readSet, Why: "leaves the infrastructure types in: fewer tests in the one export's where"},
+		"include-infra")
+	add("export", Rule{Class: Primitive, Step: readSet, Why: "one test in the one export's where, written FIELD OP VALUE"},
+		"where")
+	add("export", Rule{Class: Primitive, Step: readSet, Needs: []string{"export.revisions"}, Why: "export's own revisions: every revision, not the current state"},
+		"revisions")
+	add("export", Rule{Class: Primitive, Step: readSet, Why: "export's own limit: how many records one answer holds"},
+		"limit")
+	add("export", Rule{Class: Primitive, Step: readSet, Why: "the next part of an earlier export: the cursor alone, since the filter travels only on the first request"},
+		"cursor")
+	add("export", Rule{Class: NotPortable, Why: "bd's own heuristic for test records, run over the local store"},
+		"scrub")
+	add("export", Rule{Class: NotPortable, Why: "who created an issue is in its provenance, which has no portable test yet"},
+		"exclude-owner")
+	add("export", Rule{Class: NotPortable, Why: "bd remember's records are the local store's own; on a service, --all exports whatever it holds"},
+		"include-memories")
+	add("export", Rule{Class: ClientOnly, Why: "where the stream is written, or a note about a flag that is not sent"},
+		"output verbose no-memories")
+
 	// Hidden aliases.
 	alias("list", "state", "status")
 	alias("list", "filter-parent", "parent")

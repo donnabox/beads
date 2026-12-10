@@ -121,3 +121,28 @@ func (c *Client) readPage(ctx context.Context, op, path string, query url.Values
 	}
 	return out, nil
 }
+
+// PullPage reads one page of a finite channel with BDP `pull`
+// (core.lumen#pull), in the page transport: GET {base}/{channel}/-/pull.
+// It is how the rest of a standard-library query is read: the channel's id
+// and a cursor are all the request carries. after is empty for the
+// channel's first page. Like List, it returns the page as the service wrote
+// it and does not walk the cursor.
+func (c *Client) PullPage(ctx context.Context, channel, after string, limit int) (*ListResult, error) {
+	if c.protocol != ProtocolBDP {
+		return nil, fmt.Errorf("pull: the client speaks %s, not %s", c.Protocol(), ProtocolBDP)
+	}
+	path, err := ParsePathID(channel)
+	if err != nil {
+		return nil, fmt.Errorf("pull: %w", err)
+	}
+	query := url.Values{}
+	if limit > 0 {
+		query.Set("limit", strconv.Itoa(limit))
+	}
+	if after != "" {
+		query.Set("after", after)
+	}
+	res, err := c.readPage(ctx, "pull", path+"/-/pull", query)
+	return res, c.relabel(err)
+}

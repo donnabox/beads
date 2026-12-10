@@ -24,6 +24,8 @@ type Input struct {
 	Flags map[string][]string
 	// Title is create's positional argument.
 	Title string
+	// Query is bd query's expression, as parsed; nil when none was given.
+	Query *Expr
 	// Now is the time the command ran, for relative times and closedAt.
 	Now time.Time
 }
@@ -82,6 +84,16 @@ type Request struct {
 	// Delete.
 	Cascade bool `json:"cascade,omitempty"`
 	DryRun  bool `json:"dryRun,omitempty"`
+
+	// Operation is the standard library operation a call names (query),
+	// and Query its predicate (stdlib.lumen#QueryExpr).
+	Operation string `json:"operation,omitempty"`
+	Query     Node   `json:"query,omitempty"`
+	// Channel is the channel a pull reads: the rest of an earlier query.
+	Channel string `json:"channel,omitempty"`
+
+	// Revisions asks an export for every revision, not the current state.
+	Revisions bool `json:"revisions,omitempty"`
 }
 
 // SortKey is one ordering term of a list (core.lumen#SortKey). Direction is
@@ -209,6 +221,15 @@ func (e *NotLoweredError) Error() string {
 	return fmt.Sprintf("bd cannot send --%s over BDP yet: %s", e.Flag, e.Why)
 }
 
+// RefusalError says bd will not send the command, for a reason that is
+// not one capability: the command line asks for something no single
+// request can say yet.
+type RefusalError struct {
+	Reason string
+}
+
+func (e *RefusalError) Error() string { return e.Reason }
+
 // NeedsError says the request needs a capability the service does not
 // advertise. bd refuses it as capability-not-supported.
 type NeedsError struct {
@@ -244,6 +265,10 @@ func Lower(in Input, pr Profile) (Request, error) {
 		err = lowerList(in, pr, &req)
 	case "history":
 		err = lowerHistory(in, &req)
+	case "query":
+		err = lowerQuery(in, pr, &req)
+	case "export":
+		err = lowerExport(in, pr, &req)
 	case "create":
 		err = lowerCreate(in, &req)
 	case "update":

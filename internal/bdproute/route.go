@@ -1,7 +1,8 @@
-// Package bdproute decides what bd sends for one command line of its five
-// core commands (show, list, create, update, delete) when it is connected
-// to a BDP service: a Core primitive, a generic standard-library operation,
-// or an issue operation (gastownhall/bdp#737, command-routing.md).
+// Package bdproute decides what bd sends for one command line of its
+// routed commands (show, list, create, update, delete, history, query,
+// export) when it is connected to a BDP service: a Core primitive, a generic
+// standard-library operation, or an issue operation (gastownhall/bdp#737,
+// command-routing.md).
 //
 // It is pure: a command line becomes a Plan from the flag table alone, and
 // a Plan plus a service Profile becomes a Route. One command is one
@@ -95,6 +96,10 @@ type Command struct {
 	// Routine is the standard-library operation that carries what the
 	// primitive cannot.
 	Routine string
+	// Operation is the standard-library operation the whole command is,
+	// for a command that has no primitive of its own (query). It is
+	// reached with call, which is then the command's Primitive.
+	Operation string
 	// Step is what the command does with no flags.
 	Step string
 	// TakesIDs says the positional arguments are resource ids.
@@ -102,8 +107,11 @@ type Command struct {
 }
 
 // Commands is the routed commands, by name: create, read (show, list),
-// update and delete, and history, a resource's revisions.
+// update and delete; history, a resource's revisions; query, the standard
+// library's richer read; and export, the store as a stream.
 var Commands = map[string]Command{
+	"query":   {Primitive: "call", Operation: QueryOperation, Step: "read set"},
+	"export":  {Primitive: "export", Step: "read set"},
 	"history": {Primitive: "revisions", Step: "read one", TakesIDs: true},
 	"show":    {Primitive: "get", Routine: "getMany", Step: "read one", TakesIDs: true},
 	"list":    {Primitive: "list", Routine: "query", Step: "read set"},
@@ -141,6 +149,10 @@ func BuildPlan(command string, flags []string, ids int) (Plan, error) {
 	}
 	p := Plan{Command: command, IDs: ids, flags: append([]string(nil), flags...)}
 	base := Step{Kind: c.Step, Class: Primitive, Why: "the command itself: one " + c.Primitive}
+	if c.Operation != "" {
+		base.Class = Generic
+		base.Why = "the command itself: one call of the standard library's " + c.Operation
+	}
 	if c.TakesIDs && ids > 1 {
 		base.Kind = fmt.Sprintf("%s ×%d", c.Step, ids)
 		base.Class = Generic
@@ -316,6 +328,28 @@ func Choose(p Plan, pr Profile) Route {
 	}
 
 	names := sortedKeys(carriers)
+	if c.Operation != "" {
+		// The command is an operation. Its first request is the call; a
+		// later page is a pull of the channel the call named.
+		for _, f := range p.flags {
+			if f == "cursor" {
+				if !pr.Offers("pull") {
+					return Route{Refused: []string{"a later page of a " + c.Operation + " is read with pull, which this service does not offer"}}
+				}
+				return Route{Carrier: "pull", With: append(with, "the channel and the cursor alone: the service keeps the expression and the order")}
+			}
+		}
+		switch {
+		case !pr.Offers("call"):
+			return Route{Refused: []string{fmt.Sprintf("bd %s is the standard library's operation %s, reached with call, which this service does not offer", p.Command, c.Operation)}}
+		case !pr.Reflect:
+			return Route{Refused: []string{fmt.Sprintf("bd %s needs the standard library's operation %s, and this service has no reflect to say it offers one", p.Command, c.Operation)}}
+		case !pr.reflectsStdlib(c.Operation):
+			return Route{Refused: []string{fmt.Sprintf("bd %s needs the standard library's operation %s, which this service does not offer", p.Command, c.Operation)}}
+		}
+		with = append(with, "the reply holds the first rows, and a cursor for the rest only when more remain")
+		return Route{Carrier: "call " + c.Operation, With: with}
+	}
 	if len(names) == 0 && p.Command == "list" && pr.ListAsOperation {
 		// The trial: the same list, as an operation. It is one request,
 		// as the primitive is.

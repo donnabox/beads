@@ -17,7 +17,7 @@ import (
 func flagTable() string {
 	var b strings.Builder
 	b.WriteString("<!-- Generated from internal/bdproute (donnabox/beads). Do not edit by hand. -->\n")
-	for _, command := range []string{"show", "list", "create", "update", "delete", "history"} {
+	for _, command := range []string{"show", "list", "create", "update", "delete", "history", "query", "export"} {
 		c := Commands[command]
 		fmt.Fprintf(&b, "\n### `bd %s`: one `%s`\n\n", command, c.Primitive)
 		counts := map[Class]int{}

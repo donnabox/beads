@@ -57,6 +57,7 @@ go_library(
         "bdp_revisions.go",
         "bdp_routed.go",
         "bdp_routed_list.go",
+        "bdp_routed_query.go",
         "bdp_routed_show.go",
         "bdp_selector.go",
         "bdp_write.go",

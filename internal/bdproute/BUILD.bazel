@@ -3,8 +3,10 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "bdproute",
     srcs = [
+        "export.go",
         "lower.go",
         "profile.go",
+        "query.go",
         "route.go",
         "rules.go",
         "where.go",
@@ -18,6 +20,7 @@ go_test(
     name = "bdproute_test",
     srcs = [
         "lower_test.go",
+        "query_test.go",
         "route_test.go",
         "table_test.go",
         "where_test.go",

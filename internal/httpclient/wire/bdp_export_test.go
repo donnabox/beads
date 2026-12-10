@@ -1,0 +1,88 @@
+package wire
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"testing"
+)
+
+// The first request of an export carries what to export; a part that is
+// not the last hands back its cursor in BDP-Cursor, and the lines come back
+// as the service wrote them.
+func TestBDPExportSendsItsSelectionAndReadsTheCursor(t *testing.T) {
+	lines := `{"kind":"export-begin"}` + "\n" + `{"id":{"id":"a"}}` + "\n"
+	c, rec := newTestClient(t, Options{Protocol: ProtocolBDP}, nil, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/jsonl")
+		w.Header().Set(BDPCursorHeader, "c2")
+		_, _ = io.WriteString(w, lines)
+	})
+	res, err := c.Export(context.Background(), ExportParams{Where: json.RawMessage(`[]`), Revisions: true, Limit: 1})
+	if err != nil {
+		t.Fatalf("Export: %v", err)
+	}
+	if string(res.Lines) != lines || res.Cursor != "c2" || res.Problem != nil {
+		t.Errorf("answer: lines %q, cursor %q, problem %s", res.Lines, res.Cursor, res.Problem)
+	}
+	got := rec.at(t, 0)
+	if got.method != http.MethodGet || got.rawPath != "/-/export" || got.rawQuery != "limit=1&revisions=true&where=%5B%5D" {
+		t.Errorf("sent %s %s?%s", got.method, got.rawPath, got.rawQuery)
+	}
+}
+
+// A later part is asked for by its cursor alone, and the last part names
+// no cursor.
+func TestBDPExportResumesByTheCursorAlone(t *testing.T) {
+	c, rec := newTestClient(t, Options{Protocol: ProtocolBDP}, nil, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/jsonl")
+		_, _ = io.WriteString(w, `{"kind":"export-end","count":1}`+"\n")
+	})
+	res, err := c.Export(context.Background(), ExportParams{After: "c2"})
+	if err != nil {
+		t.Fatalf("Export: %v", err)
+	}
+	if res.Cursor != "" {
+		t.Errorf("the last part named the cursor %q", res.Cursor)
+	}
+	if got := rec.at(t, 0); got.rawQuery != "after=c2" {
+		t.Errorf("a resumed export sent the query %q, want after=c2 and nothing else", got.rawQuery)
+	}
+}
+
+// A refusal is the service's Problem, not lines.
+func TestBDPExportReturnsAProblem(t *testing.T) {
+	c, _ := newTestClient(t, Options{Protocol: ProtocolBDP}, nil, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/problem+json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"status":400,"code":"invalid-parameter"}`)
+	})
+	res, err := c.Export(context.Background(), ExportParams{After: "stale"})
+	if err != nil {
+		t.Fatalf("Export: %v", err)
+	}
+	if res.Status != 400 || res.Lines != nil || string(res.Problem) != `{"status":400,"code":"invalid-parameter"}` {
+		t.Errorf("status %d, lines %q, problem %s", res.Status, res.Lines, res.Problem)
+	}
+}
+
+// A page of a finite channel: the channel's path, a position and a size.
+func TestBDPPullPage(t *testing.T) {
+	c, rec := newTestClient(t, Options{Protocol: ProtocolBDP}, nil, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"items":[],"cursor":"p3"}`)
+	})
+	res, err := c.PullPage(context.Background(), "sys/channels/c1", "p2", 5)
+	if err != nil {
+		t.Fatalf("PullPage: %v", err)
+	}
+	if string(res.Page) != `{"items":[],"cursor":"p3"}` {
+		t.Errorf("page %s", res.Page)
+	}
+	if got := rec.at(t, 0); got.method != http.MethodGet || got.rawPath != "/sys/channels/c1/-/pull" || got.rawQuery != "after=p2&limit=5" {
+		t.Errorf("sent %s %s?%s", got.method, got.rawPath, got.rawQuery)
+	}
+	if _, err := c.PullPage(context.Background(), "/leading/slash", "", 0); err == nil {
+		t.Error("a channel id with a leading slash was sent")
+	}
+}

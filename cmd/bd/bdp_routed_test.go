@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -26,11 +27,22 @@ func TestRoutedSendIsOneRequest(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		q, _ := url.QueryUnescape(r.URL.RawQuery)
+		// A call carries a fresh idempotency key each time; it is not
+		// part of what the command says.
+		var call map[string]json.RawMessage
+		if strings.HasSuffix(r.URL.Path, "/-/call") && json.Unmarshal(b, &call) == nil {
+			b, _ = json.Marshal(map[string]json.RawMessage{"arguments": call["arguments"]})
+		}
 		got = append(got, seen{r.Method, r.URL.Path, q, r.Header.Get("Content-Type"), r.Header.Get("If-Match"), string(b)})
 		w.Header().Set("Content-Type", "application/json")
 		switch {
-		case r.URL.Path == "/-/list" || strings.HasSuffix(r.URL.Path, "/-/revisions"):
+		case r.URL.Path == "/-/list" || strings.HasSuffix(r.URL.Path, "/-/revisions") || strings.HasSuffix(r.URL.Path, "/-/pull"):
 			_, _ = io.WriteString(w, `{"items":[],"head":true}`)
+		case strings.HasSuffix(r.URL.Path, "/-/call"):
+			_, _ = io.WriteString(w, `{"outcome":{"kind":"success","value":{"initial":[],"channel":{"id":"sys/channels/c1"}}}}`)
+		case r.URL.Path == "/-/export":
+			w.Header().Set("Content-Type", "application/jsonl")
+			_, _ = io.WriteString(w, `{"kind":"export-begin"}`+"\n")
 		case r.Method == http.MethodGet:
 			_, _ = io.WriteString(w, `{"id":{"id":"bd-1"},"type":"issue","body":{"title":"T"}}`)
 		case r.Method == http.MethodDelete:
@@ -60,6 +72,23 @@ func TestRoutedSendIsOneRequest(t *testing.T) {
 			seen{method: "GET", path: "/-/list", query: `after=c1&limit=5`}},
 		{"revisions", bdproute.Request{Primitive: "revisions", ID: "bd-1", Limit: 3, After: "c2"},
 			seen{method: "GET", path: "/bd-1/-/revisions", query: `after=c2&limit=3`}},
+		// bd query is one call: the expression, the order and the size
+		// travel in it, the order spelled as the operation spells it.
+		{"query", bdproute.Request{Primitive: "call", Operation: "query", Limit: 5,
+			Query: bdproute.Node{"kind": "cond", "condition": bdproute.Condition{"kind": "missing", "field": []string{"body", "closedAt"}}},
+			Sort:  []bdproute.SortKey{{Field: []string{"body", "title"}, Direction: "desc"}, {Field: []string{"id", "id"}}}},
+			seen{method: "POST", path: "/sys/packages/stdlib/query/-/call", ctype: "application/json",
+				body: `{"arguments":[{"name":"where","value":{"condition":{"field":["body","closedAt"],"kind":"missing"},"kind":"cond"}},` +
+					`{"name":"sort","value":[{"field":["body","title"],"order":"desc"},{"field":["id","id"],"order":"asc"}]},{"name":"limit","value":5}]}`}},
+		// Its later page is one pull of the channel: a position and a size.
+		{"query resumed", bdproute.Request{Primitive: "pull", Channel: "sys/channels/c1", After: "p2", Limit: 5},
+			seen{method: "GET", path: "/sys/channels/c1/-/pull", query: `after=p2&limit=5`}},
+		{"export", bdproute.Request{Primitive: "export", Limit: 2, Where: []bdproute.Condition{missingClosedAt}},
+			seen{method: "GET", path: "/-/export", query: `limit=2&where=[{"field":["body","closedAt"],"kind":"missing"}]`}},
+		{"export of every revision", bdproute.Request{Primitive: "export", Revisions: true},
+			seen{method: "GET", path: "/-/export", query: `revisions=true`}},
+		{"export resumed", bdproute.Request{Primitive: "export", After: "c9"},
+			seen{method: "GET", path: "/-/export", query: `after=c9`}},
 		{"create", bdproute.Request{Primitive: "create", Type: "issue/bug", RequestedID: "bd-1",
 			Body: map[string]any{"title": "T", "status": "open", "priority": 2}, Metadata: map[string]any{"k": "v"}},
 			seen{method: "POST", path: "/-/create", ctype: "application/json",
@@ -89,6 +118,139 @@ func TestRoutedSendIsOneRequest(t *testing.T) {
 		if got[0] != tc.want {
 			t.Errorf("%s:\n sent %+v\n want %+v", tc.name, got[0], tc.want)
 		}
+	}
+}
+
+// bd query prints its reply as a page: the first rows as items and, only
+// when a channel carries more, one cursor that holds the channel. A pull's
+// own cursor is rewrapped the same way, and its last page has none.
+func TestRoutedQueryPrintsAPageWithOneCursor(t *testing.T) {
+	answer := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, answer)
+	}))
+	t.Cleanup(srv.Close)
+	conn, serverURL, err := dialBDPScope(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := `{"id":{"id":"bd-1"},"type":"issue","body":{"title":"T"}}`
+	call := bdproute.Request{Primitive: "call", Operation: "query", Query: bdproute.Node{"kind": "all", "of": []bdproute.Node{}}}
+	pull := bdproute.Request{Primitive: "pull", Channel: "sys/channels/c1"}
+	for _, tc := range []struct {
+		name, answer string
+		req          bdproute.Request
+		channel      string
+		after        string
+	}{
+		{"a reply with a channel", `{"outcome":{"kind":"success","value":{"initial":[` + row + `],"channel":{"id":"sys/channels/c1"}}}}`, call, "sys/channels/c1", ""},
+		{"a reply that is the whole result", `{"outcome":{"kind":"success","value":{"initial":[` + row + `]}}}`, call, "", ""},
+		{"a page with more after it", `{"items":[` + row + `],"cursor":"p2"}`, pull, "sys/channels/c1", "p2"},
+		{"the last page", `{"items":[` + row + `]}`, pull, "", ""},
+	} {
+		answer = tc.answer
+		var sendErr error
+		out := captureStdout(t, func() error { sendErr = routedSend(context.Background(), conn, "raw", serverURL, tc.req); return nil })
+		if sendErr != nil {
+			t.Errorf("%s: %v", tc.name, sendErr)
+			continue
+		}
+		var page struct {
+			Items  []json.RawMessage `json:"items"`
+			Cursor string            `json:"cursor"`
+		}
+		if err := json.Unmarshal([]byte(out), &page); err != nil || len(page.Items) != 1 {
+			t.Errorf("%s: printed %q, want a page of one row (%v)", tc.name, out, err)
+			continue
+		}
+		if tc.channel == "" {
+			if page.Cursor != "" {
+				t.Errorf("%s: printed the cursor %q, want none", tc.name, page.Cursor)
+			}
+			continue
+		}
+		channel, after, err := bdproute.DecodeResume(page.Cursor)
+		if err != nil || channel != tc.channel || after != tc.after {
+			t.Errorf("%s: the cursor %q holds (%q, %q, %v), want (%q, %q)", tc.name, page.Cursor, channel, after, err, tc.channel, tc.after)
+		}
+	}
+}
+
+// bd export writes the lines as the service wrote them. A part that is not
+// the last names its cursor on stderr, and a part that continues an earlier
+// one is added to the end of the file.
+func TestRoutedExportWritesThePartsAsOneFile(t *testing.T) {
+	part := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/jsonl")
+		if r.URL.Query().Get("after") == "" {
+			w.Header().Set("BDP-Cursor", "c2")
+			_, _ = io.WriteString(w, `{"kind":"export-begin"}`+"\n"+`{"id":{"id":"a"}}`+"\n")
+		} else {
+			_, _ = io.WriteString(w, `{"id":{"id":"b"}}`+"\n"+`{"kind":"export-end","count":2}`+"\n")
+		}
+		part++
+	}))
+	t.Cleanup(srv.Close)
+	conn, serverURL, err := dialBDPScope(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "out.jsonl")
+	routedExportOutput = file
+	t.Cleanup(func() { routedExportOutput = "" })
+
+	var sendErr error
+	stderr := captureStderr(t, func() {
+		sendErr = routedSend(context.Background(), conn, "raw", serverURL, bdproute.Request{Primitive: "export"})
+	})
+	if sendErr != nil {
+		t.Fatal(sendErr)
+	}
+	if !strings.Contains(stderr, "bd export --cursor c2") {
+		t.Errorf("the first part's stderr %q does not say how to continue", stderr)
+	}
+	stderr = captureStderr(t, func() {
+		sendErr = routedSend(context.Background(), conn, "raw", serverURL, bdproute.Request{Primitive: "export", After: "c2"})
+	})
+	if sendErr != nil {
+		t.Fatal(sendErr)
+	}
+	if strings.Contains(stderr, "--cursor") {
+		t.Errorf("the last part's stderr %q names a cursor", stderr)
+	}
+	got, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"kind":"export-begin"}` + "\n" + `{"id":{"id":"a"}}` + "\n" + `{"id":{"id":"b"}}` + "\n" + `{"kind":"export-end","count":2}` + "\n"
+	if string(got) != want || part != 2 {
+		t.Errorf("after %d requests the file holds:\n%s\nwant:\n%s", part, got, want)
+	}
+}
+
+// bd query's expression reaches the router as its own tree: a run of ANDs
+// is one node, and a span keeps its mark.
+func TestRoutedParseQuery(t *testing.T) {
+	expr, err := routedParseQuery([]string{"status=open AND priority<=1 AND", "(updated>7d OR NOT assignee=none)"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(expr)
+	// The comparison operators, as typed rather than as JSON escapes them.
+	got := strings.NewReplacer(`\u003c`, "<", `\u003e`, ">").Replace(string(raw))
+	want := `{"Kind":"and","Of":[` +
+		`{"Kind":"test","Of":null,"Field":"status","Op":"=","Value":"open","Duration":false},` +
+		`{"Kind":"test","Of":null,"Field":"priority","Op":"<=","Value":"1","Duration":false},` +
+		`{"Kind":"or","Of":[{"Kind":"test","Of":null,"Field":"updated","Op":">","Value":"7d","Duration":true},` +
+		`{"Kind":"not","Of":[{"Kind":"test","Of":null,"Field":"assignee","Op":"=","Value":"none","Duration":false}],"Field":"","Op":"","Value":"","Duration":false}],` +
+		`"Field":"","Op":"","Value":"","Duration":false}],"Field":"","Op":"","Value":"","Duration":false}`
+	if got != want {
+		t.Errorf("parsed to\n%s\nwant\n%s", got, want)
+	}
+	if _, err := routedParseQuery([]string{"status="}); err == nil {
+		t.Error("an expression with no value parsed")
 	}
 }
 
