@@ -129,6 +129,29 @@ func loadRoutedProfile(serverURL string) (rec routedProfileRecord, ok bool) {
 	return rec, true
 }
 
+// routedProfileTrust is how long a stored record of what a service offers
+// is as good as one read now. Before bd refuses a command for something
+// the record says the service lacks, it reads an older record again once:
+// a service gains capabilities, and a refusal from a stale record would
+// otherwise last until the user reconnects. A command that is carried
+// never pays for this.
+var routedProfileTrust = time.Minute
+
+// routedReread reads the service again when rec is older than
+// routedProfileTrust, and keeps what it said. ok is false when rec is
+// recent enough, or the service could not be read.
+func routedReread(ctx context.Context, conn *httpclient.Conn, serverURL string, rec routedProfileRecord) (routedProfileRecord, bool) {
+	if at, err := time.Parse(time.RFC3339, rec.RecordedAt); err == nil && time.Since(at) < routedProfileTrust {
+		return rec, false
+	}
+	fresh, err := discoverRoutedProfile(ctx, conn, serverURL)
+	if err != nil {
+		return rec, false
+	}
+	saveRoutedProfile(fresh)
+	return fresh, true
+}
+
 // dropRoutedProfile removes the record, so the next routed command reads
 // the service again.
 func dropRoutedProfile(serverURL string) {
@@ -219,6 +242,7 @@ func routedRun(cmd *cobra.Command, command string, args []string, target httpcli
 	}
 	ctx := context.Background()
 	rec, ok := loadRoutedProfile(serverURL)
+	readNow := !ok
 	if !ok {
 		// A workspace connected before bd recorded this: read the service
 		// once, and keep what it said.
@@ -227,7 +251,6 @@ func routedRun(cmd *cobra.Command, command string, args []string, target httpcli
 		}
 		saveRoutedProfile(rec)
 	}
-	profile := rec.profile()
 
 	refuse := func(reasons ...string) error {
 		fmt.Fprintf(os.Stderr, "Error: bd %s cannot be sent to the BDP service at %s as one request:\n", command, serverURL)
@@ -237,29 +260,48 @@ func routedRun(cmd *cobra.Command, command string, args []string, target httpcli
 		fmt.Fprintf(os.Stderr, "(bd bdp explain %s ... shows the plan and what the service offers)\n", command)
 		return &exitError{Code: bdpExitNotSupported}
 	}
-	rt := bdproute.Choose(plan, profile)
-	if len(rt.Refused) > 0 {
-		return refuse(rt.Refused...)
+	// decide is the request the command is sent as on a service that
+	// offers profile, or the reasons no single request carries it there.
+	decide := func(profile bdproute.Profile) (req bdproute.Request, listOperation bool, reasons []string, err error) {
+		rt := bdproute.Choose(plan, profile)
+		if len(rt.Refused) > 0 {
+			return req, false, rt.Refused, nil
+		}
+		listOperation = rt.Carrier == bdproute.CarrierListOperation
+		// A command that is an operation is sent as its call, or as the pull
+		// that continues it.
+		ownOperation := bdproute.Commands[command].Operation != "" &&
+			(rt.Carrier == "call "+bdproute.Commands[command].Operation || rt.Carrier == "pull")
+		if !listOperation && !ownOperation && rt.Carrier != bdproute.Commands[command].Primitive {
+			return req, false, nil, bdpLocalError("bd %s would be sent as %q, which bd does not send yet", command, rt.Carrier)
+		}
+		req, err = bdproute.Lower(in, profile)
+		var needs *bdproute.NeedsError
+		if errors.As(err, &needs) {
+			return req, false, []string{needs.Error()}, nil
+		}
+		var refusal *bdproute.RefusalError
+		if errors.As(err, &refusal) {
+			return req, false, []string{refusal.Reason}, nil
+		}
+		if err != nil {
+			return req, false, nil, bdpLocalError("%v", err)
+		}
+		return req, listOperation, nil, nil
 	}
-	listOperation := rt.Carrier == bdproute.CarrierListOperation
-	// A command that is an operation is sent as its call, or as the pull
-	// that continues it.
-	ownOperation := bdproute.Commands[command].Operation != "" &&
-		(rt.Carrier == "call "+bdproute.Commands[command].Operation || rt.Carrier == "pull")
-	if !listOperation && !ownOperation && rt.Carrier != bdproute.Commands[command].Primitive {
-		return bdpLocalError("bd %s would be sent as %q, which bd does not send yet", command, rt.Carrier)
-	}
-	req, err := bdproute.Lower(in, profile)
-	var needs *bdproute.NeedsError
-	if errors.As(err, &needs) {
-		return refuse(needs.Error())
-	}
-	var refusal *bdproute.RefusalError
-	if errors.As(err, &refusal) {
-		return refuse(refusal.Reason)
+	req, listOperation, reasons, err := decide(rec.profile())
+	if err == nil && len(reasons) > 0 && !readNow {
+		// The record may predate something the service has since gained:
+		// before refusing, read an old record again, once.
+		if fresh, ok := routedReread(ctx, conn, serverURL, rec); ok {
+			req, listOperation, reasons, err = decide(fresh.profile())
+		}
 	}
 	if err != nil {
-		return bdpLocalError("%v", err)
+		return err
+	}
+	if len(reasons) > 0 {
+		return refuse(reasons...)
 	}
 	if listOperation {
 		err = routedSendListOperation(ctx, conn, mode, serverURL, req)
