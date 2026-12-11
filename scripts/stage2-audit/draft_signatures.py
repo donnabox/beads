@@ -63,9 +63,21 @@ def camel(w):
 
 
 def first_sentence(t):
+    """bd's help line up to its first sentence end outside brackets: a `.` or `;` followed by
+    a space or the end, not inside `(...)` and not in an abbreviation such as `e.g.`."""
     t = t.replace('\\"', "'").replace('"', "'").strip()
-    m = re.match(r"(.+?[.;])(\s|$)", t)
-    t = (m.group(1) if m else t).rstrip(".;")
+    depth, end = 0, len(t)
+    for k, ch in enumerate(t):
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth = max(0, depth - 1)
+        elif ch in ".;" and depth == 0 and (k + 1 == len(t) or t[k + 1] == " "):
+            if re.search(r"\b(e\.g|i\.e|etc|vs)$", t[:k]):
+                continue
+            end = k
+            break
+    t = t[:end].rstrip(".;")
     return t[:1].upper() + t[1:] if t else t
 
 
