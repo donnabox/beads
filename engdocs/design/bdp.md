@@ -92,7 +92,12 @@ with `--protocol bdp`. The served corpus (`backend/http/corpus`) judges each
 call as the v0 request it stands for (`httpapi.BDPCallTarget`), so the v0
 transcripts stay the goldens; the `bd serve` + `bd connect` parity tests in
 `cmd/bd` (`connectArgsFor`) compare output across routes as they do over
-v0. Unset, the tiers run over v0. `BEADS_TEST_BDP_FRONT=<bdp binary>`
+v0. Unset, the tiers run over v0. In CI, `bazel.yml`'s `bazel-served-bdp`
+job runs the four served targets with it set (`--config=served-bdp`; the
+command is in [TESTING.md](../TESTING.md)), next to the lanes that run them
+over v0; it is advisory until `pr.yml`'s `BAZEL_SERVED_BDP_REQUIRED` is
+`true`. The `cmd/bd` parity tests are in no CI lane over BDP yet.
+`BEADS_TEST_BDP_FRONT=<bdp binary>`
 instead puts bdp-rs's `rust:v0` front between client and server, an
 independent implementation of the same mapping. A default
 `bd serve` answers `/v-bdp`, `/bdp` and the paths under them with v0's

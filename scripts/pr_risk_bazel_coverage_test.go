@@ -1261,6 +1261,9 @@ func TestBazelRetiredLanesArePinned(t *testing.T) {
 	// (item 5 A2: doltserver-cmd has none of its own;
 	// TestBazelDoltIntConfigIsMemberUnion pins the union).
 	evictionAllowed["test:"+bazelDoltIntConfig+" --experimental_remote_cache_eviction_retries=0"] = true
+	// --config=served-bdp is --config=embedded's lines, this one included
+	// (TestBazelServedBDPJob pins that).
+	evictionAllowed["test:"+bazelServedBDPConfig+" --experimental_remote_cache_eviction_retries=0"] = true
 	for _, line := range strings.Split(rc, "\n") {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "#") && strings.Contains(line, "remote_cache_eviction_retries") && !evictionAllowed[line] {
