@@ -54,8 +54,29 @@ RENAMED = {"issue/ready": ["issue/ready", "issue/claim-next"], "issue/readyCount
            "stdlib/show": ["stdlib/showMany"], "ops/ping": ["ops/health"]}
 paths = {p for ps in today.values() for p in ps}
 
+def flatten(fence):
+    """Undo the module nesting: each operation's path is its module stack plus its
+    name (Donna, 2026-12-11), written back as a bdp.path line, and each line loses
+    its module indentation, so the parsing below sees flat declarations."""
+    out, stack = [], []
+    for line in fence.split("\n"):
+        m = re.match(r"^\s*module (\w+) \{$", line)
+        if m:
+            stack.append(m.group(1))
+            continue
+        if re.match(r"^\s*\}$", line) and stack:
+            stack.pop()
+            continue
+        line = line[2 * len(stack):] if line.startswith(" " * 2 * len(stack)) else line
+        op = re.match(r"^(readonly )?operation (\w+)\(", line)
+        if op and stack:
+            out.append("---bdp.path: " + "/".join(stack + [op.group(2)]))
+        out.append(line)
+    return "\n".join(out)
+
+
 rows = []
-for f in re.findall(r"```lumen!\n(.*?)```", s, re.S):
+for f in map(flatten, re.findall(r"```lumen!\n(.*?)```", s, re.S)):
     for blk in re.split(r"\n(?=---: )", f):
         m = re.search(r"operation (\w+)\(", blk)
         if not m:
