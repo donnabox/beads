@@ -31,6 +31,11 @@ import cli_tree  # noqa: E402
 
 bdp, golden, out = sys.argv[1:4]
 tree = cli_tree.load(golden)
+# bd's printing-only flags (G3): excluded from the gap, but always counted in the report.
+PRINTING = set()
+if len(sys.argv) > 4:
+    PRINTING = {l.strip() for l in open(sys.argv[4]) if l.strip() and not l.startswith("#")}
+excluded = set()
 
 
 def kebab(s):
@@ -125,7 +130,8 @@ for f in sorted(glob.glob(os.path.join(bdp, "specs/generated/callables/*.callabl
                 issues.append(f"--{fl}: default {h['default']!r} vs product {pf['default']!r}")
             if bool(h.get("hidden")) != pf["hidden"]:
                 issues.append(f"--{fl}: hidden {bool(h.get('hidden'))} vs product {pf['hidden']}")
-        missing = sorted(fl for fl in prod if fl not in pflags)
+        excluded.update((path, fl) for fl in prod if fl not in pflags and fl in PRINTING)
+        missing = sorted(fl for fl in prod if fl not in pflags and fl not in PRINTING)
         vis_missing = [fl for fl in missing if not prod[fl]["hidden"]]
         hid_missing = [fl for fl in missing if prod[fl]["hidden"]]
         if not issues and not missing:
@@ -145,6 +151,8 @@ L = ["# Projection check: package operations vs bd's command tree\n",
      f"{totals['ops']} operations carry a CLI name. {totals['exact']} project exactly; "
      f"{totals['new_group']} belong to a command group bd does not have yet (new surface); "
      f"{totals['missing_cmd']} name a command bd does not have.\n",
+     f"Printing-only flags excluded from the gap: {len({f for _, f in excluded})} distinct, "
+     f"{len(excluded)} command-flag pairs (list: {sys.argv[4] if len(sys.argv) > 4 else 'none given'}).\n",
      "| operation | command | flags matched / product flags | product flags missing | hidden missing | other mismatches |",
      "|---|---|---|---|---|---|"]
 for r in rows:
@@ -152,4 +160,5 @@ for r in rows:
 L.append("\n## Details\n")
 L.extend(details)
 open(out, "w").write("\n".join(L) + "\n")
-print(f"{totals['ops']} ops; exact {totals['exact']}; new group {totals['new_group']}; no such command {totals['missing_cmd']}")
+print(f"{totals['ops']} ops; exact {totals['exact']}; new group {totals['new_group']}; no such command {totals['missing_cmd']}; "
+      f"printing-only excluded {len({f for _, f in excluded})} distinct / {len(excluded)} pairs")
