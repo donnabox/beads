@@ -67,7 +67,7 @@ def hints(c):
 
 
 rows, details = [], []
-totals = {"ops": 0, "missing_cmd": 0, "exact": 0}
+totals = {"ops": 0, "missing_cmd": 0, "new_group": 0, "exact": 0}
 for f in sorted(glob.glob(os.path.join(bdp, "specs/generated/callables/*.callables.json"))):
     pack = json.load(open(f))
     for c in pack["callables"]:
@@ -79,10 +79,24 @@ for f in sorted(glob.glob(os.path.join(bdp, "specs/generated/callables/*.callabl
         mount = [m for m in cli.get("mount", "/").split("/") if m]
         path = tuple(mount + name.split())
         node = tree.get(path)
+        # An alias is an absolute command path the operation also answers to
+        # (memory's remember/recall/forget/memories are top-level in bd).
+        if node is None:
+            for al in cli.get("aliases", []):
+                ap = tuple(w for seg in al.split("/") if seg for w in seg.split())
+                if ap in tree:
+                    path, node = ap, tree[ap]
+                    break
         label = f"`{c['path']}` → `bd {' '.join(path)}`"
         if node is None:
-            totals["missing_cmd"] += 1
-            rows.append((c["path"], " ".join(path), "NO SUCH COMMAND", "", "", ""))
+            # A command group bd has no root for yet (bd memory, bd ops) is new surface the
+            # package declares, not a misplacement; report it apart.
+            if path[:1] and (path[0],) not in tree and len(path) > 1:
+                totals["new_group"] += 1
+                rows.append((c["path"], " ".join(path), "NEW (bd has no `" + path[0] + "` group)", "", "", ""))
+            else:
+                totals["missing_cmd"] += 1
+                rows.append((c["path"], " ".join(path), "NO SUCH COMMAND", "", "", ""))
             continue
         ppos = [p for p in c.get("parameters", []) if "positional" in per.get(p["name"], {})]
         pflags = {}
@@ -129,6 +143,7 @@ for f in sorted(glob.glob(os.path.join(bdp, "specs/generated/callables/*.callabl
 
 L = ["# Projection check: package operations vs bd's command tree\n",
      f"{totals['ops']} operations carry a CLI name. {totals['exact']} project exactly; "
+     f"{totals['new_group']} belong to a command group bd does not have yet (new surface); "
      f"{totals['missing_cmd']} name a command bd does not have.\n",
      "| operation | command | flags matched / product flags | product flags missing | hidden missing | other mismatches |",
      "|---|---|---|---|---|---|"]
@@ -137,4 +152,4 @@ for r in rows:
 L.append("\n## Details\n")
 L.extend(details)
 open(out, "w").write("\n".join(L) + "\n")
-print(f"{totals['ops']} ops; exact {totals['exact']}; no such command {totals['missing_cmd']}")
+print(f"{totals['ops']} ops; exact {totals['exact']}; new group {totals['new_group']}; no such command {totals['missing_cmd']}")
