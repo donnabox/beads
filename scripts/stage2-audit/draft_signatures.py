@@ -228,7 +228,8 @@ POS_OVERRIDE = {
     "show": ["---: The ids, from the positional arguments and each `--id`.\n    ---extern.cli.flag: id\n    refs?: [ ref<any> ]"],
 }
 # Flags consumed by a positional or override, so not drafted again.
-SKIPFLAGS = {"comment": {"file", "stdin"}, "comments add": {"file"}, "batch": {"file"}, "show": {"id"},
+# A flag a mode operation takes over (modeOf) is not also a parameter of its target.
+SKIPFLAGS = {"create": {"graph"}, "update": {"claim"}, "comment": {"file", "stdin"}, "comments add": {"file"}, "batch": {"file"}, "show": {"id"},
              "import": {"input", "i"}}
 EXTRA = {
     "show": ["---: Show the caller's current issue instead: in progress and assigned to them, else hooked to them.\n    current?: bool",
