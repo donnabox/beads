@@ -26,10 +26,11 @@ for c, ops in asb.items():
     if work and c != "show":
         asb[c] = work
 # asbuilt ops no command called, by the asdesired operation that takes them over
-UNCALLED = {"advanceMolecule": ["advanceMolecule"], "createGraph": ["applyBatch", "batchCreateIssues"],
-            "claimIssue": ["claimIssue"], "compareAndSetMetadata": ["compareAndSetMetadata"],
-            "countDependencies": ["countDependencyEdges"], "countReadyIssues": ["countReadyWork"],
-            "health": ["health"], "tailEvents": ["listEvents", "watchEvents"], "unclaimIssues": ["releaseIssue"]}
+# Keyed by asdesired path (Donna 2026-12-11: the path names the operation).
+UNCALLED = {"issue/mol/advance": ["advanceMolecule"], "stdlib/createGraph": ["applyBatch", "batchCreateIssues"],
+            "issue/claim": ["claimIssue"], "stdlib/metadata/compareAndSet": ["compareAndSetMetadata"],
+            "issue/dep/count": ["countDependencyEdges"], "issue/readyCount": ["countReadyWork"],
+            "ops/ping": ["health"], "stdlib/events/tail": ["listEvents", "watchEvents"], "issue/unclaim": ["releaseIssue"]}
 
 # today's package operations by absolute CLI path
 today = {}
@@ -44,12 +45,13 @@ for f in glob.glob(calldir + "/*.callables.json"):
         for al in cli.get("aliases", []):
             p = " ".join(x for x in al.split("/") if x)
             today.setdefault(p if al.startswith("/") else (mount + " " + p).strip(), []).append(c["path"])
-RENAMED = {"readyIssues": ["issue/ready", "issue/claim-next"], "countReadyIssues": ["issue/ready-count"],
-           "blockedIssues": ["issue/blocked", "issue/blocking-annotations"], "claimIssue": ["issue/claim"],
-           "advanceMolecule": ["issue/advance"], "countDependencies": ["issue/dep/count"],
-           "compareAndSetMetadata": ["issue/metadata/compare-and-set"], "batchResources": ["stdlib/batch"],
-           "similarResources": ["stdlib/similar"], "recomputeBlocked": ["ops/recompute"],
-           "issueStatus": ["issue/stats"], "purgeIssues": ["issue/sweepIssues"]}
+RENAMED = {"issue/ready": ["issue/ready", "issue/claim-next"], "issue/readyCount": ["issue/ready-count"],
+           "issue/blocked": ["issue/blocked", "issue/blocking-annotations"], "issue/claim": ["issue/claim"],
+           "issue/mol/advance": ["issue/advance"], "issue/dep/count": ["issue/dep/count"],
+           "stdlib/metadata/compareAndSet": ["issue/metadata/compare-and-set"], "stdlib/batch": ["stdlib/batch"],
+           "stdlib/findDuplicates": ["stdlib/similar"], "ops/recomputeBlocked": ["ops/recompute"],
+           "issue/status": ["issue/stats"], "issue/purge": ["issue/sweepIssues"], "stdlib/delete": ["stdlib/deleteMany"],
+           "stdlib/show": ["stdlib/showMany"], "ops/ping": ["ops/health"]}
 paths = {p for ps in today.values() for p in ps}
 
 rows = []
@@ -60,33 +62,37 @@ for f in re.findall(r"```lumen!\n(.*?)```", s, re.S):
             continue
         op = m.group(1)
         path = re.search(r"---bdp.path: (\S+)", blk).group(1)
-        n = re.search(r'---extern.cli.name: "([^"]+)"', blk)
+        # The command is the path's words lowered to CLI words (addWaiter -> add-waiter).
+        hidden = re.search(r"^---extern.cli.(hidden: true|modeOf)", blk, re.M)
+        words = [re.sub(r"(?<=[a-z0-9])([A-Z])", r"-\1", w).lower() for w in path.split("/")[1:]]
+        n = re.search(r'---extern.cli.name: "([^"]+)"', blk) or (None if hidden else [None, " ".join(words)])
         mode = re.search(r'---extern.cli.modeOf: \{ of: "([^"]+)", flag: "([^"]+)"', blk)
         als = re.findall(r'"([^"]+)"', (re.search(r"---extern.cli.aliases: \[([^\]]*)\]", blk) or [None, ""])[1])
         if n:
-            cmd = n.group(1)
+            cmd = n[1]
             cli = f"`{cmd}`" + (" (" + ", ".join(f"`{a}`" for a in als) + ")" if als else "")
         elif mode:
-            base = {"stdlib/createResource": "create", "stdlib/updateResource": "update"}[mode.group(1)]
+            base = mode.group(1).split("/")[-1]
             cmd, cli = base, f"`{base} --{mode.group(2)}`"
         else:
             cmd, cli = None, "(hidden)"
         ab = list(asb.get(cmd, [])) if n else []
         for a in als:
+            a = a if " " in a or not cmd or " " not in cmd else a
             ab += [o for o in asb.get(a, []) if o not in ab]
-        ab += [o for o in UNCALLED.get(op, []) if o not in ab]
+        ab += [o for o in UNCALLED.get(path, []) if o not in ab]
         # bd create calls applyBatch only for --graph, which is createGraph's row.
-        if op == "createResource":
+        if path == "stdlib/create":
             ab = [o for o in ab if o != "applyBatch"]
         if any(o not in LOOKUPS for o in ab) and cmd != "show":
             ab = [o for o in ab if o not in LOOKUPS]
-        td = RENAMED.get(op) or (today.get(cmd, []) if n else []) or ([path] if path in paths else [])
+        td = RENAMED.get(path) or (today.get(cmd, []) if n else []) or ([path] if path in paths else [])
         rows.append((cli, ", ".join(f"`{o}`" for o in ab) or "—", f"`{path}`", ", ".join(f"`{t}`" for t in td) or "—"))
 
 ORDER = ["stdlib", "issue", "memory", "ops"]
 # by package, then by command, hidden last
 rows.sort(key=lambda r: (ORDER.index(r[2].strip("`").split("/")[0]), r[0] == "(hidden)", r[0]))
-L = ["| CLI name | asbuilt name(s) | asdesired name | today's package name |", "|---|---|---|---|"]
+L = ["| CLI name | asbuilt name(s) | asdesired path | today's package name |", "|---|---|---|---|"]
 L += ["| " + " | ".join(r) + " |" for r in rows]
 BEGIN, END = "<!-- generated by scripts/stage2-audit/command_map.py: begin -->", "<!-- command map: end -->"
 block = BEGIN + "\n\n" + "\n".join(L) + "\n\n" + END
