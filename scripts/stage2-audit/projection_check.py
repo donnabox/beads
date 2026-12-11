@@ -6,9 +6,10 @@ For every callable in specs/generated/callables/*.callables.json that carries a
 CLI name, project the command bd would build from it and compare it with the
 command bd actually has, as pinned in cmd/bd/testdata/command_tree/tree.golden.
 
-Projection (the layout of gastownhall/bdp#841, op-level extern.cli; a
-per-parameter bag at metadata.parameters.<name>.extern.cli is read too, for the
-D3.a bootstrap):
+Projection reads hints from both layouts, so it works before and after the
+generator move: gastownhall/bdp#841's op-level extern.cli.parameters.<name>,
+and gastownhall/bdp#873's per-parameter bag (each parameter's own
+metadata.extern.cli). Where both give a hint, the parameter's own bag wins:
 - the command path is extern.cli.mount (segments; "/" is the root) plus the
   name's space-separated words;
 - a parameter with `positional: n` is the n-th positional argument;
@@ -66,8 +67,10 @@ def product_type(t):
 def hints(c):
     cli = c.get("metadata", {}).get("extern", {}).get("cli", {})
     per = dict(cli.get("parameters", {}))
-    for name, bag in c.get("metadata", {}).get("parameters", {}).items():
-        per.setdefault(name, {}).update(bag.get("extern", {}).get("cli", {}))
+    for p in c.get("parameters", []):
+        own = p.get("metadata", {}).get("extern", {}).get("cli", {})
+        if own:
+            per.setdefault(p["name"], {}).update(own)
     return cli, per
 
 
