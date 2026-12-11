@@ -17,7 +17,7 @@ The goal is to drive asbuilt's count to zero.
 
 **Scope: operations only, stdlib first, then issue.**
 - An asbuilt operation whose successor is a Core primitive (`show`, `create`, `patch`, `pull`) stays as it is for now. Primitives are a later decision.
-- Some package operations are not implementable on bd. `memory` is one: bd's memories don't fit that package's model. Those stay asbuilt.
+- Some package operations are not implementable on bd: the `memory` package's relationship operations, for one. None of them is an asbuilt operation, so none blocks the count.
 
 The ledger below says which operation falls where.
 
@@ -64,7 +64,7 @@ Each PR moves one operation, or a small family that shares one successor:
 
 The 45 operations are as bd serve reflects them today, from `internal/httpapi/spec/openapi.v0.yaml`. The successors are taken from the package catalogs on gastownhall/bdp main.
 
-**Order: stdlib first, then issue** (Donna, 2026-12-11). The `ops` operations come after those. The `memory` operations are not implementable on bd and stay asbuilt.
+**Order: stdlib first, then issue** (Donna, 2026-12-11). Then the four `memory` operations bd has, then `ops`.
 
 ### Wave 1: stdlib (8, and 1 waiting)
 
@@ -115,6 +115,19 @@ Then writes:
 | `removeDependency` | `issue/dep/remove` | `dep remove` |
 | `sweepIssues` | `issue/sweepIssues` | `purge` |
 
+### Wave 3: memory (4)
+
+bd's `remember`, `forget`, `memories` and `recall` fit the `memory` package's operations.
+
+| asbuilt | successor | command |
+|---|---|---|
+| `rememberMemory` | `memory/remember` | `remember` |
+| `forgetMemory` | `memory/forget` | `forget` |
+| `listMemories` | `memory/memories` | `memories` |
+| `getMemory` | `memory/recall` | `recall` |
+
+The package's relationship operations (`reference`, `requires`, `supersede` and the reads over them) are not implementable on bd. They are not asbuilt operations either, and nothing in CI uses them, so they are out of this plan.
+
 ### Later: ops (5)
 
 | asbuilt | successor |
@@ -124,17 +137,6 @@ Then writes:
 | `getSetting` | `ops/config/get` |
 | `setSetting` | `ops/config/set` |
 | `unsetSetting` | `ops/config/unset` |
-
-### Not implementable: memory (4)
-
-bd's memories don't fit the `memory` package's model (Memory beads with relationship resources), so these stay asbuilt.
-
-| asbuilt | package operation |
-|---|---|
-| `listMemories` | `memory/memories` |
-| `rememberMemory` | `memory/remember` |
-| `getMemory` | `memory/recall` |
-| `forgetMemory` | `memory/forget` |
 
 ### Not now: the successor is a Core primitive (4)
 
@@ -148,11 +150,11 @@ bd's memories don't fit the `memory` package's model (Memory beads with relation
 **Totals:**
 - 8 stdlib now, plus `listIssues` once `listResources` exists;
 - 23 issue;
+- 4 memory;
 - 5 ops later;
-- 4 memory not implementable;
 - 4 primitives not now.
 
-That's 45. What remains as asbuilt after this pass is the memory operations, the primitives, and whatever of `batchCreateIssues` the primitives decision leaves.
+That's 45. What remains as asbuilt after this pass is the four primitives, plus `batchCreateIssues` if it has to wait for them.
 
 ## Where the work lands
 
