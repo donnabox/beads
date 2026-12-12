@@ -87,19 +87,19 @@ OPS = [
     # stdlib: the four reads, the five fine-tuned, then the rest
     ("stdlib", "show", "read"), ("stdlib", "list", "read"), ("stdlib", "query", "read"), ("stdlib", "count", "read"),
     ("stdlib", "create", "write"), ("stdlib", "update", "write"), ("stdlib", "delete", "write"),
-    ("stdlib", "search", "read"), ("stdlib", "stale", "read"), ("stdlib", "duplicates", "read"),
+    ("stdlib", "search", "read"), ("stdlib", "stale", "read"), ("stdlib", "duplicates", "write"),
     ("stdlib", "find-duplicates", "read"), ("stdlib", "lint", "read"), ("stdlib", "graph", "read"),
     ("stdlib", "history", "read"), ("stdlib", "versions", "read"), ("stdlib", "types", "read"),
     ("stdlib", "comment", "write"), ("stdlib", "comments", "read"),
     ("stdlib", "label add", "write"), ("stdlib", "label remove", "write"), ("stdlib", "label list", "read"),
     ("stdlib", "label list-all", "read"), ("stdlib", "tag", "write"), ("stdlib", "edit", "write"),
     ("stdlib", "link", "write"), ("stdlib", "dep relate", "write"), ("stdlib", "dep unrelate", "write"),
-    ("stdlib", "children", "read"), ("stdlib", "orphans", "read"),
+    ("stdlib", "children", "read"), ("stdlib", "orphans", "write"),
     ("stdlib", "kv get", "read"), ("stdlib", "kv set", "write"), ("stdlib", "kv clear", "write"), ("stdlib", "kv list", "read"),
     ("stdlib", "export", "read"), ("stdlib", "import", "write"), ("stdlib", "batch", "write"),
     ("stdlib", "events tail", "read"), ("stdlib", "events export", "read"),
     # issue
-    ("issue", "ready", "read"), ("issue", "blocked", "read"), ("issue", "status", "read"),
+    ("issue", "ready", "write"), ("issue", "blocked", "read"), ("issue", "status", "read"),
     ("issue", "close", "write"), ("issue", "reopen", "write"), ("issue", "assign", "write"),
     ("issue", "priority", "write"), ("issue", "q", "write"), ("issue", "note", "write"),
     ("issue", "defer", "write"), ("issue", "undefer", "write"), ("issue", "unclaim", "write"),
@@ -125,7 +125,9 @@ OPS = [
 HAND = [
     ("issue", "issue/claim", "write", "Claim an issue for the caller: `bd update --claim`.",
      '---extern.cli.modeOf: { of: "stdlib/update", flag: "claim" }',
-     ["---: The issue to claim.\n    ---extern.cli.positional: 0\n    ref: ref<Issue>"], "rep<Issue>"),
+     ["---: The issue to claim.\n    ---extern.cli.positional: 0\n    ref: ref<Issue>",
+      "---: The claim's lease expires this long from now, instead of after the default lease length.\n    ttl?: Duration"],
+     "rep<Issue>"),
     ("issue", "issue/readyCount", "read", "How many issues are ready.", "---extern.cli.hidden: true",
      ["---: Which issues to consider.\n    where?: QueryExpr"], "integer"),
     ("issue", "issue/dep/count", "read", "How many dependency edges match.", "---extern.cli.hidden: true",
@@ -228,7 +230,7 @@ POSFLAG = {("create", "title"): "title", ("dep add", "blocked-by"): "target", ("
 SOURCES = {
     ("create", "body-file"): ("description", True), ("create", "design-file"): ("design", False),
     ("update", "body-file"): ("description", True), ("update", "design-file"): ("design", False),
-    ("close", "reason-file"): ("reason", True), ("note", "file"): ("text", False),
+    ("close", "reason-file"): ("reason", True), ("note", "file"): ("text", True),
     ("delete", "from-file"): ("refs", False),
 }
 # A second file flag for one parameter: no hint can say it yet (`create --description-file`).
@@ -328,7 +330,7 @@ POS_OVERRIDE = {
 }
 # Flags consumed by a positional or override, so not drafted again.
 # A flag a mode operation takes over (modeOf) is not also a parameter of its target.
-SKIPFLAGS = {"create": {"graph"}, "update": {"claim"}, "comment": {"file", "stdin"}, "comments add": {"file"}, "batch": {"file"}, "show": {"id"},
+SKIPFLAGS = {"create": {"graph", "stdin"}, "update": {"claim", "stdin", "ttl"}, "note": {"stdin"}, "comment": {"file", "stdin"}, "comments add": {"file"}, "batch": {"file"}, "show": {"id"},
              "import": {"input", "i"}}
 EXTRA = {
     "show": ["---: Show the caller's current issue instead: in progress and assigned to them, else hooked to them.\n    current?: bool",
@@ -337,6 +339,7 @@ EXTRA = {
     "query": ["---: Sort keys, primary first.\n    sort?: [ SortKey ]", "---: The most resources in the reply.\n    ---extern.cli.short: n\n    ---extern.cli.default: 50\n    limit?: integer"],
     "count": ["---: Group the count by the value at this field (`--by-*`).\n    groupBy?: FieldPath"],
     # Kept from stdlib on main (§2.4): all-or-nothing. bd always sends a transaction, so its CLI default is true.
+    "blocked": ["---: With --flags: the ids to test, one per line on stdin.\n    ---extern.cli.source: { stdin: true }\n    refs?: [ ref<Issue> ]"],
     "batch": ["---: All items commit, or none do.\n    ---extern.cli.default: true\n    atomic?: bool"],
 }
 ALIAS_OF_GROUP = {"comment": ["comments add"]}

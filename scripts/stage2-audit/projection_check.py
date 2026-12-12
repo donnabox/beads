@@ -15,6 +15,8 @@ the modes that target it. Each of bd's flags on that command is then sorted into
   gap       a second spelling of a parameter, which no hint can say yet
   MISSING   none of these: the projection lost a flag
 
+Projected flags that share one short flag on a command are reported as clashes.
+
 and each projected flag bd lacks is listed as new. With a third argument, the report replaces
 the section between the projection markers in that file.
 """
@@ -99,6 +101,14 @@ def projected(c, modes):
         flags[h.get("flag", dashed(p["name"]))] = (h.get("short"), p["name"])
     for flag, path in modes.get(c["path"], []):
         flags[flag] = (None, f"mode: {path}")
+        # G1: a mode's own parameters are flags of the command too, used with the mode flag.
+        mc = by_path[path]
+        mh = mc["metadata"].get("extern", {}).get("cli", {}).get("parameters", {})
+        for p in mc["parameters"]:
+            h = mh.get(p["name"], {})
+            if "positional" in h and "flag" not in h:
+                continue
+            flags.setdefault(h.get("flag", dashed(p["name"])), (h.get("short"), f"{p['name']} (mode: {path})"))
     return [n for _, n in sorted(pos)], flags
 
 
@@ -116,6 +126,7 @@ def bd_positionals(use):
 
 
 callables = json.load(open(catalog))["callables"]
+by_path = {c["path"]: c for c in callables}
 modes = {}
 for c in callables:
     m = c["metadata"].get("extern", {}).get("cli", {}).get("modeOf")
@@ -131,7 +142,7 @@ def camel(w):
 for pkg, cmd, kind in T["OPS"]:
     cmd_of_path[pkg + "/" + "/".join(camel(w) for w in cmd.split())] = cmd
 
-rows, gaps, missing, new, shorts, posdiff = [], [], [], [], [], []
+rows, gaps, missing, new, shorts, posdiff, clashes = [], [], [], [], [], [], []
 newfilters = {}
 tot = {"kept": 0, "folded": 0, "left out": 0, "gap": 0, "MISSING": 0}
 for c in callables:
@@ -172,6 +183,13 @@ for c in callables:
                 newfilters.setdefault(cmd, []).append(f)
             else:
                 new.append(f"`bd {cmd} --{f}` ({p})")
+    by_short = {}
+    for f, (sh, _) in flags.items():
+        if sh:
+            by_short.setdefault(sh, []).append(f)
+    for sh, fs in sorted(by_short.items()):
+        if len(fs) > 1:
+            clashes.append(f"`bd {cmd}`: `-{sh}` for " + ", ".join(f"`--{f}`" for f in sorted(fs)))
     bpos = bd_positionals(bd["use"])
     if len(bpos) != len(pos):
         posdiff.append(f"`bd {cmd}`: bd takes {len(bpos)} ({', '.join(bpos) or 'none'}), "
@@ -188,6 +206,7 @@ for k, v in tot.items():
     L.append(f"| {k} | {v} |")
 for title, items in (("Missing: a bd flag the projection lost", missing),
                      ("Gaps: a second spelling no hint can say yet", gaps),
+                     ("Short flags that clash: one short, two projected flags", clashes),
                      ("Short flags that differ", shorts),
                      ("Positionals that differ", posdiff),
                      ("New: a projected flag bd does not have", new),

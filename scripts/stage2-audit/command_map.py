@@ -93,7 +93,7 @@ for f in map(flatten, re.findall(r"```lumen!\n(.*?)```", s, re.S)):
         words = [re.sub(r"(?<=[a-z0-9])([A-Z])", r"-\1", w).lower() for w in path.split("/")[1:]]
         n = re.search(r'---extern.cli.name: "([^"]+)"', blk) or (None if hidden else [None, " ".join(words)])
         mode = re.search(r'---extern.cli.modeOf: \{ of: "([^"]+)", flag: "([^"]+)"', blk)
-        als = re.findall(r'"([^"]+)"', (re.search(r"---extern.cli.aliases: \[([^\]]*)\]", blk) or [None, ""])[1])
+        als = re.findall(r'"([^"]+)"', (re.search(r"^---extern.cli.aliases: \[([^\]]*)\]", blk, re.M) or [None, ""])[1])
         if n:
             cmd = n[1]
             cli = f"`{cmd}`" + (" (" + ", ".join(f"`{a}`" for a in als) + ")" if als else "")
