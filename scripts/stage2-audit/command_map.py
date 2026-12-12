@@ -35,6 +35,8 @@ UNCALLED = {"issue/mol/advance": ["advanceMolecule"], "stdlib/createGraph": ["ap
 # today's package operations by absolute CLI path
 today = {}
 for f in glob.glob(calldir + "/*.callables.json"):
+    if f.endswith("/asdesired.callables.json"):
+        continue
     for c in json.load(open(f))["callables"]:
         cli = c.get("metadata", {}).get("extern", {}).get("cli", {})
         n = cli.get("name") or c.get("cli")
@@ -68,9 +70,12 @@ def flatten(fence):
             stack.pop()
             continue
         line = line[2 * len(stack):] if line.startswith(" " * 2 * len(stack)) else line
-        op = re.match(r"^(readonly )?operation (\w+)\(", line)
-        if op and stack:
-            out.append("---bdp.path: " + "/".join(stack + [op.group(2)]))
+        op = re.match(r"^(readonly )?operation ([\w.]+)\(", line)
+        if op and (stack or "." in op.group(2)):
+            # A dotted name is the module blocks it names (donnabox/lumen#63).
+            *dotted, name = op.group(2).split(".")
+            out.append("---bdp.path: " + "/".join(stack + dotted + [name]))
+            line = line.replace(op.group(2) + "(", name + "(", 1)
         out.append(line)
     return "\n".join(out)
 

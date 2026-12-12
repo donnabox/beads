@@ -1,167 +1,189 @@
-"""Projection check: does each package operation's projected CLI match bd's real one?
+"""Check the CLI that asdesired's hints project against bd's real command tree.
 
-Usage: projection_check.py <bdp checkout> <tree.golden> <out .md>
+Usage: projection_check.py <tree.golden> <asdesired.callables.json> [<asdesired.lumen.md>]
 
-For every callable in specs/generated/callables/*.callables.json that carries a
-CLI name, project the command bd would build from it and compare it with the
-command bd actually has, as pinned in cmd/bd/testdata/command_tree/tree.golden.
+For every operation with a command, the projected CLI is computed from the generated catalog
+by bdp-cli §6.2 (`cli-own-flags`, `cli-positional-rest`): its positionals, and its own flags,
+spelled by a `flag` hint or the parameter's dashed name, each `source.file`, and the flags of
+the modes that target it. Each of bd's flags on that command is then sorted into one bucket:
 
-Projection reads hints from both layouts, so it works before and after the
-generator move: gastownhall/bdp#841's op-level extern.cli.parameters.<name>,
-and gastownhall/bdp#873's per-parameter bag (each parameter's own
-metadata.extern.cli). Where both give a hint, the parameter's own bag wins:
-- the command path is extern.cli.mount (segments; "/" is the root) plus the
-  name's space-separated words;
-- a parameter with `positional: n` is the n-th positional argument;
-- every other parameter is a flag: extern.cli.flag, else the parameter name in
-  kebab case; `short`, `default` and `hidden` as hinted.
-Compared: the command exists; positional count; for each flag, present on both
-sides, then type, short, default and hidden. Flags the product has and the
-projection lacks are the main gap list. Root persistent flags (--json, …) are
-global and not compared.
+  kept      the projection has it (a different short flag is reported)
+  folded    a filter flag into `where` (G2), a selector flag into `select` (G3), `--by-*` into
+            `groupBy`, `--reverse` into `sort`
+  left out  printing-only (G3), a pull, not portable, client only, or open, with the reason
+  gap       a second spelling of a parameter, which no hint can say yet
+  MISSING   none of these: the projection lost a flag
+
+and each projected flag bd lacks is listed as new. With a third argument, the report replaces
+the section between the projection markers in that file.
 """
 
-import glob
 import json
-import os
 import re
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import cli_tree  # noqa: E402
+golden, catalog = sys.argv[1:3]
+here = __file__.rsplit("/", 1)[0]
 
-bdp, golden, out = sys.argv[1:4]
-tree = cli_tree.load(golden)
-# bd's printing-only flags (G3): excluded from the gap, but always counted in the report.
-PRINTING = set()
-if len(sys.argv) > 4:
-    PRINTING = {l.strip() for l in open(sys.argv[4]) if l.strip() and not l.startswith("#")}
-excluded = set()
+# bd's tree, as draft_signatures.py reads it.
+tree, cur = {}, None
+for line in open(golden):
+    line = line.rstrip("\n")
+    if not line or line.startswith("#"):
+        continue
+    if not line.startswith(" "):
+        cur = {"use": "", "flags": {}}
+        tree[" ".join(line.split()[1:])] = cur
+        continue
+    s = line.strip()
+    if s.startswith("use: "):
+        cur["use"] = s[5:].strip('"')
+    m = re.match(r"^flag --([\w-]+)( -\w)?", s)
+    if m:
+        cur["flags"][m.group(1)] = (m.group(2) or "").strip(" -") or None
 
+# The drafting tables: the one record of why each flag went where it went.
+src = open(f"{here}/draft_signatures.py").read()
+tables = src[src.index("# ---------------------------------------------------------------- the operations"):
+             src.index("def flag_type(t):")]
+T = {"re": re, "sys": sys, "__file__": f"{here}/draft_signatures.py"}
+exec(tables, T)
 
-def kebab(s):
-    return re.sub(r"(?<=[a-z0-9])([A-Z])", r"-\1", s).lower()
-
-
-def flag_type(t):
-    t = t.strip()
-    if t == "bool":
-        return "bool"
-    if t in ("integer", "Priority", "Ordinal"):
-        return "int"
-    if t.startswith("["):
-        return "list"
-    return "string"
-
-
-def product_type(t):
-    if t in ("bool",):
-        return "bool"
-    if t in ("int", "int32", "int64", "uint"):
-        return "int"
-    if t and ("Slice" in t or "Array" in t):
-        return "list"
-    return "string"
-
-
-def hints(c):
-    cli = c.get("metadata", {}).get("extern", {}).get("cli", {})
-    per = dict(cli.get("parameters", {}))
-    for p in c.get("parameters", []):
-        own = p.get("metadata", {}).get("extern", {}).get("cli", {})
-        if own:
-            per.setdefault(p["name"], {}).update(own)
-    return cli, per
+LEFT_OUT = {
+    "cursor": "a pull: the next page is `pull` on the answer's cursor",
+    "watch": "a pull: a live sequence is `pull` on a channel",
+    "offset": "not portable: BDP pages by cursor",
+    "output-mode": "printing", "json": "printing", "format": "printing", "deps": "printing",
+    "parse-only": "client only: bd parses and stops",
+    "dry-run": "open: a parameter or a client preview",
+}
 
 
-rows, details = [], []
-totals = {"ops": 0, "missing_cmd": 0, "new_group": 0, "exact": 0}
-for f in sorted(glob.glob(os.path.join(bdp, "specs/generated/callables/*.callables.json"))):
-    pack = json.load(open(f))
-    for c in pack["callables"]:
-        cli, per = hints(c)
-        name = cli.get("name") or c.get("cli")
-        if not name:
+def dashed(name):
+    return re.sub(r"(?<!^)(?=[A-Z])", "-", name).lower()
+
+
+def projected(c, modes):
+    hints = c["metadata"].get("extern", {}).get("cli", {}).get("parameters", {})
+    pos, flags = [], {}
+    for p in c["parameters"]:
+        h = hints.get(p["name"], {})
+        if "filters" in h:
             continue
-        totals["ops"] += 1
-        mount = [m for m in cli.get("mount", "/").split("/") if m]
-        path = tuple(mount + name.split())
-        node = tree.get(path)
-        # An alias is an absolute command path the operation also answers to
-        # (memory's remember/recall/forget/memories are top-level in bd).
-        if node is None:
-            for al in cli.get("aliases", []):
-                ap = tuple(w for seg in al.split("/") if seg for w in seg.split())
-                if ap in tree:
-                    path, node = ap, tree[ap]
-                    break
-        label = f"`{c['path']}` → `bd {' '.join(path)}`"
-        if node is None:
-            # A command group bd has no root for yet (bd memory, bd ops) is new surface the
-            # package declares, not a misplacement; report it apart.
-            if path[:1] and (path[0],) not in tree and len(path) > 1:
-                totals["new_group"] += 1
-                rows.append((c["path"], " ".join(path), "NEW (bd has no `" + path[0] + "` group)", "", "", ""))
-            else:
-                totals["missing_cmd"] += 1
-                rows.append((c["path"], " ".join(path), "NO SUCH COMMAND", "", "", ""))
+        if "source" in h and h["source"].get("file"):
+            flags[h["source"]["file"]] = (None, p["name"] + " (from a file)")
+        for al in h.get("aliases", []):
+            flags[al] = (None, p["name"] + " (alias)")
+        if "positional" in h:
+            pos.append((h["positional"], p["name"]))
+            if "flag" in h:
+                flags[h["flag"]] = (h.get("short"), p["name"])
             continue
-        ppos = [p for p in c.get("parameters", []) if "positional" in per.get(p["name"], {})]
-        pflags = {}
-        for p in c.get("parameters", []):
-            h = per.get(p["name"], {})
-            if "positional" in h:
-                continue
-            pflags[h.get("flag", kebab(p["name"]))] = (p, h)
-        prod = node["flags"]
-        prod_pos = cli_tree.positionals(node["use"])
-        issues = []
-        if len(ppos) != len(prod_pos):
-            issues.append(f"positionals: projected {len(ppos)} ({', '.join(p['name'] for p in ppos) or '—'}), product {len(prod_pos)} ({' '.join(prod_pos) or '—'})")
-        matched = 0
-        for fl, (p, h) in sorted(pflags.items()):
-            if fl not in prod:
-                issues.append(f"extra flag --{fl} (parameter `{p['name']}`)")
-                continue
-            matched += 1
-            pf = prod[fl]
-            if flag_type(p["type"]) != product_type(pf["type"]):
-                issues.append(f"--{fl}: type {p['type']} vs product {pf['type']}")
-            if (h.get("short") or None) != (pf["short"] or None):
-                issues.append(f"--{fl}: short {h.get('short')} vs product {pf['short']}")
-            if "default" in h and str(h["default"]).lower() != str(pf["default"]).lower():
-                issues.append(f"--{fl}: default {h['default']!r} vs product {pf['default']!r}")
-            if bool(h.get("hidden")) != pf["hidden"]:
-                issues.append(f"--{fl}: hidden {bool(h.get('hidden'))} vs product {pf['hidden']}")
-        excluded.update((path, fl) for fl in prod if fl not in pflags and fl in PRINTING)
-        missing = sorted(fl for fl in prod if fl not in pflags and fl not in PRINTING)
-        vis_missing = [fl for fl in missing if not prod[fl]["hidden"]]
-        hid_missing = [fl for fl in missing if prod[fl]["hidden"]]
-        if not issues and not missing:
-            totals["exact"] += 1
-        rows.append((c["path"], " ".join(path), f"{matched}/{len(prod)}", len(vis_missing), len(hid_missing), len(issues)))
-        if issues or missing:
-            d = [f"### {label}\n"]
-            if vis_missing:
-                d.append(f"- **Product flags the projection lacks ({len(vis_missing)}):** " + ", ".join(f"`--{m}`" for m in vis_missing))
-            if hid_missing:
-                d.append(f"- **Hidden product flags it lacks ({len(hid_missing)}):** " + ", ".join(f"`--{m}`" for m in hid_missing))
-            for i in issues:
-                d.append(f"- {i}")
-            details.append("\n".join(d) + "\n")
+        if "source" in h and "flag" not in h:
+            continue
+        flags[h.get("flag", dashed(p["name"]))] = (h.get("short"), p["name"])
+    for flag, path in modes.get(c["path"], []):
+        flags[flag] = (None, f"mode: {path}")
+    return [n for _, n in sorted(pos)], flags
 
-L = ["# Projection check: package operations vs bd's command tree\n",
-     f"{totals['ops']} operations carry a CLI name. {totals['exact']} project exactly; "
-     f"{totals['new_group']} belong to a command group bd does not have yet (new surface); "
-     f"{totals['missing_cmd']} name a command bd does not have.\n",
-     f"Printing-only flags excluded from the gap: {len({f for _, f in excluded})} distinct, "
-     f"{len(excluded)} command-flag pairs (list: {sys.argv[4] if len(sys.argv) > 4 else 'none given'}).\n",
-     "| operation | command | flags matched / product flags | product flags missing | hidden missing | other mismatches |",
-     "|---|---|---|---|---|---|"]
-for r in rows:
-    L.append("| " + " | ".join(f"`{x}`" if i < 2 else str(x) for i, x in enumerate(r)) + " |")
-L.append("\n## Details\n")
-L.extend(details)
-open(out, "w").write("\n".join(L) + "\n")
-print(f"{totals['ops']} ops; exact {totals['exact']}; new group {totals['new_group']}; no such command {totals['missing_cmd']}; "
-      f"printing-only excluded {len({f for _, f in excluded})} distinct / {len(excluded)} pairs")
+
+def bd_positionals(use):
+    """bd's positional words; `<id> [id...]` is one rest positional, as `cli-positional-rest`."""
+    out = []
+    for w in use.split()[1:]:
+        if w.startswith("-") or w.startswith("[--"):
+            continue
+        name = w.strip("[]<>").replace("...", "")
+        if out and out[-1] == name and "..." in w:
+            continue
+        out.append(name)
+    return out
+
+
+callables = json.load(open(catalog))["callables"]
+modes = {}
+for c in callables:
+    m = c["metadata"].get("extern", {}).get("cli", {}).get("modeOf")
+    if m:
+        modes.setdefault(m["of"], []).append((m["flag"], c["path"]))
+
+cmd_of_path = {}
+def camel(w):
+    p = w.split("-")
+    return p[0] + "".join(x[:1].upper() + x[1:] for x in p[1:])
+
+
+for pkg, cmd, kind in T["OPS"]:
+    cmd_of_path[pkg + "/" + "/".join(camel(w) for w in cmd.split())] = cmd
+
+rows, gaps, missing, new, shorts, posdiff = [], [], [], [], [], []
+tot = {"kept": 0, "folded": 0, "left out": 0, "gap": 0, "MISSING": 0}
+for c in callables:
+    cli = c["metadata"].get("extern", {}).get("cli", {})
+    if "modeOf" in cli or cli.get("hidden") or c["path"] not in cmd_of_path:
+        continue
+    cmd = cmd_of_path[c["path"]]
+    bd = tree[cmd]
+    pos, flags = projected(c, modes)
+    count = {k: 0 for k in tot}
+    for f, bshort in bd["flags"].items():
+        if f == "stdin" and any(h.get("source", {}).get("stdin") for h in
+                                c["metadata"].get("extern", {}).get("cli", {}).get("parameters", {}).values()):
+            b = "kept"
+        elif f in flags:
+            b = "kept"
+            if bshort and flags[f][0] != bshort:
+                shorts.append(f"`bd {cmd} --{f}`: bd has `-{bshort}`, the projection "
+                              + (f"`-{flags[f][0]}`" if flags[f][0] else "none"))
+        elif cmd in T["FILTERED"] and f in T["FILTER_FLAGS"] or f in T["SELECT_FLAGS"] \
+                or (cmd == "count" and f.startswith("by-")) or (cmd in ("list", "query") and f == "reverse"):
+            b = "folded"
+        elif f in T["PRINTING"] or f in LEFT_OUT or (cmd, f) in T["CLIENT"] \
+                or f in T["SKIPFLAGS"].get(cmd, ()) and any(f == m[0] for m in modes.get(c["path"], [])):
+            b = "left out" if f not in [m[0] for m in modes.get(c["path"], [])] else "kept"
+        elif (cmd, f) in T["ALIASES"] or (cmd, f) in T["FILE_ALIASES"]:
+            b = "gap"
+            gaps.append(f"`bd {cmd} --{f}`: a second spelling of "
+                        f"`{T['ALIASES'].get((cmd, f)) or T['FILE_ALIASES'].get((cmd, f))}`")
+        else:
+            b = "MISSING"
+            missing.append(f"`bd {cmd} --{f}`")
+        count[b] += 1
+        tot[b] += 1
+    for f, (_, p) in flags.items():
+        if f not in bd["flags"]:
+            new.append(f"`bd {cmd} --{f}` ({p})")
+    bpos = bd_positionals(bd["use"])
+    if len(bpos) != len(pos):
+        posdiff.append(f"`bd {cmd}`: bd takes {len(bpos)} ({', '.join(bpos) or 'none'}), "
+                       f"the projection {len(pos)} ({', '.join(pos) or 'none'})")
+    rows.append((c["cli"] if "cli" in c else cmd, count))
+
+L = ["<!-- generated by scripts/stage2-audit/projection_check.py: begin -->", ""]
+L.append(f"Checked: {len(rows)} commands, {sum(tot.values())} bd flags. "
+         + ", ".join(f"{v} {k}" for k, v in tot.items()) + ".")
+L.append("")
+L.append("| bd flags | how many |")
+L.append("|---|---|")
+for k, v in tot.items():
+    L.append(f"| {k} | {v} |")
+for title, items in (("Missing: a bd flag the projection lost", missing),
+                     ("Gaps: a second spelling no hint can say yet", gaps),
+                     ("Short flags that differ", shorts),
+                     ("Positionals that differ", posdiff),
+                     ("New: a projected flag bd does not have", new)):
+    L.append("")
+    L.append(f"**{title}** ({len(items)})" + (":" if items else "."))
+    if items:
+        L.append("")
+        L += [f"- {x}" for x in items]
+L += ["", "<!-- projection: end -->"]
+report = "\n".join(L)
+if len(sys.argv) > 3:
+    s = open(sys.argv[3]).read()
+    b, e = L[0], L[-1]
+    if b not in s:
+        sys.exit("no projection markers in " + sys.argv[3])
+    pre, _, rest = s.partition(b)
+    open(sys.argv[3], "w").write(pre + report + rest.partition(e)[2])
+print(report)

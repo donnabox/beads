@@ -131,7 +131,7 @@ HAND = [
     ("issue", "issue/dep/count", "read", "How many dependency edges match.", "---extern.cli.hidden: true",
      ["---: Which edges to count.\n    where?: QueryExpr"], "integer"),
     ("issue", "issue/mol/advance", "write", "Advance a molecule to its next step. No bd command calls it today.",
-     "---extern.cli.hidden: true", ["---: The molecule.\n    ref: ref<Issue>"], "rep<Issue>"),
+     "---extern.cli.hidden: true", ["---: The molecule.\n    ref: ref<Molecule>"], "rep<Molecule>"),
     ("stdlib", "stdlib/metadata/compareAndSet", "write",
      "Set a metadata value only if it still holds the expected one. No bd command calls it today.",
      "---extern.cli.hidden: true",
@@ -140,7 +140,7 @@ HAND = [
       "---: The value to set.\n    value: any"], "rep<any>"),
     ("stdlib", "stdlib/relationships", "read", "The relationships around resources.", "---extern.cli.hidden: true",
      ["---: The resources.\n    refs: [ ref<any> ]", "---: Which relationships.\n    where?: QueryExpr"],
-     "[ Relationship ]"),
+     "[ GraphEdge ]"),
     ("stdlib", "stdlib/createGraph", "write",
      "Create resources and the relationships between them as one act: `bd create --graph`. Owned by the batch design.",
      '---extern.cli.modeOf: { of: "stdlib/create", flag: "graph" }',
@@ -150,6 +150,92 @@ HAND = [
 
 # Where an operation's issue-ness shows in its refs.
 REFTYPE = {"stdlib": "ref<any>", "issue": "ref<Issue>", "memory": "ref<Memory>", "ops": "ref<any>"}
+# A positional id that names a subtype.
+POSREF = {"epic-id": "ref<Epic>", "gate-id": "ref<Gate>", "molecule-id": "ref<Molecule>"}
+
+# ---------------------------------------------------------------- the types
+# Where each non-Core type a signature names is declared: in a package already, or new in this file
+# (the Types section). A type named from another module is written qualified (`issue.Priority` in a
+# stdlib signature); Core is the prelude, so Core names stay bare.
+TYPE_HOME = {}
+for home, names in {
+    "stdlib": "QueryExpr Comment Label KvEntry DuplicateGroup SimilarPair LintResult Subgraph GraphEdge "
+              "BatchItem BatchResult DeleteOutcome MissingRef ShowResult ShowHit ResourceCount CountGroup TypeSummary "
+              "LabelChange LabelCount GraphPlan GraphResult",
+    "issue": "Issue Epic Gate Molecule Event Dependency MolType Priority IssueStatus IssueType DependencyType "
+             "DepDirection GateType GateCheckScope ReadySort WispType BlockedIssue StatusSummary StateChange "
+             "EpicProgress DependencyTreeNode GateCheck MoleculeProgress MoleculeStep MoleculeStats Formula",
+    "memory": "Memory MemorySummary MemoryView Prime",
+    "ops": "HealthReport ConfigKey ConfigEntry ConfigUnset RecomputeReport PurgeReport",
+}.items():
+    for n in names.split():
+        TYPE_HOME[n] = home
+
+
+def qualify(expr, pkg):
+    """Qualify each type declared in another package's module; `text` is stdlib's and issue's."""
+    expr = re.sub(r"\b[A-Z]\w*\b",
+                  lambda m: (TYPE_HOME[m.group(0)] + "." + m.group(0))
+                  if TYPE_HOME.get(m.group(0), pkg) != pkg else m.group(0), expr)
+    if pkg not in ("stdlib", "issue"):
+        expr = re.sub(r"\btext\b", "string", expr)
+    return expr
+
+
+# A flag's value type, where bd's `string` (or `int`) means something more exact. By parameter
+# name, then by (command, parameter) for a name that means different things on different commands.
+TS, DUR = "Timestamp", "Duration"
+RETYPE = {
+    "defer": TS, "due": TS, "until": TS,
+    "ttl": DUR, "olderThan": DUR, "timeout": DUR,
+    "priority": "Priority", "priorityMin": "Priority", "priorityMax": "Priority",
+    "status": "IssueStatus", "ifStatus": "IssueStatus",
+    "parent": "ref<Issue>", "blocks": "ref<Issue>", "waitsFor": "ref<Issue>", "mol": "ref<Molecule>",
+    "ifRevision": "Rev", "asOf": "Rev",
+    "description": "text", "design": "text", "notes": "text", "acceptance": "text", "appendNotes": "text",
+    "reason": "text", "summary": "text", "context": "text", "text": "text", "label": "text",
+    "waiter": "text", "dimension": "text", "eventActor": "text", "eventCategory": "text",
+    "eventPayload": "text", "eventTarget": "text", "session": "text", "for": "text",
+    "metadata": "Metadata", "molType": "MolType", "wispType": "WispType", "direction": "DepDirection",
+    "waitsForGate": '"all-children" | "any-children"',
+    "storageClass": '"versioned" | "unversioned" | "ephemeral"',
+    "threshold": "number", "method": '"mechanical" | "ai"',
+    "skills": "[ text ]",
+}
+CMD_RETYPE = {
+    ("create", "type"): "IssueType", ("update", "type"): "IssueType", ("q", "type"): "IssueType",
+    ("link", "type"): "DependencyType", ("dep add", "type"): "DependencyType",
+    ("gate create", "type"): "GateType", ("gate check", "type"): "GateCheckScope",
+    ("ready", "sort"): "ReadySort", ("search", "sort"): "[ SortKey ]",
+    ("ops", "key"): "ConfigKey",
+}
+
+# Second spellings of one parameter: (command, alias flag) -> the parameter. They become
+# `extern.cli.aliases` on that parameter once the generator reads a parameter alias; until then
+# they are left out and listed by the projection check.
+PARAM_ALIASES = True
+ALIASES = {
+    ("create", "body"): "description", ("create", "message"): "description",
+    ("update", "body"): "description", ("update", "message"): "description",
+    ("update", "acceptance-criteria"): "acceptance",
+    ("close", "comment"): "reason", ("close", "message"): "reason", ("close", "resolution"): "reason",
+    ("dep add", "depends-on"): "target",
+    ("create", "label"): "labels", ("update", "label"): "labels",
+}
+# A flag that names a positional parameter too (G1 `flag` on a positional, as `show --id`).
+POSFLAG = {("create", "title"): "title", ("dep add", "blocked-by"): "target", ("search", "query"): "text"}
+# A flag that reads a parameter from a file (G4 `source`): (command, flag) -> (parameter, stdin).
+SOURCES = {
+    ("create", "body-file"): ("description", True), ("create", "design-file"): ("design", False),
+    ("update", "body-file"): ("description", True), ("update", "design-file"): ("design", False),
+    ("close", "reason-file"): ("reason", True), ("note", "file"): ("text", False),
+    ("delete", "from-file"): ("refs", False),
+}
+# A second file flag for one parameter: no hint can say it yet (`create --description-file`).
+FILE_ALIASES = {("create", "description-file"): "description", ("update", "description-file"): "description"}
+# Where the CLI writes or shows the answer: the service never sees these.
+CLIENT = {("export", "output"), ("mol distill", "output"), ("mol current", "range")}
+GAPS = []
 
 # Flags that filter a set fold into one `where` (G2) on these operations.
 FILTERED = {"list", "count", "search", "stale", "ready", "blocked", "children", "orphans", "duplicates",
@@ -176,34 +262,35 @@ PRINTING = {l.strip() for l in open(__file__.rsplit("/", 1)[0] + "/printing-only
 
 RETURNS = {
     "show": "ShowResult", "list": "ResourcePage", "query": "ResourcePage", "count": "ResourceCount",
-    "create": "rep<any>", "update": "[ rep<any> ]", "delete": "DeleteResult",
+    "create": "rep<any>", "update": "[ rep<any> ]", "delete": "[ DeleteOutcome ]",
     "search": "ResourcePage", "stale": "ResourcePage", "duplicates": "[ DuplicateGroup ]",
-    "find-duplicates": "[ SimilarPair ]", "lint": "[ LintFinding ]", "graph": "Graph",
+    "find-duplicates": "[ SimilarPair ]", "lint": "[ LintResult ]", "graph": "Subgraph",
     "history": "ResourcePage", "versions": "ResourcePage", "types": "[ TypeSummary ]",
     "comment": "rep<Comment>", "comments": "[ rep<Comment> ]",
-    "label add": "[ LabelChange ]", "label remove": "[ LabelChange ]", "label list": "[ string ]",
+    "label add": "[ LabelChange ]", "label remove": "[ LabelChange ]", "label list": "[ text ]",
     "label list-all": "[ LabelCount ]", "tag": "LabelChange", "edit": "rep<any>",
-    "link": "Relationship", "dep relate": "Relationship", "dep unrelate": "Relationship",
+    "link": "GraphEdge", "dep relate": "GraphEdge", "dep unrelate": "DeleteResult",
     "children": "ResourcePage", "orphans": "ResourcePage",
-    "kv get": "string", "kv set": "KvEntry", "kv clear": "KvEntry", "kv list": "[ KvEntry ]",
-    "export": "ExportStream", "import": "ImportAck", "batch": "[ BatchResult ]",
-    "events tail": "ChangePage", "events export": "ChangePage",
-    "ready": "ResourcePage", "blocked": "[ BlockedIssue ]", "status": "IssueStatus",
+    "kv get": "KvEntry", "kv set": "KvEntry", "kv clear": "DeleteResult", "kv list": "[ KvEntry ]",
+    "export": "[ ExportRecord ]", "import": "ImportAck", "batch": "[ BatchResult ]",
+    "events tail": "Page<ChangeEvent>", "events export": "Page<ChangeEvent>",
+    "ready": "ResourcePage", "blocked": "[ BlockedIssue ]", "status": "StatusSummary",
     "close": "[ rep<Issue> ]", "reopen": "[ rep<Issue> ]", "assign": "rep<Issue>", "priority": "rep<Issue>",
-    "q": "rep<Issue>", "note": "rep<Issue>", "defer": "[ rep<Issue> ]", "undefer": "[ rep<Issue> ]",
+    "q": "ref<Issue>", "note": "rep<Issue>", "defer": "[ rep<Issue> ]", "undefer": "[ rep<Issue> ]",
     "unclaim": "[ rep<Issue> ]", "heartbeat": "rep<Issue>", "reclaim": "[ rep<Issue> ]",
-    "promote": "rep<Issue>", "set-state": "StateChange", "state": "string", "purge": "PurgeResult",
+    "promote": "rep<Issue>", "set-state": "StateChange", "state": "text", "purge": "PurgeReport",
     "epic status": "[ EpicProgress ]",
-    "dep add": "Dependency", "dep remove": "Dependency", "dep list": "[ Dependency ]",
-    "dep tree": "DependencyTree", "dep cycles": "[ [ ref<Issue> ] ]",
-    "gate create": "rep<Issue>", "gate list": "ResourcePage", "gate check": "[ GateCheck ]",
-    "gate add-waiter": "rep<Issue>",
-    "mol burn": "DeleteResult", "mol current": "MoleculeProgress", "mol distill": "rep<Formula>",
-    "mol progress": "MoleculeProgress", "mol squash": "rep<Issue>",
-    "remember": "rep<Memory>", "forget": "DeleteResult", "memories": "[ rep<Memory> ]",
-    "recall": "rep<Memory>", "prime": "Prime",
-    "ping": "Health", "recompute-blocked": "RecomputeResult",
-    "config list": "[ Setting ]", "config get": "Setting", "config set": "Setting", "config unset": "Setting",
+    "dep add": "rep<Dependency>", "dep remove": "DeleteResult", "dep list": "[ rep<Dependency> ]",
+    "dep tree": "[ DependencyTreeNode ]", "dep cycles": "[ [ ref<Issue> ] ]",
+    "gate create": "rep<Gate>", "gate list": "ResourcePage", "gate check": "[ GateCheck ]",
+    "gate add-waiter": "rep<Gate>",
+    "mol burn": "[ DeleteOutcome ]", "mol current": "[ MoleculeProgress ]", "mol distill": "Formula",
+    "mol progress": "MoleculeStats", "mol squash": "rep<Issue>",
+    "remember": "rep<Memory>", "forget": "DeleteResult", "memories": "[ MemorySummary ]",
+    "recall": "MemoryView", "prime": "Prime",
+    "ping": "HealthReport", "recompute-blocked": "RecomputeReport",
+    "config list": "[ ConfigEntry ]", "config get": "ConfigEntry", "config set": "ConfigEntry",
+    "config unset": "ConfigUnset",
 }
 # Positional placeholders that name resources.
 IDWORDS = {"id", "issue-id", "molecule-id", "gate-id", "parent-id", "epic-id", "wisp-id", "id1", "id2",
@@ -214,11 +301,11 @@ POSNAME = {"id1": "a", "id2": "b", "depends-on-id": "to", "issue-id": "ref", "id
            "file|-": "data", "text...": "text", "title...": "title", "expression": "q"}
 # Hand corrections to the drafted positionals.
 POS_OVERRIDE = {
-    "dep add": ["---: The issue that depends.\n    from: ref<Issue>", "---: The issue it depends on.\n    to: ref<Issue>"],
-    "dep remove": ["---: The issue that depends.\n    from: ref<Issue>", "---: The issue it depended on.\n    to: ref<Issue>"],
-    "link": ["---: One end.\n    from: ref<any>", "---: The other end.\n    to: ref<any>"],
-    "set-state": ["---: The issue.\n    ref: ref<Issue>", "---: `<dimension>=<value>`.\n    assignment: string"],
-    "remember": ["---: What to remember.\n    text: string"],
+    "dep add": ["---: The issue that depends: the edge's source.\n    source: ref<Issue>", "---: The issue it depends on: the edge's target.\n    target: ref<Issue>"],
+    "dep remove": ["---: The issue that depends: the edge's source.\n    source: ref<Issue>", "---: The issue it depended on: the edge's target.\n    target: ref<Issue>"],
+    "link": ["---: The edge's source.\n    source: ref<any>", "---: The edge's target.\n    target: ref<any>"],
+    "set-state": ["---: The issue.\n    ref: ref<Issue>", "---: The dimension and its new value, as `<dimension>=<value>`.\n    assignment: string"],
+    "remember": ["---: What to remember.\n    text: markdown"],
     "forget": ["---: The memory's key.\n    key: string"],
     "recall": ["---: The memory's key.\n    key: string"],
     "kv get": ["---: The key.\n    key: string"], "kv clear": ["---: The key.\n    key: string"],
@@ -226,16 +313,16 @@ POS_OVERRIDE = {
     "config get": ["---: The setting's key.\n    key: string"], "config unset": ["---: The setting's key.\n    key: string"],
     "config set": ["---: The setting's key.\n    key: string", "---: The value.\n    value: string"],
     "query": ["---: The expression, in the query language, as typed. The service parses it.\n    q: string"],
-    "search": ["---: The text to find in a title, or the start of an id.\n    text?: string"],
-    "label add": ["---: The resources.\n    refs: [ ref<any> ]", "---: The labels, comma-separated.\n    labels: [ string ]"],
-    "label remove": ["---: The resources.\n    refs: [ ref<any> ]", "---: The labels, comma-separated.\n    labels: [ string ]"],
-    "note": ["---: The issue.\n    ref: ref<Issue>", "---: The text to append to its notes.\n    text: string"],
+    "search": ["---: The text to find in a title, or the start of an id.\n    text?: text"],
+    "label add": ["---: The resources.\n    refs: [ ref<any> ]", "---: The labels, comma-separated.\n    labels: [ text ]"],
+    "label remove": ["---: The resources.\n    refs: [ ref<any> ]", "---: The labels, comma-separated.\n    labels: [ text ]"],
+    "note": ["---: The issue.\n    ref: ref<Issue>", "---: The text to append to its notes.\n    text: text"],
     "comment": ["---: The resource to comment on.\n    target: ref<any>",
-                "---: The comment text.\n    ---extern.cli.source: { file: \"file\", stdin: true }\n    body: text"],
-    "import": ["---: The export stream. bd reads it from the file, or `-` for stdin.\n    ---extern.cli.source: { stdin: true }\n    data: text"],
+                "---: The comment text.\n    ---extern.cli.positional: 1\n    ---extern.cli.source: { file: \"file\", stdin: true }\n    body: text"],
+    "import": ["---: The export stream. bd reads it from the file, or `-` for stdin.\n    ---extern.cli.source: { file: \"input\", stdin: true }\n    data: text"],
     "batch": ["---: The writes. bd parses its line script into them.\n    ---extern.cli.source: { file: \"file\", stdin: true }\n    items: [ BatchItem ]"],
     "delete": ["---: The ids, from the positional arguments.\n    refs: [ ref<any> ]"],
-    "priority": ["---: The issue.\n    ---extern.cli.positional: 0\n    ref: ref<Issue>", "---: The new priority, 0 (highest) to 4.\n    ---extern.cli.positional: 1\n    priority: integer"],
+    "priority": ["---: The issue.\n    ---extern.cli.positional: 0\n    ref: ref<Issue>", "---: The new priority.\n    ---extern.cli.positional: 1\n    priority: Priority"],
     "assign": ["---: The issue.\n    ---extern.cli.positional: 0\n    ref: ref<Issue>", "---: Who to assign it to; empty clears it.\n    ---extern.cli.positional: 1\n    assignee: string"],
     "show": ["---: The ids, from the positional arguments and each `--id`.\n    ---extern.cli.flag: id\n    refs?: [ ref<any> ]"],
 }
@@ -245,7 +332,7 @@ SKIPFLAGS = {"create": {"graph"}, "update": {"claim"}, "comment": {"file", "stdi
              "import": {"input", "i"}}
 EXTRA = {
     "show": ["---: Show the caller's current issue instead: in progress and assigned to them, else hooked to them.\n    current?: bool",
-             "---: Read each resource as it was at this revision.\n    asOf?: string"],
+             "---: Read each resource as it was at this revision.\n    asOf?: Rev"],
     "list": ["---: Sort keys, primary first.\n    sort?: [ SortKey ]", "---: The most resources in the reply.\n    ---extern.cli.short: n\n    ---extern.cli.default: 50\n    limit?: integer"],
     "query": ["---: Sort keys, primary first.\n    sort?: [ SortKey ]", "---: The most resources in the reply.\n    ---extern.cli.short: n\n    ---extern.cli.default: 50\n    limit?: integer"],
     "count": ["---: Group the count by the value at this field (`--by-*`).\n    groupBy?: FieldPath"],
@@ -255,7 +342,27 @@ ALIAS_OF_GROUP = {"comment": ["comments add"]}
 
 def flag_type(t):
     return {"bool": "bool", "int": "integer", "int32": "integer", "int64": "integer", "uint": "integer",
-            "stringSlice": "[ string ]", "stringArray": "[ string ]", "duration": "string"}.get(t, "string")
+            "float64": "number", "stringSlice": "[ string ]", "stringArray": "[ string ]",
+            "duration": "Duration"}.get(t, "string")
+
+
+def short_about(t):
+    """An about line is a hover line (<= 120 characters, Donna 2026-12-10): cut a long one at its
+    last clause break that fits."""
+    if len(t) <= 118:
+        return t
+    cut = max(t.rfind(sep, 0, 116) for sep in (", ", " (", " — ", ": "))
+    return (t[:cut] if cut > 40 else t[:115].rsplit(" ", 1)[0]).rstrip(",:(— ")
+
+
+def retype(cmd, name, typ, pkg):
+    if (cmd, name) in CMD_RETYPE:
+        return CMD_RETYPE[(cmd, name)]
+    if pkg == "ops" and name == "key":
+        return "ConfigKey"
+    if typ in ("string", "integer") and name in RETYPE:
+        return RETYPE[name]
+    return typ
 
 
 def positionals(cmd, use, pkg):
@@ -267,36 +374,52 @@ def positionals(cmd, use, pkg):
         opt = w.startswith("[")
         rest = w.rstrip("]").endswith("...")
         core = w.strip("[]<>").replace("...", "")
+        # `<id> [id...]` is one rest positional (`cli-positional-rest`): the first word goes.
+        if rest and out and words[i - 1].strip("[]<>").replace("...", "") == core:
+            out.pop()
+            opt = False
         if core in IDWORDS or core.endswith("id"):
             name = POSNAME.get(core, "ref")
-            typ = REFTYPE[pkg]
+            typ = POSREF.get(core, REFTYPE[pkg]) if pkg == "issue" else REFTYPE[pkg]
             if rest:
                 name, typ = "refs", f"[ {typ} ]"
         else:
             name = camel(POSNAME.get(core, core).replace("|", "-").replace("[", "").replace("]", ""))
-            typ = "string"
-        out.append(f"---: {core}.\n    ---extern.cli.positional: {len(out)}\n    {name}{'?' if opt else ''}: {typ}")
+            typ = retype(cmd, name, "string", pkg)
+        out.append(f"---: The {core.replace('-', ' ')}.\n    ---extern.cli.positional: {len(out)}\n    {name}{'?' if opt else ''}: {typ}")
     return out
 
 
-def param(f):
-    lines = [f"---: {first_sentence(f['usage']) or f['name']}."]
+def param(cmd, f, pkg):
+    lines = [f"---: {short_about(first_sentence(f['usage']) or f['name'])}."]
     if f["short"]:
         lines.append(f"---extern.cli.short: {f['short']}")
+    name = camel(f["name"])
+    typ = retype(cmd, name, flag_type(f['type']), pkg)
     d = f["default"]
     if d not in ("", "false", "0", "[]") and f["type"] != "bool":
-        lines.append(f"---extern.cli.default: {d if f['type'].startswith('int') else repr(d).replace(chr(39), chr(34))}")
+        bare = typ in ("integer", "number", "Priority") or f["type"].startswith("int")
+        lines.append(f"---extern.cli.default: {d if bare else repr(d).replace(chr(39), chr(34))}")
     if f["hidden"]:
         lines.append("---extern.cli.hidden: true")
-    lines.append(f"{camel(f['name'])}?: {flag_type(f['type'])}")
+    lines.append(f"{name}?: {typ}")
     return "\n    ".join(lines)
+
+
+def add_hint(params, name, hint):
+    """Put a hint line on the parameter called `name`, just above its declaration line."""
+    for k, x in enumerate(params):
+        h, sep, decl = x.rpartition("\n    ")
+        if re.match(rf"{name}\??:", decl):
+            params[k] = f"{h}\n    {hint}\n    {decl}"
+            return True
+    return False
 
 
 def operation(pkg, cmd, kind):
     node = tree[tuple(cmd.split())]
     path = pkg + "/" + "/".join(camel(w) for w in cmd.split())
-    name = path.rsplit("/", 1)[1]
-    head = [f"---: {first_sentence(node['short'])}."]
+    head = [f"---: {short_about(first_sentence(node['short']))}."]
     als = [a for a in node["aliases"]] + ALIAS_OF_GROUP.get(cmd, [])
     if als:
         parent = cmd.split()[:-1]
@@ -307,7 +430,7 @@ def operation(pkg, cmd, kind):
         # A hand-set positional gets its index here, unless it is read from a file or stdin.
         i = 0
         for x in POS_OVERRIDE[cmd]:
-            if "positional:" not in x and "source:" not in x:
+            if "extern.cli.positional:" not in x and "extern.cli.source:" not in x:
                 head_, _, rest_ = x.partition("\n    ")
                 x = f"{head_}\n    ---extern.cli.positional: {i}\n    {rest_}"
                 i += 1
@@ -316,10 +439,15 @@ def operation(pkg, cmd, kind):
         params += positionals(cmd, node["use"], pkg)
     params += EXTRA.get(cmd, [])
     flt = sel = False
+    later = []
+    aliases = {}
     for f in node["flags"]:
         n = f["name"]
         taken = {re.search(r"^    (\w+)\??:", x, re.M).group(1) for x in EXTRA.get(cmd, [])}
         if n in DROP or n in SKIPFLAGS.get(cmd, ()) or n in PRINTING or camel(n) in taken:
+            continue
+        if (cmd, n) in CLIENT:
+            GAPS.append((cmd, n, "client only: where the CLI writes or shows the answer"))
             continue
         if cmd == "count" and n.startswith("by-"):
             continue
@@ -334,24 +462,71 @@ def operation(pkg, cmd, kind):
         if cmd == "query" and n == "all":
             params.append("---: Include closed resources even when the expression does not test status or close time.\n    ---extern.cli.short: a\n    all?: bool")
             continue
-        params.append(param(f))
+        if (cmd, n) in POSFLAG:
+            later.append((POSFLAG[(cmd, n)], f"---extern.cli.flag: {n}"))
+            if (cmd, n) not in ALIASES:
+                continue
+        if (cmd, n) in ALIASES:
+            target = ALIASES[(cmd, n)]
+            if PARAM_ALIASES:
+                aliases.setdefault(target, []).append(n)
+            elif (cmd, n) not in POSFLAG:
+                GAPS.append((cmd, n, f"a second spelling of `{target}`: needs a parameter alias hint"))
+            continue
+        if (cmd, n) in SOURCES:
+            target, stdin = SOURCES[(cmd, n)]
+            src = f'{{ file: "{n}", stdin: true }}' if stdin else f'{{ file: "{n}" }}'
+            later.append((target, f"---extern.cli.source: {src}"))
+            # A parameter read from a source keeps its own flag only when a `flag` hint says so
+            # (bdp-cli `cli-own-flags`): `--description` stays beside `--body-file`.
+            if target in [camel(g["name"]) for g in node["flags"]]:
+                later.append((target, f"---extern.cli.flag: {target and re.sub(r'(?<!^)(?=[A-Z])', '-', target).lower()}"))
+            continue
+        if (cmd, n) in FILE_ALIASES:
+            GAPS.append((cmd, n, f"a second file flag for `{FILE_ALIASES[(cmd, n)]}`: one `source.file` per parameter"))
+            continue
+        params.append(param(cmd, f, pkg))
+    later += [(t, "---extern.cli.aliases: [ " + ", ".join(f'"{x}"' for x in a) + " ]") for t, a in aliases.items()]
+    for target, hint in later:
+        if not add_hint(params, target, hint):
+            sys.exit(f"{cmd}: no parameter {target} for {hint}")
     if flt:
         params.insert(1 if params and params[0].endswith("scope: Scope") else 0,
                       "---: Which resources. bd builds it from the filter flags (G2) and the type's default hiding.\n"
                       "    ---extern.cli.filters: { from: \"issue/Issue\" }\n    where?: QueryExpr")
     if sel or cmd in ("show", "list", "query"):
         params.append("---: Projects each resource. The selector flags and the text selector send it (G3).\n    select?: selector")
-    kw = "readonly operation" if kind == "read" else "operation"
-    body = ",\n\n    ".join(params)
-    sig = f"{kw} {name}(\n    {body}\n  )" if params else f"{kw} {name}()"
-    return path, "\n".join(head) + f"\n{sig}\n  -> {RETURNS[cmd]}"
+    return path, kind, head, params, RETURNS[cmd]
 
 
 def hand(pkg, path, kind, about, hint, params, ret):
-    name = path.rsplit("/", 1)[1]
+    return path, kind, [f"---: {about}", hint], list(params), ret
+
+
+def render(pkg, path, kind, head, params, ret):
+    """One operation, at the top level of its own fence: its dotted name places it in its modules."""
     kw = "readonly operation" if kind == "read" else "operation"
-    body = ",\n\n    ".join(params)
-    return path, f"---: {about}\n{hint}\n{kw} {name}(\n    {body}\n  )\n  -> {ret}"
+    dotted = path.replace("/", ".")
+    def q(x):
+        h, sep, decl = x.rpartition("\n    ")
+        return (h + sep + qualify(decl, pkg)).replace("\n    ", "\n  ")
+    body = ",\n\n  ".join(q(x) for x in params)
+    sig = f"{kw} {dotted}(\n  {body}\n)" if params else f"{kw} {dotted}()"
+    return "\n".join(head) + f"\n{sig}\n  -> {qualify(ret, pkg)}"
+
+
+def command_of(path, head):
+    """The command the CLI derives (bdp-cli §6.2), or how the operation is reached."""
+    text = "\n".join(head)
+    m = re.search(r'modeOf: \{ of: "(\w+)/(\w+)", flag: "([\w-]+)" \}', text)
+    if m:
+        return f"Reached by `bd {m.group(2)} --{m.group(3)}`."
+    if "hidden: true" in text:
+        return "No command: hidden."
+    words = " ".join(re.sub(r"(?<!^)(?=[A-Z])", "-", seg).lower() for seg in path.split("/")[1:])
+    al = re.search(r"aliases: \[ (.*) \]", text)
+    also = f" Also `bd {'`, `bd '.join(a.strip(chr(34)) for a in al.group(1).split(', '))}`." if al else ""
+    return f"`bd {words}`.{also}"
 
 
 by_pkg = {"stdlib": [], "issue": [], "memory": [], "ops": []}
@@ -366,22 +541,6 @@ INTRO = {
     "memory": "Memories. bd's commands for them are top-level (`bd remember`), so the package mounts at the root like the others.",
     "ops": "Service operations: health, settings, maintenance.",
 }
-def indent(text, n):
-    return "\n".join((" " * n + x) if x else x for x in text.split("\n"))
-
-
-def module_block(name, ops, depth=0):
-    """One module per path folder (Donna, 2026-12-11): the path is derived from the
-    nesting, so no operation carries bdp.path. Operations first, then child modules
-    in order of first appearance."""
-    here = [d for p, d in ops if p.count("/") == depth + 1]
-    kids = {}
-    for p, d in ops:
-        if p.count("/") > depth + 1:
-            kids.setdefault(p.split("/")[depth + 1], []).append((p, d))
-    parts = [indent(d, 2) for d in here]
-    parts += [indent(module_block(k, v, depth + 1), 2) for k, v in kids.items()]
-    return f"module {name} {{\n" + "\n\n".join(parts) + "\n}"
 
 
 def yaml_safe(text):
@@ -398,10 +557,14 @@ def yaml_safe(text):
 L = []
 n = 0
 for pkg in ("stdlib", "issue", "memory", "ops"):
-    L.append(f"### `{pkg}`\n\n{INTRO[pkg]}\n\n```lumen!")
-    L.append(yaml_safe(module_block(pkg, by_pkg[pkg])))
-    L.append("```\n")
-    n += len(by_pkg[pkg])
+    L.append(f"### `{pkg}`\n\n{INTRO[pkg]}\n")
+    # Folder order: each folder's operations after the package's own, in order of first appearance.
+    ops = sorted(by_pkg[pkg], key=lambda o: (o[0].count("/") > 1, [x[0] for x in by_pkg[pkg]].index(
+        next(y[0] for y in by_pkg[pkg] if y[0].rsplit("/", 1)[0] == o[0].rsplit("/", 1)[0]))))
+    for path, kind, head, params, ret in ops:
+        L.append(f"#### `{path}`\n\n{command_of(path, head)}\n\n```lumen!\n"
+                 + yaml_safe(render(pkg, path, kind, head, params, ret)) + "\n```\n")
+        n += 1
 BEGIN, END = "<!-- generated by scripts/stage2-audit/draft_signatures.py: begin -->", "<!-- signatures: end -->"
 block = BEGIN + "\n\n" + "\n".join(L) + END
 s = open(out).read()
@@ -410,3 +573,5 @@ if BEGIN not in s:
 pre, _, rest = s.partition(BEGIN)
 open(out, "w").write(pre + block + rest.partition(END)[2])
 print(n, "operations drafted")
+for cmd, flag, why in GAPS:
+    print(f"gap: bd {cmd} --{flag}: {why}", file=sys.stderr)
