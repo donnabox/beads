@@ -414,13 +414,13 @@ def parse(name, c, argv, notes):
                 field = ["body", prop]
                 ptype = ((DEFS.get("Issue") or {}).get("properties", {}).get(prop) or {})
                 if s["arm"] in ("has", "missing"):
-                    cond = {s["arm"]: {"field": field}}
+                    cond = {"kind": s["arm"], "field": field}
                 elif ptype.get("type") == "boolean":
-                    cond = {"compare": {"field": field, "op": s["op"], "value": True}}
+                    cond = {"kind": "compare", "field": field, "op": s["op"], "value": True}
                 else:
                     raw = take(flag, inline)
                     if s["arm"] == "matches":
-                        cond = {"matches": {"field": field, "pattern": raw, "using": "substring"}}
+                        cond = {"kind": "matches", "field": field, "pattern": raw, "using": "substring"}
                     else:
                         t = "integer" if ptype.get("type") == "integer" else \
                             "Timestamp" if ptype.get("format") == "date-time" or prop.endswith("At") or prop == "deferUntil" else "string"
@@ -428,8 +428,8 @@ def parse(name, c, argv, notes):
                             t = "Priority"
                         vals = [convert(t, x.strip(), f"--{flag}") for x in raw.split(",")] if s.get("op") == "in" \
                             else convert(t, raw, f"--{flag}")
-                        cond = {"compare": {"field": field, "op": s["op"], "value": vals}}
-                where.append((s["param"], {"cond": {"condition": cond}}))
+                        cond = {"kind": "compare", "field": field, "op": s["op"], "value": vals}
+                where.append((s["param"], {"kind": "cond", "condition": cond}))
             k += 1
             continue
         positionals.append(tok)
@@ -454,7 +454,8 @@ def parse(name, c, argv, notes):
         raise Bad(f"too many arguments: {' '.join(positionals)} (usage: {usage(name, c)})")
     for param in {w[0] for w in where}:
         conds = [x for w, x in where if w == param]
-        args[param] = conds[0] if len(conds) == 1 else {"all": {"of": conds}}
+        # QueryExpr is internally tagged by `kind` ([queryexpr-wire-encoding]).
+        args[param] = conds[0] if len(conds) == 1 else {"kind": "all", "of": conds}
         given.add(param)
     # Defaults, then what is still missing.
     hints = cli(c).get("parameters", {})
