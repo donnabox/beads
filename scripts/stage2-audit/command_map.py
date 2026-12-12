@@ -51,7 +51,7 @@ RENAMED = {"issue/ready": ["issue/ready", "issue/claim-next"], "issue/readyCount
            "issue/blocked": ["issue/blocked", "issue/blocking-annotations"], "issue/claim": ["issue/claim"],
            "issue/mol/advance": ["issue/advance"], "issue/dep/count": ["issue/dep/count"],
            "stdlib/metadata/compareAndSet": ["issue/metadata/compare-and-set"], "stdlib/batch": ["stdlib/batch"],
-           "stdlib/findDuplicates": ["stdlib/similar"], "ops/recomputeBlocked": ["ops/recompute"],
+           "issue/findDuplicates": ["stdlib/similar"], "issue/recomputeBlocked": ["ops/recompute"],
            "issue/status": ["issue/stats"], "issue/purge": ["issue/sweepIssues"], "stdlib/delete": ["stdlib/deleteMany"],
            "stdlib/show": ["stdlib/showMany"], "ops/ping": ["ops/health"]}
 paths = {p for ps in today.values() for p in ps}

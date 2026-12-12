@@ -87,12 +87,12 @@ OPS = [
     # stdlib: the four reads, the five fine-tuned, then the rest
     ("stdlib", "show", "read"), ("stdlib", "list", "read"), ("stdlib", "query", "read"), ("stdlib", "count", "read"),
     ("stdlib", "create", "write"), ("stdlib", "update", "write"), ("stdlib", "delete", "write"),
-    ("stdlib", "search", "read"), ("stdlib", "stale", "read"), ("stdlib", "duplicates", "write"),
-    ("stdlib", "find-duplicates", "read"), ("stdlib", "lint", "read"), ("stdlib", "graph", "read"),
+    ("stdlib", "search", "read"), ("stdlib", "stale", "read"), ("issue", "duplicates", "write"),
+    ("issue", "find-duplicates", "read"), ("stdlib", "lint", "read"), ("stdlib", "graph", "read"),
     ("stdlib", "history", "read"), ("stdlib", "versions", "read"), ("stdlib", "types", "read"),
     ("stdlib", "comment", "write"), ("stdlib", "comments", "read"),
     ("stdlib", "label add", "write"), ("stdlib", "label remove", "write"), ("stdlib", "label list", "read"),
-    ("stdlib", "label list-all", "read"), ("stdlib", "tag", "write"), ("stdlib", "edit", "write"),
+    ("stdlib", "label list-all", "read"), ("stdlib", "tag", "write"), ("issue", "edit", "write"),
     ("stdlib", "link", "write"), ("stdlib", "dep relate", "write"), ("stdlib", "dep unrelate", "write"),
     ("stdlib", "children", "read"), ("stdlib", "orphans", "write"),
     ("stdlib", "kv get", "read"), ("stdlib", "kv set", "write"), ("stdlib", "kv clear", "write"), ("stdlib", "kv list", "read"),
@@ -116,7 +116,7 @@ OPS = [
     ("memory", "remember", "write"), ("memory", "forget", "write"), ("memory", "memories", "read"),
     ("memory", "recall", "read"), ("memory", "prime", "read"),
     # ops
-    ("ops", "ping", "read"), ("ops", "recompute-blocked", "write"),
+    ("ops", "ping", "read"), ("issue", "recompute-blocked", "write"),
     ("ops", "config list", "read"), ("ops", "config get", "read"), ("ops", "config set", "write"),
     ("ops", "config unset", "write"),
 ]
@@ -217,6 +217,7 @@ CMD_RETYPE = {
 # they are left out and listed by the projection check.
 PARAM_ALIASES = True
 ALIASES = {
+    ("delete", "force"): "dryRun, negated (no negated-flag hint yet)",
     ("create", "body"): "description", ("create", "message"): "description",
     ("update", "body"): "description", ("update", "message"): "description",
     ("update", "acceptance-criteria"): "acceptance",
