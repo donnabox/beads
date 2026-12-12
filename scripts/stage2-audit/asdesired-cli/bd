@@ -446,7 +446,9 @@ def parse(name, c, argv, notes):
             args[p["name"]] = sys.stdin.read()
             notes.append(f"`{p['name']}` read from standard input")
         else:
-            args[p["name"]] = convert(p["type"], vals if rest else vals[0], f"<{dashed(p['name'])}>")
+            v = convert(p["type"], vals if rest else vals[0], f"<{dashed(p['name'])}>")
+            # A positional array and its flag fill one parameter: `show a --id b` is refs [a, b].
+            args[p["name"]] = v + args[p["name"]] if isinstance(v, list) and isinstance(args.get(p["name"]), list) else v
         given.add(p["name"])
     if positionals:
         raise Bad(f"too many arguments: {' '.join(positionals)} (usage: {usage(name, c)})")
