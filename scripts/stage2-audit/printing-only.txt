@@ -1,0 +1,16 @@
+# Printing-only bd flags: they change how bd prints, never what it asks the service.
+# Ruled 2026-12-11 (gastownhall/bdp#871, G3): they stay in bd and out of the packages.
+# projection_check.py excludes these from the gap and reports how many it excluded.
+local-time
+pretty
+tree
+flat
+no-pager
+max-rows
+short
+id
+long
+brief-deps
+box
+compact
+wide
