@@ -336,6 +336,8 @@ EXTRA = {
     "list": ["---: Sort keys, primary first.\n    sort?: [ SortKey ]", "---: The most resources in the reply.\n    ---extern.cli.short: n\n    ---extern.cli.default: 50\n    limit?: integer"],
     "query": ["---: Sort keys, primary first.\n    sort?: [ SortKey ]", "---: The most resources in the reply.\n    ---extern.cli.short: n\n    ---extern.cli.default: 50\n    limit?: integer"],
     "count": ["---: Group the count by the value at this field (`--by-*`).\n    groupBy?: FieldPath"],
+    # Kept from stdlib on main (§2.4): all-or-nothing. bd always sends a transaction, so its CLI default is true.
+    "batch": ["---: All items commit, or none do.\n    ---extern.cli.default: true\n    atomic?: bool"],
 }
 ALIAS_OF_GROUP = {"comment": ["comments add"]}
 
