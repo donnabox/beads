@@ -7,9 +7,10 @@ by bdp-cli §6.2 (`cli-own-flags`, `cli-positional-rest`): its positionals, and 
 spelled by a `flag` hint or the parameter's dashed name, each `source.file`, and the flags of
 the modes that target it. Each of bd's flags on that command is then sorted into one bucket:
 
-  kept      the projection has it (a different short flag is reported)
-  folded    a filter flag into `where` (G2), a selector flag into `select` (G3), `--by-*` into
-            `groupBy`, `--reverse` into `sort`
+  kept      the projection has it (a different short flag is reported), including a filter flag
+            a property declares (G2), read from the type `where`'s `filters.from` names
+  folded    a filter flag no property declares yet, into `where` (G2), a selector flag into
+            `select` (G3), `--by-*` into `groupBy`, `--reverse` into `sort`
   left out  printing-only (G3), a pull, not portable, client only, or open, with the reason
   gap       a second spelling of a parameter, which no hint can say yet
   MISSING   none of these: the projection lost a flag
@@ -63,12 +64,26 @@ def dashed(name):
     return re.sub(r"(?<!^)(?=[A-Z])", "-", name).lower()
 
 
+def declared_filters(ref):
+    """The filter flags a type's properties declare (G2): `issue/Issue` names issue.callables.json."""
+    pkg, typ = ref.split("/", 1)
+    path = f"{catalog.rsplit('/', 1)[0]}/{pkg}.callables.json"
+    for t in json.load(open(path)).get("types", []):
+        if t["type"] == typ:
+            props = t["metadata"].get("extern", {}).get("cli", {}).get("properties", {})
+            return {f["flag"]: (f.get("short"), f"{prop} (filter)")
+                    for prop, h in props.items() for f in h.get("filters", [])}
+    sys.exit(f"no type {ref}")
+
+
 def projected(c, modes):
     hints = c["metadata"].get("extern", {}).get("cli", {}).get("parameters", {})
     pos, flags = [], {}
     for p in c["parameters"]:
         h = hints.get(p["name"], {})
         if "filters" in h:
+            if isinstance(h["filters"], dict) and "from" in h["filters"]:
+                flags.update(declared_filters(h["filters"]["from"]))
             continue
         if "source" in h and h["source"].get("file"):
             flags[h["source"]["file"]] = (None, p["name"] + " (from a file)")
@@ -117,6 +132,7 @@ for pkg, cmd, kind in T["OPS"]:
     cmd_of_path[pkg + "/" + "/".join(camel(w) for w in cmd.split())] = cmd
 
 rows, gaps, missing, new, shorts, posdiff = [], [], [], [], [], []
+newfilters = {}
 tot = {"kept": 0, "folded": 0, "left out": 0, "gap": 0, "MISSING": 0}
 for c in callables:
     cli = c["metadata"].get("extern", {}).get("cli", {})
@@ -152,7 +168,10 @@ for c in callables:
         tot[b] += 1
     for f, (_, p) in flags.items():
         if f not in bd["flags"]:
-            new.append(f"`bd {cmd} --{f}` ({p})")
+            if p.endswith(" (filter)"):
+                newfilters.setdefault(cmd, []).append(f)
+            else:
+                new.append(f"`bd {cmd} --{f}` ({p})")
     bpos = bd_positionals(bd["use"])
     if len(bpos) != len(pos):
         posdiff.append(f"`bd {cmd}`: bd takes {len(bpos)} ({', '.join(bpos) or 'none'}), "
@@ -171,7 +190,10 @@ for title, items in (("Missing: a bd flag the projection lost", missing),
                      ("Gaps: a second spelling no hint can say yet", gaps),
                      ("Short flags that differ", shorts),
                      ("Positionals that differ", posdiff),
-                     ("New: a projected flag bd does not have", new)):
+                     ("New: a projected flag bd does not have", new),
+                     ("New filter flags: a declared filter (G2) bd does not offer on this command",
+                      [f"`bd {c}` ({len(fs)}): " + ", ".join(f"`--{f}`" for f in fs)
+                       for c, fs in newfilters.items()])):
     L.append("")
     L.append(f"**{title}** ({len(items)})" + (":" if items else "."))
     if items:
