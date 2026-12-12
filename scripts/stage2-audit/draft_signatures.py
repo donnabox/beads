@@ -551,6 +551,9 @@ NOTES = {
     "`stdlib/delete`: a blocked or failed id does not stop the others, so read each outcome's `status`. The call "
     "faults only for an error in the whole request (malformed input, or more ids than the scope's `maxBatch`). "
     "Carried over from gastownhall/bdp#820's `updateResources`.",
+    "stdlib/createGraph": "A graph plan's later nodes and edges use ids the plan creates. The general form is a "
+    "`batch/run` plan: see the batch package (`specs/src/packages/batch/batch.lumen.md`), *Plans: items that use "
+    "earlier results*. `batch/run` replaces `stdlib/batch` once offered; until then `bd batch` sends `stdlib/batch`.",
 }
 
 INTRO = {
