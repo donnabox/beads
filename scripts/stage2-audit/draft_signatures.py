@@ -125,7 +125,7 @@ OPS = [
 HAND = [
     ("issue", "issue/claim", "write", "Claim an issue for the caller: `bd update --claim`.",
      '---extern.cli.modeOf: { of: "stdlib/update", flag: "claim" }',
-     ["---: The issue to claim.\n    ref: ref<Issue>"], "rep<Issue>"),
+     ["---: The issue to claim.\n    ---extern.cli.positional: 0\n    ref: ref<Issue>"], "rep<Issue>"),
     ("issue", "issue/readyCount", "read", "How many issues are ready.", "---extern.cli.hidden: true",
      ["---: Which issues to consider.\n    where?: QueryExpr"], "integer"),
     ("issue", "issue/dep/count", "read", "How many dependency edges match.", "---extern.cli.hidden: true",
@@ -397,6 +397,10 @@ def param(cmd, f, pkg):
     name = camel(f["name"])
     typ = retype(cmd, name, flag_type(f['type']), pkg)
     d = f["default"]
+    # A Duration default is ISO 8601 on the wire; bd's zero ("0s") means "none", so no default.
+    if typ == "Duration":
+        m = re.fullmatch(r"(\d+)([smh])", d)
+        d = "" if not m or m.group(1) == "0" else f"PT{m.group(1)}{m.group(2).upper()}"
     if d not in ("", "false", "0", "[]") and f["type"] != "bool":
         bare = typ in ("integer", "number", "Priority") or f["type"].startswith("int")
         lines.append(f"---extern.cli.default: {d if bare else repr(d).replace(chr(39), chr(34))}")
@@ -509,7 +513,8 @@ def render(pkg, path, kind, head, params, ret):
     dotted = path.replace("/", ".")
     def q(x):
         h, sep, decl = x.rpartition("\n    ")
-        return (h + sep + qualify(decl, pkg)).replace("\n    ", "\n  ")
+        name, colon, typ = decl.partition(":")
+        return (h + sep + name + colon + qualify(typ, pkg)).replace("\n    ", "\n  ")
     body = ",\n\n  ".join(q(x) for x in params)
     sig = f"{kw} {dotted}(\n  {body}\n)" if params else f"{kw} {dotted}()"
     return "\n".join(head) + f"\n{sig}\n  -> {qualify(ret, pkg)}"

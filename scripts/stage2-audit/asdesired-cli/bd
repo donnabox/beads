@@ -1,0 +1,511 @@
+#!/usr/bin/env python3
+"""bd, as asdesired projects it. A playtest CLI: it sends nothing.
+
+Every command, flag, positional, short flag, alias, default, mode and filter flag comes from
+the generated catalogs (`catalog/*.callables.json`), every type check from the generated schema
+bundles (`catalog/*.schema.json`), and the help text from asdesired's source
+(`catalog/asdesired.lumen.md`). Nothing about any one command is written in this file. Run a
+command and it prints the operation call bd would send, or the error the hints produce.
+
+  bd                     every command, by package
+  bd <command> --help    one command: its arguments, flags, filter flags and modes
+  bd <command> ...       the call it would send
+"""
+
+import datetime
+import difflib
+import glob
+import json
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+CAT = os.path.join(HERE, "catalog")
+
+
+def load(name):
+    with open(os.path.join(CAT, name), encoding="utf-8") as f:
+        return json.load(f)
+
+
+CALLABLES = load("asdesired.callables.json")["callables"]
+DEFS = {}
+for f in sorted(glob.glob(os.path.join(CAT, "*.schema.json"))):
+    for k, v in json.load(open(f, encoding="utf-8")).get("$defs", {}).items():
+        DEFS.setdefault(k, v)
+TYPE_HINTS = {}
+for f in glob.glob(os.path.join(CAT, "*.callables.json")):
+    d = json.load(open(f, encoding="utf-8"))
+    for t in d.get("types", []):
+        TYPE_HINTS[f"{d['pack']}/{t['type']}"] = t["metadata"]["extern"]["cli"].get("properties", {})
+PRINTING = set(open(os.path.join(CAT, "printing-only.txt")).read().split()) - {"#"}
+PRINTING = {x for x in PRINTING if re.match(r"^[a-z][\w-]*$", x)} | {"json", "output-mode", "format", "watch"}
+GLOBAL = {"actor": True, "db": True, "database": True, "directory": True, "C": True, "json": False,
+          "quiet": False, "q": False, "verbose": False, "v": False, "no-color": False, "readonly": False,
+          "sandbox": False, "global": False, "dolt-auto-commit": True}
+# What bd spelled differently: a hint for a flag the projection does not have.
+LEGACY = {
+    "reverse": "sort descending with `--sort <field>:desc`",
+    "label": "label filters are not in asdesired yet: labels are Label annotations, not an Issue property",
+    "label-any": "label filters are not in asdesired yet", "exclude-label": "label filters are not in asdesired yet",
+    "no-labels": "label filters are not in asdesired yet",
+    "type": "a type filter is a type test, not a property filter: not in asdesired yet",
+    "exclude-type": "a type filter is a type test, not a property filter: not in asdesired yet",
+    "created-after": "a created-time filter is on the resource, not an Issue property: not yet",
+    "created-before": "a created-time filter is on the resource, not an Issue property: not yet",
+    "updated-after": "an updated-time filter is on the resource, not an Issue property: not yet",
+    "updated-before": "an updated-time filter is on the resource, not an Issue property: not yet",
+    "parent": "a parent filter walks a relationship: not in asdesired yet",
+    "cursor": "the next page is a `pull` on the answer's cursor, not a flag",
+    "offset": "BDP pages by cursor; there is no offset",
+    "dry-run": "open: a parameter or a client preview (not decided)",
+}
+
+# ---------------------------------------------------------------- about text from the source
+ABOUT, PABOUT = {}, {}
+src = open(os.path.join(CAT, "asdesired.lumen.md"), encoding="utf-8").read()
+for fence in re.findall(r"```lumen!\n(.*?)```", src, re.S):
+    m = re.search(r"^(?:readonly )?operation ([\w.]+)\(", fence, re.M)
+    if not m:
+        continue
+    path = m.group(1).replace(".", "/")
+    head = fence[:m.start()]
+    a = re.findall(r"^---: (.*)$", head, re.M)
+    ABOUT[path] = a[0].strip('"') if a else ""
+    about = ""
+    for line in fence[m.end():].split("\n"):
+        t = line.strip()
+        if t.startswith("---: "):
+            about = t[5:].strip('"')
+        elif re.match(r"^\w+\??:\s", t) and not t.startswith("---"):
+            PABOUT.setdefault(path, {})[re.match(r"^(\w+)", t).group(1)] = about
+            about = ""
+
+
+def dashed(name):
+    return re.sub(r"(?<!^)(?=[A-Z])", "-", name).lower()
+
+
+def cli(c):
+    return c["metadata"].get("extern", {}).get("cli", {})
+
+
+# ---------------------------------------------------------------- commands
+COMMANDS, MODES = {}, {}
+for c in CALLABLES:
+    h = cli(c)
+    if "modeOf" in h:
+        MODES.setdefault(h["modeOf"]["of"], []).append((h["modeOf"]["flag"], c))
+    elif h.get("name"):
+        COMMANDS[h["name"]] = c
+        for al in h.get("aliases", []):
+            COMMANDS.setdefault(al, c)
+BY_PATH = {c["path"]: c for c in CALLABLES}
+
+
+def spec(c):
+    """The command's projected CLI: positionals, flags, filter flags, by bdp-cli §6.2."""
+    hints = cli(c).get("parameters", {})
+    pos, flags, shorts = [], {}, {}
+    for p in c["parameters"]:
+        n, h = p["name"], hints.get(p["name"], {})
+        if "filters" in h:
+            props = TYPE_HINTS.get(h["filters"]["from"], {})
+            for prop, ph in props.items():
+                for fl in ph.get("filters", []):
+                    flags[fl["flag"]] = {"kind": "filter", "param": n, "prop": prop, **fl}
+                    if fl.get("short"):
+                        shorts[fl["short"]] = fl["flag"]
+            if "flag" not in h:
+                continue
+        src = h.get("source", {})
+        if src.get("file"):
+            flags[src["file"]] = {"kind": "file", "param": n, "type": p["type"], "stdin": src.get("stdin")}
+        if "positional" in h:
+            pos.append((h["positional"], p))
+        if ("positional" in h or src) and "flag" not in h:
+            continue
+        f = h.get("flag", dashed(n))
+        flags[f] = {"kind": "param", "param": n, "type": p["type"], "required": p.get("required"),
+                    "default": h.get("default"), "hidden": h.get("hidden")}
+        if h.get("short"):
+            shorts[h["short"]] = f
+        for al in h.get("aliases", []):
+            flags[al] = {**flags[f], "alias_of": f}
+    for flag, mc in MODES.get(c["path"], []):
+        flags[flag] = {"kind": "mode", "op": mc}
+    return [p for _, p in sorted(pos, key=lambda x: x[0])], flags, shorts
+
+
+# ---------------------------------------------------------------- values
+class Bad(Exception):
+    pass
+
+
+def resolve(t):
+    """A named type's schema def, following a bare $ref and a nominal wrapper."""
+    d = DEFS.get(t)
+    while isinstance(d, dict) and "$ref" in d and len(d) <= 2:
+        d = DEFS.get(d["$ref"].rsplit("/", 1)[-1])
+    return d or {}
+
+
+def to_duration(raw):
+    if raw.startswith("P"):
+        return raw
+    m = re.fullmatch(r"(\d+)\s*([smhdw])", raw)
+    if not m:
+        raise Bad(f"`{raw}` is not a duration: write `2h`, `30m`, `7d`, or ISO 8601 such as `PT2H`")
+    n, u = m.groups()
+    return {"s": f"PT{n}S", "m": f"PT{n}M", "h": f"PT{n}H", "d": f"P{n}D", "w": f"P{int(n) * 7}D"}[u]
+
+
+def to_timestamp(raw):
+    now = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
+    m = re.fullmatch(r"\+(\d+)([mhdw])", raw)
+    if m:
+        n, u = int(m.group(1)), m.group(2)
+        delta = {"m": datetime.timedelta(minutes=n), "h": datetime.timedelta(hours=n),
+                 "d": datetime.timedelta(days=n), "w": datetime.timedelta(weeks=n)}[u]
+        return (now + delta).isoformat().replace("+00:00", "Z")
+    if raw in ("now", "today", "tomorrow"):
+        d = now if raw == "now" else now.replace(hour=0, minute=0, second=0) + datetime.timedelta(days=raw == "tomorrow")
+        return d.isoformat().replace("+00:00", "Z")
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
+        return raw + "T00:00:00Z"
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(\.\d+)?(Z|[+-]\d{2}:\d{2})", raw):
+        return raw
+    raise Bad(f"`{raw}` is not a time: write `2026-12-24`, `+2d`, `tomorrow`, or RFC 3339")
+
+
+def convert(t, raw, flag):
+    t = t.strip()
+    if t.startswith("[") and t.endswith("]"):
+        inner = t[1:-1].strip()
+        items = raw if isinstance(raw, list) else [raw]
+        out = []
+        for x in items:
+            out += [convert(inner, y.strip(), flag) for y in (x.split(",") if isinstance(x, str) else [x]) if y.strip()]
+        return out
+    lits = re.findall(r'"([^"]*)"', t)
+    if lits and re.fullmatch(r'\s*"[^"]*"(\s*\|\s*"[^"]*")*\s*', t):
+        if raw not in lits:
+            raise Bad(f"{flag}: `{raw}` is not one of {', '.join(lits)}")
+        return raw
+    if t == "bool":
+        return raw if isinstance(raw, bool) else {"true": True, "false": False}.get(raw) if raw in ("true", "false") else (_ for _ in ()).throw(Bad(f"{flag}: `{raw}` is not true or false"))
+    if t in ("integer", "number"):
+        try:
+            return int(raw) if t == "integer" else float(raw)
+        except ValueError:
+            raise Bad(f"{flag}: `{raw}` is not a{'n integer' if t == 'integer' else ' number'}")
+    if t == "Priority":
+        m = re.fullmatch(r"[Pp]?([0-9]+)", raw)
+        if not m or not 0 <= int(m.group(1)) <= 4:
+            raise Bad(f"{flag}: `{raw}` is not a priority: 0 (P0, the highest) to 4")
+        return int(m.group(1))
+    if t == "Timestamp":
+        return to_timestamp(raw)
+    if t == "Duration":
+        return to_duration(raw)
+    if t.startswith("ref<"):
+        if not raw:
+            raise Bad(f"{flag}: an id is empty")
+        return raw
+    if t == "FieldPath":
+        return ["body"] + [x for x in re.split(r"[./]", raw) if x]
+    if t == "SortKey":
+        field, _, d = raw.partition(":")
+        if d not in ("", "asc", "desc"):
+            raise Bad(f"{flag}: `{raw}`: a sort key is `<field>` or `<field>:desc`")
+        return {"field": ["body", field], **({"direction": d} if d else {})}
+    if t in ("Metadata", "any", "selector", "QueryExpr", "GraphPlan", "BatchItem") or resolve(t).get("type") == "object":
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError:
+            raise Bad(f"{flag}: {t} takes JSON, such as '{{\"include\": [\"/body/title\"]}}'")
+    d = resolve(t)
+    if "enum" in d and raw not in d["enum"]:
+        raise Bad(f"{flag}: `{raw}` is not a valid {t}; one of: {', '.join(map(str, d['enum']))}")
+    if d.get("type") == "integer":
+        return convert("integer", raw, flag)
+    return raw
+
+
+def is_bool(t):
+    return t.strip() == "bool"
+
+
+# ---------------------------------------------------------------- help
+def usage(name, c):
+    pos, flags, shorts = spec(c)
+    words = []
+    for p in pos:
+        w = f"<{dashed(p['name'])}>" + ("..." if p["type"].startswith("[") else "")
+        words.append(w if p.get("required") else f"[{w}]")
+    return f"bd {name} {' '.join(words)} [flags]".replace("  ", " ")
+
+
+def show_help(name, c):
+    pos, flags, shorts = spec(c)
+    inv = {v: k for k, v in shorts.items()}
+    out = [f"{ABOUT.get(c['path'], c.get('summary', ''))}", "", f"Usage: {usage(name, c)}", "",
+           f"Operation: {c['path']} ({'read-only' if c.get('safe') else 'a write'}), returns {c.get('returns')}"]
+    al = cli(c).get("aliases", [])
+    if al:
+        out.append("Aliases: " + ", ".join(f"bd {a}" for a in al))
+    if pos:
+        out += ["", "Arguments:"]
+        for p in pos:
+            out.append(f"  {dashed(p['name']):<22} {p['type']:<24} {PABOUT.get(c['path'], {}).get(p['name'], '')}")
+    groups = [("Flags", "param"), ("Read from a file", "file"), ("Modes (call another operation)", "mode"),
+              ("Filter flags (build `where`)", "filter")]
+    for title, kind in groups:
+        rows = [(f, s) for f, s in sorted(flags.items()) if s["kind"] == kind and not s.get("hidden")]
+        if not rows:
+            continue
+        out += ["", f"{title}:"]
+        for f, s in rows:
+            sh = f"-{inv[f]}, " if f in inv else "    "
+            if kind == "param":
+                t = "" if is_bool(s["type"]) else s["type"]
+                extra = f" (alias of --{s['alias_of']})" if s.get("alias_of") else ""
+                dflt = f" [default {json.dumps(s['default'])}]" if s.get("default") is not None else ""
+                about = PABOUT.get(c["path"], {}).get(s["param"], "")
+                out.append(f"  {sh}--{f:<22} {t:<22} {about}{extra}{dflt}")
+            elif kind == "file":
+                out.append(f"  {sh}--{f:<22} {'<path>' + (' or -' if s.get('stdin') else ''):<22} fills `{s['param']}` from the file")
+            elif kind == "mode":
+                out.append(f"  {sh}--{f:<22} {'':<22} calls {s['op']['path']} instead: {ABOUT.get(s['op']['path'], '')}")
+            else:
+                cond = s["arm"] + (f" {s['op']}" if s.get("op") else "")
+                out.append(f"  {sh}--{f:<22} {'':<22} {s['prop']} {cond}")
+    out += ["", "bd's printing flags (--json and the like) are accepted and do not change the call."]
+    print("\n".join(out))
+
+
+def show_tree():
+    by_pkg = {}
+    for name, c in COMMANDS.items():
+        if name in cli(c).get("aliases", []) or cli(c).get("hidden"):
+            continue
+        by_pkg.setdefault(c["path"].split("/")[0], []).append((name, c))
+    print("bd, as asdesired projects it. Nothing is sent: each command prints the call it would make.\n")
+    for pkg in ("stdlib", "issue", "memory", "ops"):
+        print(f"{pkg}:")
+        for name, c in sorted(by_pkg.get(pkg, [])):
+            al = cli(c).get("aliases", [])
+            modes = [f"--{f}" for f, _ in MODES.get(c["path"], [])]
+            tag = (f" (also {', '.join(al)})" if al else "") + (f" (modes: {', '.join(modes)})" if modes else "")
+            print(f"  {name:<20} {ABOUT.get(c['path'], '')}{tag}")
+        print()
+    hidden = sorted(n for n, c in COMMANDS.items() if cli(c).get("hidden"))
+    print("hidden (left out of help, still commands): " + ", ".join(hidden) + "\n")
+    print("bd <command> --help for one command.")
+
+
+# ---------------------------------------------------------------- parsing
+def find_command(argv):
+    for n in (3, 2, 1):
+        name = " ".join(argv[:n])
+        if len(argv) >= n and name in COMMANDS:
+            return name, COMMANDS[name], argv[n:]
+    word = argv[0]
+    near = difflib.get_close_matches(word, sorted({k.split()[0] for k in COMMANDS}), 3)
+    groups = sorted({k for k in COMMANDS if k.split()[0] == word})
+    if groups:
+        raise Bad(f"`bd {word}` needs a subcommand: " + ", ".join(f"`{g}`" for g in groups))
+    raise Bad(f"unknown command `{word}`" + (f"; did you mean {', '.join(near)}?" if near else ""))
+
+
+def read_source(path, stdin_ok, flag):
+    if path == "-":
+        if not stdin_ok:
+            raise Bad(f"--{flag}: this parameter does not read standard input")
+        return sys.stdin.read()
+    try:
+        return open(path, encoding="utf-8").read()
+    except OSError as e:
+        raise Bad(f"--{flag}: cannot read {path}: {e.strerror}")
+
+
+def parse(name, c, argv, notes):
+    pos, flags, shorts = spec(c)
+    # A mode flag anywhere switches to the mode's operation, with the remaining arguments.
+    for f, s in flags.items():
+        if s["kind"] != "mode":
+            continue
+        for k, tok in enumerate(argv):
+            if tok == f"--{f}" or tok.startswith(f"--{f}="):
+                mc = s["op"]
+                notes.append(f"--{f} is a mode: it calls {mc['path']} instead of {c['path']}")
+                _, mflags, _ = spec(mc)
+                if f in mflags and mflags[f]["kind"] == "file":
+                    return parse(name, mc, argv, notes)
+                return parse(name, mc, argv[:k] + argv[k + 1:], notes)
+    args, positionals, where, given = {}, [], [], set()
+    k = 0
+
+    def take(flag, inline):
+        nonlocal k
+        if inline is not None:
+            return inline
+        k += 1
+        if k >= len(argv):
+            raise Bad(f"--{flag} needs a value")
+        return argv[k]
+
+    while k < len(argv):
+        tok = argv[k]
+        if tok == "--":
+            positionals += argv[k + 1:]
+            break
+        if tok.startswith("-") and tok != "-":
+            if tok.startswith("--"):
+                flag, eq, inline = tok[2:].partition("=")
+                inline = inline if eq else None
+            else:
+                flag, inline = tok[1:2], (tok[2:] or None)
+                if flag in shorts:
+                    flag = shorts[flag]
+                elif flag in GLOBAL:
+                    pass
+                else:
+                    raise Bad(f"unknown short flag -{flag}")
+            s = flags.get(flag)
+            if s is None:
+                if flag in PRINTING or flag in GLOBAL:
+                    if GLOBAL.get(flag):
+                        take(flag, inline)
+                    notes.append(f"--{flag}: {'printing' if flag in PRINTING else 'a root flag'}; it does not change the call")
+                    k += 1
+                    continue
+                key = "by-*" if flag.startswith("by-") else flag
+                if key == "by-*":
+                    raise Bad(f"unknown flag --{flag}: group a count with `--group-by {flag[3:]}`")
+                if flag in LEGACY:
+                    raise Bad(f"unknown flag --{flag}: {LEGACY[flag]}")
+                near = difflib.get_close_matches(flag, list(flags), 3)
+                raise Bad(f"unknown flag --{flag} for `bd {name}`" + (f"; did you mean {', '.join('--' + n for n in near)}?" if near else ""))
+            if s["kind"] == "param":
+                p = s["param"]
+                if is_bool(s["type"]):
+                    val = True if inline is None else convert("bool", inline, f"--{flag}")
+                else:
+                    raw = take(flag, inline)
+                    val = convert(s["type"], raw, f"--{flag}")
+                    if s["type"].strip().startswith("[") and p in args:
+                        val = args[p] + val
+                if s.get("alias_of"):
+                    notes.append(f"--{flag} is an alias of --{s['alias_of']}")
+                args[p] = val
+                given.add(p)
+            elif s["kind"] == "file":
+                path = take(flag, inline)
+                p = s["param"]
+                text = read_source(path, s.get("stdin"), flag)
+                inner = s["type"].strip()
+                args[p] = json.loads(text) if inner not in ("text", "string", "markdown") else text
+                notes.append(f"--{flag} {path}: `{p}` read from {'standard input' if path == '-' else 'the file'}")
+                given.add(p)
+            elif s["kind"] == "filter":
+                prop = s["prop"]
+                field = ["body", prop]
+                ptype = ((DEFS.get("Issue") or {}).get("properties", {}).get(prop) or {})
+                if s["arm"] in ("has", "missing"):
+                    cond = {s["arm"]: {"field": field}}
+                elif ptype.get("type") == "boolean":
+                    cond = {"compare": {"field": field, "op": s["op"], "value": True}}
+                else:
+                    raw = take(flag, inline)
+                    if s["arm"] == "matches":
+                        cond = {"matches": {"field": field, "pattern": raw, "using": "substring"}}
+                    else:
+                        t = "integer" if ptype.get("type") == "integer" else \
+                            "Timestamp" if ptype.get("format") == "date-time" or prop.endswith("At") or prop == "deferUntil" else "string"
+                        if prop == "priority":
+                            t = "Priority"
+                        vals = [convert(t, x.strip(), f"--{flag}") for x in raw.split(",")] if s.get("op") == "in" \
+                            else convert(t, raw, f"--{flag}")
+                        cond = {"compare": {"field": field, "op": s["op"], "value": vals}}
+                where.append((s["param"], {"cond": {"condition": cond}}))
+            k += 1
+            continue
+        positionals.append(tok)
+        k += 1
+    # Positionals, the last array taking the rest.
+    for i, p in enumerate(pos):
+        if not positionals:
+            break
+        rest = p["type"].strip().startswith("[") and i == len(pos) - 1
+        vals = positionals if rest else positionals[:1]
+        positionals = [] if rest else positionals[1:]
+        hint = cli(c).get("parameters", {}).get(p["name"], {})
+        if vals == ["-"] and hint.get("source", {}).get("stdin"):
+            args[p["name"]] = sys.stdin.read()
+            notes.append(f"`{p['name']}` read from standard input")
+        else:
+            args[p["name"]] = convert(p["type"], vals if rest else vals[0], f"<{dashed(p['name'])}>")
+        given.add(p["name"])
+    if positionals:
+        raise Bad(f"too many arguments: {' '.join(positionals)} (usage: {usage(name, c)})")
+    for param in {w[0] for w in where}:
+        conds = [x for w, x in where if w == param]
+        args[param] = conds[0] if len(conds) == 1 else {"all": {"of": conds}}
+        given.add(param)
+    # Defaults, then what is still missing.
+    hints = cli(c).get("parameters", {})
+    for p in c["parameters"]:
+        n = p["name"]
+        if n not in given and "default" in hints.get(n, {}):
+            dv = hints[n]["default"]
+            args[n] = convert(p["type"], dv, f"default of `{n}`") if isinstance(dv, str) else dv
+            notes.append(f"`{n}` = {json.dumps(args[n])}: the CLI default")
+    missing = [p["name"] for p in c["parameters"] if p.get("required") and p["name"] not in args and p["name"] != "scope"]
+    if missing:
+        raise Bad(f"missing {', '.join(f'`{m}`' for m in missing)} (usage: {usage(name, c)})")
+    if any(p["name"] == "scope" for p in c["parameters"]) and "scope" not in args:
+        notes.append("`scope` comes from the workspace's connection")
+    return c, args
+
+
+def compact(v, ind=0):
+    """JSON, with each small value on one line."""
+    one = json.dumps(v, ensure_ascii=False)
+    if len(one) + ind <= 88 or not isinstance(v, (dict, list)) or not v:
+        return one
+    pad = "  " * (ind + 1)
+    if isinstance(v, list):
+        body = [pad + compact(x, ind + 1) for x in v]
+        return "[\n" + ",\n".join(body) + "\n" + "  " * ind + "]"
+    body = [pad + json.dumps(k) + ": " + compact(x, ind + 1) for k, x in v.items()]
+    return "{\n" + ",\n".join(body) + "\n" + "  " * ind + "}"
+
+
+def main(argv):
+    if not argv or argv[0] in ("help", "--help", "-h") and len(argv) == 1:
+        show_tree()
+        return 0
+    if argv[0] == "help":
+        argv = argv[1:] + ["--help"]
+    try:
+        name, c, rest = find_command(argv)
+        if "--help" in rest or "-h" in rest:
+            show_help(name, c)
+            return 0
+        notes = []
+        op, args = parse(name, c, rest, notes)
+    except Bad as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 2
+    print(f"-> {op['path']}  ({'read-only' if op.get('safe') else 'a write'}; returns {op.get('returns')})")
+    print(f"   POST /{op['path']}")
+    print("   " + compact(args).replace("\n", "\n   "))
+    for n in notes:
+        print(f"   note: {n}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
