@@ -552,8 +552,8 @@ NOTES = {
     "faults only for an error in the whole request (malformed input, or more ids than the scope's `maxBatch`). "
     "Carried over from gastownhall/bdp#820's `updateResources`.",
     "stdlib/createGraph": "A graph plan's later nodes and edges use ids the plan creates. The general form is a "
-    "`batch/run` plan: see the batch package (`specs/src/packages/batch/batch.lumen.md`), *Plans: items that use "
-    "earlier results*. `batch/run` replaces `stdlib/batch` (Donna, 2026-12-12). `bd batch` moves to it when the batch "
+    "`batch/run` batch, whose calls use earlier calls' results: see the batch package "
+    "(`specs/src/packages/batch/batch.lumen.md`), *Batches: calls that use earlier results*. `batch/run` replaces `stdlib/batch` (Donna, 2026-12-12). `bd batch` moves to it when the batch "
     "package's blocks are generated; until then this file names `stdlib/batch`.",
 }
 
