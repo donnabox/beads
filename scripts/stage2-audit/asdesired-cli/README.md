@@ -14,7 +14,7 @@ The catalog comes from gastownhall/bdp#871. `catalog/COMMIT` names the commit it
 ## Start
 
 ```bash
-cd ~/lumen-bdp/playtest/stage2/asdesired
+cd ~/lumen-bdp/trees/beads/brianna__stage2/scripts/stage2-audit/asdesired-cli
 ```
 
 ```bash
@@ -28,7 +28,7 @@ cd ~/lumen-bdp/playtest/stage2/asdesired
 Or put it first on your path for this shell, and use plain `bd`:
 
 ```bash
-export PATH=~/lumen-bdp/playtest/stage2/asdesired:$PATH
+export PATH=~/lumen-bdp/trees/beads/brianna__stage2/scripts/stage2-audit/asdesired-cli:$PATH
 ```
 
 ## Things to try
@@ -39,7 +39,10 @@ export PATH=~/lumen-bdp/playtest/stage2/asdesired:$PATH
 | `bd list --priority-min P1 --due-before +3d --no-assignee` | Typed filter values: priority, time, absence |
 | `bd create "Fix login" -t bug -p 1 -l auth,urgent --due 2026-12-24` | Types and the CLI's defaults |
 | `bd create "Docs" --body-file notes.md` | A file flag filling a parameter (G4) |
-| `bd update bd-1 --claim` | A mode: the flag calls `issue/claim` (G1) |
+| `bd update bd-1 bd-2 --claim -p 1` | A flag only `issue/update` has: bd sends the default type's update, claiming and changing in one write |
+| `bd create bug "Fix login" -p 1` | The type is the subcommand: `bug` reaches `issue/create` (G5, hard-coded for now) |
+| `bd create -- bug` | `--` forces a title that happens to be a type word |
+| `bd create x --properties '{"priority":1}'` | A typed default yields to the body's member |
 | `bd update bd-1 --message "wip"` | An alias: `--message` is `--description` |
 | `bd close bd-1 bd-2 --resolution done` | A rest positional and an alias |
 | `bd dep add bd-1 bd-2 -t parent-child` | `source` and `target`, and a typed enum |
@@ -53,6 +56,8 @@ bd's printing flags (`--json`, `--long` and the like) are accepted and noted: th
 
 ## What it does not do yet
 
+- **Type dispatch is hard-coded.** `create <type>` and `update` pick `issue/create` and `issue/update` from a table in the tool, because the hint that says so (G5) is not spelled yet. `BDP_DEFAULT_TYPE` sets the default type (`issue/Task` when unset).
+
 These are open in asdesired (*How this file is checked*), and the tool says so when you hit one:
 - **Label, type, created and updated filters.** They aren't properties of `Issue`, so G2 can't declare them yet.
 - **Short flags on a file flag:** `import -i`, `batch -f`.
@@ -64,7 +69,7 @@ These are open in asdesired (*How this file is checked*), and the tool says so w
 After asdesired changes, copy the new catalogs in:
 
 ```bash
-~/lumen-bdp/playtest/stage2/asdesired/refresh.sh
+./refresh.sh
 ```
 
 It reads the worktree `~/lumen-bdp/trees/bdp/brianna__asdesired`. Regenerate there first (`python3 scripts/check-generated.py`).

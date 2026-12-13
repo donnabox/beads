@@ -24,9 +24,22 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 CAT = os.path.join(HERE, "catalog")
 
 
+def layout(doc):
+    """bdp#922 moved per-parameter and per-property CLI hints onto each parameter and property.
+    Rebuild the shape this tool reads: `extern.cli.parameters` on an operation and
+    `extern.cli.properties` on a type, each a map from name to its hints."""
+    for key, member, holder in (("callables", "parameters", "parameters"), ("types", "properties", "properties")):
+        for x in doc.get(key, []):
+            h = x.setdefault("metadata", {}).setdefault("extern", {}).setdefault("cli", {})
+            if holder not in h and isinstance(x.get(member), list):
+                h[holder] = {q["name"]: q.get("metadata", {}).get("extern", {}).get("cli", {})
+                             for q in x[member] if q.get("metadata", {}).get("extern", {}).get("cli")}
+    return doc
+
+
 def load(name):
     with open(os.path.join(CAT, name), encoding="utf-8") as f:
-        return json.load(f)
+        return layout(json.load(f))
 
 
 CALLABLES = load("asdesired.callables.json")["callables"]
@@ -36,7 +49,7 @@ for f in sorted(glob.glob(os.path.join(CAT, "*.schema.json"))):
         DEFS.setdefault(k, v)
 TYPE_HINTS = {}
 for f in glob.glob(os.path.join(CAT, "*.callables.json")):
-    d = json.load(open(f, encoding="utf-8"))
+    d = layout(json.load(open(f, encoding="utf-8")))
     for t in d.get("types", []):
         TYPE_HINTS[f"{d['pack']}/{t['type']}"] = t["metadata"]["extern"]["cli"].get("properties", {})
 PRINTING = set(open(os.path.join(CAT, "printing-only.txt")).read().split()) - {"#"}
@@ -100,7 +113,8 @@ for c in CALLABLES:
     elif h.get("name"):
         COMMANDS[h["name"]] = c
         for al in h.get("aliases", []):
-            COMMANDS.setdefault(al, c)
+            # An operation alias is an absolute command path since bdp#885 (`/new`).
+            COMMANDS.setdefault(" ".join(w for w in al.split("/") if w), c)
 BY_PATH = {c["path"]: c for c in CALLABLES}
 
 
@@ -288,7 +302,7 @@ def show_help(name, c):
 def show_tree():
     by_pkg = {}
     for name, c in COMMANDS.items():
-        if name in cli(c).get("aliases", []) or cli(c).get("hidden"):
+        if name in [" ".join(w for w in a.split("/") if w) for a in cli(c).get("aliases", [])] or cli(c).get("hidden"):
             continue
         by_pkg.setdefault(c["path"].split("/")[0], []).append((name, c))
     print("bd, as asdesired projects it. Nothing is sent: each command prints the call it would make.\n")
@@ -305,12 +319,90 @@ def show_tree():
     print("bd <command> --help for one command.")
 
 
+# ---------------------------------------------------------------- type dispatch (G5, interim)
+# asdesired's *At the CLI: the type is the subcommand*. The hint that says so (G5) is not
+# spelled yet, so the registrations are hard-coded here, as projection_check.py does: every
+# issue type registers issue/create and issue/update (asdesired, *Changes to existing types*).
+REGISTERED = {"issue": {"create": "issue/create", "update": "issue/update"}}
+DEFAULT_TYPE = os.environ.get("BDP_DEFAULT_TYPE", "issue/Task")
+TYPE_WORDS = {w: "issue/" + "".join(x.capitalize() for x in w.split("-"))
+              for w in (resolve("IssueType") or {}).get("enum", [])}
+DISPATCH_NOTES = []
+
+
+def type_path(word):
+    """A type word (`bug`) or path (`issue/Bug`) as a type path, or None."""
+    if "/" in word:
+        return word if word in TYPE_WORDS.values() else None
+    return TYPE_WORDS.get(word)
+
+
+def registered(path, verb):
+    return REGISTERED.get(path.split("/", 1)[0], {}).get(verb)
+
+
+def type_flags(rest):
+    """Rewrite `-t <word>` / `--type <word>` to a type path; answer the rest and the type given."""
+    out, given, k = [], None, 0
+    while k < len(rest):
+        tok = rest[k]
+        val = None
+        if tok in ("-t", "--type") and k + 1 < len(rest):
+            val, k = rest[k + 1], k + 1
+        elif tok.startswith("--type="):
+            val = tok.split("=", 1)[1]
+        if val is None:
+            out.append(tok)
+        else:
+            path = type_path(val)
+            if not path:
+                raise Bad(f"--type: `{val}` is not a type this scope knows; types: " + ", ".join(sorted(TYPE_WORDS)))
+            given = path
+            out += ["--type", path]
+        k += 1
+    return out, given
+
+
+def dispatch(name, c, rest):
+    """`create [<type>]` and `update`: pick the operation the type registers."""
+    if c["path"] == "stdlib/create":
+        if rest[:1] == ["--"]:
+            rest, typ = rest[1:], None
+        elif rest and not rest[0].startswith("-") and type_path(rest[0]):
+            typ, rest = type_path(rest[0]), rest[1:]
+        else:
+            typ = None
+        rest, flagged = type_flags(rest)
+        typ = typ or flagged or DEFAULT_TYPE
+        op = registered(typ, "create")
+        if not op:
+            DISPATCH_NOTES.append(f"type {typ} registers no create: stdlib/create")
+            return name, c, [typ] + rest
+        DISPATCH_NOTES.append(f"type {typ} registers {op} (G5, hard-coded until the hint is spelled)")
+        return name, BY_PATH[op], (rest if flagged else rest + ["--type", typ])
+    if c["path"] == "stdlib/update":
+        _, generic, gshorts = spec(c)
+        for tok in rest:
+            if tok.startswith("--"):
+                f = tok[2:].split("=", 1)[0]
+            elif tok.startswith("-") and len(tok) > 1 and tok != "-":
+                f = gshorts.get(tok[1:2], tok[1:2])
+            else:
+                f = None
+            if f and f not in generic and f not in GLOBAL and f not in PRINTING:
+                op = registered(DEFAULT_TYPE, "update")
+                if op:
+                    DISPATCH_NOTES.append(f"--{f} is not a stdlib/update flag: the default type's update, {op}")
+                    return name, BY_PATH[op], type_flags(rest)[0]
+    return name, c, rest
+
+
 # ---------------------------------------------------------------- parsing
 def find_command(argv):
     for n in (3, 2, 1):
         name = " ".join(argv[:n])
         if len(argv) >= n and name in COMMANDS:
-            return name, COMMANDS[name], argv[n:]
+            return dispatch(name, COMMANDS[name], argv[n:])
     word = argv[0]
     near = difflib.get_close_matches(word, sorted({k.split()[0] for k in COMMANDS}), 3)
     groups = sorted({k for k in COMMANDS if k.split()[0] == word})
@@ -462,6 +554,11 @@ def parse(name, c, argv, notes):
     for p in c["parameters"]:
         n = p["name"]
         if n not in given and "default" in hints.get(n, {}):
+            # A typed parameter's default yields to the same member of `body` or `set`
+            # (asdesired, *Type-owned writes*).
+            if any(isinstance(args.get(b), dict) and n in args[b] for b in ("body", "set")):
+                notes.append(f"`{n}`'s CLI default is not sent: the {'body' if n in args.get('body', {}) else 'set'} gives it")
+                continue
             dv = hints[n]["default"]
             args[n] = convert(p["type"], dv, f"default of `{n}`") if isinstance(dv, str) else dv
             notes.append(f"`{n}` = {json.dumps(args[n])}: the CLI default")
@@ -505,7 +602,7 @@ def main(argv):
     print(f"-> {op['path']}  ({'read-only' if op.get('safe') else 'a write'}; returns {op.get('returns')})")
     print(f"   POST /{op['path']}")
     print("   " + compact(args).replace("\n", "\n   "))
-    for n in notes:
+    for n in DISPATCH_NOTES + notes:
         print(f"   note: {n}")
     return 0
 

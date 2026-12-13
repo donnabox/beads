@@ -33,7 +33,9 @@ CASES = [
     "create --title 'Fix login' -d 'Users cannot log in' --assignee alice",
     "create 'Docs' --body 'via an alias'", "new 'Spelled new'",
     "update bd-1 --status in_progress", "update bd-1 bd-2 -p 0", "update bd-1 --message 'alias of description'",
-    "update bd-1 --claim", "close bd-1", "close bd-1 bd-2 --reason done", "close bd-1 --resolution fixed",
+    "update bd-1 --claim", "update bd-1 bd-2 --claim -p 1", "update bd-1 --type bug",
+    "create bug 'Fix login' -p 1", "create -- bug", "create 'Fix' -t epic", "create 'Typed' --properties '{\"priority\":1}'",
+    "close bd-1", "close bd-1 bd-2 --reason done", "close bd-1 --resolution fixed",
     "reopen bd-1", "delete bd-1 bd-2", "assign bd-1 alice", "priority bd-1 0",
     "dep add bd-1 bd-2", "dep add bd-1 bd-2 -t parent-child", "dep add bd-1 --blocked-by bd-3",
     "dep add bd-1 --depends-on bd-3", "dep remove bd-1 bd-2", "dep list bd-1", "dep tree bd-1 --direction up",
@@ -59,6 +61,7 @@ def run(line, convention=False):
     import shlex
     argv = shlex.split(line)
     try:
+        bd.DISPATCH_NOTES.clear()
         name, c, rest = bd.find_command(argv)
         op, args = bd.parse(name, c, rest, [])
         out = {"argv": argv, "path": op["path"], "arguments": args}

@@ -6,6 +6,6 @@ D=$(dirname "$0")/catalog
 mkdir -p "$D"
 cp "$W"/specs/generated/callables/*.callables.json "$W"/specs/generated/schema/*.schema.json "$D"/
 cp "$W"/specs/src/packages/asdesired/asdesired.lumen.md "$D"/
-cp "$HOME"/lumen-bdp/playtest/stage2/audit/printing-only.txt "$D"/
+cp "$(dirname "$0")"/../printing-only.txt "$D"/
 git -C "$W" rev-parse --short HEAD > "$D"/COMMIT
 echo "catalog refreshed from $(cat "$D"/COMMIT)"
