@@ -123,11 +123,6 @@ OPS = [
 
 # The hidden operations and the modes: no command of their own, so named by hand.
 HAND = [
-    ("issue", "issue/claim", "write", "Claim an issue for the caller: `bd update --claim`.",
-     '---extern.cli.modeOf: { of: "stdlib/update", flag: "claim" }',
-     ["---: The issue to claim.\n    ---extern.cli.positional: 0\n    ref: ref<Issue>",
-      "---: The claim's lease expires this long from now, instead of after the default lease length.\n    ttl?: Duration"],
-     "rep<Issue>"),
     ("issue", "issue/readyCount", "read", "How many issues are ready.", "---extern.cli.hidden: true",
      ["---: Which issues to consider.\n    where?: QueryExpr"], "integer"),
     ("issue", "issue/dep/count", "read", "How many dependency edges match.", "---extern.cli.hidden: true",
@@ -331,7 +326,7 @@ POS_OVERRIDE = {
 }
 # Flags consumed by a positional or override, so not drafted again.
 # A flag a mode operation takes over (modeOf) is not also a parameter of its target.
-SKIPFLAGS = {"create": {"graph", "stdin"}, "update": {"claim", "stdin", "ttl"}, "note": {"stdin"}, "comment": {"file", "stdin"}, "comments add": {"file"}, "batch": {"file"}, "show": {"id"},
+SKIPFLAGS = {"create": {"graph", "stdin"}, "update": {"stdin"}, "note": {"stdin"}, "comment": {"file", "stdin"}, "comments add": {"file"}, "batch": {"file"}, "show": {"id"},
              "import": {"input", "i"}}
 EXTRA = {
     "show": ["---: Show the caller's current issue instead: in progress and assigned to them, else hooked to them.\n    current?: bool",

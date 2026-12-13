@@ -28,7 +28,7 @@ for c, ops in asb.items():
 # asbuilt ops no command called, by the asdesired operation that takes them over
 # Keyed by asdesired path (Donna 2026-12-11: the path names the operation).
 UNCALLED = {"issue/mol/advance": ["advanceMolecule"], "stdlib/createGraph": ["applyBatch", "batchCreateIssues"],
-            "issue/claim": ["claimIssue"], "stdlib/metadata/compareAndSet": ["compareAndSetMetadata"],
+            "stdlib/metadata/compareAndSet": ["compareAndSetMetadata"],
             "issue/dep/count": ["countDependencyEdges"], "issue/readyCount": ["countReadyWork"],
             "ops/ping": ["health"], "stdlib/events/tail": ["listEvents", "watchEvents"], "issue/unclaim": ["releaseIssue"]}
 
@@ -48,7 +48,7 @@ for f in glob.glob(calldir + "/*.callables.json"):
             p = " ".join(x for x in al.split("/") if x)
             today.setdefault(p if al.startswith("/") else (mount + " " + p).strip(), []).append(c["path"])
 RENAMED = {"issue/ready": ["issue/ready", "issue/claim-next"], "issue/readyCount": ["issue/ready-count"],
-           "issue/blocked": ["issue/blocked", "issue/blocking-annotations"], "issue/claim": ["issue/claim"],
+           "issue/blocked": ["issue/blocked", "issue/blocking-annotations"],
            "issue/mol/advance": ["issue/advance"], "issue/dep/count": ["issue/dep/count"],
            "stdlib/metadata/compareAndSet": ["issue/metadata/compare-and-set"], "stdlib/batch": ["stdlib/batch"],
            "issue/findDuplicates": ["stdlib/similar"], "issue/recomputeBlocked": ["ops/recompute"],

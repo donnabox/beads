@@ -101,7 +101,7 @@ Then writes:
 
 | asbuilt | successor | command |
 |---|---|---|
-| `claimIssue` | `issue/claim` | `claim` |
+| `claimIssue` | `issue/update` | `update --claim` (folded 2026-12-12) |
 | `releaseIssue` | `issue/unclaim` | `unclaim` |
 | `heartbeatIssue` | `issue/heartbeat` | `heartbeat` |
 | `claimNextIssue` | `issue/claim-next` | `claim-next` |
