@@ -12,6 +12,7 @@ command and it prints the operation call bd would send, or the error the hints p
   bd <command> ...       the call it would send
 """
 
+import csv
 import datetime
 import difflib
 import glob
@@ -200,7 +201,8 @@ def convert(t, raw, flag):
         items = raw if isinstance(raw, list) else [raw]
         out = []
         for x in items:
-            out += [convert(inner, y.strip(), flag) for y in (x.split(",") if isinstance(x, str) else [x]) if y.strip()]
+            # bdp-cli array rule: a comma list in one argument, CSV-quoted; a repeated flag appends
+            out += [convert(inner, y.strip(), flag) for y in (next(csv.reader([x], skipinitialspace=True), []) if isinstance(x, str) else [x]) if y.strip()]
         return out
     lits = re.findall(r'"([^"]*)"', t)
     if lits and re.fullmatch(r'\s*"[^"]*"(\s*\|\s*"[^"]*")*\s*', t):
