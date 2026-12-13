@@ -66,11 +66,30 @@ def dashed(name):
     return re.sub(r"(?<!^)(?=[A-Z])", "-", name).lower()
 
 
+def legacy_layout(doc):
+    """bdp#922 moved per-parameter and per-property CLI hints onto each parameter and property.
+    Rebuild the older shape this script reads: `extern.cli.parameters` on an operation and
+    `extern.cli.properties` on a type, each a map from name to its hints."""
+    for c in doc.get("callables", []):
+        cli = c.setdefault("metadata", {}).setdefault("extern", {}).setdefault("cli", {})
+        if "parameters" not in cli and isinstance(c.get("parameters"), list):
+            cli["parameters"] = {q["name"]: q.get("metadata", {}).get("extern", {}).get("cli", {})
+                                 for q in c["parameters"]
+                                 if q.get("metadata", {}).get("extern", {}).get("cli")}
+    for t in doc.get("types", []):
+        cli = t.setdefault("metadata", {}).setdefault("extern", {}).setdefault("cli", {})
+        if "properties" not in cli and isinstance(t.get("properties"), list):
+            cli["properties"] = {q["name"]: q.get("metadata", {}).get("extern", {}).get("cli", {})
+                                 for q in t["properties"]
+                                 if q.get("metadata", {}).get("extern", {}).get("cli")}
+    return doc
+
+
 def declared_filters(ref):
     """The filter flags a type's properties declare (G2): `issue/Issue` names issue.callables.json."""
     pkg, typ = ref.split("/", 1)
     path = f"{catalog.rsplit('/', 1)[0]}/{pkg}.callables.json"
-    for t in json.load(open(path)).get("types", []):
+    for t in legacy_layout(json.load(open(path))).get("types", []):
         if t["type"] == typ:
             props = t["metadata"].get("extern", {}).get("cli", {}).get("properties", {})
             return {f["flag"]: (f.get("short"), f"{prop} (filter)")
@@ -125,7 +144,7 @@ def bd_positionals(use):
     return out
 
 
-callables = json.load(open(catalog))["callables"]
+callables = legacy_layout(json.load(open(catalog)))["callables"]
 by_path = {c["path"]: c for c in callables}
 modes = {}
 for c in callables:
@@ -137,17 +156,30 @@ cmd_of_path = {}
 def camel(w):
     p = w.split("-")
     return p[0] + "".join(x[:1].upper() + x[1:] for x in p[1:])
+# A mode of the generic `create`/`update` is a flag of `bd create`/`bd update`, whose flags are
+# checked against the default type's registered operation (TYPE_DISPATCH).
+for generic, registered in (("stdlib/create", "issue/create"), ("stdlib/update", "issue/update")):
+    modes[registered] = modes.get(registered, []) + modes.get(generic, [])
+# Ruled out, not lost: `bd query --all` lifted a default hiding that no longer exists (2026-12-12).
+RULED_OUT = {("query", "all")}
 
 
 for pkg, cmd, kind in T["OPS"]:
     cmd_of_path[pkg + "/" + "/".join(camel(w) for w in cmd.split())] = cmd
+# Type-owned writes (asdesired, 2026-12-12): `bd create` and `bd update` with typed flags reach the
+# default type's registered operation, so bd's flags are checked against it, not the generic one.
+TYPE_DISPATCH = {"issue/create": "create", "issue/update": "update"}
+for generic, registered in (("stdlib/create", "issue/create"), ("stdlib/update", "issue/update")):
+    cmd_of_path.pop(generic, None)
+cmd_of_path.update(TYPE_DISPATCH)
 
 rows, gaps, missing, new, shorts, posdiff, clashes = [], [], [], [], [], [], []
 newfilters = {}
 tot = {"kept": 0, "folded": 0, "left out": 0, "gap": 0, "MISSING": 0}
 for c in callables:
     cli = c["metadata"].get("extern", {}).get("cli", {})
-    if "modeOf" in cli or cli.get("hidden") or c["path"] not in cmd_of_path:
+    if "modeOf" in cli or (cli.get("hidden") and c["path"] not in TYPE_DISPATCH) \
+            or c["path"] not in cmd_of_path:
         continue
     cmd = cmd_of_path[c["path"]]
     bd = tree[cmd]
@@ -165,7 +197,7 @@ for c in callables:
         elif cmd in T["FILTERED"] and f in T["FILTER_FLAGS"] or f in T["SELECT_FLAGS"] \
                 or (cmd == "count" and f.startswith("by-")) or (cmd in ("list", "query") and f == "reverse"):
             b = "folded"
-        elif f in T["PRINTING"] or f in LEFT_OUT or (cmd, f) in T["CLIENT"] \
+        elif f in T["PRINTING"] or f in LEFT_OUT or (cmd, f) in T["CLIENT"] or (cmd, f) in RULED_OUT \
                 or f in T["SKIPFLAGS"].get(cmd, ()) and any(f == m[0] for m in modes.get(c["path"], [])):
             b = "left out" if f not in [m[0] for m in modes.get(c["path"], [])] else "kept"
         elif (cmd, f) in T["ALIASES"] or (cmd, f) in T["FILE_ALIASES"]:

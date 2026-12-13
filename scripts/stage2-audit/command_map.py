@@ -81,6 +81,8 @@ def flatten(fence):
 
 
 rows = []
+TYPED = {"issue/create": "create", "issue/update": "update"}
+GENERIC_TYPED = {"stdlib/create": "create", "stdlib/update": "update"}
 for f in map(flatten, re.findall(r"```lumen!\n(.*?)```", s, re.S)):
     for blk in re.split(r"\n(?=---: )", f):
         m = re.search(r"operation (\w+)\(", blk)
@@ -94,7 +96,16 @@ for f in map(flatten, re.findall(r"```lumen!\n(.*?)```", s, re.S)):
         n = re.search(r'---extern.cli.name: "([^"]+)"', blk) or (None if hidden else [None, " ".join(words)])
         mode = re.search(r'---extern.cli.modeOf: \{ of: "([^"]+)", flag: "([^"]+)"', blk)
         als = re.findall(r'"([^"]+)"', (re.search(r"^---extern.cli.aliases: \[([^\]]*)\]", blk, re.M) or [None, ""])[1])
-        if n:
+        # Aliases are absolute command paths since bdp#885 (`/dep/rm`); show them as bd words.
+        als = [" ".join(w for w in x.split("/") if w) for x in als]
+        # Type-owned writes (2026-12-12): bd's typed `create`/`update` reach the default type's
+        # registered operation; the generic one is `create <type>` for a type with none.
+        if path in TYPED:
+            cmd = TYPED[path]
+            cli = "`create` (default type; `create <issue type>`)" if cmd == "create" else "`update` (default type's flags)"
+        elif path in GENERIC_TYPED:
+            cmd, cli = None, ("`create <type>`" if GENERIC_TYPED[path] == "create" else "`update` (generic flags only)") + (" (" + ", ".join(f"`{a}`" for a in als) + ")" if als else "")
+        elif n:
             cmd = n[1]
             cli = f"`{cmd}`" + (" (" + ", ".join(f"`{a}`" for a in als) + ")" if als else "")
         elif mode:
@@ -102,17 +113,17 @@ for f in map(flatten, re.findall(r"```lumen!\n(.*?)```", s, re.S)):
             cmd, cli = base, f"`{base} --{mode.group(2)}`"
         else:
             cmd, cli = None, "(hidden)"
-        ab = list(asb.get(cmd, [])) if n else []
+        ab = list(asb.get(cmd, [])) if (n or path in TYPED) and path not in GENERIC_TYPED else []
         for a in als:
             a = a if " " in a or not cmd or " " not in cmd else a
             ab += [o for o in asb.get(a, []) if o not in ab]
         ab += [o for o in UNCALLED.get(path, []) if o not in ab]
         # bd create calls applyBatch only for --graph, which is createGraph's row.
-        if path == "stdlib/create":
+        if path == "issue/create":
             ab = [o for o in ab if o != "applyBatch"]
         if any(o not in LOOKUPS for o in ab) and cmd != "show":
             ab = [o for o in ab if o not in LOOKUPS]
-        td = RENAMED.get(path) or (today.get(cmd, []) if n else []) or ([path] if path in paths else [])
+        td = RENAMED.get(path) or (today.get(cmd, []) if n or path in TYPED else []) or ([path] if path in paths else [])
         rows.append((cli, ", ".join(f"`{o}`" for o in ab) or "—", f"`{path}`", ", ".join(f"`{t}`" for t in td) or "—"))
 
 ORDER = ["stdlib", "issue", "memory", "ops"]

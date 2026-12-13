@@ -94,7 +94,7 @@ OPS = [
     ("stdlib", "label add", "write"), ("stdlib", "label remove", "write"), ("stdlib", "label list", "read"),
     ("stdlib", "label list-all", "read"), ("stdlib", "tag", "write"), ("issue", "edit", "write"),
     ("stdlib", "link", "write"), ("stdlib", "dep relate", "write"), ("stdlib", "dep unrelate", "write"),
-    ("stdlib", "children", "read"), ("stdlib", "orphans", "write"),
+    ("stdlib", "children", "read"), ("issue", "orphans", "write"),
     ("stdlib", "kv get", "read"), ("stdlib", "kv set", "write"), ("stdlib", "kv clear", "write"), ("stdlib", "kv list", "read"),
     ("stdlib", "export", "read"), ("stdlib", "import", "write"), ("stdlib", "batch", "write"),
     ("stdlib", "events tail", "read"), ("stdlib", "events export", "read"),
