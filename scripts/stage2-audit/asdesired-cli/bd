@@ -324,14 +324,14 @@ def show_tree():
 # spelled yet, so the registrations are hard-coded here, as projection_check.py does: every
 # issue type registers issue/create and issue/update (asdesired, *Changes to existing types*).
 REGISTERED = {"issue": {"create": "issue/create", "update": "issue/update"}}
-DEFAULT_TYPE = os.environ.get("BDP_DEFAULT_TYPE", "issue/Task")
-TYPE_WORDS = {w: "issue/" + "".join(x.capitalize() for x in w.split("-"))
+DEFAULT_TYPE = os.environ.get("BDP_DEFAULT_TYPE", "issue/task")
+TYPE_WORDS = {w: "issue/" + w  # Core kebab-cases each path segment
               for w in (resolve("IssueType") or {}).get("enum", [])}
 DISPATCH_NOTES = []
 
 
 def type_path(word):
-    """A type word (`bug`) or path (`issue/Bug`) as a type path, or None."""
+    """A type word (`bug`) or path (`issue/bug`) as a type path, or None."""
     if "/" in word:
         return word if word in TYPE_WORDS.values() else None
     return TYPE_WORDS.get(word)

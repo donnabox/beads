@@ -56,7 +56,7 @@ bd's printing flags (`--json`, `--long` and the like) are accepted and noted: th
 
 ## What it does not do yet
 
-- **Type dispatch is hard-coded.** `create <type>` and `update` pick `issue/create` and `issue/update` from a table in the tool, because the hint that says so (G5) is not spelled yet. `BDP_DEFAULT_TYPE` sets the default type (`issue/Task` when unset).
+- **Type dispatch is hard-coded.** `create <type>` and `update` pick `issue/create` and `issue/update` from a table in the tool, because the hint that says so (G5) is not spelled yet. `BDP_DEFAULT_TYPE` sets the default type (`issue/task` when unset).
 
 These are open in asdesired (*How this file is checked*), and the tool says so when you hit one:
 - **Label, type, created and updated filters.** They aren't properties of `Issue`, so G2 can't declare them yet.
