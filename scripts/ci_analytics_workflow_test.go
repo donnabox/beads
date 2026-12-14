@@ -27,6 +27,9 @@ var ciAnalyticsLaneJobs = map[string]string{
 	"bazel-proxied":        "proxied-server",
 	"bazel-server-storage": "server-storage",
 	"bazel-cmd-dolt":       "cmd-dolt",
+	// The served tiers over BDP: its own lane value, so its test actions
+	// are not counted as the embedded lane's.
+	"bazel-served-bdp": "served-bdp",
 	// The dolt-server + proxied union lane (item 5; mode remote): its
 	// own lane value, so the A/B queries can pair it with its members.
 	"bazel-dolt-race": "dolt-race",

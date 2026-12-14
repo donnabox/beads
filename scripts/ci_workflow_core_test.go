@@ -220,6 +220,8 @@ const (
 	bazelProxiedJobName      = "bazel-proxied"
 	bazelServerJobName       = "bazel-server-storage"
 	bazelCmdDoltJobName      = "bazel-cmd-dolt"
+	// The served tiers a second time, over BDP (bazel_served_bdp_test.go).
+	bazelServedBDPJobName = "bazel-served-bdp"
 	// F3: the MCP and npm package gates, moved here from pr.yml so they need
 	// only the rbe job. Unlike every other lane they do not mirror a Bazel
 	// config; pr.yml opts them in with package-gates: "on".

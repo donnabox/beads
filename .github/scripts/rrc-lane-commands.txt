@@ -6,6 +6,7 @@
 # bazel command uses appears here.
 test //... --config=ci
 test //... --config=embedded
+test --config=served-bdp //backend/http:http_served_test //backend/http/corpus:corpus_served_test //internal/httpclient:httpclient_served_test //internal/httpclient:httpclient_served_provider_test
 test //... --config=integration
 test //... --config=doltserver
 test //... --config=doltserver-proxied

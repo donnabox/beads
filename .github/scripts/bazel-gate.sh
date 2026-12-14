@@ -8,15 +8,17 @@
 #                            in this mode, for CI_GATE_SKIPPED_OK:
 #                              skip:   every lane and the aggregate (BAZEL)
 #                              local:  the remote-only BAZEL_EMBEDDED,
-#                                      BAZEL_PROXIED, BAZEL_SERVER_STORAGE,
+#                                      BAZEL_SERVED_BDP, BAZEL_PROXIED,
+#                                      BAZEL_SERVER_STORAGE,
 #                                      BAZEL_INTEGRATION and BAZEL_CMD_DOLT
-#                              cache:  BAZEL_EMBEDDED, BAZEL_PROXIED,
-#                                      BAZEL_SERVER_STORAGE (integration
-#                                      and cmd-dolt run with the read-only
-#                                      cache)
+#                              cache:  BAZEL_EMBEDDED, BAZEL_SERVED_BDP,
+#                                      BAZEL_PROXIED, BAZEL_SERVER_STORAGE
+#                                      (integration and cmd-dolt run with
+#                                      the read-only cache)
 #                              remote, fork-ro, fork-rw: none
 #                            plus, in any of them, the Dolt-tier lanes
-#                            (BAZEL_EMBEDDED, BAZEL_DOLTSERVER, BAZEL_PROXIED,
+#                            (BAZEL_EMBEDDED, BAZEL_SERVED_BDP,
+#                            BAZEL_DOLTSERVER, BAZEL_PROXIED,
 #                            BAZEL_SERVER_STORAGE, BAZEL_CMD_DOLT) when pr.yml's
 #                            scope turned them off (SCOPE_DOLT_TIERS=off: a
 #                            merge group) and the call reports it ran without
@@ -66,12 +68,12 @@ case "${1:-}" in
         }
         if [[ "$valid" == true ]]; then
             case "$mode" in
-                skip) add BAZEL BAZEL_TEST BAZEL_PURE BAZEL_RELEASE_CROSS BAZEL_EMBEDDED BAZEL_INTEGRATION BAZEL_DOLTSERVER BAZEL_PROXIED BAZEL_SERVER_STORAGE BAZEL_CMD_DOLT ;;
-                local) add BAZEL_EMBEDDED BAZEL_INTEGRATION BAZEL_PROXIED BAZEL_SERVER_STORAGE BAZEL_CMD_DOLT ;;
-                cache) add BAZEL_EMBEDDED BAZEL_PROXIED BAZEL_SERVER_STORAGE ;;
+                skip) add BAZEL BAZEL_TEST BAZEL_PURE BAZEL_RELEASE_CROSS BAZEL_EMBEDDED BAZEL_SERVED_BDP BAZEL_INTEGRATION BAZEL_DOLTSERVER BAZEL_PROXIED BAZEL_SERVER_STORAGE BAZEL_CMD_DOLT ;;
+                local) add BAZEL_EMBEDDED BAZEL_SERVED_BDP BAZEL_INTEGRATION BAZEL_PROXIED BAZEL_SERVER_STORAGE BAZEL_CMD_DOLT ;;
+                cache) add BAZEL_EMBEDDED BAZEL_SERVED_BDP BAZEL_PROXIED BAZEL_SERVER_STORAGE ;;
             esac
             if [[ "${SCOPE_DOLT_TIERS:-}" == off && "${BAZEL_DOLT_TIERS:-}" == off ]]; then
-                add BAZEL_EMBEDDED BAZEL_DOLTSERVER BAZEL_PROXIED BAZEL_SERVER_STORAGE BAZEL_CMD_DOLT
+                add BAZEL_EMBEDDED BAZEL_SERVED_BDP BAZEL_DOLTSERVER BAZEL_PROXIED BAZEL_SERVER_STORAGE BAZEL_CMD_DOLT
             fi
         fi
         echo "${skips[*]-}"
