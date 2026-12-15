@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/steveyegge/beads/internal/config"
 	"github.com/steveyegge/beads/internal/httpapi/bdpcatalog"
@@ -83,6 +84,61 @@ func (r desiredGateReader) GetIssue(ctx context.Context, id string) (*types.Issu
 }
 
 func desiredGateList(ctx context.Context, t httpclient.Target, path string, args []wire.CallArgument) ([]*types.Issue, error) {
+	if os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {
+		// Native selection must happen before the caller's limit, including
+		// the template exclusion applied by gate check.
+		var all bool
+		var limit int
+		for _, a := range args {
+			switch a.Name {
+			case "limit":
+				limit, _ = a.Value.(int)
+			case "all":
+				all, _ = a.Value.(bool)
+			default:
+				return nil, fmt.Errorf("unsupported gate list parameter %q", a.Name)
+			}
+		}
+		var terms []any
+		exclude := func(member string, value any) {
+			cond := map[string]any{"kind": "compare", "field": []string{"body", member}, "op": "eq", "value": value}
+			terms = append(terms, map[string]any{"kind": "not", "expr": map[string]any{"kind": "cond", "condition": cond}})
+		}
+		if !all {
+			exclude("status", "closed")
+		}
+		if path == "issue/gate/inspect" {
+			exclude("isTemplate", true)
+		}
+		var params []wire.CallArgument
+		if len(terms) > 0 {
+			params = append(params, arg("where", map[string]any{"kind": "all", "of": terms}))
+		}
+		params = append(params, arg("limit", limit))
+		raw, err := desiredViewRead(ctx, t, "issue/gate/list", params)
+		if err != nil {
+			return nil, err
+		}
+		var rows []proposedIssueResource
+		if err := json.Unmarshal(raw, &rows); err != nil {
+			return nil, err
+		}
+		gates := make([]*types.Issue, 0, len(rows))
+		for _, row := range rows {
+			g := new(types.Issue)
+			if err := row.decode(g); err != nil || g.IssueType != "gate" {
+				return nil, fmt.Errorf("invalid gate in issue/gate/list")
+			}
+			if path == "issue/gate/inspect" && (strings.HasPrefix(g.AwaitType, "gh:") || g.AwaitType == "timer" || g.AwaitType == "bead") {
+				return nil, fmt.Errorf("gate %s requires an external or timed check", g.ID)
+			}
+			if path == "issue/gate/pending" && !g.IsTemplate && needsDiscovery(g) {
+				return nil, fmt.Errorf("gate %s requires GitHub run matching", g.ID)
+			}
+			gates = append(gates, g)
+		}
+		return gates, nil
+	}
 	raw, err := desiredViewRead(ctx, t, path, args)
 	if err != nil {
 		return nil, err
@@ -133,9 +189,20 @@ func desiredViewRead(ctx context.Context, t httpclient.Target, path string, argu
 }
 
 func desiredViewCall(ctx context.Context, t httpclient.Target, path string, arguments []wire.CallArgument, actor string) (json.RawMessage, error) {
+	return desiredViewCallWithMetadata(ctx, t, path, arguments, actor, nil)
+}
+
+func desiredViewCallWithMetadata(ctx context.Context, t httpclient.Target, path string, arguments []wire.CallArgument, actor string, metadata *map[string]json.RawMessage) (json.RawMessage, error) {
+	if metadata != nil {
+		*metadata = nil
+	}
 	catalog, err := bdpcatalog.Runtime()
 	if err != nil {
 		return nil, HandleErrorRespectJSON("%v", err)
+	}
+	if catalog.Pack == "proposed" && path == desiredMemories && len(arguments) == 0 {
+		path = "stdlib/list"
+		arguments = proposedMemoryArgs()
 	}
 	op := catalog.Op(path)
 	if op == nil || op.Safe != (actor == "") {
@@ -157,6 +224,9 @@ func desiredViewCall(ctx context.Context, t httpclient.Target, path string, argu
 	}
 	if err := catalog.ValidateType(op.Returns, raw); err != nil {
 		return nil, HandleErrorRespectJSON("invalid %s result: %v", path, err)
+	}
+	if metadata != nil {
+		*metadata = ws.replyMetadata
 	}
 	return raw, nil
 }

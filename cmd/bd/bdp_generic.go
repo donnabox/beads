@@ -48,9 +48,10 @@ type bdpWorkspace struct {
 	// answer is the last single answer the service gave. items is what the
 	// pages read held, and paged says a page was read at all: the command
 	// then prints the items and not answer.
-	answer json.RawMessage
-	items  []json.RawMessage
-	paged  bool
+	answer        json.RawMessage
+	replyMetadata map[string]json.RawMessage
+	items         []json.RawMessage
+	paged         bool
 }
 
 // The --output-mode flag of the commands here. A command that only ever
@@ -464,6 +465,7 @@ const (
 )
 
 func (ws *bdpWorkspace) callOp(ctx context.Context, op string, args []wire.CallArgument, out any, policy missingPolicy) (gone bool, err error) {
+	ws.replyMetadata = nil
 	missingOK := policy != rejectMissing && ws.out == ""
 	path := wire.PackagesPath + op
 	res, cerr := ws.conn.CallAs(ctx, path, args, ws.caller)
@@ -504,6 +506,7 @@ func (ws *bdpWorkspace) callOp(ctx context.Context, op string, args []wire.CallA
 		Value json.RawMessage `json:"value"`
 	}
 	decoded := json.Unmarshal(res.Outcome, &o)
+	ws.replyMetadata = res.Metadata
 	ws.took(o.Value)
 	if out == nil || ws.out != "" {
 		// The value is printed as it is, so bd need not be able to read it.

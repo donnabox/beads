@@ -391,21 +391,32 @@ func TestE2E_ProposedFrontDoor(t *testing.T) {
 		"config-show":               "ops/config/list",
 		"config-unset":              "ops/config/unset",
 		"count":                     "stdlib/count",
-		"count-filtered":            "stdlib/count",
 		"count-all":                 "stdlib/count",
+		"count-filtered":            "stdlib/count",
 		"create":                    "issue/create",
+		"create-graph":              "stdlib/createGraph",
 		"create-parent":             "issue/create",
 		"cursor-hook-session-start": "memory/prime",
+		"delete":                    "stdlib/delete",
+		"delete-dry-run":            "stdlib/delete",
 		"dep-add":                   "issue/dep/add",
 		"dep-cycles":                "issue/dep/cycles",
 		"dep-list":                  "issue/dep/list",
 		"dep-remove":                "issue/dep/remove",
 		"dep-tree":                  "issue/dep/tree",
+		"export":                    "stdlib/export",
 		"forget":                    "memory/forget",
+		"gate-add-waiter":           "issue/gate/addWaiter",
+		"gate-check":                "issue/gate/list",
+		"gate-create":               "issue/gate/create",
+		"gate-discover":             "issue/gate/list",
+		"gate-list":                 "issue/gate/list",
+		"gate-resolve":              "issue/update",
 		"gate-show":                 "stdlib/show",
 		"github-status":             "ops/config/list",
 		"gitlab-status":             "ops/config/list",
 		"heartbeat":                 "issue/heartbeat",
+		"human-dismiss":             "issue/close",
 		"label-add":                 "stdlib/label/add",
 		"label-list":                "stdlib/label/list",
 		"label-remove":              "stdlib/label/remove",
@@ -413,16 +424,27 @@ func TestE2E_ProposedFrontDoor(t *testing.T) {
 		"list":                      "stdlib/list",
 		"list-filtered":             "stdlib/list",
 		"list-label-view":           "stdlib/list",
+		"memories":                  "stdlib/list",
+		"mol-burn":                  "issue/mol/burn",
+		"mol-current":               "stdlib/show",
+		"mol-distill":               "stdlib/show",
 		"mol-progress":              "issue/mol/progress",
+		"mol-show":                  "stdlib/show",
+		"mol-squash":                "issue/mol/squash",
 		"notion-status":             "ops/config/list",
 		"orphans":                   "issue/orphans",
 		"ping":                      "ops/ping",
 		"prime":                     "memory/prime",
 		"promote":                   "issue/promote",
+		"prune-dry-run":             "stdlib/list",
+		"purge-dry-run":             "issue/purge",
 		"query":                     "stdlib/query",
 		"ready":                     "issue/ready",
 		"ready-mol":                 "issue/ready",
 		"recall":                    "memory/recall",
+		"reclaim":                   "issue/reclaim",
+		"recompute-blocked":         "issue/recomputeBlocked",
+		"remember":                  "memory/remember",
 		"reopen":                    "issue/reopen",
 		"restore":                   "stdlib/show",
 		"search":                    "stdlib/search",
@@ -434,54 +456,31 @@ func TestE2E_ProposedFrontDoor(t *testing.T) {
 		"state-list":                "stdlib/label/list",
 		"stats":                     "issue/status",
 		"status":                    "issue/status",
+		"statuses":                  "ops/config/list",
+		"todo-done":                 "issue/close",
 		"types":                     "stdlib/types",
 		"update":                    "issue/update",
 		"update-claim":              "issue/update",
 		"where":                     "ops/config/list",
-
-		// These cases still run in the paired experimental check. Require an
-		// explicit disposition when a new data fixture enters the corpus.
-		"create-graph":      pendingProposed,
-		"delete":            pendingProposed,
-		"delete-dry-run":    pendingProposed,
-		"export":            pendingProposed,
-		"gate-add-waiter":   pendingProposed,
-		"gate-check":        pendingProposed,
-		"gate-create":       pendingProposed,
-		"gate-discover":     pendingProposed,
-		"gate-list":         pendingProposed,
-		"gate-resolve":      pendingProposed,
-		"human-dismiss":     pendingProposed,
-		"memories":          pendingProposed,
-		"mol-burn":          pendingProposed,
-		"mol-current":       pendingProposed,
-		"mol-distill":       pendingProposed,
-		"mol-show":          pendingProposed,
-		"mol-squash":        pendingProposed,
-		"prune-dry-run":     pendingProposed,
-		"purge-dry-run":     pendingProposed,
-		"reclaim":           pendingProposed,
-		"recompute-blocked": pendingProposed,
-		"remember":          pendingProposed,
-		"statuses":          pendingProposed,
-		"todo-done":         pendingProposed,
 	})
 }
-
-const pendingProposed = ""
 
 // CI also checks this against the actual vendored proposed.lumen.md bytes.
 const proposedSourceSHA256 = "a345fa869862692fd058191f1f64f73440783069ab739d0b13a506f9146ee40d"
 
 // A correct-looking CLI response is insufficient if the old command shape
 // crosses the wire. Check the native CRUD arguments against the fixture.
-func checkProposedArguments(t *testing.T, c frontDoorCase, raw json.RawMessage) {
+func checkProposedArguments(t *testing.T, c frontDoorCase, call frontDoorCall) {
 	t.Helper()
+	raw := call.envelope["arguments"]
 	switch c.ID {
 	case "list", "list-filtered", "list-label-view":
 		checkProposedList(t, c.ID, raw)
 		return
-	case "show", "show-text", "gate-show", "restore", "update", "update-claim", "create", "create-parent":
+	case "show", "show-text", "gate-show", "restore", "update", "update-claim", "create", "create-parent",
+		"remember", "memories", "human-dismiss", "todo-done", "reclaim", "export", "mol-show", "mol-current", "mol-distill",
+		"gate-create", "gate-add-waiter", "gate-resolve", "gate-list", "gate-discover", "gate-check",
+		"delete", "delete-dry-run", "mol-burn", "purge-dry-run", "recompute-blocked", "statuses", "create-graph", "prune-dry-run":
 	default:
 		return
 	}
@@ -499,6 +498,99 @@ func checkProposedArguments(t *testing.T, c frontDoorCase, raw json.RawMessage) 
 	ref := func(id string) any { return []any{map[string]any{"id": id}} }
 	want := map[string]any{}
 	switch c.ID {
+	case "gate-create", "gate-add-waiter", "gate-resolve", "purge-dry-run", "recompute-blocked":
+		var actor struct{ Principals []struct{ ID string } }
+		if len(call.provenance) != 1 || json.Unmarshal([]byte(call.provenance[0]), &actor) != nil ||
+			len(actor.Principals) != 1 || actor.Principals[0].ID != "worker" {
+			t.Error("expected the native actor in BDP provenance")
+		}
+		switch c.ID {
+		case "purge-dry-run":
+			want["force"] = false
+		case "recompute-blocked":
+			// No arguments. Compare the store before and after both of
+			// these calls even though their declarations permit writes.
+		case "gate-create":
+			want["blocks"], want["type"], want["title"] = map[string]any{"id": c.Args[3]}, c.Args[5], c.Args[7]
+		case "gate-add-waiter":
+			want["gate"], want["waiter"] = map[string]any{"id": c.Args[2]}, c.Args[3]
+		case "gate-resolve":
+			want["refs"], want["status"] = ref(c.Args[2]), "closed"
+			want["precondition"] = []any{map[string]any{"kind": "compare", "field": []any{"type"}, "op": "eq", "value": "issue/gate"}}
+		}
+	case "gate-list", "gate-discover", "gate-check":
+		want["limit"] = map[string]float64{"gate-list": 50, "gate-discover": 0, "gate-check": 100}[c.ID]
+		exclude := func(field string, value any) any {
+			cond := map[string]any{"kind": "compare", "field": []any{"body", field}, "op": "eq", "value": value}
+			return map[string]any{"kind": "not", "expr": map[string]any{"kind": "cond", "condition": cond}}
+		}
+		terms := []any{exclude("status", "closed")}
+		if c.ID == "gate-check" {
+			terms = append(terms, exclude("isTemplate", true))
+		}
+		want["where"] = map[string]any{"kind": "all", "of": terms}
+	case "mol-show", "mol-current", "mol-distill":
+		want["scope"], want["refs"] = nil, ref(c.Args[2])
+		want["select"] = map[string]any{"include": []any{"/body/subgraph"}}
+	case "delete", "delete-dry-run":
+		want["refs"], want["dryRun"] = ref(c.Args[1]), c.ID == "delete-dry-run"
+	case "mol-burn":
+		want["refs"], want["force"] = ref(c.Args[2]), true
+		if len(args) != 2 || args[0].Name != "refs" || args[1].Name != "force" {
+			t.Error("expected molecule refs followed by force")
+		}
+	case "prune-dry-run":
+		cond := func(condition any) any { return map[string]any{"kind": "cond", "condition": condition} }
+		want["scope"] = nil
+		want["where"] = map[string]any{"kind": "all", "of": []any{
+			cond(map[string]any{"kind": "compare", "field": []any{"storageClass"}, "op": "eq", "value": "durable"}),
+			cond(map[string]any{"kind": "compare", "field": []any{"body", "status"}, "op": "eq", "value": "closed"}),
+			cond(map[string]any{"kind": "missing", "field": []any{"body", "wispType"}}),
+			cond(map[string]any{"kind": "matches", "field": []any{"id", "id"}, "pattern": "*", "using": "glob"}),
+		}}
+	case "create-graph":
+		plan, _ := got["plan"].(map[string]any)
+		nodes, _ := plan["nodes"].([]any)
+		if len(nodes) != 2 {
+			t.Fatal("expected proposed graph root and step")
+		}
+		root, _ := nodes[0].(map[string]any)
+		body, _ := root["body"].(map[string]any)
+		owner, ok := body["owner"].(string)
+		if !ok {
+			t.Fatal("missing proposed graph owner")
+		}
+		node := func(key, typ, id, title string) any {
+			return map[string]any{"key": key, "type": typ, "body": map[string]any{"id": id, "title": title, "owner": owner}}
+		}
+		want["plan"] = map[string]any{
+			"nodes": []any{node("g", "issue/epic", "e2e-ngraph", "FD graph root"), node("g.1", "issue/task", "e2e-ngraph.1", "FD graph step")},
+			"edges": []any{map[string]any{"type": "issue/parent-child", "source": "g.1", "target": "g"}},
+		}
+	case "statuses":
+		// The complete configuration listing needs no key parameter.
+	case "reclaim":
+		want["olderThan"] = "PT600S"
+	case "remember":
+		want["text"], want["key"] = c.Args[1], c.Args[3]
+	case "memories":
+		want["scope"] = nil
+		want["where"] = map[string]any{
+			"kind":      "cond",
+			"condition": map[string]any{"kind": "compare", "field": []any{"type"}, "op": "eq", "value": "memory/memory"},
+		}
+	case "human-dismiss", "todo-done":
+		want["refs"], want["force"], want["reason"] = ref(c.Args[2]), true, "Completed"
+		if c.ID == "human-dismiss" {
+			want["reason"] = "Dismissed"
+		}
+	case "export":
+		where, _ := got["where"].(map[string]any)
+		of, _ := where["of"].([]any)
+		if where["kind"] != "all" || len(of) == 0 {
+			t.Error("expected an export filter with the native exclusions")
+		}
+		want["scope"], want["where"], want["includeMemories"] = nil, where, false
 	case "show", "show-text", "restore", "gate-show":
 		id := c.Args[1]
 		if c.ID == "gate-show" {
@@ -745,9 +837,7 @@ func testCatalogFrontDoor(t *testing.T, proposed map[string]string) {
 		t.Logf("asdesired: %d selected for each CLI (%d of %d works, %d refusals, %d variants, %d total corpus cases)", len(cases), selectedWorks-variants, works, len(cases)-selectedWorks, variants, len(runs))
 	} else {
 		modes = []string{"current"}
-		var native []selection
-		pending := 0
-		for _, tc := range cases {
+		for i, tc := range cases {
 			kind := "working"
 			if variantIDs[tc.id] {
 				kind = "variant"
@@ -756,25 +846,18 @@ func testCatalogFrontDoor(t *testing.T, proposed map[string]string) {
 			}
 			if tc.op != "" {
 				op, ok := proposed[tc.id]
-				if !ok || byID[tc.id].c.Class != classWorks {
+				if !ok || op == "" || byID[tc.id].c.Class != classWorks {
 					t.Fatalf("unclassified proposed data fixture %s", tc.id)
 				}
-				if op == pendingProposed {
-					t.Logf("proposed pending case: %s %s", tc.id, kind)
-					pending++
-					continue
-				}
-				tc.op = op
+				cases[i].op = op
 			} else if _, ok := proposed[tc.id]; ok {
 				t.Fatalf("client fixture %s cannot count as a proposed data call", tc.id)
 			}
-			native = append(native, tc)
 			t.Logf("proposed selected case: %s %s", tc.id, kind)
 		}
-		if want := len(proposed) + 18 + 1; len(native)+pending != want {
-			t.Fatalf("found %d fixtures, want %d including 18 client-side cases and one refusal", len(native)+pending, want)
+		if want := len(proposed) + 18 + 1; len(cases) != want {
+			t.Fatalf("found %d fixtures, want %d including 18 client-side cases and one refusal", len(cases), want)
 		}
-		cases = native
 	}
 	// Share only the observed requests, never the backing stores.
 	calls := newFrontDoorCalls()
@@ -1278,7 +1361,7 @@ func (m *frontDoorMatrix) runCase(t *testing.T, r frontDoorRun) []string {
 			if err := m.calls.record(c.ID, body, provenance); err != nil {
 				failf("%v", err)
 			} else if m.proposed {
-				checkProposedArguments(t, c, m.calls.byCase[c.ID].envelope["arguments"])
+				checkProposedArguments(t, c, m.calls.byCase[c.ID])
 			}
 			if err := checkAsdesiredCall(requests, m.expectedOp, 1); err != nil {
 				failf("%v; wire: %v", err, requests)

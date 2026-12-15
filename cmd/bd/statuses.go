@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
 
 	"github.com/spf13/cobra"
 	"github.com/steveyegge/beads/internal/metrics"
@@ -59,6 +60,9 @@ Examples:
 		}()
 
 		if t, ok := asdesiredTarget(); ok {
+			if os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {
+				return proposedStatuses(t)
+			}
 			return runAsdesired(rootCtx, t, desiredStatuses, nil, false)
 		}
 		if usesProxiedServer() {

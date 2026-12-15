@@ -224,6 +224,14 @@ func (s *Server) bdpConfigList(r *http.Request, _ *bdpPkgCall) (any, error) {
 		entries = append(entries, bdpConfigEntry{Key: key, Value: *entry.Value})
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Key < entries[j].Key })
+	if bdpCatalog().Pack == "proposed" {
+		// status.custom is the stored text. The normalized table or server
+		// configuration can supply a different effective set. Keep that
+		// distinction and still allow settings-only servers to list entries.
+		if statuses, err := s.bdpStatuses(r, nil); err == nil {
+			return bdpAnnotatedResult{Value: entries, Metadata: map[string]any{"beads.customStatuses": statuses}}, nil
+		}
+	}
 	return entries, nil
 }
 
@@ -940,23 +948,32 @@ func (s *Server) bdpPackageOps() map[string]bdpPackageOp {
 	}
 	if cat := bdpCatalog(); cat.Pack == "proposed" {
 		ops := map[string]bdpPackageOp{
-			"memory/prime":  (*Server).bdpPrime,
-			"issue/ready":   (*Server).bdpDesiredRead,
-			"issue/orphans": (*Server).bdpDesiredRead,
-			"issue/create":  (*Server).bdpCreateOne,
-			"issue/update":  (*Server).bdpProposedUpdate,
+			"stdlib/createGraph":     (*Server).bdpCreateGraph,
+			"issue/purge":            (*Server).bdpLifecycleSweep,
+			"issue/recomputeBlocked": (*Server).bdpBlockedMaintenance,
+			"stdlib/delete":          (*Server).bdpLifecycleDelete,
+			"memory/remember":        (*Server).bdpStoreMemory,
+			"issue/gate/list":        (*Server).bdpGateRows,
+			"issue/gate/addWaiter":   (*Server).bdpGateAction,
+			"issue/gate/create":      (*Server).bdpCreateGate,
+			"memory/prime":           (*Server).bdpPrime,
+			"issue/ready":            (*Server).bdpDesiredRead,
+			"issue/orphans":          (*Server).bdpDesiredRead,
+			"issue/create":           (*Server).bdpCreateOne,
+			"issue/update":           (*Server).bdpProposedUpdate,
 		}
 		for path, fn := range bdpServedOps {
 			// These legacy implementations have different parameters or
 			// result types. In particular, reclaim must never ignore a filter.
 			switch path {
-			case "issue/reclaim", "issue/mol/burn", "issue/mol/squash", "issue/mol/current", "stdlib/export":
+			case "issue/mol/current":
 				continue
 			}
 			if cat.Op(path) != nil {
 				ops[path] = fn
 			}
 		}
+		ops["stdlib/list"] = (*Server).bdpProposedList
 		return ops
 	}
 	return bdpServedOps
@@ -1367,8 +1384,13 @@ func (s *Server) bdpAnswer(w http.ResponseWriter, r *http.Request, req bdpCallRe
 	}
 	status := http.StatusOK
 	if err == nil {
+		if annotated, ok := value.(bdpAnnotatedResult); ok {
+			reply.Metadata = annotated.Metadata
+			value = annotated.Value
+		}
 		raw, merr := json.Marshal(value)
 		if merr != nil {
+			reply.Metadata = nil
 			err = fmt.Errorf("marshaling the answer: %w", merr)
 		} else {
 			reply.Outcome = bdpSuccess{Kind: "success", Value: raw}
@@ -1388,6 +1410,13 @@ func (s *Server) bdpAnswer(w http.ResponseWriter, r *http.Request, req bdpCallRe
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(reply)
+}
+
+// bdpAnnotatedResult carries Core Reply.metadata separately from the declared
+// success value. Per-call effects do not belong to a resource's body or metadata.
+type bdpAnnotatedResult struct {
+	Value    any
+	Metadata map[string]any
 }
 
 // bdpPkgFault is a fault outcome whose Problem carries a v0 problem only when
@@ -1501,6 +1530,46 @@ func (s *Server) bdpGateRows(r *http.Request, c *bdpPkgCall) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if c.op.Path == "issue/gate/list" {
+		if c.has("ref") {
+			return nil, bdpInvalid("ref", "scoped gate listing is unavailable")
+		}
+		limit := 50
+		if err := c.decode("limit", &limit); err != nil || limit < 0 {
+			return nil, bdpInvalid("limit", "expected a nonnegative integer")
+		}
+		var predicate proposedPredicate
+		if c.has("where") {
+			predicate, err = parseProposedPredicate(c.raw("where"), 0)
+			if err != nil {
+				return nil, err
+			}
+		}
+		// Filtering must precede the limit. A template or closed gate cannot
+		// displace a live gate from an inspection page.
+		gates, err := issueops.ListGates(r.Context(), q, issueops.GateListRequest{All: true})
+		if err != nil {
+			return nil, err
+		}
+		out := make([]bdpIssueRep, 0, len(gates))
+		for _, gate := range gates {
+			rep := proposedIssueRep(gate)
+			if predicate != nil {
+				fields, err := bdpGeneric(rep)
+				if err != nil {
+					return nil, err
+				}
+				if !predicate(fields) {
+					continue
+				}
+			}
+			out = append(out, rep)
+			if len(out) == limit {
+				break
+			}
+		}
+		return out, nil
+	}
 	req := issueops.GateListRequest{}
 	switch c.op.Path {
 	case "issue/gate/open":
@@ -1522,13 +1591,81 @@ func (s *Server) bdpGateRows(r *http.Request, c *bdpPkgCall) (any, error) {
 	return rows, err
 }
 
+func (s *Server) bdpGateResource(r *http.Request, c *bdpPkgCall, name string) (*issueops.IssueDetails, error) {
+	id, err := c.desiredReadID(name)
+	if err != nil {
+		return nil, err
+	}
+	reader, err := s.reader(r)
+	if err != nil {
+		return nil, err
+	}
+	return reader.Get(r.Context(), issueops.GetRequest{ID: id})
+}
+
+// Resolve is a guarded status update. Never send an arbitrary issue through
+// the gate path, even if it changed between the predicate read and the close.
+func (s *Server) bdpResolveGate(r *http.Request, c *bdpPkgCall) (any, error) {
+	for k := range c.args {
+		switch k {
+		case "refs", "status", "precondition":
+		default:
+			return nil, bdpInvalid(k, "unsupported guarded update parameter")
+		}
+	}
+	var status string
+	if err := c.decode("status", &status); err != nil || status != "closed" {
+		return nil, bdpInvalid("status", "guarded update only supports closing a gate")
+	}
+	filter, err := bdpParseFilter("precondition", c.raw("precondition"))
+	if err != nil {
+		return nil, err
+	}
+	if len(filter) != 1 || filter[0].kind != "compare" || filter[0].op != "eq" || len(filter[0].field) != 1 || filter[0].field[0] != "type" || filter[0].value != "issue/gate" {
+		return nil, bdpInvalid("precondition", "expected type equal to issue/gate")
+	}
+	id, err := c.writeID()
+	if err != nil {
+		return nil, err
+	}
+	actor, err := bdpActorOr(r, "")
+	if err != nil {
+		return nil, err
+	}
+	reader, err := s.reader(r)
+	if err != nil {
+		return nil, err
+	}
+	row, err := reader.Get(r.Context(), issueops.GetRequest{ID: id})
+	if err != nil {
+		return nil, err
+	}
+	if row.ID != id || row.IssueType != "gate" {
+		return nil, bdpFail("precondition-failed", "expected a gate")
+	}
+	lc, err := s.lifecycle(r)
+	if err != nil {
+		return nil, err
+	}
+	version := row.RowVersion
+	res, err := lc.Close(r.Context(), issueops.CloseRequest{IssueID: id, Actor: actor, ExpectedVersion: &version})
+	if err != nil {
+		return nil, err
+	}
+	return []any{map[string]any{"ref": bdpRepID{ID: id}, "status": "updated", "resource": proposedIssueRep(res.Issue)}}, nil
+}
+
 func (s *Server) bdpGateAction(r *http.Request, c *bdpPkgCall) (any, error) {
-	d, err := s.bdpReadDetails(r, c, false)
+	name := "ref"
+	if c.op.Path == "issue/gate/addWaiter" {
+		name = "gate"
+	}
+	d, err := s.bdpGateResource(r, c, name)
 	if err != nil {
 		return nil, err
 	}
 	if d.IssueType != "gate" {
-		return nil, bdpInvalid("ref", "expected a gate")
+		return nil, bdpInvalid(name, "expected a gate")
 	}
 	if c.op.Path == "issue/gate/show" {
 		return &d.Issue, nil
@@ -1583,16 +1720,26 @@ func (s *Server) bdpGateAction(r *http.Request, c *bdpPkgCall) (any, error) {
 	}
 	for _, w := range d.Waiters {
 		if w == waiter {
+			if c.op.Path == "issue/gate/addWaiter" {
+				return bdpAnnotatedResult{Value: proposedIssueRep(&d.Issue), Metadata: map[string]any{"beads.waiterAdded": false}}, nil
+			}
 			return false, nil
 		}
 	}
 	version := d.RowVersion
-	_, err = lc.Update(r.Context(), issueops.UpdateRequest{Actor: actor, IssueID: d.ID, ExpectedVersion: &version, Patch: issueops.IssuePatch{Waiters: issueops.Field[[]string]{Set: true, Value: append(d.Waiters, waiter)}}})
+	result, err := lc.Update(r.Context(), issueops.UpdateRequest{Actor: actor, IssueID: d.ID, ExpectedVersion: &version, Patch: issueops.IssuePatch{Waiters: issueops.Field[[]string]{Set: true, Value: append(d.Waiters, waiter)}}})
+	if err == nil && c.op.Path == "issue/gate/addWaiter" {
+		return bdpAnnotatedResult{Value: proposedIssueRep(result.Issue), Metadata: map[string]any{"beads.waiterAdded": true}}, nil
+	}
 	return err == nil, err
 }
 
 func (s *Server) bdpCreateGate(r *http.Request, c *bdpPkgCall) (any, error) {
-	target, err := s.bdpReadDetails(r, c, false)
+	name := "ref"
+	if c.op.Path == "issue/gate/create" {
+		name = "blocks"
+	}
+	target, err := s.bdpGateResource(r, c, name)
 	if err != nil {
 		return nil, err
 	}
@@ -1602,6 +1749,16 @@ func (s *Server) bdpCreateGate(r *http.Request, c *bdpPkgCall) (any, error) {
 	}
 	gate := &types.Issue{IssueType: "gate", AwaitType: "human", Status: types.StatusOpen, Priority: 2}
 	var reason, repo string
+	if c.op.Path == "issue/gate/create" {
+		gate.CreatedBy = actor
+		if err := c.decode("type", &gate.AwaitType); err != nil {
+			return nil, err
+		}
+		if gate.AwaitType != "human" || c.has("awaitId") || c.has("repo") || c.has("timeout") {
+			return nil, bdpFail("capability-not-supported", "only human gates without external conditions are supported")
+		}
+		gate.Title = "Gate: human"
+	}
 	for k, v := range map[string]*string{"title": &gate.Title, "creator": &gate.CreatedBy, "owner": &gate.Owner, "reason": &reason, "gateType": &gate.AwaitType, "repo": &repo, "awaitID": &gate.AwaitID} {
 		if err := c.decode(k, v); err != nil {
 			return nil, err
@@ -1631,6 +1788,9 @@ func (s *Server) bdpCreateGate(r *http.Request, c *bdpPkgCall) (any, error) {
 	created := res.Issue
 	created.Dependencies = nil
 	created.Comments = nil
+	if c.op.Path == "issue/gate/create" {
+		return proposedIssueRep(created), nil
+	}
 	return created, nil
 }
 

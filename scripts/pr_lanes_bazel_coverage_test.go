@@ -107,15 +107,14 @@ cat "$RUNNER_TEMP"/proposed-{verified,local,refused} | sort > "$RUNNER_TEMP/prop
 diff -u "$RUNNER_TEMP/proposed-expected" "$RUNNER_TEMP/proposed-passed"
 diff -u "$RUNNER_TEMP/proposed-expected" "$RUNNER_TEMP/proposed-observed"
 actual=$(wc -l < "$RUNNER_TEMP/proposed-verified")
-[[ "$actual" -ge 62 && $(wc -l < "$RUNNER_TEMP/proposed-local") -eq 18 ]]
+[[ "$actual" -eq 86 && $(wc -l < "$RUNNER_TEMP/proposed-local") -eq 18 ]]
 [[ $(cat "$RUNNER_TEMP/proposed-refused") == heartbeat-ttl ]]
 count_cases() {
-  sed -nE "s/.*proposed $1 case: ([a-z0-9-]+) $2.*/\1/p" "$log" | sort -u | wc -l
+  sed -nE "s/.*proposed selected case: ([a-z0-9-]+) $1.*/\1/p" "$log" | sort -u | wc -l
 }
-working=$(count_cases selected working)
-variants=$(count_cases selected variant)
-[[ $((working + $(count_cases pending working))) -eq 98 ]]
-[[ $((variants + $(count_cases pending variant))) -eq 6 ]]
+working=$(count_cases working)
+variants=$(count_cases variant)
+[[ "$working" -eq 98 && "$variants" -eq 6 ]]
 [[ $((working + variants)) -eq $((actual + 18)) ]]
 echo "Native bd verified $actual/86 data cases on proposed SHA-256 $digest. Passed $working/98 working cases (including 18 client-side), $variants/6 variants, one client refusal and one server refusal." >> "$GITHUB_STEP_SUMMARY"`,
 		"Check current and projected CLI over the experimental BDP catalog": `set -o pipefail
@@ -640,6 +639,13 @@ func TestBazelPRLanesArePinned(t *testing.T) {
 		}
 		for name, want := range steps {
 			step := job.step(t, name)
+			switch name {
+			case "Check native bd calls against the pinned proposed package", "Check current and projected CLI over the experimental BDP catalog":
+				// Both BDP checks must run on local fork dispatches too.
+				if step.If != "${{ !cancelled() && steps.test.outcome != 'skipped' }}" {
+					t.Errorf("%s step %q must run whenever the main test step runs unless cancelled, got if %q", lane, name, step.If)
+				}
+			}
 			if strings.TrimSpace(step.Run) != want || step.ContinueOnError != nil {
 				t.Errorf("%s step %q (continue-on-error %v) changed; want exactly:\n%s\ngot:\n%s", lane, name, step.ContinueOnError, want, step.Run)
 			}

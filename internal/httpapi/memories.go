@@ -429,13 +429,17 @@ func (s *Server) bdpMemories(r *http.Request, c *bdpPkgCall) (any, error) {
 
 func (s *Server) bdpStoreMemory(r *http.Request, c *bdpPkgCall) (any, error) {
 	var req memoryops.RememberRequest
-	if err := c.decode("body", &req.Content); err != nil {
+	field := "body"
+	if c.op.Path == "memory/remember" {
+		field = "text"
+	}
+	if err := c.decode(field, &req.Content); err != nil {
 		return nil, err
 	}
 	if err := c.decode("key", &req.Key); err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(req.Key) == "" {
+	if field == "body" && strings.TrimSpace(req.Key) == "" {
 		return nil, bdpInvalid("key", "explicit key required")
 	}
 	m, err := s.memories(r)
@@ -445,6 +449,11 @@ func (s *Server) bdpStoreMemory(r *http.Request, c *bdpPkgCall) (any, error) {
 	res, err := m.Remember(r.Context(), req)
 	if err != nil {
 		return nil, err
+	}
+	if field == "text" {
+		rep := memoryResource(res.Key, res.Value)
+		rep["metadata"] = map[string]bool{"replaced": res.Replaced}
+		return rep, nil
 	}
 	return map[string]any{"key": res.Key, "value": res.Value, "replaced": res.Replaced}, nil
 }
@@ -472,4 +481,52 @@ func (s *Server) bdpMemoryValues(r *http.Request, c *bdpPkgCall) (any, error) {
 	}
 	slices.SortFunc(rows, func(a, b entry) int { return strings.Compare(a.Key, b.Key) })
 	return rows, nil
+}
+
+func memoryResource(key, text string) map[string]any {
+	return map[string]any{"id": bdpRefBody{ID: key}, "type": "memory/memory", "body": map[string]string{"body": text}}
+}
+
+// A summary lacks the contents needed by native memories. Request unprojected
+// memory resources with a type filter, without issuing per-key reads.
+func (s *Server) bdpProposedList(r *http.Request, c *bdpPkgCall) (any, error) {
+	const memoryFilter = `{"kind":"cond","condition":{"kind":"compare","field":["type"],"op":"eq","value":"memory/memory"}}`
+	if !bdpJSONEqual(c.raw("where"), json.RawMessage(memoryFilter)) {
+		return s.bdpDesiredRead(r, c)
+	}
+	for _, k := range c.order {
+		switch k {
+		case "scope", "where", "limit":
+		default:
+			return nil, bdpInvalid(k, "unsupported memory list parameter")
+		}
+	}
+	var limit int
+	if err := c.decode("limit", &limit); err != nil {
+		return nil, err
+	}
+	if limit < 0 {
+		return nil, bdpInvalid("limit", "must be nonnegative")
+	}
+	m, err := s.memories(r)
+	if err != nil {
+		return nil, err
+	}
+	res, err := m.List(r.Context(), memoryops.ListRequest{})
+	if err != nil {
+		return nil, err
+	}
+	keys := make([]string, 0, len(res.Memories))
+	for key := range res.Memories {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	if limit > 0 && limit < len(keys) {
+		keys = keys[:limit]
+	}
+	out := make([]map[string]any, 0, len(keys))
+	for _, key := range keys {
+		out = append(out, memoryResource(key, res.Memories[key]))
+	}
+	return out, nil
 }

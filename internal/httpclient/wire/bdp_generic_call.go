@@ -37,6 +37,8 @@ type CallResult struct {
 	// CallID and Cause are the Reply's identifiers, when it had them.
 	CallID string
 	Cause  string
+	// Metadata belongs to the Reply, independently of the outcome value.
+	Metadata map[string]json.RawMessage
 }
 
 // NormalizeCallOp is the operation path a user typed, made into the path a
@@ -161,9 +163,10 @@ func (c *Client) call(ctx context.Context, op string, args []CallArgument, actor
 func (c *Client) readCallResult(op string, res *response) (*CallResult, error) {
 	out := &CallResult{Status: res.status}
 	var reply struct {
-		Outcome json.RawMessage `json:"outcome"`
-		CallID  string          `json:"callId"`
-		Cause   string          `json:"cause"`
+		Outcome  json.RawMessage            `json:"outcome"`
+		CallID   string                     `json:"callId"`
+		Cause    string                     `json:"cause"`
+		Metadata map[string]json.RawMessage `json:"metadata"`
 	}
 	decodeErr := json.Unmarshal(res.body, &reply)
 	if decodeErr == nil && len(reply.Outcome) > 0 && !isJSONNull(reply.Outcome) {
@@ -174,6 +177,7 @@ func (c *Client) readCallResult(op string, res *response) (*CallResult, error) {
 			return nil, fmt.Errorf("call %s: the %s at %s answered %d with an outcome that has no kind", op, bdpServer, c.base.Redacted(), res.status)
 		}
 		out.Outcome, out.Kind, out.CallID, out.Cause = reply.Outcome, o.Kind, reply.CallID, reply.Cause
+		out.Metadata = reply.Metadata
 		return out, nil
 	}
 	if res.status >= 200 && res.status < 300 {

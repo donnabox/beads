@@ -22,11 +22,32 @@ type bdpShowResult struct {
 	Missing []bdpMissingRef `json:"missing"`
 }
 
+// The Go package service computes a subgraph property for molecules and
+// epics. Both the unprojected package read and its projection use the same
+// value. The independent Core resource GET has no selector support.
+func (s *Server) proposedSubgraph(r *http.Request, id string) (map[string]any, error) {
+	graph, err := s.bdpDesiredGraph(r, id)
+	if err != nil {
+		return nil, err
+	}
+	nodes := make([]bdpIssueRep, 0, len(graph.Issues))
+	for _, issue := range graph.Issues {
+		nodes = append(nodes, proposedIssueRep(issue))
+	}
+	return map[string]any{"nodes": nodes, "edges": graph.Dependencies}, nil
+}
+
 // bdpShowMany resolves stdlib/show in a single batch. Read each id once,
 // then replay the original refs to retain order, scope and duplicates.
 func (s *Server) bdpShowMany(r *http.Request, c *bdpPkgCall) (any, error) {
 	if c.has("select") {
-		return nil, bdpInvalid("select", "this scope offers no projection")
+		var selector struct{ Include, Omit, Expand []string }
+		if err := c.decode("select", &selector); err != nil {
+			return nil, err
+		}
+		if os.Getenv("BD_EXPERIMENTAL_PROPOSED") != "1" || len(selector.Include) != 1 || selector.Include[0] != "/body/subgraph" || len(selector.Omit) != 0 || len(selector.Expand) != 0 {
+			return nil, bdpInvalid("select", "unsupported show projection")
+		}
 	}
 	if c.has("asOf") {
 		return nil, bdpInvalid("asOf", "this scope is unversioned")
@@ -108,6 +129,20 @@ func (s *Server) bdpShowMany(r *http.Request, c *bdpPkgCall) (any, error) {
 			body["epicTotalChildren"] = row.EpicTotalChildren
 			body["epicClosedChildren"] = row.EpicClosedChildren
 			body["epicCloseable"] = row.EpicCloseable
+			if rep.Type == "issue/molecule" || rep.Type == "issue/epic" {
+				graph, err := s.proposedSubgraph(r, id)
+				if err != nil {
+					return nil, err
+				}
+				body["subgraph"] = graph
+			}
+			if c.has("select") {
+				projected := map[string]any{}
+				if graph, ok := body["subgraph"]; ok {
+					projected["subgraph"] = graph
+				}
+				rep = bdpIssueRep{ID: rep.ID, Type: rep.Type, Body: projected}
+			}
 			byID[id] = rep
 		}
 	} else {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/steveyegge/beads/internal/storage"
+	"github.com/steveyegge/beads/internal/storage/depid"
 	"github.com/steveyegge/beads/internal/types"
 	"github.com/steveyegge/beads/issueops"
 )
@@ -67,7 +68,17 @@ func (s *Server) bdpLifecycleWrite(r *http.Request, c *bdpPkgCall) (any, error) 
 	ctx := r.Context()
 	if c.op.Path == "issue/reclaim" {
 		var grace time.Duration
-		if err := c.decode("graceNanos", &grace); err != nil {
+		var reader issueops.Reader
+		if c.op.Authority == "urn:beads:proposed:issue" {
+			grace, err = proposedReclaimGrace(c)
+			if err != nil {
+				return nil, err
+			}
+			reader, err = s.reader(r)
+			if err != nil {
+				return nil, err
+			}
+		} else if err := c.decode("graceNanos", &grace); err != nil {
 			return nil, err
 		}
 		sweeper, err := s.leaseReclaimer(r)
@@ -95,7 +106,20 @@ func (s *Server) bdpLifecycleWrite(r *http.Request, c *bdpPkgCall) (any, error) 
 			return nil, err
 		}
 		result, err := sweeper.Reclaim(ctx, req)
-		return result.Reclaimed, err
+		if reader == nil || err != nil {
+			return result.Reclaimed, err
+		}
+		out := make([]bdpIssueRep, 0, len(result.Reclaimed))
+		for _, lease := range result.Reclaimed {
+			row, err := reader.Get(ctx, issueops.GetRequest{ID: lease.ID})
+			if err != nil {
+				return nil, err
+			}
+			rep := proposedIssueRep(&row.Issue)
+			rep.Body["reclaimedLease"] = lease
+			out = append(out, rep)
+		}
+		return out, nil
 	}
 	id, err := c.writeID()
 	if err != nil {
@@ -334,6 +358,57 @@ func (s *Server) bdpCreateOne(r *http.Request, c *bdpPkgCall) (any, error) {
 	return result.Issue, nil
 }
 
+type bdpGraphNode struct {
+	Key, ID, Title, Description, Type, Owner, Assignee string
+	Labels                                             []string
+	Priority                                           *int
+	ParentKey                                          string `json:"parent_key"`
+	ParentID                                           string `json:"parent_id"`
+}
+
+type bdpGraphEdge struct{ Source, Target, Type string }
+
+// Only local parent-child links and Beads issue create bodies are supported.
+// Reject any extra fields before ApplyBatch. In particular metadata cannot
+// be silently dropped when the caller uses the generic plan directly.
+func bdpProposedGraph(raw json.RawMessage) ([]bdpGraphNode, []bdpGraphEdge, error) {
+	var plan struct {
+		Nodes []struct {
+			Key, Type string
+			Body      struct {
+				ID, Title, Description, Owner, Assignee string
+				Labels                                  []string
+				Priority                                *int
+			}
+		}
+		Edges []bdpGraphEdge
+	}
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&plan); err != nil {
+		return nil, nil, bdpInvalid("plan", "invalid issue graph: %v", err)
+	}
+	nodes := make([]bdpGraphNode, 0, len(plan.Nodes))
+	keys := map[string]bool{}
+	for _, n := range plan.Nodes {
+		typ, ok := strings.CutPrefix(n.Type, "issue/")
+		if !ok || !types.IssueType(typ).IsValid() || keys[n.Key] {
+			return nil, nil, bdpInvalid("plan", "invalid issue type or duplicate key for node %q", n.Key)
+		}
+		keys[n.Key] = true
+		b := n.Body
+		nodes = append(nodes, bdpGraphNode{Key: n.Key, Type: typ, ID: b.ID, Title: b.Title, Description: b.Description, Owner: b.Owner, Assignee: b.Assignee, Labels: b.Labels, Priority: b.Priority})
+	}
+	parents := map[string]bool{}
+	for _, edge := range plan.Edges {
+		if edge.Type != "issue/parent-child" || !keys[edge.Source] || !keys[edge.Target] || parents[edge.Source] || edge.Source == edge.Target {
+			return nil, nil, bdpInvalid("plan", "expected one local parent per child")
+		}
+		parents[edge.Source] = true
+	}
+	return nodes, plan.Edges, nil
+}
+
 // Graph plans are a closed subset of the CLI's JSON grammar. Create all
 // nodes before resolving links so parents can appear after children. One
 // batch applies the entire plan or rolls it back.
@@ -346,16 +421,14 @@ func (s *Server) bdpCreateGraph(r *http.Request, c *bdpPkgCall) (any, error) {
 	if err := c.decode("owner", &owner); err != nil {
 		return nil, err
 	}
-	var plan struct {
-		Nodes []struct {
-			Key, ID, Title, Description, Type, Owner, Assignee string
-			Labels                                             []string
-			Priority                                           *int
-			ParentKey                                          string `json:"parent_key"`
-			ParentID                                           string `json:"parent_id"`
+	var plan struct{ Nodes []bdpGraphNode }
+	var links []bdpGraphEdge
+	if c.op.Path == "stdlib/createGraph" {
+		plan.Nodes, links, err = bdpProposedGraph(c.raw("plan"))
+		if err != nil {
+			return nil, err
 		}
-	}
-	if err := c.decode("plan", &plan); err != nil {
+	} else if err := c.decode("plan", &plan); err != nil {
 		return nil, err
 	}
 	if len(plan.Nodes) == 0 {
@@ -401,6 +474,10 @@ func (s *Server) bdpCreateGraph(r *http.Request, c *bdpPkgCall) (any, error) {
 		edge := &issueops.DepAddItem{Source: issueops.Ref{Key: node.Key}, Target: issueops.Ref{Key: node.ParentKey, ID: node.ParentID}, Type: types.DepParentChild}
 		req.Items = append(req.Items, issueops.ApplyItem{Kind: issueops.ItemDepAdd, DepAdd: edge})
 	}
+	for _, link := range links {
+		edge := &issueops.DepAddItem{Source: issueops.Ref{Key: link.Source}, Target: issueops.Ref{Key: link.Target}, Type: types.DepParentChild}
+		req.Items = append(req.Items, issueops.ApplyItem{Kind: issueops.ItemDepAdd, DepAdd: edge})
+	}
 	applier, err := s.batchApplier(r)
 	if err != nil {
 		return nil, err
@@ -408,6 +485,19 @@ func (s *Server) bdpCreateGraph(r *http.Request, c *bdpPkgCall) (any, error) {
 	result, err := applier.ApplyBatch(r.Context(), req)
 	if err != nil {
 		return nil, err
+	}
+	if c.op.Path == "stdlib/createGraph" {
+		ids := map[string]bdpRepID{}
+		for key, id := range result.Keys {
+			ids[key] = bdpRepID{ID: id}
+		}
+		edges := make([]bdpRepID, 0, len(links))
+		for _, item := range result.Items {
+			if item.Kind == issueops.ItemDepAdd {
+				edges = append(edges, bdpRepID{ID: depid.New(item.IssueID, item.DependsOnID)})
+			}
+		}
+		return map[string]any{"ids": ids, "edges": edges}, nil
 	}
 	return map[string]any{"ids": result.Keys}, nil
 }
@@ -446,6 +536,17 @@ func (s *Server) bdpLifecycleDelete(r *http.Request, c *bdpPkgCall) (any, error)
 	if err := c.decode("dryRun", &dryRun); err != nil {
 		return nil, err
 	}
+	if c.op.Path == "stdlib/delete" {
+		// The CLI maps its force confirmation to an explicit dryRun=false.
+		// Omission is a preview, including for direct package callers.
+		if c.has("precondition") {
+			return nil, bdpInvalid("precondition", "conditional deletion is unavailable")
+		}
+		if !c.has("dryRun") {
+			dryRun = true
+		}
+		force = !dryRun
+	}
 	deleter, err := s.deleter(r)
 	if err != nil {
 		return nil, err
@@ -460,6 +561,9 @@ func (s *Server) bdpLifecycleDelete(r *http.Request, c *bdpPkgCall) (any, error)
 	var details bool
 	if err := c.decode("previewDetails", &details); err != nil {
 		return nil, err
+	}
+	if c.op.Path == "stdlib/delete" && result.DryRun {
+		details = true
 	}
 	if details && result.DryRun {
 		titles := map[string]string{}
@@ -521,12 +625,38 @@ func (s *Server) bdpLifecycleDelete(r *http.Request, c *bdpPkgCall) (any, error)
 			}
 		}
 	}
+	if c.op.Path == "stdlib/delete" {
+		status := "deleted"
+		if result.DryRun {
+			status = "would-delete"
+		}
+		var targets []json.RawMessage
+		if err := c.decode("refs", &targets); err != nil {
+			return nil, err
+		}
+		outcomes := make([]any, 0, len(targets))
+		deleted := map[string]bool{}
+		for _, id := range result.DeletedIDs {
+			deleted[id] = true
+		}
+		for i, ref := range targets {
+			state := status
+			if !deleted[ids[i]] {
+				state = "skipped"
+			}
+			outcomes = append(outcomes, map[string]any{"ref": ref, "status": state})
+		}
+		return bdpAnnotatedResult{Value: outcomes, Metadata: map[string]any{"beads.delete": report}}, nil
+	}
 	return report, nil
 }
 
 // Server-maintained blocked state has no remote repair operation. Advertise
 // ownership explicitly so no client mistakes this answer for a repair.
-func (s *Server) bdpBlockedMaintenance(_ *http.Request, _ *bdpPkgCall) (any, error) {
+func (s *Server) bdpBlockedMaintenance(_ *http.Request, c *bdpPkgCall) (any, error) {
+	if c.op.Path == "issue/recomputeBlocked" {
+		return bdpAnnotatedResult{Value: map[string]int{"corrected": 0}, Metadata: map[string]any{"beads.maintainedBy": storage.BlockedMaintainedByServer}}, nil
+	}
 	return map[string]string{"maintainedBy": storage.BlockedMaintainedByServer}, nil
 }
 
@@ -545,6 +675,9 @@ func (s *Server) bdpLifecycleSweep(r *http.Request, c *bdpPkgCall) (any, error) 
 		if err := c.decode(name, dest); err != nil {
 			return nil, err
 		}
+	}
+	if c.op.Path == "issue/purge" && (force || c.has("olderThan")) {
+		return nil, bdpInvalid("force", "only previews without an age filter are supported")
 	}
 	if c.op.Path == "issue/pruneSweep" || c.op.Path == "issue/purgeSweep" {
 		if !force || dry || !c.has("dryRun") {
@@ -572,7 +705,14 @@ func (s *Server) bdpLifecycleSweep(r *http.Request, c *bdpPkgCall) (any, error) 
 	if err != nil {
 		return nil, err
 	}
-	return role.Sweep(r.Context(), req)
+	result, err := role.Sweep(r.Context(), req)
+	if err != nil {
+		return nil, err
+	}
+	if c.op.Path == "issue/purge" {
+		return bdpAnnotatedResult{Value: map[string]int{"purged": result.Swept, "dependencies": result.Dependencies, "events": result.Events, "pinnedSkipped": result.Skipped.Pinned}, Metadata: map[string]any{"beads.purge": result}}, nil
+	}
+	return result, nil
 }
 
 // Mark only members actually present on the wire. Null clears the optional
@@ -851,6 +991,9 @@ func bdpUnblockedAfterClose(r *http.Request, relations issueops.Relations, id st
 // bdpProposedUpdate receives the refs this type owns after BDP dispatch.
 // Refuse unsupported parameters before writing, including any unhandled guard.
 func (s *Server) bdpProposedUpdate(r *http.Request, c *bdpPkgCall) (any, error) {
+	if c.has("precondition") {
+		return s.bdpResolveGate(r, c)
+	}
 	for _, k := range c.order {
 		switch k {
 		case "refs", "claim", "priority", "ifRevision", "ifStatus", "ifAssignee", "force":
@@ -871,4 +1014,29 @@ func (s *Server) bdpProposedUpdate(r *http.Request, c *bdpPkgCall) (any, error) 
 		return nil, err
 	}
 	return []any{map[string]any{"ref": refs[0], "status": "updated", "resource": proposedIssueRep(issues[0])}}, nil
+}
+
+// Reject a filter we cannot honor before opening the lease reclaimer. A
+// dropped predicate would turn a scoped operation into a global sweep.
+func proposedReclaimGrace(c *bdpPkgCall) (time.Duration, error) {
+	if c.has("where") {
+		return 0, bdpInvalid("where", "filtered reclaim is unavailable")
+	}
+	if !c.has("olderThan") {
+		return 0, nil
+	}
+	var duration string
+	if err := c.decode("olderThan", &duration); err != nil {
+		return 0, err
+	}
+	value, ok := strings.CutPrefix(duration, "PT")
+	seconds, suffix := strings.CutSuffix(value, "S")
+	if !ok || !suffix || strings.Trim(seconds, "0123456789.") != "" {
+		return 0, bdpInvalid("olderThan", "expected a duration in seconds")
+	}
+	grace, err := time.ParseDuration(seconds + "s")
+	if err != nil || grace < 0 {
+		return 0, bdpInvalid("olderThan", "invalid grace period")
+	}
+	return grace, nil
 }

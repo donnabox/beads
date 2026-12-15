@@ -578,9 +578,10 @@ func (c *bdpCaptureWriter) Write(p []byte) (int, error) {
 
 // bdpReply is core.lumen#Reply.
 type bdpReply struct {
-	Outcome any    `json:"outcome"`
-	Cause   string `json:"cause"`
-	CallID  string `json:"callId"`
+	Outcome  any            `json:"outcome"`
+	Cause    string         `json:"cause"`
+	CallID   string         `json:"callId"`
+	Metadata map[string]any `json:"metadata,omitempty"`
 }
 
 type bdpSuccess struct {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -612,6 +613,19 @@ func runAsdesired(ctx context.Context, t httpclient.Target, path string, args []
 		return HandleErrorRespectJSON("%v", err)
 	}
 	operation := lifecycleMember(catalog, path)
+	if catalog.Pack == "proposed" {
+		switch path {
+		case desiredRemember:
+			operation = "memory/remember"
+			args = []wire.CallArgument{arg("text", body), arg("key", key)}
+		case desiredMemories:
+			if setting != "" {
+				return HandleErrorRespectJSON("memory search requires server support")
+			}
+			operation = "stdlib/list"
+			args = proposedMemoryArgs()
+		}
+	}
 	if catalog.Pack == "proposed" && path == desiredStateList {
 		operation = desiredLabels
 	}
@@ -621,10 +635,14 @@ func runAsdesired(ctx context.Context, t httpclient.Target, path string, args []
 		return HandleErrorRespectJSON("proposed stdlib/comment does not support --author")
 	}
 	op := catalog.Op(operation)
-	if op == nil || op.Safe == asdesiredWrite(path) {
+	write := asdesiredWrite(path)
+	if lifecycleOperation(path) {
+		write = !lifecycleMemberSafe(catalog, path)
+	}
+	if op == nil || op.Safe == write {
 		return HandleErrorRespectJSON("missing or mismatched catalog operation %s", path)
 	}
-	if asdesiredWrite(path) {
+	if write {
 		CheckReadonly(op.CLI)
 		if path != desiredForget && path != desiredConfigSet && path != desiredConfigUnset && strings.TrimSpace(caller) == "" {
 			return HandleErrorRespectJSON("%s requires an actor", path)
@@ -671,7 +689,39 @@ func runAsdesired(ctx context.Context, t httpclient.Target, path string, args []
 	if path == desiredRecall || path == desiredForget || path == desiredDepRemove {
 		policy = allowMissingInReply
 	}
-	gone, err := ws.callOp(ctx, op.Path, args, &valueJSON, policy)
+	wireArgs := args
+	preview := true
+	if op.Path == "issue/purge" {
+		wireArgs = []wire.CallArgument{arg("force", false)}
+		for _, a := range args {
+			switch a.Name {
+			case "dryRun":
+				continue
+			case "pattern", "limit", "retainIds", "wispsPlane":
+				wireArgs = append(wireArgs, a)
+			default:
+				return HandleErrorRespectJSON("unsupported purge parameter %s", a.Name)
+			}
+		}
+	}
+	if op.Path == "stdlib/delete" {
+		wireArgs = nil
+		var force, dry bool
+		for _, a := range args {
+			switch a.Name {
+			case "force":
+				force, _ = a.Value.(bool)
+			case "dryRun":
+				dry, _ = a.Value.(bool)
+			case "previewDetails": // native-only detail from Reply.metadata
+			default:
+				wireArgs = append(wireArgs, a)
+			}
+		}
+		preview = !force || dry
+		wireArgs = append(wireArgs, arg("dryRun", preview))
+	}
+	gone, err := ws.callOp(ctx, op.Path, wireArgs, &valueJSON, policy)
 	if err != nil {
 		return err
 	}
@@ -692,6 +742,31 @@ func runAsdesired(ctx context.Context, t httpclient.Target, path string, args []
 	}
 	if strings.HasPrefix(path, "issue/gate/") {
 		return printDesiredGates(ctx, path, valueJSON, ref, args)
+	}
+	if op.Path == "issue/recomputeBlocked" {
+		var report struct{ Corrected *int }
+		var maintained string
+		if json.Unmarshal(valueJSON, &report) != nil || report.Corrected == nil || *report.Corrected != 0 || json.Unmarshal(ws.replyMetadata["beads.maintainedBy"], &maintained) != nil || maintained != "server" {
+			return HandleErrorRespectJSON("missing server-maintained blocked status")
+		}
+	}
+	if op.Path == "issue/purge" {
+		var report struct{ Purged *int }
+		var detail struct {
+			Swept  *int
+			DryRun bool
+		}
+		raw := ws.replyMetadata["beads.purge"]
+		if json.Unmarshal(valueJSON, &report) != nil || report.Purged == nil || json.Unmarshal(raw, &detail) != nil || !detail.DryRun || detail.Swept == nil || *detail.Swept != *report.Purged {
+			return HandleErrorRespectJSON("invalid purge preview")
+		}
+		valueJSON = raw
+	}
+	if op.Path == "stdlib/delete" {
+		valueJSON, err = proposedDeleteReport(valueJSON, ws.replyMetadata["beads.delete"], refs, preview)
+		if err != nil {
+			return HandleErrorRespectJSON("%v", err)
+		}
 	}
 	if lifecycleOperation(path) {
 		return printLifecycle(path, valueJSON, ref, refs, args)
@@ -842,7 +917,16 @@ func runAsdesired(ctx context.Context, t httpclient.Target, path string, args []
 			Key, Value string
 			Replaced   bool
 		}
-		if err := json.Unmarshal(valueJSON, &result); err != nil {
+		if catalog.Pack == "proposed" {
+			var res proposedMemory
+			if err := json.Unmarshal(valueJSON, &res); err != nil {
+				return err
+			}
+			if res.Type != "memory/memory" || res.ID.ID != key || res.Body.Body == nil || res.Metadata.Replaced == nil {
+				return HandleErrorRespectJSON("invalid memory result")
+			}
+			result.Key, result.Value, result.Replaced = res.ID.ID, *res.Body.Body, *res.Metadata.Replaced
+		} else if err := json.Unmarshal(valueJSON, &result); err != nil {
 			return err
 		}
 		verb := "Remembered"
@@ -929,7 +1013,39 @@ func printAsdesiredProgress(id string, raw json.RawMessage) error {
 	})
 }
 
+type proposedMemory struct {
+	ID       wire.Ref
+	Type     string
+	Body     struct{ Body *string }
+	Metadata struct{ Replaced *bool }
+}
+
+func proposedMemoryArgs() []wire.CallArgument {
+	return []wire.CallArgument{arg("scope", nil), arg("where", map[string]any{"kind": "cond", "condition": map[string]any{"kind": "compare", "field": []string{"type"}, "op": "eq", "value": "memory/memory"}})}
+}
+
 func decodeDesiredMemories(raw json.RawMessage) (map[string]string, error) {
+	cat, err := bdpcatalog.Runtime()
+	if err != nil {
+		return nil, err
+	}
+	if cat.Pack == "proposed" {
+		var resources []proposedMemory
+		if err := json.Unmarshal(raw, &resources); err != nil {
+			return nil, err
+		}
+		out := make(map[string]string, len(resources))
+		for _, res := range resources {
+			if res.Type != "memory/memory" || res.ID.ID == "" || res.Body.Body == nil {
+				return nil, fmt.Errorf("invalid memory resource")
+			}
+			if _, ok := out[res.ID.ID]; ok {
+				return nil, fmt.Errorf("duplicate memory key")
+			}
+			out[res.ID.ID] = *res.Body.Body
+		}
+		return out, nil
+	}
 	var rows []struct{ Key, Value string }
 	if err := json.Unmarshal(raw, &rows); err != nil {
 		return nil, err
@@ -979,12 +1095,96 @@ func runDesiredGate(cmd *cobra.Command, args []string, path string, arity int) (
 		all, _ := cmd.Flags().GetBool("all")
 		limit, _ := cmd.Flags().GetInt("limit")
 		call = append(call, arg("all", all), arg("limit", limit))
+		if os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {
+			gates, err := desiredGateList(rootCtx, t, path, call)
+			if err != nil {
+				return true, HandleErrorRespectJSON("%v", err)
+			}
+			return true, outputJSON(gates)
+		}
+	}
+	if path == "issue/gate/wait" && os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {
+		ref, _ := call[0].Value.(wire.Ref)
+		if ref.Pinned() || ref.ID == "" {
+			return true, HandleErrorRespectJSON("gate add-waiter requires a local unversioned gate")
+		}
+		call[0].Name = "gate"
+		return true, proposedGateWrite(t, "issue/gate/addWaiter", call, currentActor())
+	}
+	if path == "issue/gate/resolve" && os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {
+		CheckReadonly("gate resolve")
+		actor := currentActor()
+		ref, _ := call[0].Value.(wire.Ref)
+		if ref.ID == "" || ref.Pinned() || actor == "" || t.ExpectProjectID == "" || cmd.Flags().Changed("reason") {
+			return true, HandleErrorRespectJSON("proposed gate resolve requires an actor, verified project and unversioned gate without --reason")
+		}
+		guard := []map[string]any{{"kind": "compare", "field": []string{"type"}, "op": "eq", "value": "issue/gate"}}
+		args := []wire.CallArgument{arg("refs", []wire.Ref{ref}), arg("precondition", guard), arg("status", "closed")}
+		raw, err := desiredViewCall(rootCtx, t, "issue/update", args, actor)
+		if err != nil {
+			return true, err
+		}
+		var result []struct {
+			Ref      wire.Ref
+			Status   string
+			Resource proposedIssueResource
+			Reason   string
+			Problem  struct{ Code, Detail string }
+		}
+		if err := json.Unmarshal(raw, &result); err != nil || len(result) != 1 || result[0].Ref != ref {
+			return true, HandleErrorRespectJSON("invalid gate update outcome for %s", ref.ID)
+		}
+		if result[0].Status != "updated" {
+			failure := result[0]
+			return true, HandleErrorRespectJSON("gate update for %s %s: %s %s %s", ref.ID, failure.Status, failure.Reason, failure.Problem.Code, failure.Problem.Detail)
+		}
+		var gate types.Issue
+		if result[0].Resource.decode(&gate) != nil || gate.ID != ref.ID || gate.IssueType != "gate" || gate.Status != types.StatusClosed {
+			return true, HandleErrorRespectJSON("gate %s was not resolved", ref.ID)
+		}
+		commandDidWrite.Store(true)
+		renderGateResolved(ref.ID, "")
+		return true, nil
 	}
 	if path == "issue/gate/resolve" && cmd.Flags().Changed("reason") {
 		reason, _ := cmd.Flags().GetString("reason")
 		call = append(call, arg("reason", reason))
 	}
 	return true, runAsdesired(rootCtx, t, path, call, false)
+}
+
+func proposedGateWrite(t httpclient.Target, path string, args []wire.CallArgument, actor string) error {
+	CheckReadonly(path)
+	if t.ExpectProjectID == "" || strings.TrimSpace(actor) == "" {
+		return HandleErrorRespectJSON("%s requires an actor and verified project", path)
+	}
+	var metadata map[string]json.RawMessage
+	raw, err := desiredViewCallWithMetadata(rootCtx, t, path, args, actor, &metadata)
+	if err != nil {
+		return err
+	}
+	var resource proposedIssueResource
+	var gate types.Issue
+	if json.Unmarshal(raw, &resource) != nil || resource.decode(&gate) != nil || gate.IssueType != "gate" {
+		return HandleErrorRespectJSON("invalid %s gate result", path)
+	}
+	if path == "issue/gate/create" {
+		commandDidWrite.Store(true)
+		return outputJSON(&gate)
+	}
+	ref, _ := args[0].Value.(wire.Ref)
+	waiter, _ := args[1].Value.(string)
+	var added *bool
+	if gate.ID != ref.ID || !slices.Contains(gate.Waiters, waiter) || json.Unmarshal(metadata["beads.waiterAdded"], &added) != nil || added == nil {
+		return HandleErrorRespectJSON("incomplete waiter result for %s", ref.ID)
+	}
+	if *added {
+		commandDidWrite.Store(true)
+		renderGateWaiterAdded(gate.ID, waiter)
+	} else {
+		renderGateWaiterAlready(gate.ID)
+	}
+	return nil
 }
 
 func printDesiredGates(ctx context.Context, path string, raw json.RawMessage, ref wire.Ref, args []wire.CallArgument) error {
@@ -1136,6 +1336,21 @@ func desiredCreateGate(cmd *cobra.Command, run asbuiltRunner) error {
 		return HandleErrorRespectJSON("%v", err)
 	}
 	gate := buildGateIssue(in, target.ID)
+	if os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {
+		if target.ID == "" || target.Pinned() || in.gateType != "human" || in.awaitID != "" || in.timeout != 0 || in.repo != "" {
+			return HandleErrorRespectJSON("proposed gate create requires a human gate and an unversioned target without external conditions")
+		}
+		t, ok := asdesiredTarget()
+		if !ok || !jsonOutput {
+			return HandleErrorRespectJSON("proposed gate creation requires a connected BDP workspace and --json")
+		}
+		args := []wire.CallArgument{arg("blocks", target)}
+		if in.reason != "" {
+			args = append(args, arg("reason", in.reason))
+		}
+		args = append(args, arg("title", gate.Title), arg("type", in.gateType))
+		return proposedGateWrite(t, "issue/gate/create", args, gate.CreatedBy)
+	}
 	params := []wire.CallArgument{arg("ref", target), arg("title", gate.Title), arg("creator", gate.CreatedBy), arg("owner", gate.Owner)}
 	if in.reason != "" {
 		params = append(params, arg("reason", in.reason))

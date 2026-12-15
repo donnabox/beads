@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"os"
 	"sort"
+	"strings"
 
 	"github.com/steveyegge/beads/internal/storage/depid"
 	"github.com/steveyegge/beads/internal/types"
@@ -538,6 +540,113 @@ func (s *Server) bdpDesiredMoleculeReady(r *http.Request, id string) (any, error
 	return map[string]any{"molecule_id": id, "molecule_title": view.Graph.Root.Title, "total_steps": view.Analysis.TotalSteps, "ready_steps": len(steps), "steps": steps, "parallel_groups": view.Analysis.ParallelGroups}, nil
 }
 
+// proposedExport frames the hydrated rows as Core ExportRecord values.
+// This unversioned scope cannot resume a truncated backup.
+func (s *Server) proposedExport(r *http.Request, c *bdpPkgCall, limit *int, reader issueops.Reader, edges issueops.EdgeReader) (any, error) {
+	if limit != nil && *limit > 0 {
+		return nil, bdpInvalid("limit", "partial exports are unavailable")
+	}
+	var include, noMemories, revisions, scrub bool
+	for name, dest := range map[string]*bool{"includeMemories": &include, "noMemories": &noMemories, "revisions": &revisions, "scrub": &scrub} {
+		if err := c.decode(name, dest); err != nil {
+			return nil, err
+		}
+	}
+	if revisions || scrub {
+		return nil, bdpInvalid("export", "revision export and server-side scrubbing are unavailable")
+	}
+	var predicate proposedPredicate
+	if c.has("where") {
+		var err error
+		predicate, err = parseProposedPredicate(c.raw("where"), 0)
+		if err != nil {
+			return nil, err
+		}
+	}
+	var excluded []string
+	if err := c.decode("excludeOwner", &excluded); err != nil {
+		return nil, err
+	}
+	settings, err := s.workspaceConfig(r)
+	if err != nil {
+		return nil, err
+	}
+	for _, key := range []string{"export.exclude_owners", "export.exclude_owner"} {
+		entry, err := settings.GetSetting(r.Context(), issueops.GetSettingRequest{Key: key})
+		if err != nil {
+			return nil, err
+		}
+		owners := []string{entry.Value}
+		if key == "export.exclude_owners" {
+			owners = strings.Split(entry.Value, ",")
+		}
+		for _, o := range owners {
+			if o = strings.TrimSpace(o); o != "" {
+				excluded = append(excluded, o)
+			}
+		}
+	}
+	begin := map[string]any{"kind": "export-begin", "scope": bdpBase(r), "cursor": "0"}
+	if predicate != nil || len(excluded) > 0 {
+		begin["filtered"] = true
+	}
+	if s.cfg.EventsJournalEnabled {
+		journal, err := s.eventsJournalCursor(r)
+		if err != nil {
+			return nil, err
+		}
+		head, err := journal.ReadEventsJournalPage(r.Context(), math.MaxInt64, 1)
+		if err != nil {
+			return nil, err
+		}
+		begin["cursor"] = fmt.Sprint(head.Head)
+		begin["changeOrdinal"] = head.Head
+	}
+	rows, err := issueops.ReadExport(r.Context(), reader, edges, issueops.ExportRequest{All: true})
+	if err != nil {
+		return nil, err
+	}
+	records := []any{begin}
+	for _, row := range rows {
+		if contains(excluded, row.Issue.CreatedBy) {
+			continue
+		}
+		rep := proposedIssueRep(row.Issue)
+		rep.Body["dependencyCount"] = row.DependencyCount
+		rep.Body["dependentCount"] = row.DependentCount
+		rep.Body["commentCount"] = row.CommentCount
+		if predicate != nil {
+			g, err := bdpGeneric(rep)
+			if err != nil {
+				return nil, err
+			}
+			if !predicate(g) {
+				continue
+			}
+		}
+		records = append(records, rep)
+	}
+	if include && !noMemories {
+		mem, err := s.memories(r)
+		if err != nil {
+			return nil, err
+		}
+		result, err := mem.List(r.Context(), memoryops.ListRequest{})
+		if err != nil {
+			return nil, err
+		}
+		keys := make([]string, 0, len(result.Memories))
+		for key := range result.Memories {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			records = append(records, bdpIssueRep{ID: bdpRepID{ID: key}, Type: "memory/memory", Body: map[string]any{"body": result.Memories[key]}})
+		}
+	}
+	return append(records, bdpExportEnd{Kind: "export-end", Count: len(records) - 1}), nil
+}
+
 func (s *Server) bdpDesiredExport(r *http.Request, c *bdpPkgCall, limit *int) (any, error) {
 	reader, err := s.reader(r)
 	if err != nil {
@@ -546,6 +655,9 @@ func (s *Server) bdpDesiredExport(r *http.Request, c *bdpPkgCall, limit *int) (a
 	edges, err := s.edgeReader(r)
 	if err != nil {
 		return nil, err
+	}
+	if os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {
+		return s.proposedExport(r, c, limit, reader, edges)
 	}
 	var req issueops.ExportRequest
 	var includeMemories bool
@@ -663,9 +775,25 @@ func init() {
 }
 
 func (s *Server) bdpDesiredMolecule(r *http.Request, c *bdpPkgCall) (any, error) {
-	id, err := c.localID()
-	if err != nil {
-		return nil, err
+	proposedBurn := c.op.Path == "issue/mol/burn" && os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1"
+	var id string
+	var target bdpRef
+	if proposedBurn {
+		var refs []bdpRef
+		if err := c.decode("refs", &refs); err != nil {
+			return nil, err
+		}
+		if len(refs) != 1 || !refs[0].local(c.base) || refs[0].ID == "" || refs[0].Rev != "" {
+			return nil, bdpInvalid("refs", "supply one local molecule without a revision")
+		}
+		target = refs[0]
+		id = target.ID
+	} else {
+		var err error
+		id, err = c.localID()
+		if err != nil {
+			return nil, err
+		}
 	}
 	if c.op.Path == "issue/mol/distillGraph" {
 		var name string
@@ -706,6 +834,9 @@ func (s *Server) bdpDesiredMolecule(r *http.Request, c *bdpPkgCall) (any, error)
 			}
 		}
 		if len(ids) == 0 {
+			if os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {
+				return proposedIssueRep(graph.Root), nil
+			}
 			return map[string]any{"molecule_id": id, "digest_id": "", "squashed_ids": nil, "squashed_count": 0, "deleted_count": 0, "kept_children": false}, nil
 		}
 		// BatchApplier can atomically create, parent and close the digest. It
@@ -727,9 +858,29 @@ func (s *Server) bdpDesiredMolecule(r *http.Request, c *bdpPkgCall) (any, error)
 		if err != nil {
 			return nil, err
 		}
+		var reader issueops.Reader
+		if os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {
+			reader, err = s.reader(r)
+			if err != nil {
+				return nil, err
+			}
+		}
 		result, err := applier.ApplyBatch(r.Context(), plan)
 		if err != nil {
 			return nil, err
+		}
+		if reader != nil {
+			row, err := reader.Get(r.Context(), issueops.GetRequest{ID: result.Keys[key.Key]})
+			if err != nil {
+				return nil, err
+			}
+			rep := proposedIssueRep(&row.Issue)
+			refs := make([]bdpRef, 0, len(ids))
+			for _, child := range ids {
+				refs = append(refs, bdpRef{ID: child})
+			}
+			rep.Body["squashed"] = refs
+			return rep, nil
 		}
 		return map[string]any{"molecule_id": id, "digest_id": result.Keys[key.Key], "squashed_ids": ids, "squashed_count": len(ids), "deleted_count": 0, "kept_children": true}, nil
 	case "issue/mol/burn":
@@ -737,7 +888,16 @@ func (s *Server) bdpDesiredMolecule(r *http.Request, c *bdpPkgCall) (any, error)
 		if err := c.decode("force", &force); err != nil {
 			return nil, err
 		}
-		if !force {
+		var yes bool
+		if proposedBurn {
+			if graph.Root.IssueType != types.TypeMolecule {
+				return nil, bdpInvalid("refs", "expected a molecule")
+			}
+			if err := c.decode("yes", &yes); err != nil {
+				return nil, err
+			}
+		}
+		if !force && !yes {
 			return nil, bdpInvalid("force", "explicit confirmation required")
 		}
 		ids := make([]string, 0, len(graph.Issues))
@@ -754,10 +914,22 @@ func (s *Server) bdpDesiredMolecule(r *http.Request, c *bdpPkgCall) (any, error)
 		if err != nil {
 			return nil, err
 		}
+		report := map[string]any{"deleted": ids, "deleted_count": result.Deleted, "dependencies_removed": result.Dependencies, "labels_removed": result.Labels, "events_removed": result.Events, "references_updated": result.ReferencesUpdated, "orphaned_issues": result.Orphaned, "deleted_ids": result.DeletedIDs}
 		if graph.Root.Ephemeral {
-			return map[string]any{"molecule_id": id, "deleted_ids": ids, "deleted_count": result.Deleted}, nil
+			report = map[string]any{"molecule_id": id, "deleted_ids": ids, "deleted_count": result.Deleted}
 		}
-		return map[string]any{"deleted": ids, "deleted_count": result.Deleted, "dependencies_removed": result.Dependencies, "labels_removed": result.Labels, "events_removed": result.Events, "references_updated": result.ReferencesUpdated, "orphaned_issues": result.Orphaned, "deleted_ids": result.DeletedIDs}, nil
+		if proposedBurn {
+			retired := make([]bdpRef, 0, len(result.DeletedIDs))
+			for _, deleted := range result.DeletedIDs {
+				retired = append(retired, bdpRef{ID: deleted})
+			}
+			if graph.Root.Ephemeral {
+				report["deleted_ids"] = result.DeletedIDs
+			}
+			outcomes := []map[string]any{{"ref": target, "status": "deleted", "retired": retired}}
+			return bdpAnnotatedResult{Value: outcomes, Metadata: map[string]any{"beads.burn": report}}, nil
+		}
+		return report, nil
 	}
 	return nil, bdpInvalid("operation", "unknown molecule operation")
 }
@@ -787,12 +959,15 @@ func (s *Server) proposedReady(r *http.Request, c *bdpPkgCall, limit *int) (any,
 		for _, step := range view.Ready {
 			rep := proposedIssueRep(step)
 			rep.Body["parallelInfo"] = view.Analysis.Steps[step.ID]
-			rep.Body["moleculeTitle"] = view.Graph.Root.Title
-			rep.Body["totalSteps"] = view.Analysis.TotalSteps
-			rep.Body["parallelGroups"] = view.Analysis.ParallelGroups
 			out = append(out, rep)
 		}
-		return out, nil
+		// A ready set can be empty. Keep the shared summary independent of
+		// the individual steps so it is always available, exactly once.
+		summary := map[string]any{
+			"moleculeId": id, "moleculeTitle": view.Graph.Root.Title,
+			"totalSteps": view.Analysis.TotalSteps, "parallelGroups": view.Analysis.ParallelGroups,
+		}
+		return bdpAnnotatedResult{Value: out, Metadata: map[string]any{"beads.readyMolecule": summary}}, nil
 	}
 	req := issueops.ReadyRequest{Sort: "priority", Limit: limit}
 	if err := c.decode("sort", &req.Sort); err != nil {
@@ -951,7 +1126,66 @@ func (s *Server) proposedList(r *http.Request, c *bdpPkgCall, limit *int) (any, 
 	if rows.HasMore {
 		return nil, bdpFail("limit-exceeded", "incomplete listing")
 	}
-	return proposedRows(rows, predicate, limit)
+	result, err := proposedRows(rows, predicate, limit)
+	if err != nil {
+		return nil, err
+	}
+	if c.op.Path == "stdlib/list" && limit == nil {
+		if pattern := proposedPrunePattern(c.raw("where")); pattern != "" {
+			role, err := s.sweeper(r)
+			if err != nil {
+				return nil, err
+			}
+			if role != nil {
+				preview, err := role.Sweep(r.Context(), issueops.SweepRequest{
+					Tier: issueops.SweepDurable, IDPattern: pattern, DryRun: true,
+					ProtectLiveDependents: true, ProtectReferenced: true,
+				})
+				if err != nil {
+					return nil, err
+				}
+				return bdpAnnotatedResult{Value: result, Metadata: map[string]any{"beads.prunePreview": preview}}, nil
+			}
+		}
+	}
+	return result, nil
+}
+
+// proposedPrunePattern recognizes only complete durable sweep scopes. A
+// legacy typed wisp may have durable storage but belongs to purge, not prune.
+func proposedPrunePattern(raw json.RawMessage) string {
+	var expr struct {
+		Kind string
+		Of   []struct {
+			Kind      string
+			Condition json.RawMessage
+		}
+	}
+	if json.Unmarshal(raw, &expr) != nil || expr.Kind != "all" || len(expr.Of) != 4 {
+		return ""
+	}
+	var durable, closed, untyped bool
+	var pattern string
+	for _, term := range expr.Of {
+		c, err := bdpParseCondition(term.Condition)
+		if term.Kind != "cond" || err != nil {
+			return ""
+		}
+		switch {
+		case len(c.field) == 1 && c.field[0] == "storageClass":
+			durable = c.kind == "compare" && c.op == "eq" && c.value == "durable"
+		case len(c.field) == 2 && c.field[0] == "body" && c.field[1] == "status":
+			closed = c.kind == "compare" && c.op == "eq" && c.value == "closed"
+		case len(c.field) == 2 && c.field[0] == "body" && c.field[1] == "wispType":
+			untyped = c.kind == "missing"
+		case len(c.field) == 2 && c.field[0] == "id" && c.field[1] == "id" && c.kind == "matches" && c.using == "glob":
+			pattern = c.pattern
+		}
+	}
+	if !durable || !closed || !untyped {
+		return ""
+	}
+	return pattern
 }
 
 func proposedRows(rows issueops.IssuePage, predicate proposedPredicate, limit *int) ([]bdpIssueRep, error) {

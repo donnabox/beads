@@ -57,6 +57,9 @@ func init() {
 			if !ok || (t.V0NotOffered && (cmd == createCmd || cmd == updateCmd || cmd == deleteCmd)) {
 				return native(cmd, words)
 			}
+			if path == "issue/prunePreview" && os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {
+				return proposedPrunePreview(t, cmd, words)
+			}
 			return bindLifecycle(cmd, path, words, func(path string, args []wire.CallArgument) error {
 				return runAsdesired(rootCtx, t, path, args, false)
 			})
@@ -169,13 +172,32 @@ func mountLifecycle(top *cobra.Command, catalog *bdpcatalog.Catalog, run asbuilt
 func lifecycleMember(c *bdpcatalog.Catalog, path string) string {
 	if c.Pack == "proposed" {
 		switch path {
+		case "issue/human/dismiss", "issue/todo/done":
+			return "issue/close"
 		case "issue/updateOne":
 			return "issue/update"
+		case "issue/deleteOne":
+			return "stdlib/delete"
+		case "issue/createGraph":
+			return "stdlib/createGraph"
+		case "issue/blockedMaintenance":
+			return "issue/recomputeBlocked"
+		case "issue/purgePreview":
+			return "issue/purge"
 		case "issue/createOne":
 			return "issue/create"
 		}
 	}
 	return path
+}
+
+// Proposed purge and recompute are write-capable operations even when the
+// requested preview or server-maintained projection changes no rows.
+func lifecycleMemberSafe(c *bdpcatalog.Catalog, path string) bool {
+	if c.Pack == "proposed" && (path == "issue/purgePreview" || path == "issue/blockedMaintenance") {
+		return false
+	}
+	return lifecycleReadOnly(path)
 }
 
 func bindLifecycle(cmd *cobra.Command, path string, words []string, run asbuiltRunner) error {
@@ -190,7 +212,7 @@ func bindLifecycle(cmd *cobra.Command, path string, words []string, run asbuiltR
 		path = "issue/createGraph"
 	}
 	op := catalog.Op(lifecycleMember(catalog, path))
-	if op == nil || op.Safe != lifecycleReadOnly(path) {
+	if op == nil || op.Safe != lifecycleMemberSafe(catalog, path) {
 		return fmt.Errorf("missing write operation %s", path)
 	}
 	// Reject unsupported native flags before making a call. In particular a
@@ -220,6 +242,9 @@ func bindLifecycle(cmd *cobra.Command, path string, words []string, run asbuiltR
 			return
 		case "older-than":
 			name = "graceNanos"
+			if catalog.Pack == "proposed" && path == "issue/reclaim" {
+				name = "olderThan"
+			}
 		case "dry-run":
 			name = "dryRun"
 		case "graph":
@@ -244,6 +269,9 @@ func bindLifecycle(cmd *cobra.Command, path string, words []string, run asbuiltR
 			if path == "issue/reclaim" {
 				return
 			}
+		}
+		if path == "issue/deleteOne" && name == "force" {
+			return
 		}
 		if op.Param(name) == nil && name != "json" {
 			unsupported = flag.Name
@@ -297,6 +325,9 @@ func bindLifecycle(cmd *cobra.Command, path string, words []string, run asbuiltR
 				add("limit", limit)
 			}
 			if force && !dry {
+				if catalog.Pack == "proposed" {
+					return HandleErrorRespectJSON("only purge previews are supported by this service")
+				}
 				path = strings.TrimSuffix(path, "Preview") + "Sweep"
 				add("force", true)
 			}
@@ -307,6 +338,25 @@ func bindLifecycle(cmd *cobra.Command, path string, words []string, run asbuiltR
 		grace, err := cmd.Flags().GetDuration("older-than")
 		if err != nil || grace < 0 {
 			return HandleErrorRespectJSON("invalid reclaim grace period")
+		}
+		if catalog.Pack == "proposed" {
+			filter, err := reclaimFilterFromFlags(cmd)
+			if err != nil {
+				return err
+			}
+			dry, _ := cmd.Flags().GetBool("dry-run")
+			if !filter.IsEmpty() || dry {
+				return HandleErrorRespectJSON("proposed reclaim does not support filters or previews")
+			}
+			sec := fmt.Sprintf("%d", grace/time.Second)
+			if frac := grace % time.Second; frac != 0 {
+				sec += "." + strings.TrimRight(fmt.Sprintf("%09d", frac), "0")
+			}
+			add("olderThan", "PT"+sec+"S")
+			if filter.AnyReplica {
+				add("anyReplica", true)
+			}
+			return run(path, args)
 		}
 		add("graceNanos", int64(grace))
 		filter, err := reclaimFilterFromFlags(cmd)
@@ -461,12 +511,31 @@ func bindLifecycle(cmd *cobra.Command, path string, words []string, run asbuiltR
 			add("reason", reason)
 		}
 	}
+	if catalog.Pack == "proposed" && (path == "issue/todo/done" || path == "issue/human/dismiss") {
+		reason := "Completed"
+		if path == "issue/human/dismiss" {
+			reason = "Dismissed"
+		}
+		for _, a := range args {
+			if a.Name == "reason" {
+				text := a.Value.(string)
+				if path == "issue/human/dismiss" {
+					reason += ": " + text
+				} else {
+					reason = text
+				}
+			}
+		}
+		args = []wire.CallArgument{arg("refs", []wire.Ref{ref}), arg("reason", reason), arg("force", true)}
+	}
 	return run(path, args)
 }
 
 func printLifecycle(path string, raw json.RawMessage, ref wire.Ref, refs []wire.Ref, args []wire.CallArgument) error {
 	if os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {
 		switch path {
+		case "issue/createGraph":
+			return printProposedGraphResult(raw, args)
 		case "issue/updateOne":
 			var outcomes []struct {
 				Ref      wire.Ref
@@ -487,7 +556,7 @@ func printLifecycle(path string, raw json.RawMessage, ref wire.Ref, refs []wire.
 			}
 			raw = append(append([]byte{'['}, out.Resource...), ']')
 			fallthrough
-		case "issue/assign", "issue/promote", "issue/reopen", "issue/close", "issue/createOne":
+		case "issue/assign", "issue/promote", "issue/reopen", "issue/close", "issue/createOne", "issue/human/dismiss", "issue/todo/done":
 			single := path == "issue/assign" || path == "issue/promote" || path == "issue/createOne"
 			if single {
 				raw = append(append([]byte{'['}, raw...), ']')
@@ -501,6 +570,13 @@ func printLifecycle(path string, raw json.RawMessage, ref wire.Ref, refs []wire.
 				issues[i] = row.Issue
 			}
 			var result any = issues
+			if path == "issue/human/dismiss" || path == "issue/todo/done" {
+				if len(refs) != 1 {
+					return fmt.Errorf("missing close target")
+				}
+				ref = refs[0]
+				single = true
+			}
 			if single {
 				if len(issues) != 1 {
 					return fmt.Errorf("expected one issue from %s", path)
@@ -742,6 +818,24 @@ func printLifecycle(path string, raw json.RawMessage, ref wire.Ref, refs []wire.
 		}
 		return outputJSON(map[string]any{"deleted": refs[0].ID, "dependencies_removed": result.Dependencies, "references_updated": result.ReferencesUpdated})
 	case "issue/reclaim":
+		if os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {
+			var resources []struct {
+				ID   wire.Ref
+				Body struct{ ReclaimedLease types.ReclaimedLease }
+			}
+			if err := json.Unmarshal(raw, &resources); err != nil {
+				return err
+			}
+			rows := make([]types.ReclaimedLease, 0, len(resources))
+			for _, r := range resources {
+				lease := r.Body.ReclaimedLease
+				if lease.ID == "" || lease.ID != r.ID.ID {
+					return fmt.Errorf("missing reclaimed lease details")
+				}
+				rows = append(rows, lease)
+			}
+			return renderReclaim(rows, false, false)
+		}
 		var rows []types.ReclaimedLease
 		if err := json.Unmarshal(raw, &rows); err != nil {
 			return err
@@ -814,12 +908,98 @@ type createOutputOptions struct {
 
 var lifecycleCreateOutput createOutputOptions
 
+type proposedGraphPlan struct {
+	Nodes []proposedGraphNode `json:"nodes"`
+	Edges []map[string]string `json:"edges"`
+}
+
+type proposedGraphNode struct {
+	Key  string         `json:"key"`
+	Type string         `json:"type"`
+	Body map[string]any `json:"body"`
+}
+
+// GraphPlan uses typed nodes and directed edges. Keep the explicit ID
+// request in the Beads create body and the plan-local key separate.
+func proposedGraphInput(raw []byte, plan GraphApplyPlan, owner string) (proposedGraphPlan, error) {
+	out := proposedGraphPlan{Edges: []map[string]string{}}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return out, err
+	}
+	for name := range fields {
+		if name != "nodes" {
+			return out, fmt.Errorf("unsupported graph field %q", name)
+		}
+	}
+	var nodes []map[string]json.RawMessage
+	if err := json.Unmarshal(fields["nodes"], &nodes); err != nil {
+		return out, err
+	}
+	if len(nodes) != len(plan.Nodes) {
+		return out, fmt.Errorf("invalid graph nodes")
+	}
+	for i, node := range plan.Nodes {
+		body := map[string]any{}
+		for k, v := range nodes[i] {
+			switch k {
+			case "key", "type", "parent", "parent_key":
+			case "title", "description", "id", "labels", "owner", "priority", "assignee":
+				body[k] = v
+			default:
+				return out, fmt.Errorf("unsupported field %q on graph node %s", k, node.Key)
+			}
+		}
+		if node.Owner == "" {
+			body["owner"] = owner
+		}
+		typ := types.IssueType(node.Type).Normalize()
+		if typ == "" {
+			typ = types.TypeTask
+		}
+		out.Nodes = append(out.Nodes, proposedGraphNode{Key: node.Key, Type: "issue/" + string(typ), Body: body})
+		if parent := node.effectiveParentKey(); parent != "" {
+			out.Edges = append(out.Edges, map[string]string{"type": "issue/parent-child", "source": node.Key, "target": parent})
+		}
+	}
+	return out, nil
+}
+
+func printProposedGraphResult(raw json.RawMessage, args []wire.CallArgument) error {
+	if len(args) != 1 {
+		return HandleErrorRespectJSON("missing graph plan")
+	}
+	plan, ok := args[0].Value.(proposedGraphPlan)
+	var answer struct {
+		IDs   map[string]wire.Ref
+		Edges []wire.Ref
+	}
+	if !ok || json.Unmarshal(raw, &answer) != nil || len(answer.IDs) != len(plan.Nodes) || len(answer.Edges) != len(plan.Edges) {
+		return HandleErrorRespectJSON("invalid graph result")
+	}
+	result := GraphApplyResult{IDs: map[string]string{}}
+	for _, node := range plan.Nodes {
+		ref := answer.IDs[node.Key]
+		if ref.ID == "" {
+			return HandleErrorRespectJSON("missing graph result for %s", node.Key)
+		}
+		result.IDs[node.Key] = ref.ID
+	}
+	for _, edge := range answer.Edges {
+		if edge.ID == "" {
+			return HandleErrorRespectJSON("missing graph relationship ID")
+		}
+	}
+	commandDidWrite.Store(true)
+	return printGraphApplyResult(&result)
+}
+
 func bindLifecycleCreate(cmd *cobra.Command, op *bdpcatalog.Operation, words []string, run asbuiltRunner) error {
 	args := []wire.CallArgument{{Name: "owner", Value: getOwner()}}
 	if op.Path == "issue/create" {
 		args = []wire.CallArgument{{Name: "scope", Value: nil}, {Name: "body", Value: map[string]string{"owner": getOwner()}}}
 	}
-	if op.Path == "issue/createGraph" {
+	if op.Path == "issue/createGraph" || op.Path == "stdlib/createGraph" {
 		if len(words) != 0 {
 			return HandleErrorRespectJSON("cannot specify both title and --graph")
 		}
@@ -828,8 +1008,10 @@ func bindLifecycleCreate(cmd *cobra.Command, op *bdpcatalog.Operation, words []s
 		if err != nil {
 			return HandleErrorRespectJSON("%v", err)
 		}
-		if err := op.Validate(op.Param("plan"), raw); err != nil {
-			return HandleErrorRespectJSON("invalid graph plan: %v", err)
+		if op.Path == "issue/createGraph" {
+			if err := op.Validate(op.Param("plan"), raw); err != nil {
+				return HandleErrorRespectJSON("invalid graph plan: %v", err)
+			}
 		}
 		var plan GraphApplyPlan
 		if err := json.Unmarshal(raw, &plan); err != nil {
@@ -847,6 +1029,23 @@ func bindLifecycleCreate(cmd *cobra.Command, op *bdpcatalog.Operation, words []s
 		}
 		if dry, _ := cmd.Flags().GetBool("dry-run"); dry {
 			return emitGraphApplyDryRun(&plan, opts)
+		}
+		if op.Path == "stdlib/createGraph" {
+			if opts.Force || opts.Ephemeral || opts.NoHistory {
+				return HandleErrorRespectJSON("proposed graph does not support force or storage overrides")
+			}
+			input, err := proposedGraphInput(raw, plan, getOwner())
+			if err != nil {
+				return HandleErrorRespectJSON("invalid graph plan: %v", err)
+			}
+			encoded, err := json.Marshal(input)
+			if err != nil {
+				return err
+			}
+			if err := op.Validate(op.Param("plan"), encoded); err != nil {
+				return HandleErrorRespectJSON("invalid graph plan: %v", err)
+			}
+			return run("issue/createGraph", []wire.CallArgument{{Name: "plan", Value: input}})
 		}
 		if opts.Force {
 			args = append(args, wire.CallArgument{Name: "force", Value: true})
@@ -1168,4 +1367,37 @@ func printLifecycleDeletion(raw json.RawMessage, ids []string, cascade, dry bool
 		}
 	}
 	return nil
+}
+
+// Native deletion reports include store counters that are not part of
+// DeleteOutcome. Require both the standard per-ref result and the Go service's
+// per-reply metadata. Neither a missing counter report nor a failed ref is success.
+func proposedDeleteReport(raw, report json.RawMessage, refs []wire.Ref, preview bool) (json.RawMessage, error) {
+	var outcomes []struct {
+		Ref    wire.Ref
+		Status string
+	}
+	if err := json.Unmarshal(raw, &outcomes); err != nil {
+		return nil, err
+	}
+	if len(refs) == 0 || len(refs) != len(outcomes) {
+		return nil, fmt.Errorf("unexpected delete outcome count")
+	}
+	status := "deleted"
+	if preview {
+		status = "would-delete"
+	}
+	for i, item := range outcomes {
+		if item.Ref.ID != refs[i].ID || item.Status != status {
+			return nil, fmt.Errorf("delete %s returned %s for %s", refs[i].ID, item.Status, item.Ref.ID)
+		}
+	}
+	var counts struct {
+		Dependencies, ReferencesUpdated *int
+		DryRun                          *bool
+	}
+	if json.Unmarshal(report, &counts) != nil || counts.Dependencies == nil || counts.ReferencesUpdated == nil || counts.DryRun == nil || *counts.DryRun != preview {
+		return nil, fmt.Errorf("missing or inconsistent native deletion report")
+	}
+	return report, nil
 }

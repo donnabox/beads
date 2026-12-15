@@ -360,6 +360,97 @@ func addDesiredMolecules(top *cobra.Command, c *bdpcatalog.Catalog, run asbuiltR
 	return nil
 }
 
+// proposedSquash receives the unchanged root when there was nothing to
+// squash, or the digest with its source children when a digest was created.
+func proposedSquash(t httpclient.Target, cmd *cobra.Command, ref wire.Ref) error {
+	CheckReadonly("mol squash")
+	actor := currentActor()
+	if actor == "" || t.ExpectProjectID == "" {
+		return HandleErrorRespectJSON("squash requires a verified project and actor")
+	}
+	args := []wire.CallArgument{arg("ref", ref)}
+	keep, _ := cmd.Flags().GetBool("keep-children")
+	summary, _ := cmd.Flags().GetString("summary")
+	if keep {
+		args = append(args, arg("keepChildren", true))
+	}
+	if summary != "" {
+		args = append(args, arg("summary", summary))
+	}
+	raw, err := desiredViewCall(rootCtx, t, "issue/mol/squash", args, actor)
+	if err != nil {
+		return err
+	}
+	var rep proposedIssueResource
+	if err := json.Unmarshal(raw, &rep); err != nil || rep.ID.ID == "" || rep.Body == nil {
+		return HandleErrorRespectJSON("invalid squash representation")
+	}
+	result := SquashResult{MoleculeID: ref.ID}
+	if rep.ID.ID != ref.ID {
+		var refs []wire.Ref
+		if !keep || json.Unmarshal(rep.Body["squashed"], &refs) != nil || len(refs) == 0 {
+			return HandleErrorRespectJSON("missing squash digest sources")
+		}
+		for _, source := range refs {
+			if source.ID == "" || source.Pinned() {
+				return HandleErrorRespectJSON("invalid squash source")
+			}
+			result.SquashedIDs = append(result.SquashedIDs, source.ID)
+		}
+		result.KeptChildren = true
+		result.SquashedCount = len(refs)
+		result.DigestID = rep.ID.ID
+		commandDidWrite.Store(true)
+	} else if !jsonOutput {
+		fmt.Fprintf(cmd.OutOrStdout(), "No ephemeral children found for molecule %s\n", ref.ID)
+		return nil
+	}
+	return renderSquashResult(&result)
+}
+
+// The standard outcome identifies retired resources. Native burn also
+// reports related rows deleted, carried separately in Reply metadata.
+func proposedBurn(t httpclient.Target, cmd *cobra.Command, ref wire.Ref) error {
+	CheckReadonly("mol burn")
+	force, _ := cmd.Flags().GetBool("force")
+	yes, _ := cmd.Flags().GetBool("yes")
+	if !force && !yes {
+		return HandleErrorRespectJSON("mol burn requires --force or --yes")
+	}
+	if !jsonOutput {
+		return HandleErrorRespectJSON("proposed mol burn requires --json")
+	}
+	actor := currentActor()
+	if actor == "" || t.ExpectProjectID == "" {
+		return HandleErrorRespectJSON("burn requires a verified project and actor")
+	}
+	args := []wire.CallArgument{arg("refs", []wire.Ref{ref}), arg("force", true)}
+	var meta map[string]json.RawMessage
+	raw, err := desiredViewCallWithMetadata(rootCtx, t, "issue/mol/burn", args, actor, &meta)
+	if err != nil {
+		return err
+	}
+	var outcomes []struct {
+		Ref     wire.Ref
+		Status  string
+		Retired []wire.Ref
+	}
+	if json.Unmarshal(raw, &outcomes) != nil || len(outcomes) != 1 || outcomes[0].Ref != ref || outcomes[0].Status != "deleted" {
+		return HandleErrorRespectJSON("missing or unsuccessful molecule deletion outcome")
+	}
+	report := meta["beads.burn"]
+	var result BurnResult
+	if json.Unmarshal(report, &result) != nil || result.DeletedCount == 0 || result.DeletedCount != len(outcomes[0].Retired) || len(result.DeletedIDs) != result.DeletedCount {
+		return HandleErrorRespectJSON("molecule deleted but the server returned an incomplete deletion report")
+	}
+	for i, v := range outcomes[0].Retired {
+		if v.ID == "" || v.Pinned() || v.ID != result.DeletedIDs[i] {
+			return HandleErrorRespectJSON("molecule deleted but the report disagrees with retired resources")
+		}
+	}
+	return printDesiredMolecule("issue/mol/burn", ref.ID, args, report)
+}
+
 func nativeDesiredMolecule(t httpclient.Target, cmd *cobra.Command, path string, argv []string) error {
 	if len(argv) != 1 && !(path == "issue/mol/distillGraph" && len(argv) == 2) {
 		return HandleErrorRespectJSON("expected one molecule id")
@@ -370,8 +461,16 @@ func nativeDesiredMolecule(t httpclient.Target, cmd *cobra.Command, path string,
 	}
 	args := []wire.CallArgument{arg("ref", ref)}
 	dry, _ := cmd.Flags().GetBool("dry-run")
+	if os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" && !dry {
+		switch path {
+		case "issue/mol/squash":
+			return proposedSquash(t, cmd, ref)
+		case "issue/mol/burn":
+			return proposedBurn(t, cmd, ref)
+		}
+	}
 	if dry || path == "issue/mol/distillGraph" {
-		if path == "issue/mol/distillGraph" && len(argv) == 2 && jsonOutput && len(bdpChangedFlags(cmd)) == 0 {
+		if os.Getenv("BD_EXPERIMENTAL_PROPOSED") != "1" && path == "issue/mol/distillGraph" && len(argv) == 2 && jsonOutput && len(bdpChangedFlags(cmd)) == 0 {
 			return runAsdesired(rootCtx, t, path, append(args, arg("name", argv[1])), false)
 		}
 		graph, err := desiredMolGraph(t, "issue/mol/show", ref)
@@ -527,6 +626,54 @@ type desiredCollectionPage struct {
 	Edges    map[string][]*types.Dependency `json:"edges"`
 	Targets  []*types.Issue                 `json:"targets"`
 	Blocking issueops.BlockingResult        `json:"blocking"`
+}
+
+// proposedPrunePreview asks for the entire durable closed cohort. Only the
+// server can account for incoming references, retained types and live edges.
+func proposedPrunePreview(t httpclient.Target, cmd *cobra.Command, words []string) error {
+	dry, _ := cmd.Flags().GetBool("dry-run")
+	pattern, _ := cmd.Flags().GetString("pattern")
+	if len(words) != 0 || !dry || pattern == "" || len(bdpChangedFlags(cmd, "pattern", "dry-run", "json")) != 0 {
+		return HandleErrorRespectJSON("proposed prune requires --dry-run --pattern <glob> without additional sweep options")
+	}
+	cond := func(c bdproute.Condition) any {
+		return map[string]any{"kind": "cond", "condition": c}
+	}
+	where := map[string]any{"kind": "all", "of": []any{
+		cond(bdproute.Condition{"kind": "compare", "field": []string{"storageClass"}, "op": "eq", "value": "durable"}),
+		cond(bdproute.Condition{"kind": "compare", "field": []string{"body", "status"}, "op": "eq", "value": "closed"}),
+		cond(bdproute.Condition{"kind": "missing", "field": []string{"body", "wispType"}}),
+		cond(bdproute.Condition{"kind": "matches", "field": []string{"id", "id"}, "pattern": pattern, "using": "glob"}),
+	}}
+	var meta map[string]json.RawMessage
+	raw, err := desiredViewCallWithMetadata(rootCtx, t, "stdlib/list", []wire.CallArgument{arg("scope", nil), arg("where", where)}, "", &meta)
+	if err != nil {
+		return err
+	}
+	var rows []proposedIssueResource
+	var preview issueops.SweepResult
+	report := meta["beads.prunePreview"]
+	if json.Unmarshal(raw, &rows) != nil || json.Unmarshal(report, &preview) != nil || !preview.DryRun || preview.RetainIDs || preview.Remaining != 0 {
+		return HandleErrorRespectJSON("server did not return a complete protected prune preview")
+	}
+	ids := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		var issue types.Issue
+		if row.decode(&issue) != nil || issue.Status != types.StatusClosed || row.StorageClass != "durable" || issue.WispType != "" || ids[issue.ID] || !workapi.MatchesSweepPattern(pattern, issue.ID) {
+			return HandleErrorRespectJSON("invalid durable closed issue in prune preview")
+		}
+		ids[issue.ID] = true
+	}
+	skip := preview.Skipped
+	if preview.Swept+skip.Pinned+skip.Referenced+skip.LiveDependent+skip.RetentionRequired+skip.UnknownClosedAt != len(ids) {
+		return HandleErrorRespectJSON("prune preview counts disagree with listed issues")
+	}
+	for _, id := range preview.ReferencedIDs {
+		if !ids[id] {
+			return HandleErrorRespectJSON("prune preview references an unlisted issue")
+		}
+	}
+	return printLifecycle("issue/prunePreview", report, wire.Ref{}, nil, []wire.CallArgument{arg("dryRun", true), arg("pattern", pattern)})
 }
 
 // proposedListArgs spells the native list defaults as a QueryExpr. A caller
@@ -981,6 +1128,24 @@ func renderDesiredList(cmd *cobra.Command, page desiredCollectionPage, issues []
 	return ui.ToPager(buf.String(), ui.PagerOptions{NoPager: in.noPager})
 }
 
+func proposedStatuses(t httpclient.Target) error {
+	var meta map[string]json.RawMessage
+	raw, err := desiredViewCallWithMetadata(rootCtx, t, desiredConfigList, nil, "", &meta)
+	if err != nil {
+		return err
+	}
+	if _, err := decodeDesiredSettings(raw); err != nil {
+		return err
+	}
+	// Raw status.custom can be stale or absent. Require the same effective
+	// workspace vocabulary that a direct read would have returned.
+	var custom []types.CustomStatus
+	if json.Unmarshal(meta["beads.customStatuses"], &custom) != nil || custom == nil {
+		return HandleErrorRespectJSON("server did not return effective custom statuses")
+	}
+	return renderStatuses(custom)
+}
+
 func proposedReady(t httpclient.Target, cmd *cobra.Command, in readyInput) error {
 	if extra := bdpChangedFlags(cmd, "json", "plain", "pretty", "flat", "sort", "limit", "include-deferred", "mol"); len(extra) > 0 || len(in.dirLabels) > 0 {
 		return HandleErrorRespectJSON("unsupported proposed ready filters: %v", extra)
@@ -1005,7 +1170,8 @@ func proposedReady(t httpclient.Target, cmd *cobra.Command, in readyInput) error
 			args = append(args, arg("sort", in.Sort))
 		}
 	}
-	raw, err := desiredViewCall(rootCtx, t, "issue/ready", args, currentActor())
+	var meta map[string]json.RawMessage
+	raw, err := desiredViewCallWithMetadata(rootCtx, t, "issue/ready", args, currentActor(), &meta)
 	if err != nil {
 		return err
 	}
@@ -1014,19 +1180,22 @@ func proposedReady(t httpclient.Target, cmd *cobra.Command, in readyInput) error
 		if err := json.Unmarshal(raw, &reps); err != nil {
 			return HandleErrorRespectJSON("%v", err)
 		}
-		if len(reps) == 0 {
-			return HandleErrorRespectJSON("empty ready set has no molecule summary")
+		var summary struct {
+			MoleculeID, MoleculeTitle string
+			TotalSteps                *int
+			ParallelGroups            map[string][]string
 		}
-		result := MoleculeReadyOutput{MoleculeID: in.molID, ReadySteps: len(reps)}
-		for i, rep := range reps {
+		if json.Unmarshal(meta["beads.readyMolecule"], &summary) != nil || summary.MoleculeID != in.molID || summary.TotalSteps == nil || *summary.TotalSteps < len(reps) {
+			return HandleErrorRespectJSON("invalid molecule summary")
+		}
+		result := MoleculeReadyOutput{
+			MoleculeID: summary.MoleculeID, MoleculeTitle: summary.MoleculeTitle,
+			TotalSteps: *summary.TotalSteps, ReadySteps: len(reps), ParallelGroups: summary.ParallelGroups,
+		}
+		for _, rep := range reps {
 			var info ParallelInfo
 			if err := json.Unmarshal(rep.Body["parallelInfo"], &info); err != nil || info.StepID != rep.ID.ID {
 				return HandleErrorRespectJSON("invalid molecule step")
-			}
-			if i == 0 {
-				if json.Unmarshal(rep.Body["moleculeTitle"], &result.MoleculeTitle) != nil || json.Unmarshal(rep.Body["totalSteps"], &result.TotalSteps) != nil || json.Unmarshal(rep.Body["parallelGroups"], &result.ParallelGroups) != nil {
-					return HandleErrorRespectJSON("invalid molecule summary")
-				}
 			}
 			issue := new(types.Issue)
 			if err := rep.decode(issue); err != nil {
@@ -1825,9 +1994,87 @@ func desiredOrphans(t httpclient.Target, cmd *cobra.Command) error {
 	return reportOrphans(rows, fix, details)
 }
 
+func proposedExport(t httpclient.Target, tests []string, limit int) error {
+	if limit != 0 {
+		return HandleErrorRespectJSON("partial exports are unavailable")
+	}
+	args := []wire.CallArgument{arg("scope", nil)}
+	var terms []any
+	for _, test := range tests {
+		cond, err := bdproute.ParseWhere(test)
+		if err != nil {
+			return HandleErrorRespectJSON("%v", err)
+		}
+		terms = append(terms, map[string]any{"kind": "cond", "condition": cond})
+	}
+	exclude := func(field []string, op string, value any) {
+		cond := bdproute.Condition{"kind": "compare", "field": field, "op": op, "value": value}
+		terms = append(terms, map[string]any{"kind": "not", "expr": map[string]any{"kind": "cond", "condition": cond}})
+	}
+	if !exportAll {
+		exclude([]string{"storageClass"}, "eq", "ephemeral")
+		exclude([]string{"body", "isTemplate"}, "eq", true)
+		if !exportIncludeInfra {
+			var infra []string
+			for _, name := range (workapi.ListConfig{}).InfraTypes() {
+				infra = append(infra, "issue/"+name)
+			}
+			exclude([]string{"type"}, "in", infra)
+		}
+	}
+	if len(terms) > 0 {
+		args = append(args, arg("where", map[string]any{"kind": "all", "of": terms}))
+	}
+	if len(exportExcludeOwners) > 0 {
+		args = append(args, arg("excludeOwner", exportExcludeOwners))
+	}
+	args = append(args, arg("includeMemories", (exportAll || exportIncludeMemories) && !exportNoMemories))
+	data, err := desiredViewRead(rootCtx, t, "stdlib/export", args)
+	if err != nil {
+		return err
+	}
+	var records []json.RawMessage
+	if json.Unmarshal(data, &records) != nil || len(records) < 2 {
+		return HandleErrorRespectJSON("invalid export framing")
+	}
+	var begin struct{ Kind string }
+	var end struct {
+		Kind  string
+		Count int
+	}
+	if json.Unmarshal(records[0], &begin) != nil || begin.Kind != "export-begin" || json.Unmarshal(records[len(records)-1], &end) != nil || end.Kind != "export-end" || end.Count != len(records)-2 {
+		return HandleErrorRespectJSON("incomplete export")
+	}
+	src := desiredExportSource{Memories: map[string]string{}}
+	for _, record := range records[1 : len(records)-1] {
+		var rep proposedIssueResource
+		if err := json.Unmarshal(record, &rep); err != nil {
+			return HandleErrorRespectJSON("%v", err)
+		}
+		if rep.typeName() == "memory/memory" {
+			var value string
+			if err := json.Unmarshal(rep.Body["body"], &value); err != nil {
+				return HandleErrorRespectJSON("%v", err)
+			}
+			src.Memories[rep.ID.ID] = value
+			continue
+		}
+		row := &types.IssueWithCounts{Issue: &types.Issue{}}
+		if err := rep.decode(row); err != nil {
+			return HandleErrorRespectJSON("%v", err)
+		}
+		src.Rows = append(src.Rows, issueops.ExportRow{Issue: row.Issue, DependencyCount: row.DependencyCount, DependentCount: row.DependentCount, CommentCount: row.CommentCount})
+	}
+	return runExportFromSource(rootCtx, &src)
+}
+
 func desiredExport(t httpclient.Target, cmd *cobra.Command) error {
 	flags := cmd.Flags()
 	if flags.Changed("output-mode") {
+		if os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {
+			return HandleErrorRespectJSON("proposed export does not support --output-mode")
+		}
+
 		if _, err := bdpOutputMode(cmd); err != nil {
 			return HandleErrorRespectJSON("%v", err)
 		}
@@ -1854,6 +2101,9 @@ func desiredExport(t httpclient.Target, cmd *cobra.Command) error {
 	}
 	args := []wire.CallArgument{arg("all", exportAll), arg("includeInfra", exportIncludeInfra), arg("includeMemories", (exportAll || exportIncludeMemories) && !exportNoMemories), arg("limit", limit)}
 	tests, _ := flags.GetStringArray("where")
+	if os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {
+		return proposedExport(t, tests, limit)
+	}
 	if len(tests) > 0 {
 		var conditions []bdproute.Condition
 		for _, test := range tests {
@@ -1876,7 +2126,59 @@ func desiredExport(t httpclient.Target, cmd *cobra.Command) error {
 	return runExportFromSource(rootCtx, &src)
 }
 
+// A MoleculeProgress carries step references. Native renderers need the
+// full issues and edges, so select the scope's computed subgraph instead.
+func proposedMolGraph(t httpclient.Target, ref wire.Ref) (*issueops.MoleculeGraph, error) {
+	args := []wire.CallArgument{arg("scope", nil), arg("refs", []wire.Ref{ref}), arg("select", map[string][]string{"include": {"/body/subgraph"}})}
+	raw, err := desiredViewRead(rootCtx, t, "stdlib/show", args)
+	if err != nil {
+		return nil, err
+	}
+	var reply struct {
+		Found []struct {
+			Ref      wire.Ref
+			Resource proposedIssueResource
+		}
+		Missing []struct{ Ref wire.Ref }
+	}
+	if err := json.Unmarshal(raw, &reply); err != nil {
+		return nil, HandleErrorRespectJSON("%v", err)
+	}
+	if len(reply.Missing) != 0 || len(reply.Found) != 1 || reply.Found[0].Ref != ref || reply.Found[0].Resource.ID.ID != ref.ID {
+		return nil, HandleErrorRespectJSON("missing or mismatched graph for %s", ref.ID)
+	}
+	var subgraph struct {
+		Nodes []proposedIssueResource
+		Edges []*types.Dependency
+	}
+	if err := json.Unmarshal(reply.Found[0].Resource.Body["subgraph"], &subgraph); err != nil || len(subgraph.Nodes) == 0 || subgraph.Nodes[0].ID.ID != ref.ID {
+		return nil, HandleErrorRespectJSON("invalid molecule graph for %s", ref.ID)
+	}
+	graph := &issueops.MoleculeGraph{Dependencies: subgraph.Edges, IssueMap: map[string]*types.Issue{}}
+	for _, node := range subgraph.Nodes {
+		issue := new(types.Issue)
+		if err := node.decode(issue); err != nil {
+			return nil, HandleErrorRespectJSON("%v", err)
+		}
+		if graph.IssueMap[issue.ID] != nil {
+			return nil, HandleErrorRespectJSON("duplicate node in molecule graph")
+		}
+		graph.Issues = append(graph.Issues, issue)
+		graph.IssueMap[issue.ID] = issue
+	}
+	for _, edge := range graph.Dependencies {
+		if edge == nil || graph.IssueMap[edge.IssueID] == nil || graph.IssueMap[edge.DependsOnID] == nil {
+			return nil, HandleErrorRespectJSON("invalid edge in molecule graph")
+		}
+	}
+	graph.Root = graph.Issues[0]
+	return graph, nil
+}
+
 func desiredMolGraph(t httpclient.Target, path string, ref wire.Ref) (*issueops.MoleculeGraph, error) {
+	if os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {
+		return proposedMolGraph(t, ref)
+	}
 	raw, err := desiredViewRead(rootCtx, t, path, []wire.CallArgument{arg("ref", ref)})
 	if err != nil {
 		return nil, err

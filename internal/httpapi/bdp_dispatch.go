@@ -410,10 +410,29 @@ type bdpRefGroup struct {
 // bdpDispatchRefs is stdlib/update or stdlib/delete: each ref to its
 // effective registration, the rest to the generic write.
 func (s *Server) bdpDispatchRefs(r *http.Request, g bdpRegistry, call *bdpPkgCall, verb string, resolved *bdpResolvedRefs) (any, error) {
+	proposedDelete := verb == "delete" && call.op.Authority == "urn:beads:proposed:stdlib"
+	if proposedDelete && call.has("precondition") {
+		return nil, bdpInvalid("precondition", "conditional deletion is unavailable")
+	}
 	if resolved == nil {
 		var err error
 		if resolved, err = s.bdpResolveRefs(r, call); err != nil {
 			return nil, err
+		}
+	}
+	// Validate the entire request before splitting into handlers. Otherwise
+	// a rejected ref could still cause its local siblings to be deleted.
+	if proposedDelete {
+		if len(resolved.refs) == 0 {
+			return nil, bdpInvalid("refs", "supply local issue IDs")
+		}
+		if len(resolved.refs) != 1 && call.has("ifRevision") {
+			return nil, bdpInvalid("ifRevision", "a revision guard requires exactly one ref")
+		}
+		for i, ref := range resolved.refs {
+			if !resolved.local[i] || ref.ID == "" || ref.Rev != "" {
+				return nil, bdpInvalid("refs", "item %d must be a local unversioned ID", i)
+			}
 		}
 	}
 	outcomes := make([]any, len(resolved.raw))
@@ -447,7 +466,14 @@ func (s *Server) bdpDispatchRefs(r *http.Request, g bdpRegistry, call *bdpPkgCal
 				result, err = s.bdpRegisteredRefs(r, g, sub, verb, bdpCutResolved(resolved, grp.at))
 			}
 		}
-		bdpSettleGroup(outcomes, resolved, grp, result, err)
+		// The generic delete processes this batch in one request. Its failure
+		// belongs to the whole call, not a fabricated DeleteOutcome per ref.
+		if proposedDelete && grp.own && len(groups) == 1 && err != nil {
+			return nil, err
+		}
+		if meta := bdpSettleGroup(outcomes, resolved, grp, result, err); meta != nil {
+			return bdpAnnotatedResult{Value: outcomes, Metadata: meta}, nil
+		}
 	}
 	return outcomes, nil
 }
@@ -508,7 +534,9 @@ func (s *Server) bdpRegisteredRefs(r *http.Request, g bdpRegistry, call *bdpPkgC
 		} else if sub, err = bdpRebind(sub, grp.op); err == nil {
 			result, err = s.bdpRegisteredRefs(r, g, sub, verb, bdpCutResolved(resolved, grp.at))
 		}
-		bdpSettleGroup(outcomes, resolved, grp, result, err)
+		if meta := bdpSettleGroup(outcomes, resolved, grp, result, err); meta != nil {
+			return bdpAnnotatedResult{Value: outcomes, Metadata: meta}, nil
+		}
 	}
 	return outcomes, nil
 }
@@ -547,20 +575,29 @@ func bdpCutResolved(resolved *bdpResolvedRefs, at []int) *bdpResolvedRefs {
 // bdpSettleGroup places a group's outcomes at its refs' positions. A group
 // that faulted, or answered other than one outcome per ref, settles each of
 // its refs `failed`.
-func bdpSettleGroup(outcomes []any, resolved *bdpResolvedRefs, grp *bdpRefGroup, result any, err error) {
+func bdpSettleGroup(outcomes []any, resolved *bdpResolvedRefs, grp *bdpRefGroup, result any, err error) map[string]any {
+	var meta map[string]any
+	if annotated, ok := result.(bdpAnnotatedResult); ok {
+		result = annotated.Value
+		// Only a single handler covering all refs may report call-wide effects.
+		if len(grp.at) == len(outcomes) {
+			meta = annotated.Metadata
+		}
+	}
 	if err == nil {
 		items, ok := bdpOutcomeList(result)
 		if ok && len(items) == len(grp.at) {
 			for j, i := range grp.at {
 				outcomes[i] = items[j]
 			}
-			return
+			return meta
 		}
 		err = fmt.Errorf("%s answered %d outcomes for %d refs", grp.op, len(items), len(grp.at))
 	}
 	for _, i := range grp.at {
 		outcomes[i] = bdpFailedOutcome(resolved.raw[i], err)
 	}
+	return nil
 }
 
 // bdpOutcomeList reads an implementation's answer as a list of outcomes.

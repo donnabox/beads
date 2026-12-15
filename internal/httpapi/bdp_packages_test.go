@@ -491,7 +491,7 @@ func TestBDPProposedMounts(t *testing.T) {
 			t.Errorf("missing proposed implementation %s", p)
 		}
 	}
-	for _, p := range []string{"issue/createOne", "issue/updateOne", "issue/reclaim", "issue/mol/burn", "issue/mol/squash"} {
+	for _, p := range []string{"issue/createOne", "issue/updateOne"} {
 		if ops[p] != nil {
 			t.Errorf("incompatible handler exposed for %s", p)
 		}
@@ -499,6 +499,21 @@ func TestBDPProposedMounts(t *testing.T) {
 	for p := range ops {
 		if bdpCatalog().Op(p) == nil {
 			t.Errorf("undeclared handler %s", p)
+		}
+	}
+}
+
+func TestBDPProposedReclaimGuards(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_PROPOSED", "1")
+	op := bdpCatalog().Op("issue/reclaim")
+	for _, args := range []map[string]json.RawMessage{
+		{"where": json.RawMessage(`{"kind":"all","of":[]}`)},
+		{"olderThan": json.RawMessage(`"PT9999999999999999S"`)},
+		{"olderThan": json.RawMessage(`"PT1.2.3S"`)},
+	} {
+		c := &bdpPkgCall{op: op, args: args}
+		if _, err := proposedReclaimGrace(c); err == nil {
+			t.Errorf("would reclaim with unsupported scope or duration: %s", args)
 		}
 	}
 }
