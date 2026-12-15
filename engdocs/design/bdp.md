@@ -189,26 +189,26 @@ v0 operations that this build's copy of the v0 document routes as a `GET`).
 
 ## Known gaps
 
-- **`call` does not honor `idempotencyKey` yet.** Core's
-  `Request.idempotencyKey` collapses a retried call onto its first effect.
-  bd serve reads the key but does not deduplicate on it, so a repeated
-  mutating call with the same key runs again (a second `createIssue` without
-  an explicit id, a second `addComment`). bd's own client never resends a
-  call that may have run: it resends, with the same key, only a replayable
-  read whose first attempt stalled or was reset, and a call the service
-  refused for its credential, which never ran
-  (`TestBDPCallsThatMayHaveRunAreNeverResent`). Another client must not rely
-  on the key against bd serve.
-- **No CI lane runs the BDP column.** No CI workflow sets
-  `BEADS_TEST_PROTOCOL=bdp`, so the served tiers over BDP
-  (`//internal/httpclient:httpclient_served_test`,
-  `//backend/http:http_served_test` and the corpus's
-  `//backend/http/corpus:corpus_served_test`) and the front-door matrix's
-  bdp expectations (`backend/http/e2e_connect_front_door_test.go`) run only
-  when someone runs them, for example
+- **Write replay is local to one server process.** For package operations
+  that are not declared safe, the server reserves the operation and
+  `Request.idempotencyKey` before dispatch. A matching retry waits for the
+  first result. The original status, call ID, cause and outcome remain
+  available for ten minutes after completion. A different envelope on the
+  same key is rejected before dispatch. The server holds at most 8,192
+  reservations and 64 MiB of reply data. When full it refuses new writes
+  instead of evicting live keys. If a handler panics or the reply cannot
+  fit, the reservation still prevents a second write within the window.
+  Check the effect independently if the reply is unavailable. A restart,
+  another server process or expiry loses the reservation. The `asbuilt`
+  bridge does not deduplicate calls. The native client continues to avoid
+  automatically resending a write that might have run.
+- **CI exercises selected BDP paths.** The Bazel workflow runs
+  `TestE2E_ProposedFrontDoor` for native commands and
+  `TestE2E_ReflectedProposedCRUD` for live discovery and calls. The
+  `TestE2E_AsdesiredFrontDoor` compatibility run uses an older catalog.
+  These checks do not cover every served tier with `BEADS_TEST_PROTOCOL=bdp`.
+  To run a served tier locally, use
   `bazel test //internal/httpclient:httpclient_served_test --config=embedded --test_env=BEADS_TEST_PROTOCOL=bdp`.
-  A v0 change can break them while CI stays green; CI's BDP coverage is the
-  unit tests and `TestE2E_ConnectDetectsTheProtocol`.
 
 ## For every engineer
 

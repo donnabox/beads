@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/steveyegge/beads/internal/storage"
 	"github.com/steveyegge/beads/issueops"
@@ -609,5 +610,115 @@ func TestBDPProposedUpdateFields(t *testing.T) {
 	c.order = append(c.order, "ttl")
 	if _, err := proposedUpdateFields(c); err == nil {
 		t.Fatal("unsupported field silently dropped")
+	}
+}
+
+// A repeated key must never call the comment writer twice, even if the first
+// HTTP reply was lost. Inspect both the actual role and the returned CallId.
+func TestBDPProposedCommentRetry(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_PROPOSED", "1")
+	comments := &roleCommenter{comment: storedComment("bd-1")}
+	ts := newTestServer(t, rolesConfig(Config{Protocol: ServeProtocolBDP, Commenter: comments}))
+	const op = "stdlib/comment"
+	const body = `{"arguments":{"target":{"id":"bd-1"},"body":"hello"},"idempotencyKey":"comment-1","provenance":{"principals":[{"id":"urn:beads:actor:tester"}]}}`
+	status, first := ts.bdpPkgCallRaw(t, op, body)
+	bdpSuccessValue(t, status, first)
+	if first["callId"] == nil {
+		t.Fatal("missing callId")
+	}
+	for _, retry := range []string{body, strings.Replace(body, `"target":{"id":"bd-1"},"body":"hello"`, `"body":"hello", "target":{"id":"bd-1"}`, 1)} {
+		status, replayed := ts.bdpPkgCallRaw(t, op, retry)
+		if status != 200 || !reflect.DeepEqual(first, replayed) || len(comments.commentRequests()) != 1 {
+			t.Fatalf("duplicate effect or different reply: %v %v %v", first, replayed, comments.commentRequests())
+		}
+	}
+	for _, other := range []string{strings.Replace(body, "hello", "different", 1), strings.Replace(body, "tester", "someone", 1)} {
+		status, problem := ts.bdpPkgCallRaw(t, op, other)
+		if status != 400 || problem["code"] != "invalid-parameter" || problem["outcome"] != nil || len(comments.commentRequests()) != 1 {
+			t.Fatalf("conflicting retry: %d %v", status, problem)
+		}
+	}
+	status, next := ts.bdpPkgCallRaw(t, op, strings.Replace(body, "comment-1", "comment-2", 1))
+	bdpSuccessValue(t, status, next)
+	if next["callId"] == first["callId"] || len(comments.commentRequests()) != 2 {
+		t.Fatalf("distinct key: %v", next)
+	}
+}
+
+type lostBDPReply struct{ bdpCaptureWriter }
+
+func (w *lostBDPReply) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func TestBDPProposedOverlappingRetry(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_PROPOSED", "1")
+	const op = "stdlib/comment"
+	const body = `{"arguments":{"target":{"id":"bd-1"},"body":"hello"},"idempotencyKey":"overlap"}`
+	var calls atomic.Int32
+	entered, release := make(chan struct{}), make(chan struct{})
+	probe := func(_ *Server, r *http.Request, _ *bdpPkgCall) (any, error) {
+		if calls.Add(1) == 1 {
+			close(entered)
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return nil, r.Context().Err()
+			}
+		}
+		return "saved", nil
+	}
+	ts := newTestServer(t, Config{Protocol: ServeProtocolBDP, bdpOps: map[string]bdpPackageOp{op: probe}})
+	handler := ts.bdpPackageCall(bdpCatalog().Op(op))
+	request := func(ctx context.Context) *http.Request {
+		req, err := http.NewRequestWithContext(ctx, "POST", ts.base+"/-/call", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return req
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	first := &lostBDPReply{bdpCaptureWriter{header: http.Header{}}}
+	req := request(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); handler(first, req) }()
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal("first call did not start")
+	}
+	// A waiter can cancel without disturbing the in-flight reservation.
+	abandoned, stop := context.WithCancel(ctx)
+	stop()
+	waiter := &bdpCaptureWriter{header: http.Header{}}
+	handler(waiter, request(abandoned))
+	if waiter.status != 503 || calls.Load() != 1 {
+		t.Fatalf("canceled retry: status %d, dispatches %d", waiter.status, calls.Load())
+	}
+	close(release)
+	<-done
+	status, reply := ts.bdpPkgCallRaw(t, op, body)
+	if first.status != 200 || bdpSuccessValue(t, status, reply) != "saved" || calls.Load() != 1 {
+		t.Fatalf("lost response triggered another write: %v", reply)
+	}
+}
+
+func TestBDPReplayWindow(t *testing.T) {
+	var m bdpReplays
+	now := time.Now()
+	key := bdpReplayKey{"stdlib/comment", "key"}
+	var hash [32]byte
+	entry, owner := m.reserve(key, hash, now)
+	if !owner {
+		t.Fatal("first caller did not reserve")
+	}
+	if got, owner := m.reserve(key, hash, now.Add(2*bdpReplayWindow)); owner || got != entry {
+		t.Fatal("in-flight call evicted")
+	}
+	m.finish(entry, nil, "")
+	if got, owner := m.reserve(key, hash, now); owner || got != entry || got.reply != nil {
+		t.Fatal("uncertain call was not protected")
+	}
+	if got, owner := m.reserve(key, hash, entry.expires); !owner || got == entry {
+		t.Fatal("expired slot not released")
 	}
 }

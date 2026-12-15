@@ -2112,6 +2112,21 @@ func TestE2E_ReflectedProposedCRUD(t *testing.T) {
 	run("issue/recomputeBlocked", `{}`, `{"corrected":0}`, "recompute-blocked")
 	run("issue/reclaim", `{}`, `[]`, "reclaim")
 	run("issue/purge", `{}`, `{"purged":0,"dependencies":0,"events":0}`, "purge")
+	// --readonly must stop after discovery, before any data operation.
+	local := frontDoorLocalSnapshot(side.dir)
+	counter.reset()
+	readOnly, err := frontDoorExec(ctx, bin, side, "", []string{"BD_EXPERIMENTAL_PROPOSED=1"}, "reflected", "--readonly", "delete", id, "--dryRun=false")
+	counter.mu.Lock()
+	wire := append([]string(nil), counter.wire...)
+	counter.mu.Unlock()
+	if err != nil || readOnly.code != 1 || !strings.Contains(readOnly.stderr, "read-only") || checkAsdesiredCall(wire, "stdlib/reflect", 1) != nil {
+		t.Fatalf("read-only delete: %s %v, requests %v", readOnly, err, wire)
+	}
+	unchanged(before)
+	if !reflect.DeepEqual(local, frontDoorLocalSnapshot(side.dir)) {
+		t.Fatal("read-only delete changed local state")
+	}
+
 	run("issue/update", `{"refs":[{"id":"e2e-reflected"}],"priority":1}`, `[{"status":"updated","resource":{"body":{"priority":1}}}]`, "update-issue", id, "--priority", "1")
 	row, err = store.GetIssue(ctx, id)
 	if err != nil || row.Priority != 1 {
@@ -2196,6 +2211,20 @@ func testReflectedDependencies(t *testing.T, store *embeddeddolt.EmbeddedDoltSto
 	}
 
 	run("issue/create", `{"scope":null,"requestedId":{"kind":"exact","value":"e2e-other"},"title":"Other"}`, `{"id":{"id":"e2e-other"}}`, "create-issue", "Other", "--id", `{"kind":"exact","value":"e2e-other"}`)
+	// The other issue is in progress and assigned. A filter dropped by
+	// either the projection or the service would return both issues.
+	const openTasks = `{"kind":"all","of":[
+  {"kind":"cond","condition":{"kind":"compare","field":["storageClass"],"op":"eq","value":"durable"}},
+  {"kind":"cond","condition":{"kind":"compare","field":["body","status"],"op":"eq","value":"open"}},
+  {"kind":"cond","condition":{"kind":"compare","field":["type"],"op":"eq","value":"issue/task"}}]}`
+	run("stdlib/count", `{"scope":null,"where":`+openTasks+`,"groupBy":["body","priority"]}`, `{"total":1,"groups":[{"key":2,"count":1}]}`,
+		"count", "--where", openTasks, "--groupBy", "body", "--groupBy", "priority")
+	const unassigned = `{"kind":"all","of":[
+  {"kind":"cond","condition":{"kind":"compare","field":["body","status"],"op":"in","value":["open"]}},
+  {"kind":"cond","condition":{"kind":"compare","field":["type"],"op":"eq","value":"issue/task"}},
+  {"kind":"cond","condition":{"kind":"missing","field":["body","assignee"]}}]}`
+	run("stdlib/list", `{"scope":null,"limit":3,"where":`+unassigned+`,"sort":[{"field":["id","id"],"direction":"asc"}]}`, `[{"id":{"id":"e2e-other"},"body":{"title":"Other","status":"open"}}]`,
+		"list", "--limit", "3", "--sort", `{"field":["id","id"],"direction":"asc"}`, "--where", unassigned)
 	const comment = `{"type":"stdlib/comment","body":{"target":{"id":"e2e-other"},"body":"Review now","author":"worker"}}`
 	run("stdlib/comment", `{"target":{"id":"e2e-other"},"body":"Review now"}`, comment, "comment", other, "Review now")
 	run("stdlib/comments", `{"scope":null,"ref":{"id":"e2e-other"}}`, "["+comment+"]", "comments", other)
@@ -2255,4 +2284,12 @@ func testReflectedGate(t *testing.T, store *embeddeddolt.EmbeddedDoltStore, run 
 	if row, err := store.GetIssue(t.Context(), id); err != nil || !reflect.DeepEqual(row.Waiters, []string{"alex"}) {
 		t.Fatalf("gate waiter: %v %v", row, err)
 	}
+	const gateType = `{"kind":"compare","field":["type"],"op":"eq","value":"issue/gate"}`
+	run("issue/update", fmt.Sprintf(`{"refs":[{"id":%q}],"status":"closed","precondition":[%s]}`, id, gateType),
+		fmt.Sprintf(`[{"ref":{"id":%q},"status":"updated","resource":{"type":"issue/gate","body":{"status":"closed"}}}]`, id),
+		"update-issue", id, "--precondition", gateType, "--status", "closed")
+	if row, err := store.GetIssue(t.Context(), id); err != nil || row.Status != types.StatusClosed {
+		t.Fatalf("gate closure: %v %v", row, err)
+	}
+
 }

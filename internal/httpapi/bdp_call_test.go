@@ -51,7 +51,7 @@ func (ts *testServer) send(t *testing.T, method, path, body string, headers map[
 func bdpCallBody(t *testing.T, args [][2]string) string {
 	t.Helper()
 	var b strings.Builder
-	b.WriteString(`{"idempotencyKey":"test-key","arguments":{`)
+	fmt.Fprintf(&b, `{"idempotencyKey":%q,"arguments":{`, bdpNewCallID())
 	for i, a := range args {
 		if i > 0 {
 			b.WriteByte(',')

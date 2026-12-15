@@ -968,6 +968,8 @@ func TestBDPDepAdd(t *testing.T) {
 			const body = `{"idempotencyKey":"k","arguments":{"source":{"id":"bd-1"},"target":{"id":"bd-2"}}}`
 			const prov = `"provenance":{"principals":[{"id":"urn:beads:actor:ann"}]},`
 			send := func(request, provenance string) (int, []byte) {
+				// Each independent validation case is a new invocation.
+				request = strings.Replace(request, `"idempotencyKey":"k"`, `"idempotencyKey":"`+bdpNewCallID()+`"`, 1)
 				status, _, raw := ts.bdpSend(t, http.MethodPost, "/"+bdpPackagePrefix+path+"/-/call", strings.Replace(request, "{", "{"+provenance, 1), nil)
 				return status, raw
 			}
@@ -1017,6 +1019,8 @@ func TestBDPDepRemove(t *testing.T) {
 	const body = `{"idempotencyKey":"k","arguments":{"source":{"id":"bd-1"},"target":{"id":"bd-2"}}}`
 	const prov = `"provenance":{"principals":[{"id":"urn:beads:actor:ann"}]},`
 	send := func(request, provenance string) (int, []byte) {
+		// Each independent validation case is a new invocation.
+		request = strings.Replace(request, `"idempotencyKey":"k"`, `"idempotencyKey":"`+bdpNewCallID()+`"`, 1)
 		status, _, raw := ts.bdpSend(t, http.MethodPost, "/"+bdpPackagePrefix+path+"/-/call", strings.Replace(request, "{", "{"+provenance, 1), nil)
 		return status, raw
 	}
@@ -1059,7 +1063,7 @@ func TestBDPHeartbeat(t *testing.T) {
 	const prov = `{"principals":[{"id":"urn:beads:actor:ann","displayName":"other"}]}`
 	send := func(extra string) (int, []byte) {
 		status, _, raw := ts.bdpSend(t, http.MethodPost, "/"+bdpPackagePrefix+path+"/-/call",
-			`{"idempotencyKey":"k","provenance":`+prov+`,"arguments":{"ref":{"id":"bd-1"}`+extra+`}}`, nil)
+			`{"idempotencyKey":"`+bdpNewCallID()+`","provenance":`+prov+`,"arguments":{"ref":{"id":"bd-1"}`+extra+`}}`, nil)
 		return status, raw
 	}
 	if status, raw := send(`,"ttl":"2h"`); status == http.StatusOK || len(h.heartbeatRequests()) != 0 {

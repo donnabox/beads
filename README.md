@@ -249,8 +249,12 @@ partial and the experiment is opt-in.
 This build uses the RC6 candidate's named call arguments. Upgrade both
 ends together. A request with no parameters sends `"arguments": {}`.
 The server rejects the old array form and duplicate parameter names before
-dispatch. Calls carry caller provenance in the request body. An idempotency
-key is required, but the server does not yet deduplicate repeated writes.
+dispatch. Calls carry caller provenance in the request body. Every call requires
+an idempotency key. For a proposed package write, retry the same request
+with the same key against the same running server within ten minutes to
+recover the original reply. Use a new key for a new edit. After a restart
+or once the window expires, check the stored state before retrying.
+The legacy `asbuilt` bridge does not provide this protection.
 
 For the live projection, set `BD_EXPERIMENTAL_PROPOSED=1` on both sides
 and try `bd reflected list --limit 10 --json` in the connected workspace.

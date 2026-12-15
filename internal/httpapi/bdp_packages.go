@@ -1139,10 +1139,14 @@ func (s *Server) bdpPackageCall(op *bdpcatalog.Operation) http.HandlerFunc {
 			s.failBDP(w, r, "invalid-parameter", problem)
 			return
 		}
-		value, err := s.bdpInvoke(req.attach(r), call)
 		if op.Authority == "urn:beads:proposed:"+op.Package {
 			w.Header().Set("X-Beads-Proposed-SHA256", op.Revision)
 		}
+		if !op.Safe {
+			s.bdpPackageWrite(w, r, req, call)
+			return
+		}
+		value, err := s.bdpInvoke(req.attach(r), call)
 		s.bdpAnswer(w, r, req, value, err)
 	}
 }

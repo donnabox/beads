@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/steveyegge/beads/internal/httpapi/spec"
 	"gopkg.in/yaml.v3"
@@ -212,15 +214,13 @@ func buildBDPCallTable(doc []byte, rows []route) (map[string]*bdpCallOp, error) 
 // bdpCallRequest is core.lumen#Request. Keep the original argument order
 // only for rebuilding asbuilt JSON bodies; binding is by exact name.
 type bdpCallRequest struct {
-	Arguments  map[string]json.RawMessage `json:"arguments"`
-	CausedBy   string                     `json:"causedBy,omitempty"`
-	CalledBy   string                     `json:"calledBy,omitempty"`
-	Provenance json.RawMessage            `json:"provenance,omitempty"`
-	Metadata   map[string]json.RawMessage `json:"metadata,omitempty"`
-	// IdempotencyKey is read but not honored yet: a repeated mutating call
-	// with the same key runs again (engdocs/design/bdp.md, "Known gaps").
-	IdempotencyKey string `json:"idempotencyKey"`
-	Async          bool   `json:"async,omitempty"`
+	Arguments      map[string]json.RawMessage `json:"arguments"`
+	CausedBy       string                     `json:"causedBy,omitempty"`
+	CalledBy       string                     `json:"calledBy,omitempty"`
+	Provenance     json.RawMessage            `json:"provenance,omitempty"`
+	Metadata       map[string]json.RawMessage `json:"metadata,omitempty"`
+	IdempotencyKey string                     `json:"idempotencyKey"`
+	Async          bool                       `json:"async,omitempty"`
 	order          []string
 	actor          string
 }
@@ -301,6 +301,9 @@ func (req *bdpCallRequest) UnmarshalJSON(data []byte) error {
 	}
 	if v.Arguments == nil || fields["idempotencyKey"] == nil {
 		return errors.New("a Request requires arguments and idempotencyKey")
+	}
+	if !bdpKeyPattern.MatchString(v.IdempotencyKey) {
+		return errors.New("invalid idempotencyKey")
 	}
 	*req = v
 	return nil
@@ -894,4 +897,121 @@ func bdpNewCallID() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:])
 	return base64.RawURLEncoding.EncodeToString(b[:])
+}
+
+var bdpKeyPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,256}$`)
+
+// Compound operations can write several records before returning a failure.
+// Reserve the key before dispatch and publish a complete reply before trying
+// to write it to the socket. Never re-enter the operation after a lost reply.
+// This window belongs to one server process, not to durable workspace state.
+const (
+	bdpReplayWindow  = 10 * time.Minute
+	bdpReplayEntries = 8192
+	bdpReplayBytes   = 64 << 20
+)
+
+type bdpReplayKey struct{ operation, key string }
+type bdpReplayEntry struct {
+	fingerprint [sha256.Size]byte
+	done        chan struct{}
+	expires     time.Time
+	status      int
+	code        Code
+	reply       []byte
+}
+type bdpReplays struct {
+	mu      sync.Mutex
+	entries map[bdpReplayKey]*bdpReplayEntry
+	size    int
+}
+
+func (m *bdpReplays) reserve(key bdpReplayKey, fingerprint [sha256.Size]byte, now time.Time) (*bdpReplayEntry, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.entries == nil {
+		m.entries = make(map[bdpReplayKey]*bdpReplayEntry)
+	}
+	expired := func(e *bdpReplayEntry) bool { return !e.expires.IsZero() && !now.Before(e.expires) }
+	if e := m.entries[key]; e != nil && !expired(e) {
+		return e, false
+	}
+	// Never evict an in-flight or unexpired key to make room for a write.
+	if m.entries[key] != nil || len(m.entries) >= bdpReplayEntries || m.size >= bdpReplayBytes {
+		for k, e := range m.entries {
+			if expired(e) {
+				m.size -= len(e.reply)
+				delete(m.entries, k)
+			}
+		}
+	}
+	if len(m.entries) >= bdpReplayEntries || m.size >= bdpReplayBytes {
+		return nil, false
+	}
+	e := &bdpReplayEntry{fingerprint: fingerprint, done: make(chan struct{})}
+	m.entries[key] = e
+	return e, true
+}
+
+func (m *bdpReplays) finish(e *bdpReplayEntry, w *bdpCaptureWriter, code Code) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// Even a panic or oversized reply must leave a reservation. A retry
+	// cannot safely infer that the original operation had no effects.
+	if w != nil && w.body.Len() > 0 && w.body.Len() <= bdpReplayBytes-m.size {
+		e.status, e.code = w.status, code
+		e.reply = bytes.Clone(w.body.Bytes())
+		m.size += len(e.reply)
+	}
+	e.expires = time.Now().Add(bdpReplayWindow)
+	close(e.done)
+}
+
+func (s *Server) bdpPackageWrite(w http.ResponseWriter, r *http.Request, req bdpCallRequest, call *bdpPkgCall) {
+	// Marshal the decoded envelope to ignore the order of named arguments.
+	// Include provenance and metadata so callers cannot borrow another reply.
+	data, err := json.Marshal(req)
+	if err != nil {
+		s.failBDP(w, r, "malformed-request", "invalid request envelope")
+		return
+	}
+	hash := sha256.Sum256(data)
+	key := bdpReplayKey{call.op.Path, req.IdempotencyKey}
+	entry, owner := s.bdpReplays.reserve(key, hash, time.Now())
+	if entry == nil {
+		s.failBDP(w, r, "temporarily-unavailable", "call replay window is full")
+		return
+	}
+	if !owner {
+		if entry.fingerprint != hash {
+			s.failBDP(w, r, "invalid-parameter", "idempotencyKey already used with a different request")
+			return
+		}
+		select {
+		case <-r.Context().Done():
+			s.failBDP(w, r, "temporarily-unavailable", "original call still in progress")
+			return
+		case <-entry.done:
+		}
+		if entry.reply == nil {
+			s.failBDP(w, r, "temporarily-unavailable", "original call may have taken effect but its reply is unavailable")
+			return
+		}
+		requestInfo(r.Context()).code = entry.code
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(entry.status)
+		_ = json.NewEncoder(w).Encode(json.RawMessage(entry.reply))
+		return
+	}
+	var complete *bdpCaptureWriter
+	func() {
+		defer func() { s.bdpReplays.finish(entry, complete, requestInfo(r.Context()).code) }()
+		value, err := s.bdpInvoke(req.attach(r), call)
+		out := &bdpCaptureWriter{header: http.Header{}}
+		s.bdpAnswer(out, r, req, value, err)
+		complete = out
+	}()
+	w.Header().Set("Content-Type", complete.header.Get("Content-Type"))
+	w.WriteHeader(complete.status)
+	_, _ = w.Write(complete.body.Bytes())
 }

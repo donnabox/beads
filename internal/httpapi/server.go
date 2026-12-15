@@ -479,8 +479,9 @@ type Config struct {
 // Server is one bound listener and the routes behind it. Build it with Listen,
 // which binds before returning so the caller can read Addr, then run Serve.
 type Server struct {
-	cfg      Config
-	provider uow.UnitOfWorkProvider
+	bdpReplays bdpReplays
+	cfg        Config
+	provider   uow.UnitOfWorkProvider
 
 	// The configured roles, set exactly when provider is nil. They are what
 	// reader(), claimer(), cycleDetector() and the rest of those accessors hand
