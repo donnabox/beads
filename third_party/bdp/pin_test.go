@@ -30,7 +30,7 @@ const hint = "regenerate with scripts/bdp-vendor.sh <bdp checkout> <tag>, or und
 // SPEC_REVISION_RULE there.
 const (
 	pinRepository       = "https://github.com/gastownhall/bdp"
-	pinSpecRevisionRule = "git log -1 --format=%H <commit> -- specs/src/core/core.lumen specs/src/bdp.md " +
+	pinSpecRevisionRule = "git log -1 --format=%H <commit> -- specs/src/core/core.lumen.md specs/generated/core.lumen specs/src/bdp.md " +
 		"(bdp scripts/canonical-spec-revision.mjs; not --first-parent)"
 )
 
@@ -62,8 +62,16 @@ type pin struct {
 func parsePin(data []byte) (*pin, []error) {
 	p := &pin{values: map[string]string{}}
 	var errs []error
+	// The isolated pre-release build has no tag. Never accept a mixture of
+	// its tree identity and an annotated checkpoint's tag identity.
+	keys := pinKeys
+	objectKey := "tag-object"
+	if bytes.Contains(data, []byte("\ncandidate-version ")) {
+		keys = []string{"repository", "candidate-version", "candidate-tree", "commit", "spec-revision", "spec-revision-rule", "lock"}
+		objectKey = "candidate-tree"
+	}
 	known := map[string]bool{}
-	for _, k := range pinKeys {
+	for _, k := range keys {
 		known[k] = true
 	}
 	var lines []string
@@ -111,18 +119,21 @@ func parsePin(data []byte) (*pin, []error) {
 	if err := sc.Err(); err != nil {
 		errs = append(errs, fmt.Errorf("reading bdp.pin: %w", err))
 	}
-	for _, k := range pinKeys {
+	for _, k := range keys {
 		if _, ok := p.values[k]; !ok {
 			errs = append(errs, fmt.Errorf("bdp.pin: missing key %q", k))
 		}
 	}
-	for _, k := range []string{"tag-object", "commit", "spec-revision"} {
+	for _, k := range []string{objectKey, "commit", "spec-revision"} {
 		if v, ok := p.values[k]; ok && !hex40.MatchString(v) {
 			errs = append(errs, fmt.Errorf("bdp.pin: %s %q is not a 40-hex object id", k, v))
 		}
 	}
 	if v, ok := p.values["lock"]; ok && !hex64.MatchString(v) {
 		errs = append(errs, fmt.Errorf("bdp.pin: lock %q is not a 64-hex sha256", v))
+	}
+	if v, ok := p.values["candidate-version"]; ok && v != "0.2.3" {
+		errs = append(errs, fmt.Errorf("unexpected candidate version %q", v))
 	}
 	if v, ok := p.values["tag"]; ok && !strings.HasPrefix(v, "spec/") && !strings.HasPrefix(v, "bdp-core-") {
 		errs = append(errs, fmt.Errorf("bdp.pin: tag %q is not a bdp checkpoint tag (spec/* or bdp-core-*)", v))
@@ -136,7 +147,7 @@ func parsePin(data []byte) (*pin, []error) {
 
 	// Canonical form: the lines the script would write for these values.
 	var want []string
-	for _, k := range pinKeys {
+	for _, k := range keys {
 		if v, ok := p.values[k]; ok {
 			want = append(want, k+" "+v)
 		}
@@ -550,6 +561,60 @@ func TestGitBlobIDMatchesGit(t *testing.T) {
 	} {
 		if got := gitBlobID([]byte(in)); got != want {
 			t.Errorf("gitBlobID(%q) = %s, want %s", in, got, want)
+		}
+	}
+}
+
+func TestCandidateCheckpointIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name, version, tree, extra string
+		valid                      bool
+	}{
+		{"candidate", "0.2.3", strings.Repeat("a", 40), "", true},
+		{"short tree", "0.2.3", "abcd", "", false},
+		{"unknown version", "other", strings.Repeat("a", 40), "", false},
+		{"mixed identity", "0.2.3", strings.Repeat("a", 40), "tag bdp-core-0.2.3-rc5", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lines := []string{"repository " + pinRepository, "candidate-version " + tc.version, "candidate-tree " + tc.tree, "commit " + strings.Repeat("b", 40), "spec-revision " + strings.Repeat("c", 40), "spec-revision-rule " + pinSpecRevisionRule}
+			if tc.extra != "" {
+				lines = append(lines, tc.extra)
+			}
+			lines = append(lines, "lock "+lockOf(lines))
+			_, errs := parsePin([]byte(strings.Join(lines, "\n") + "\n"))
+			if (len(errs) == 0) != tc.valid {
+				t.Fatalf("valid=%v, errors %v", tc.valid, errs)
+			}
+		})
+	}
+}
+
+// TestProposedInventory checks the RC5 draft, excluding the illustrative
+// lumen blocks. Only lumen! blocks contribute declarations to this package.
+func TestProposedInventory(t *testing.T) {
+	raw, err := os.ReadFile("spec/specs/src/packages/proposed/proposed.lumen.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocks := regexp.MustCompile("(?ms)^```lumen!\\n(.*?)^```$").FindAllSubmatch(raw, -1)
+	op := regexp.MustCompile(`(?m)^(?:readonly |idempotent |safe )*operation ([a-zA-Z0-9_.]+)\(`)
+	paths := map[string]string{}
+	for _, block := range blocks {
+		for _, match := range op.FindAllSubmatch(block[1], -1) {
+			name := strings.ReplaceAll(string(match[1]), ".", "/")
+			if _, ok := paths[name]; ok {
+				t.Errorf("duplicate draft operation %s", name)
+			}
+			paths[name] = string(block[1])
+		}
+	}
+	if len(paths) != 90 {
+		t.Errorf("got %d draft operations, want 90", len(paths))
+	}
+	for _, name := range []string{"stdlib/events/export", "stdlib/events/tail"} {
+		body := paths[name]
+		if !strings.Contains(body, "---extern.bdp.produces: [json, jsonl]") || !strings.Contains(body, "-> [ChangeEvent]") {
+			t.Errorf("%s must offer JSON Lines for its event array", name)
 		}
 	}
 }

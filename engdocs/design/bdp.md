@@ -292,7 +292,8 @@ same kinds of tags, and needs no separate sign-off. A pin set there reaches
   checkpoint, and only the beads changes the new checkpoint requires. A
   change to shared code lands first, in its own PR.
 - **specRevision.** The last commit at or before the pinned commit that
-  changed `specs/src/core/core.lumen` or `specs/src/bdp.md` (0.2.3; before
+  changed `specs/src/core/core.lumen.md`, `specs/generated/core.lumen`
+  or `specs/src/bdp.md` (0.2.3; before
   it, the four profile documents under `specs/profiles/`). bdp's
   `scripts/canonical-spec-revision.mjs` computes it the same way: a plain
   `git log -1` over those files, not `--first-parent`, so it can
@@ -304,6 +305,17 @@ same kinds of tags, and needs no separate sign-off. A pin set there reaches
 The spec and its checkpoints are written in gastownhall/bdp. bdp's
 TypeScript kit is the reference at pin bumps; the Go conformance tests that
 run here are beads' own.
+
+## Pre-tag validation on the RC5 integration branch
+
+Run `scripts/bdp-vendor.sh <bdp checkout> candidate:<full SHA>` on the
+isolated validation branch after the source lands on gastownhall/bdp main.
+Repeat with `--check` to verify the exact bytes. The candidate records
+the source tree and protocol version in place of a tag and tag object.
+It must pass the same history, revision and byte checks. This temporary
+lock is for pre-release testing only. Before submitting an upstream pin
+bump, regenerate from the published annotated tag and verify that its
+commit, revision and vendored files match the tested candidate.
 
 ## The pin
 
@@ -332,16 +344,11 @@ specRevision) without bdp's history, so the reviewer of every PR that
 touches `bdp.pin` runs `scripts/bdp-vendor.sh <bdp checkout> <tag> --check`
 against a full, freshly fetched clone of gastownhall/bdp.
 
-The copy holds only files with a named consumer: bdp's `LICENSE`, and
-0.2.3 Core's normative source (`specs/src/core/core.lumen`) and its
-generated OpenAPI and JSON Schema (`specs/generated/`), which `bd serve`'s
-BDP surface (a later slice) will read. Until it lands, nothing in beads
-reads them. A slice that adds a consumer of another bdp file
-adds the path to the script's list, with the consumer beside it, and reruns
-the script at the same pin. bdp's TypeScript, its conformance catalogs,
-development data and fixtures, and spec prose are not vendored: nothing in
-beads runs or reads them. Failure messages link to the spec at the pinned
-commit instead.
+The copy holds the license, Core's normative literate source and extract,
+the Core OpenAPI and JSON Schema artifacts, and the proposed package
+source used to check the draft operation inventory. The experimental
+Beads overlay has its own pin. Vendoring the package does not replace
+the runtime catalog.
 
 **Re-pinning.** Run `scripts/bdp-vendor.sh <bdp checkout> <tag>` from a
 full (not shallow), freshly fetched clone of gastownhall/bdp, for a new

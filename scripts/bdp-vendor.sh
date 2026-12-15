@@ -17,10 +17,14 @@
 # touches bdp.pin is reviewed with --check. The rules are in
 # engdocs/design/bdp.md.
 #
-# Usage: scripts/bdp-vendor.sh BDP_CHECKOUT TAG [--check]
+# Usage: scripts/bdp-vendor.sh BDP_CHECKOUT TAG_OR_CANDIDATE [--check]
 #   BDP_CHECKOUT  a full (not shallow) clone of gastownhall/bdp with its tags
 #                 and an up-to-date origin/main (git -C BDP_CHECKOUT fetch
 #                 --tags origin)
+#   candidate:SHA pre-tag validation on the integration branch only. The SHA must
+#                 be a full commit ID on upstream main. This writes an explicit
+#                 candidate lock rather than a tag. Re-vendor the annotated
+#                 checkpoint before submitting an upstream pin bump.
 #   TAG           an annotated tag named spec/* or bdp-core-*, e.g.
 #                 bdp-core-0.2.3-rc3.1
 #   --check       regenerate into a temporary directory and exit 1 if
@@ -44,7 +48,9 @@ set -euo pipefail
 # Every vendored file, with the consumer that justifies it.
 BDP_PATHS=(
     LICENSE                                  # MIT notice; license compliance
-    specs/src/core/core.lumen                # bd serve's BDP surface (call, /sys/capabilities, /sys/changes): the normative source
+    specs/src/core/core.lumen.md             # normative Core text and declarations
+    specs/generated/core.lumen               # extracted declarations consumed by generators
+    specs/src/packages/proposed/proposed.lumen.md # RC5 draft operations and their CLI hints
     specs/generated/openapi/core.openapi.json # bd serve's BDP surface: the routed operations and their faults
     specs/generated/schema/core.schema.json  # bd serve's BDP surface: Reply, Problem and ChangeEvent shapes
 )
@@ -55,7 +61,8 @@ BDP_PATHS=(
 # canonicalSources must be exactly these, and its git call a plain log -1.
 SPEC_REVISION_SCRIPT=scripts/canonical-spec-revision.mjs
 SPEC_REVISION_SOURCES=(
-    specs/src/core/core.lumen
+    specs/src/core/core.lumen.md
+    specs/generated/core.lumen
     specs/src/bdp.md
 )
 # Keep REPOSITORY and SPEC_REVISION_RULE in step with pinRepository and
@@ -69,7 +76,7 @@ die() {
 }
 
 usage() {
-    echo "usage: scripts/bdp-vendor.sh BDP_CHECKOUT TAG [--check]" >&2
+    echo "usage: scripts/bdp-vendor.sh BDP_CHECKOUT TAG_OR_CANDIDATE [--check]" >&2
     echo "  BDP_CHECKOUT is a full (not shallow), freshly fetched clone of $REPOSITORY" >&2
     exit 2
 }
@@ -113,17 +120,25 @@ case "$origin_url" in
     *) die "$BDP's origin is '${origin_url:-<none>}', not $REPOSITORY" ;;
 esac
 
+CANDIDATE_TREE=""
 case "$TAG" in
-    spec/* | bdp-core-*) ;;
+    candidate:*)
+        COMMIT="${TAG#candidate:}"
+        [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || die "candidate requires a full commit SHA"
+        [ "$(bdp_git cat-file -t "$COMMIT")" = commit ] || die "candidate must name a commit"
+        CANDIDATE_TREE="$(bdp_git rev-parse "$COMMIT^{tree}")"
+        ;;
+    spec/* | bdp-core-*)
+        bdp_git rev-parse --verify -q "refs/tags/$TAG" >/dev/null ||
+            die "no tag '$TAG' in $BDP (git -C $BDP fetch --tags origin)"
+        [ "$(bdp_git cat-file -t "refs/tags/$TAG")" = "tag" ] ||
+            die "tag '$TAG' is lightweight; a checkpoint is an annotated tag"
+        TAG_OBJECT="$(bdp_git rev-parse "refs/tags/$TAG")"
+        COMMIT="$(bdp_git rev-parse --verify -q "refs/tags/$TAG^{commit}")" ||
+            die "tag '$TAG' does not name a commit"
+        ;;
     *) die "tag '$TAG' is not a bdp checkpoint tag (spec/* or bdp-core-*)" ;;
 esac
-bdp_git rev-parse --verify -q "refs/tags/$TAG" >/dev/null ||
-    die "no tag '$TAG' in $BDP (git -C $BDP fetch --tags origin)"
-[ "$(bdp_git cat-file -t "refs/tags/$TAG")" = "tag" ] ||
-    die "tag '$TAG' is lightweight; a checkpoint is an annotated tag"
-TAG_OBJECT="$(bdp_git rev-parse "refs/tags/$TAG")"
-COMMIT="$(bdp_git rev-parse --verify -q "refs/tags/$TAG^{commit}")" ||
-    die "tag '$TAG' does not name a commit"
 
 bdp_git rev-parse --verify -q refs/remotes/origin/main >/dev/null ||
     die "$BDP has no origin/main; run: git -C $BDP fetch origin"
@@ -132,10 +147,12 @@ ORIGIN_MAIN="$(bdp_git rev-parse refs/remotes/origin/main)"
 # When writing, the local refs must be what gastownhall/bdp has now: a tag
 # that exists only locally, or was moved, is not a checkpoint.
 if [ "$CHECK" -eq 0 ]; then
-    remote_tag="$(bdp_git ls-remote origin "refs/tags/$TAG" | awk -v r="refs/tags/$TAG" '$2 == r { print $1 }')" ||
-        die "cannot reach $BDP's origin to verify $TAG"
-    [ "$remote_tag" = "$TAG_OBJECT" ] ||
-        die "origin's $TAG is '${remote_tag:-<missing>}', not the local $TAG_OBJECT; fetch first (git -C $BDP fetch --tags --force origin)"
+    if [ -z "$CANDIDATE_TREE" ]; then
+        remote_tag="$(bdp_git ls-remote origin "refs/tags/$TAG" | awk -v r="refs/tags/$TAG" '$2 == r { print $1 }')" ||
+            die "cannot reach $BDP's origin to verify $TAG"
+        [ "$remote_tag" = "$TAG_OBJECT" ] ||
+            die "origin's $TAG is '${remote_tag:-<missing>}', not the local $TAG_OBJECT; fetch first (git -C $BDP fetch --tags --force origin)"
+    fi
     remote_main="$(bdp_git ls-remote origin refs/heads/main | awk '$2 == "refs/heads/main" { print $1 }')" ||
         die "cannot reach $BDP's origin to verify main"
     [ "$remote_main" = "$ORIGIN_MAIN" ] ||
@@ -203,8 +220,13 @@ done < <(printf '%s\n' "${BDP_PATHS[@]}" | LC_ALL=C sort -u)
 
 {
     echo "repository $REPOSITORY"
-    echo "tag $TAG"
-    echo "tag-object $TAG_OBJECT"
+    if [ -n "$CANDIDATE_TREE" ]; then
+        echo "candidate-version 0.2.3"
+        echo "candidate-tree $CANDIDATE_TREE"
+    else
+        echo "tag $TAG"
+        echo "tag-object $TAG_OBJECT"
+    fi
     echo "commit $COMMIT"
     echo "spec-revision $SPEC_REVISION"
     echo "spec-revision-rule $SPEC_REVISION_RULE"
@@ -218,6 +240,9 @@ cat "$WORK/keys" "$WORK/files" >"$WORK/locked"
 LOCK="$(sha256 "$WORK/locked")"
 
 {
+    if [ -n "$CANDIDATE_TREE" ]; then
+        echo "# UNTAGGED TEST CANDIDATE ONLY. Replace with an annotated checkpoint before upstreaming."
+    fi
     echo "# BDP pin and lock: the gastownhall/bdp checkpoint vendored in spec/"
     echo "# beside this file, and the size, sha256 and git blob id of every"
     echo "# vendored file. Generated by scripts/bdp-vendor.sh; never edit by hand."

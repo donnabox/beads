@@ -99,13 +99,16 @@ func TestBDPDiscoveryRevisionIsThePins(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read the pin: %v", err)
 	}
-	var revision, tag, commit string
+	var revision, tag, commit, candidate string
 	for _, line := range strings.Split(string(raw), "\n") {
 		if v, ok := strings.CutPrefix(line, "commit "); ok {
 			commit = v
 		}
 		if v, ok := strings.CutPrefix(line, "spec-revision "); ok {
 			revision = v
+		}
+		if v, ok := strings.CutPrefix(line, "candidate-version "); ok {
+			candidate = v
 		}
 		if v, ok := strings.CutPrefix(line, "tag "); ok {
 			tag = v
@@ -117,7 +120,11 @@ func TestBDPDiscoveryRevisionIsThePins(t *testing.T) {
 	if revision != bdpSpecRevision {
 		t.Errorf("bdpSpecRevision = %s, but the pin's spec-revision is %s: a pin bump must update it", bdpSpecRevision, revision)
 	}
-	if !strings.HasPrefix(tag, "bdp-core-"+bdpVersion) {
+	if candidate != "" {
+		if tag != "" || candidate != bdpVersion {
+			t.Errorf("unexpected candidate %q with tag %q for %s", candidate, tag, bdpVersion)
+		}
+	} else if !strings.HasPrefix(tag, "bdp-core-"+bdpVersion) {
 		t.Errorf("bdpVersion = %s, but the pin is %s: a pin bump must update it", bdpVersion, tag)
 	}
 	ts := newTestServer(t, Config{Protocol: ServeProtocolBDP})

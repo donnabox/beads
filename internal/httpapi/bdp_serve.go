@@ -12,7 +12,7 @@ import (
 // docs/plans/2026-12-07-bd-serve-bdp-call.md).
 //
 // With Config.Protocol set to ServeProtocolBDP or ServeProtocolBoth, bd serve
-// answers BDP 0.2.3 Core (third_party/bdp/spec/specs/src/core/core.lumen) at the
+// answers BDP 0.2.3 Core (third_party/bdp/spec/specs/src/core/core.lumen.md) at the
 // service root beside /v0. The original /v-bdp prefix remains an alias. It answers the floor Core requires
 // of every scope (the discovery document, `GET /`, and a readable
 // /sys/capabilities) and `call`, on which every v0 operation is callable as
@@ -67,11 +67,11 @@ const (
 	bdpVersion = "0.2.3"
 	// bdpSpecRevision is the pin's spec-revision, which discovery echoes as
 	// `revision`. TestBDPDiscoveryRevisionIsThePins holds it to the pin.
-	bdpSpecRevision = "8bbd46c8a3c215a2c79b53204cc899cf38e85174"
+	bdpSpecRevision = "48771ca9d3bf798994de8be67bb59b5463307618"
 	// bdpSpecCommit is the pin's commit, where the documents the surface
 	// cites by URL live. TestBDPDiscoveryRevisionIsThePins holds it to the
 	// pin.
-	bdpSpecCommit = "ae2c501e22a4f38270dc1329f2e6926dd5fc6ea6"
+	bdpSpecCommit = "5b19f782483408860fd06a8897e5da698cdf0f4d"
 )
 
 // bdpProblemTypePrefix prefixes every Core problem-type URI.
