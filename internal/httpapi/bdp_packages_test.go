@@ -578,3 +578,36 @@ func TestBDPProposedCallEnvelope(t *testing.T) {
 		})
 	}
 }
+
+func TestBDPProposedUpdateFields(t *testing.T) {
+	c := &bdpPkgCall{args: map[string]json.RawMessage{
+		"ifAssignee": json.RawMessage(`"alex"`), "assignee": json.RawMessage(`"worker"`),
+		"title": json.RawMessage(`"Edited"`), "status": json.RawMessage(`"in_progress"`),
+		"addLabel": json.RawMessage(`["a"]`), "removeLabel": json.RawMessage(`["b"]`),
+		"setLabels": json.RawMessage(`[]`), "appendNotes": json.RawMessage(`"more"`),
+		"acceptance": json.RawMessage(`"passes"`), "design": json.RawMessage(`"plan"`), "specId": json.RawMessage(`"spec"`),
+	}}
+	for key := range c.args {
+		c.order = append(c.order, key)
+	}
+	fields, err := proposedUpdateFields(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var req issueops.UpdateRequest
+	if err := (&Server{}).bdpUpdateChanges(nil, c, &req, fields); err != nil {
+		t.Fatal(err)
+	}
+	p := req.Patch
+	if req.ExpectedAssignee == nil || *req.ExpectedAssignee != "alex" || !p.Assignee.Set || p.Assignee.Value != "worker" ||
+		p.Title.Value != "Edited" || p.Status.Value != "in_progress" || !p.Labels.Replace.Set || len(p.Labels.Replace.Value) != 0 ||
+		!reflect.DeepEqual(p.Labels.Add, []string{"a"}) || !reflect.DeepEqual(p.Labels.Remove, []string{"b"}) ||
+		p.AppendNotes.Value != "more" || p.AcceptanceCriteria.Value != "passes" || p.Design.Value != "plan" || p.SpecID.Value != "spec" {
+		t.Fatalf("lost proposed update fields: %+v", req)
+	}
+	c.args["ttl"] = json.RawMessage(`"PT2H"`)
+	c.order = append(c.order, "ttl")
+	if _, err := proposedUpdateFields(c); err == nil {
+		t.Fatal("unsupported field silently dropped")
+	}
+}

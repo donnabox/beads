@@ -257,6 +257,17 @@ and try `bd reflected list --limit 10 --json` in the connected workspace.
 Use `bd reflected --help` to see the commands the service advertises and
 `bd package stdlib list --help` to inspect the qualified operation.
 
+The proposed service supports guarded edits such as
+`bd reflected update-issue ID --ifAssignee alex --assignee worker --status in_progress --json`.
+Check each result's `status` before assuming an edit succeeded. A service can
+reject individual updates even when it accepts the request. String choices
+such as `--type human` on `gate create` accept ordinary shell words.
+
+CI checks the live projection against every distinct data operation in the
+native test matrix. It checks discovery, arguments, results, stored effects
+and refusals. Multiple native commands can use the same operation, and
+client-only commands have no corresponding service call.
+
 The earlier local projection experiment uses `BD_EXPERIMENTAL_ASDESIRED=1`
 separately. Its tests exercise a different catalog.
 

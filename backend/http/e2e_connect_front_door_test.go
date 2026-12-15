@@ -376,7 +376,11 @@ func TestE2E_AsdesiredFrontDoor(t *testing.T) {
 func TestE2E_ProposedFrontDoor(t *testing.T) {
 	t.Setenv("BD_EXPERIMENTAL_PROPOSED", "1")
 	t.Setenv("BD_EXPERIMENTAL_ASDESIRED", "")
-	testCatalogFrontDoor(t, map[string]string{
+	testCatalogFrontDoor(t, proposedNativeCases())
+}
+
+func proposedNativeCases() map[string]string {
+	return map[string]string{
 		"ado-status":                "ops/config/list",
 		"assign":                    "issue/assign",
 		"blocked":                   "issue/blocked",
@@ -463,7 +467,7 @@ func TestE2E_ProposedFrontDoor(t *testing.T) {
 		"update":                    "issue/update",
 		"update-claim":              "issue/update",
 		"where":                     "ops/config/list",
-	})
+	}
 }
 
 // CI also checks this against the actual vendored proposed.lumen.md bytes.
@@ -1887,6 +1891,37 @@ func frontDoorFirstDiff(path string, a, b any) (string, any, any, bool) {
 	}
 }
 
+// reflectedValue compares the stable fields of generic results. Objects can
+// also contain generated IDs, timestamps and other fields. Arrays must match
+// in length and order, including empty results.
+func reflectedValue(got, want any) bool {
+	switch w := want.(type) {
+	case map[string]any:
+		m, ok := got.(map[string]any)
+		if !ok {
+			return false
+		}
+		for k, v := range w {
+			if g, present := m[k]; !present || !reflectedValue(g, v) {
+				return false
+			}
+		}
+	case []any:
+		a, ok := got.([]any)
+		if !ok || len(a) != len(w) {
+			return false
+		}
+		for i, v := range w {
+			if !reflectedValue(a[i], v) {
+				return false
+			}
+		}
+	default:
+		return reflect.DeepEqual(got, w)
+	}
+	return true
+}
+
 // TestE2E_ReflectedProposedCRUD drives the live client through discovery for
 // each invocation. Use declared command and flag names, and check storage
 // independently of both the renderer and the service's response.
@@ -1908,7 +1943,8 @@ func TestE2E_ReflectedProposedCRUD(t *testing.T) {
 	const suffix = "/-/call"
 	const reflectRequest = "POST " + prefix + "stdlib/reflect" + suffix
 	calls := newFrontDoorCalls()
-	run := func(op string, expected string, argv ...string) string {
+	verified := map[string]bool{}
+	invoke := func(op, expected, result string, exit, status int, argv ...string) string {
 		t.Helper()
 		counter.reset()
 		counter.mu.Lock()
@@ -1920,10 +1956,10 @@ func TestE2E_ReflectedProposedCRUD(t *testing.T) {
 		}
 		counter.mu.Lock()
 		defer counter.mu.Unlock()
-		if r.code != 0 || !json.Valid([]byte(r.stdout)) {
+		if r.code != exit || !json.Valid([]byte(r.stdout)) {
 			t.Fatalf("%s: %s, requests %v", op, r, counter.wire)
 		}
-		if counter.callStatus != 200 || counter.proposedSHA256 != proposedSourceSHA256 {
+		if counter.callStatus != status || counter.proposedSHA256 != proposedSourceSHA256 {
 			t.Fatalf("%s: expected pinned proposed call, got %d %q via %v", op, counter.callStatus, counter.proposedSHA256, counter.wire)
 		}
 		var observed []string
@@ -1941,36 +1977,282 @@ func TestE2E_ReflectedProposedCRUD(t *testing.T) {
 		if err := checkAsdesiredCall(observed, op, 1); err != nil || !discovered {
 			t.Fatalf("%s discovery: %v via %v", op, err, counter.wire)
 		}
-		if err := calls.record(op, counter.callBody, counter.provenance); err != nil {
+		key := op + " " + expected
+		if err := calls.record(key, counter.callBody, counter.provenance); err != nil {
 			t.Fatal(err)
 		}
+		// Safe reads omit provenance. Every potentially mutating call
+		// carries the user in the envelope, including a rejected write.
+		provenance := calls.byCase[key].envelope["provenance"]
+		switch op {
+		case "ops/config/get", "ops/config/list", "ops/ping", "memory/prime", "memory/recall",
+			"stdlib/show", "stdlib/list", "stdlib/query", "stdlib/count", "stdlib/search", "stdlib/types",
+			"stdlib/comments", "stdlib/children", "stdlib/export", "stdlib/label/list", "stdlib/label/listAll",
+			"issue/blocked", "issue/status", "issue/state", "issue/dep/list", "issue/dep/tree", "issue/dep/cycles",
+			"issue/gate/list", "issue/mol/progress":
+			if provenance != nil {
+				t.Fatalf("%s: unexpected caller provenance %s", op, provenance)
+			}
+		default:
+			var actor struct {
+				Principals []struct{ ID, DisplayName string }
+			}
+			if json.Unmarshal(provenance, &actor) != nil || len(actor.Principals) != 1 ||
+				actor.Principals[0].ID != "urn:beads:actor:worker" || actor.Principals[0].DisplayName != "worker" {
+				t.Fatalf("%s: wrong caller provenance: %s", op, provenance)
+			}
+		}
 		var want, got map[string]any
-		if json.Unmarshal([]byte(expected), &want) != nil || json.Unmarshal(calls.byCase[op].envelope["arguments"], &got) != nil || !reflect.DeepEqual(got, want) {
+		if json.Unmarshal([]byte(expected), &want) != nil || json.Unmarshal(calls.byCase[key].envelope["arguments"], &got) != nil || !reflect.DeepEqual(got, want) {
 			t.Fatalf("%s: got arguments %v, want %s", op, got, expected)
 		}
-		t.Logf("live reflected verified %s %s", counter.proposedSHA256, op)
+		var actual, fixture any
+		if json.Unmarshal([]byte(r.stdout), &actual) != nil || json.Unmarshal([]byte(result), &fixture) != nil {
+			t.Fatal("invalid JSON result or fixture for " + op)
+		}
+		matched := reflectedValue(actual, fixture)
+		// Config defaults vary across stores. Require the exact seeded entry.
+		if op == "ops/config/list" {
+			entries, ok := actual.([]any)
+			if !ok {
+				t.Fatalf("expected a list of settings: %s", r.stdout)
+			}
+			for _, entry := range entries {
+				if reflect.DeepEqual(entry, fixture) {
+					matched = true
+					break
+				}
+			}
+		}
+		if !matched {
+			t.Fatalf("%s: wanted %s in %s", op, result, r.stdout)
+		}
+		if exit == 0 {
+			verified[op] = true
+			t.Logf("live reflected verified %s %s", counter.proposedSHA256, op)
+		} else {
+			t.Logf("live reflected refused %s %s", counter.proposedSHA256, op)
+		}
 		return r.stdout
 	}
-	run("issue/create", `{"scope":null,"requestedId":{"kind":"exact","value":"e2e-reflected"},"title":"Live projection"}`, "create-issue", title, "--id", `{"kind":"exact","value":"e2e-reflected"}`)
+	run := func(op, expected, result string, argv ...string) string {
+		t.Helper()
+		return invoke(op, expected, result, 0, 200, argv...)
+	}
+	snapshot := func() frontDoorStoreState {
+		t.Helper()
+		state, err := frontDoorStoreStateOf(store)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	unchanged := func(before frontDoorStoreState) {
+		t.Helper()
+		if diff := frontDoorStoreDiff(before, snapshot()); diff != "" {
+			t.Fatal(diff)
+		}
+	}
+	refused := func(op, expected, code string, exit, status int, argv ...string) {
+		t.Helper()
+		before := snapshot()
+		local := frontDoorLocalSnapshot(side.dir)
+		invoke(op, expected, fmt.Sprintf(`{"kind":"fault","problem":{"code":%q,"status":%d}}`, code, status), exit, status, argv...)
+		unchanged(before)
+		if !reflect.DeepEqual(local, frontDoorLocalSnapshot(side.dir)) {
+			t.Fatalf("%s: local state changed after refusal", op)
+		}
+	}
+	refused("ops/config/set", `{"key":"demo.key","value":"x"}`, "capability-not-supported", 3, 405, "config", "set", "demo.key", "x")
+	const entry = `{"key":"fd.set","value":"x"}`
+	run("ops/config/set", entry, entry, "config", "set", "fd.set", "x")
+	if value, err := store.GetConfig(ctx, "fd.set"); err != nil || value != "x" {
+		t.Fatalf("config set: %q %v", value, err)
+	}
+	run("ops/config/get", `{"key":"fd.set"}`, entry, "config", "get", "fd.set")
+	run("ops/config/list", `{}`, entry, "config", "list")
+	run("ops/config/unset", `{"key":"fd.set"}`, `{"key":"fd.set","removed":true}`, "config", "unset", "fd.set")
+	if config, err := store.GetAllConfig(ctx); err != nil {
+		t.Fatal(err)
+	} else if _, ok := config["fd.set"]; ok {
+		t.Fatal("config unset left a value")
+	}
+	run("memory/remember", `{"text":"Review guide","key":"guide"}`, `{"id":{"id":"guide"},"body":{"body":"Review guide"},"metadata":{"replaced":false}}`, "remember", "Review guide", "--key", "guide")
+	const memory = `{"key":{"id":"guide"}}`
+	run("memory/recall", memory, `{"body":"Review guide"}`, "recall", "guide")
+	run("memory/forget", memory, `{"cascaded":[],"dryRun":false}`, "forget", "guide")
+	refused("memory/recall", memory, "resource-not-found", 4, 404, "recall", "guide")
+	run("memory/prime", `{"memoriesOnly":true}`, `{"context":""}`, "prime", "--memoriesOnly")
+
+	const item = `{"id":{"id":"e2e-reflected"},"type":"issue/task","body":{"title":"Live projection","status":"open","createdBy":"worker"}}`
+	run("issue/create", `{"scope":null,"requestedId":{"kind":"exact","value":"e2e-reflected"},"title":"Live projection"}`, item, "create-issue", title, "--id", `{"kind":"exact","value":"e2e-reflected"}`)
 	row, err := store.GetIssue(ctx, id)
 	if err != nil || row.Title != title || row.CreatedBy != "worker" {
 		t.Fatalf("create not persisted with actor: %v %v", row, err)
 	}
-	for _, result := range []string{
-		run("stdlib/show", `{"scope":null,"refs":[{"id":"e2e-reflected"}]}`, "show", id),
-		run("stdlib/list", `{"scope":null,"limit":10}`, "list", "--limit", "10"),
-	} {
-		if !strings.Contains(result, id) || !strings.Contains(result, title) {
-			t.Fatalf("missing issue from live result: %s", result)
-		}
-	}
-	run("issue/update", `{"refs":[{"id":"e2e-reflected"}],"priority":1}`, "update-issue", id, "--priority", "1")
+	before := snapshot()
+	const scope = `{"scope":null}`
+	const items = "[" + item + "]"
+	run("stdlib/show", `{"scope":null,"refs":[{"id":"e2e-reflected"}]}`, `{"found":[{"resource":`+item+`}]}`, "show", id)
+	run("stdlib/list", `{"scope":null,"limit":10}`, items, "list", "--limit", "10")
+	run("stdlib/export", scope, `[{"kind":"export-begin"},`+item+`,{"kind":"export-end"}]`, "export")
+	run("stdlib/types", scope, `[{"type":"issue/issue"},{"type":"issue/bug"},{"type":"issue/chore"},{"type":"issue/decision"},{"type":"issue/epic"},{"type":"issue/event"},{"type":"issue/feature"},{"type":"issue/gate"},{"type":"issue/message"},{"type":"issue/milestone"},{"type":"issue/molecule"},{"type":"issue/spike"},{"type":"issue/story"},{"type":"issue/task"}]`, "types")
+	run("stdlib/count", scope, `{"total":1}`, "count")
+	run("stdlib/search", `{"scope":null,"text":"projection"}`, items, "search", "projection")
+	run("stdlib/query", `{"scope":null,"q":"status=open"}`, items, "query", "status=open")
+	run("stdlib/children", `{"scope":null,"parent":{"id":"e2e-reflected"}}`, `[]`, "children", id)
+	run("issue/orphans", `{}`, items, "orphans")
+	run("issue/ready", `{}`, items, "ready")
+	run("issue/status", `{}`, `{"byStatus":{"open":1,"closed":0},"blocked":0}`, "status")
+	run("issue/gate/list", `{}`, `[]`, "gate", "list")
+	run("ops/ping", `{}`, `{"status":"ok"}`, "ping")
+	run("stdlib/delete", `{"refs":[{"id":"e2e-reflected"}],"dryRun":true}`, `[{"ref":{"id":"e2e-reflected"},"status":"would-delete"}]`, "delete", id, "--dryRun=true")
+	unchanged(before)
+
+	run("issue/recomputeBlocked", `{}`, `{"corrected":0}`, "recompute-blocked")
+	run("issue/reclaim", `{}`, `[]`, "reclaim")
+	run("issue/purge", `{}`, `{"purged":0,"dependencies":0,"events":0}`, "purge")
+	run("issue/update", `{"refs":[{"id":"e2e-reflected"}],"priority":1}`, `[{"status":"updated","resource":{"body":{"priority":1}}}]`, "update-issue", id, "--priority", "1")
 	row, err = store.GetIssue(ctx, id)
 	if err != nil || row.Priority != 1 {
 		t.Fatalf("update not persisted: %v %v", row, err)
 	}
-	run("stdlib/delete", `{"refs":[{"id":"e2e-reflected"}],"dryRun":false}`, "delete", id, "--dryRun=false")
+	run("issue/assign", `{"ref":{"id":"e2e-reflected"},"assignee":"alex"}`, `{"body":{"assignee":"alex"}}`, "assign", id, "alex")
+	row, err = store.GetIssue(ctx, id)
+	if err != nil || row.Assignee != "alex" {
+		t.Fatalf("assignment not persisted: %v %v", row, err)
+	}
+	run("issue/update", `{"refs":[{"id":"e2e-reflected"}],"ifAssignee":"alex","assignee":"worker","status":"in_progress","title":"Reassigned"}`, `[{"status":"updated","resource":{"body":{"assignee":"worker","status":"in_progress","title":"Reassigned"}}}]`, "update-issue", id, "--ifAssignee", "alex", "--assignee", "worker", "--status", "in_progress", "--title", "Reassigned")
+	row, err = store.GetIssue(ctx, id)
+	if err != nil || row.Assignee != "worker" || row.Status != types.StatusInProgress || row.Title != "Reassigned" {
+		t.Fatalf("guarded update: %v %v", row, err)
+	}
+	const labels = `{"refs":[{"id":"e2e-reflected"}],"labels":["demo"]}`
+	run("stdlib/label/add", labels, `[{"change":"added","label":"demo","target":{"id":"e2e-reflected"}}]`, "label", "add", id, "demo")
+	if got, err := store.GetLabels(ctx, id); err != nil || !reflect.DeepEqual(got, []string{"demo"}) {
+		t.Fatalf("add label: %v %v", got, err)
+	}
+	run("stdlib/label/list", `{"scope":null,"ref":{"id":"e2e-reflected"}}`, `["demo"]`, "label", "list", id)
+	run("stdlib/label/listAll", scope, `[{"label":"demo","count":1}]`, "label", "list-all")
+	run("stdlib/label/remove", labels, `[{"change":"removed","label":"demo","target":{"id":"e2e-reflected"}}]`, "label", "remove", id, "demo")
+	if got, err := store.GetLabels(ctx, id); err != nil || len(got) != 0 {
+		t.Fatalf("remove label: %v %v", got, err)
+	}
+	run("issue/close", `{"refs":[{"id":"e2e-reflected"}],"reason":"Complete"}`, `[{"body":{"status":"closed","closeReason":"Complete"}}]`, "close", id, "--reason", "Complete")
+	row, err = store.GetIssue(ctx, id)
+	if err != nil || row.Status != types.StatusClosed {
+		t.Fatalf("close: %v %v", row, err)
+	}
+	run("issue/reopen", `{"refs":[{"id":"e2e-reflected"}],"reason":"More"}`, `[{"body":{"status":"open"}}]`, "reopen", id, "--reason", "More")
+	row, err = store.GetIssue(ctx, id)
+	if err != nil || row.Status != types.StatusOpen {
+		t.Fatalf("reopen: %v %v", row, err)
+	}
+	run("stdlib/delete", `{"refs":[{"id":"e2e-reflected"}],"dryRun":false}`, `[{"ref":{"id":"e2e-reflected"},"status":"deleted"}]`, "delete", id, "--dryRun=false")
 	if _, err = store.GetIssue(ctx, id); !errors.Is(err, storage.ErrNotFound) {
 		t.Fatalf("delete not persisted: %v", err)
+	}
+	testReflectedDependencies(t, store, run)
+	testReflectedMolecules(t, store, run)
+	testReflectedGate(t, store, run)
+
+	// A successful projection for each native route is necessary but does
+	// not establish parity for every CLI spelling, variant or local command.
+	native := map[string]bool{}
+	for _, op := range proposedNativeCases() {
+		if op != "" {
+			native[op] = true
+		}
+	}
+	for op := range native {
+		if !verified[op] {
+			t.Errorf("missing live reflected call to native operation %s", op)
+		}
+	}
+	t.Logf("live reflected coverage %s %d native operations, %d total operations", proposedSourceSHA256, len(native), len(verified))
+}
+
+type reflectedRun func(op, expected, result string, argv ...string) string
+
+func testReflectedDependencies(t *testing.T, store *embeddeddolt.EmbeddedDoltStore, run reflectedRun) {
+	t.Helper()
+	ctx := t.Context()
+	const id = "e2e-review"
+	const other = "e2e-other"
+	run("issue/create", `{"scope":null,"requestedId":{"kind":"exact","value":"e2e-review"},"title":"Review","ephemeral":true}`, `{"id":{"id":"e2e-review"},"storageClass":"ephemeral"}`, "create-issue", "Review", "--ephemeral", "--id", `{"kind":"exact","value":"e2e-review"}`)
+	run("issue/promote", `{"ref":{"id":"e2e-review"}}`, `{"id":{"id":"e2e-review"},"storageClass":"durable"}`, "promote", id)
+	if row, err := store.GetIssue(ctx, id); err != nil || row.Ephemeral {
+		t.Fatalf("promote: %v %v", row, err)
+	}
+	run("issue/update", `{"refs":[{"id":"e2e-review"}],"claim":true}`, `[{"status":"updated","resource":{"body":{"assignee":"worker","status":"in_progress"}}}]`, "update-issue", id, "--claim")
+	run("issue/heartbeat", `{"ref":{"id":"e2e-review"}}`, `{"id":{"id":"e2e-review"},"body":{"status":"in_progress","assignee":"worker"}}`, "heartbeat", id)
+	if row, err := store.GetIssue(ctx, id); err != nil || row.HeartbeatAt == nil || row.LeaseExpiresAt == nil || !row.LeaseExpiresAt.After(*row.HeartbeatAt) {
+		t.Fatalf("heartbeat: %v %v", row, err)
+	}
+	run("issue/setState", `{"ref":{"id":"e2e-review"},"assignment":"review=done"}`, `{"after":"done","dimension":"review","issue":{"id":"e2e-review"}}`, "set-state", id, "review=done")
+	run("issue/state", `{"ref":{"id":"e2e-review"},"dimension":"review"}`, `"done"`, "state", id, "review")
+	if labels, err := store.GetLabels(ctx, id); err != nil || !reflect.DeepEqual(labels, []string{"review:done"}) {
+		t.Fatalf("state: %v %v", labels, err)
+	}
+
+	run("issue/create", `{"scope":null,"requestedId":{"kind":"exact","value":"e2e-other"},"title":"Other"}`, `{"id":{"id":"e2e-other"}}`, "create-issue", "Other", "--id", `{"kind":"exact","value":"e2e-other"}`)
+	const comment = `{"type":"stdlib/comment","body":{"target":{"id":"e2e-other"},"body":"Review now","author":"worker"}}`
+	run("stdlib/comment", `{"target":{"id":"e2e-other"},"body":"Review now"}`, comment, "comment", other, "Review now")
+	run("stdlib/comments", `{"scope":null,"ref":{"id":"e2e-other"}}`, "["+comment+"]", "comments", other)
+	if comments, err := store.GetIssueComments(ctx, other); err != nil || len(comments) != 1 || comments[0].Text != "Review now" || comments[0].Author != "worker" {
+		t.Fatalf("comments: %v %v", comments, err)
+	}
+	const edge = `{"source":{"id":"e2e-other"},"target":{"id":"e2e-review"}}`
+	checkEdge := func(count int) {
+		t.Helper()
+		deps, err := store.GetDependencies(ctx, other)
+		if err != nil || len(deps) != count || (count == 1 && deps[0].ID != id) {
+			t.Fatalf("want %d dependencies: %v %v", count, deps, err)
+		}
+	}
+	run("issue/dep/add", edge, `{"type":"issue/Blocks","body":`+edge+`}`, "dep", "add", other, id)
+	checkEdge(1)
+	run("issue/dep/list", `{"refs":[{"id":"e2e-other"}]}`, `[{"body":{"related":{"id":{"id":"e2e-review"}}}}]`, "dep", "list", other)
+	run("issue/dep/tree", `{"ref":{"id":"e2e-other"}}`, `[{"issue":{"id":{"id":"e2e-other"}},"depth":0},{"issue":{"id":{"id":"e2e-review"}},"depth":1}]`, "dep", "tree", other)
+	run("issue/dep/cycles", `{}`, `[]`, "dep", "cycles")
+	run("issue/blocked", `{}`, `[{"blockedBy":[{"id":"e2e-review"}],"issue":{"id":{"id":"e2e-other"}}}]`, "blocked")
+	run("issue/dep/remove", edge, `{"cascaded":[],"dryRun":false}`, "dep", "remove", other, id)
+	checkEdge(0)
+	run("stdlib/link", edge, edge, "link", other, id)
+	checkEdge(1)
+}
+
+func testReflectedMolecules(t *testing.T, store *embeddeddolt.EmbeddedDoltStore, run reflectedRun) {
+	t.Helper()
+	ctx := t.Context()
+	const plan = `{"nodes":[{"key":"mol","type":"issue/molecule","body":{"id":"e2e-group","title":"Group"}},{"key":"task","type":"issue/task","body":{"id":"e2e-group.1","title":"Child"}}],"edges":[{"type":"issue/parent-child","source":"task","target":"mol"}]}`
+	run("stdlib/createGraph", `{"plan":`+plan+`}`, `{"ids":{"mol":{"id":"e2e-group"},"task":{"id":"e2e-group.1"}}}`, "createGraph", "--plan", plan)
+	if deps, err := store.GetDependencies(ctx, "e2e-group.1"); err != nil || len(deps) != 1 || deps[0].ID != "e2e-group" {
+		t.Fatalf("graph: %v %v", deps, err)
+	}
+	run("issue/mol/progress", `{"ref":{"id":"e2e-group"}}`, `{"molecule":{"id":"e2e-group"},"total":1,"completed":0,"title":"Group"}`, "mol", "progress", "e2e-group")
+	run("issue/close", `{"refs":[{"id":"e2e-group.1"}]}`, `[{"body":{"status":"closed"}}]`, "close", "e2e-group.1")
+	run("issue/mol/squash", `{"ref":{"id":"e2e-group"}}`, `{"id":{"id":"e2e-group"},"body":{"status":"closed"}}`, "mol", "squash", "e2e-group")
+	if row, err := store.GetIssue(ctx, "e2e-group"); err != nil || row.Status != types.StatusClosed {
+		t.Fatalf("squash: %v %v", row, err)
+	}
+	run("issue/create", `{"scope":null,"title":"Mol","type":"issue/molecule","requestedId":{"kind":"exact","value":"e2e-mol"}}`, `{"type":"issue/molecule","id":{"id":"e2e-mol"}}`, "create-issue", "Mol", "--type", "issue/molecule", "--id", `{"kind":"exact","value":"e2e-mol"}`)
+	run("issue/mol/burn", `{"refs":[{"id":"e2e-mol"}],"force":true}`, `[{"ref":{"id":"e2e-mol"},"status":"deleted","retired":[{"id":"e2e-mol"}]}]`, "mol", "burn", "e2e-mol", "--force")
+	if _, err := store.GetIssue(ctx, "e2e-mol"); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("burn: %v", err)
+	}
+}
+
+func testReflectedGate(t *testing.T, store *embeddeddolt.EmbeddedDoltStore, run reflectedRun) {
+	t.Helper()
+	result := run("issue/gate/create", `{"blocks":{"id":"e2e-other"},"type":"human","title":"Approval"}`, `{"type":"issue/gate","body":{"awaitType":"human","title":"Approval"}}`, "gate", "create", "--blocks", "e2e-other", "--type", "human", "--title", "Approval")
+	var gate struct{ ID struct{ ID string } }
+	if json.Unmarshal([]byte(result), &gate) != nil || gate.ID.ID == "" {
+		t.Fatal(result)
+	}
+	id := gate.ID.ID
+	run("issue/gate/addWaiter", fmt.Sprintf(`{"gate":{"id":%q},"waiter":"alex"}`, id), fmt.Sprintf(`{"id":{"id":%q},"body":{"waiters":["alex"]}}`, id), "gate", "add-waiter", id, "alex")
+	if row, err := store.GetIssue(t.Context(), id); err != nil || !reflect.DeepEqual(row.Waiters, []string{"alex"}) {
+		t.Fatalf("gate waiter: %v %v", row, err)
 	}
 }

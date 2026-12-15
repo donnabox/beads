@@ -519,6 +519,16 @@ func liveKind(s *liveSchema, defs map[string]*liveSchema) string {
 
 func liveValue(kind, value string) (any, error) {
 	switch kind {
+	case "choice":
+		// Preserve the prior explicit JSON string spelling as well.
+		if strings.HasPrefix(strings.TrimSpace(value), `"`) {
+			var word string
+			if err := json.Unmarshal([]byte(value), &word); err != nil {
+				return nil, err
+			}
+			return word, nil
+		}
+		return value, nil
 	case "string":
 		return value, nil
 	case "ref":
@@ -893,7 +903,11 @@ func joinLiveDeclarations(rows, ops []liveMember) ([]liveMember, error) {
 
 func liveCoreSchema(data json.RawMessage) (json.RawMessage, error) {
 	var typ struct {
-		Kind, Of   string
+		Kind, Of string
+		Options  []struct {
+			Kind  string
+			Value json.RawMessage
+		}
 		Element    json.RawMessage
 		JSONSchema struct{ Text string }
 	}
@@ -908,6 +922,17 @@ func liveCoreSchema(data json.RawMessage) (json.RawMessage, error) {
 			typ.Of = "boolean"
 		}
 		return json.Marshal(map[string]string{"type": typ.Of})
+	case "union":
+		// Literal string choices are CLI words. Mixed unions still require
+		// explicit JSON so a string cannot mask an object or a number.
+		if len(typ.Options) > 0 {
+			for _, opt := range typ.Options {
+				if opt.Kind != "literal" || len(opt.Value) == 0 || opt.Value[0] != '"' {
+					return json.RawMessage(`{}`), nil
+				}
+			}
+			return json.RawMessage(`{"type":"choice"}`), nil
+		}
 	case "array":
 		element, err := liveCoreSchema(typ.Element)
 		if err != nil {

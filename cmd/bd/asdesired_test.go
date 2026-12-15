@@ -600,3 +600,27 @@ func TestAsdesiredLiveOperationJoin(t *testing.T) {
 		t.Fatal("accepted a binding to an undeclared operation")
 	}
 }
+
+func TestAsdesiredLiteralChoices(t *testing.T) {
+	const literal = `{"kind":"literal","value":"human"}`
+	for _, tc := range []struct{ other, kind string }{
+		{`{"kind":"literal","value":"gh:pr"}`, "choice"},
+		{`{"kind":"literal","value":null}`, ""},
+		{`{"kind":"literal","value":true}`, ""},
+		{`{"kind":"record","fields":[]}`, ""},
+	} {
+		schema, err := liveCoreSchema(json.RawMessage(`{"kind":"union","options":[` + literal + "," + tc.other + `]}`))
+		var parsed liveSchema
+		if err != nil || json.Unmarshal(schema, &parsed) != nil || parsed.Type != tc.kind {
+			t.Fatalf("%s: got %s, %v", tc.other, schema, err)
+		}
+	}
+	for _, word := range []string{"human", `"human"`} {
+		if got, err := liveValue("choice", word); err != nil || got != "human" {
+			t.Errorf("%q: %v %v", word, got, err)
+		}
+	}
+	if _, err := liveValue("", "human"); err == nil {
+		t.Error("mixed union accepted a bare word")
+	}
+}

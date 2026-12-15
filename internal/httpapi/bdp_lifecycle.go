@@ -61,6 +61,10 @@ func (c *bdpPkgCall) lifecycleGuard() (*int64, error) {
 }
 
 func (s *Server) bdpLifecycleWrite(r *http.Request, c *bdpPkgCall) (any, error) {
+	return s.bdpLifecycleWriteFields(r, c, nil)
+}
+
+func (s *Server) bdpLifecycleWriteFields(r *http.Request, c *bdpPkgCall, fields map[string]json.RawMessage) (any, error) {
 	actor, err := bdpActorOr(r, "")
 	if err != nil {
 		return nil, err
@@ -144,7 +148,7 @@ func (s *Server) bdpLifecycleWrite(r *http.Request, c *bdpPkgCall) (any, error) 
 	if claim && (expected != nil || c.has("ifStatus") || c.has("ifAssignee")) {
 		return nil, bdpInvalid("claim", "guards are not supported on a claim")
 	}
-	if claim && !force && !c.has("priority") && !c.has("changes") {
+	if claim && !force && !c.has("priority") && !c.has("changes") && len(fields) == 0 {
 		claimer, err := s.claimer(r)
 		if err != nil {
 			return nil, err
@@ -187,7 +191,7 @@ func (s *Server) bdpLifecycleWrite(r *http.Request, c *bdpPkgCall) (any, error) 
 		if c.has("priority") {
 			req.Patch.Priority = issueops.Field[int]{Set: true, Value: priority}
 		}
-		if err := s.bdpUpdateChanges(r, c, &req); err != nil {
+		if err := s.bdpUpdateChanges(r, c, &req, fields); err != nil {
 			return nil, err
 		}
 		req.ForceAssigneeTransfer = force && req.Patch.Assignee.Set && req.ExpectedAssignee == nil
@@ -721,15 +725,16 @@ func bdpChange[T any](target *issueops.Field[T]) any {
 	target.Set = true
 	return &target.Value
 }
-func (s *Server) bdpUpdateChanges(r *http.Request, c *bdpPkgCall, req *issueops.UpdateRequest) error {
+func (s *Server) bdpUpdateChanges(r *http.Request, c *bdpPkgCall, req *issueops.UpdateRequest, changes map[string]json.RawMessage) error {
 	for name, dest := range map[string]any{"ifAssignee": &req.ExpectedAssignee, "ifStatus": &req.ExpectedStatus} {
 		if err := c.decode(name, dest); err != nil {
 			return err
 		}
 	}
-	var changes map[string]json.RawMessage
-	if err := c.decode("changes", &changes); err != nil {
-		return err
+	if changes == nil {
+		if err := c.decode("changes", &changes); err != nil {
+			return err
+		}
 	}
 	if len(changes) == 0 && !req.Patch.Priority.Set && !req.Claim {
 		return bdpInvalid("changes", "no updates supplied")
@@ -988,20 +993,37 @@ func bdpUnblockedAfterClose(r *http.Request, relations issueops.Relations, id st
 	return out, nil
 }
 
+// proposedUpdateFields maps named proposed parameters to the existing
+// issue patch. Keep the original bound call intact for dispatch and auditing.
+// A claim with additional changes must not take the claim-only fast path.
+func proposedUpdateFields(c *bdpPkgCall) (map[string]json.RawMessage, error) {
+	fields := make(map[string]json.RawMessage)
+	for _, k := range c.order {
+		switch k {
+		case "refs", "claim", "priority", "ifRevision", "ifStatus", "ifAssignee", "force":
+			continue
+		case "assignee", "status", "title", "design", "acceptance", "specId", "appendNotes", "setLabels":
+			fields[k] = c.raw(k)
+		case "addLabel", "removeLabel":
+			fields[k+"s"] = c.raw(k)
+		default:
+			return nil, bdpInvalid(k, "unsupported update parameter")
+		}
+	}
+	return fields, nil
+}
+
 // bdpProposedUpdate receives the refs this type owns after BDP dispatch.
 // Refuse unsupported parameters before writing, including any unhandled guard.
 func (s *Server) bdpProposedUpdate(r *http.Request, c *bdpPkgCall) (any, error) {
 	if c.has("precondition") {
 		return s.bdpResolveGate(r, c)
 	}
-	for _, k := range c.order {
-		switch k {
-		case "refs", "claim", "priority", "ifRevision", "ifStatus", "ifAssignee", "force":
-		default:
-			return nil, bdpInvalid(k, "unsupported update parameter")
-		}
+	fields, err := proposedUpdateFields(c)
+	if err != nil {
+		return nil, err
 	}
-	rows, err := s.bdpLifecycleWrite(r, c)
+	rows, err := s.bdpLifecycleWriteFields(r, c, fields)
 	if err != nil {
 		return nil, err
 	}

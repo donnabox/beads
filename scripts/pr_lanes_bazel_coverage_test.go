@@ -88,7 +88,7 @@ var bazelPRLaneRCLines = map[string][]string{
 // skips or re-runs tests.
 var bazelPRLaneSteps = map[string]map[string]string{
 	bazelJobName: {
-		"Check live reflected CRUD against the pinned proposed package": `set -euo pipefail
+		"Check live reflected operations against the pinned proposed package": `set -euo pipefail
 log="$RUNNER_TEMP/reflected.log"
 bazel test //backend/http:http_test --config=ci ${BAZEL_SOLE_RUN:+"$BAZEL_SOLE_RUN"} ${BAZEL_FRESH:+"$BAZEL_FRESH"} \
   --test_env=BEADS_TEST_SKIP= --test_env=BEADS_TEST_EMBEDDED_DOLT=1 \
@@ -97,9 +97,16 @@ bazel test //backend/http:http_test --config=ci ${BAZEL_SOLE_RUN:+"$BAZEL_SOLE_R
 if grep -q -- '--- SKIP: TestE2E_ReflectedProposedCRUD' "$log"; then exit 1; fi
 grep -q -- '--- PASS: TestE2E_ReflectedProposedCRUD (' "$log"
 digest=$(sha256sum third_party/bdp/spec/specs/src/packages/proposed/proposed.lumen.md | cut -d' ' -f1)
-for op in issue/create stdlib/show stdlib/list issue/update stdlib/delete; do
+for op in issue/create stdlib/show stdlib/list issue/update stdlib/delete stdlib/label/listAll; do
   grep -Fq "live reflected verified $digest $op" "$log"
-done`,
+done
+for op in ops/config/set memory/recall; do
+  grep -Fq "live reflected refused $digest $op" "$log"
+done
+grep -Fq "live reflected coverage $digest 52 native operations, 53 total operations" "$log"
+actual=$(sed -nE "s/.*live reflected verified $digest ([^ ]+).*/\1/p" "$log" | sort -u | wc -l)
+[[ "$actual" -eq 53 ]]
+echo "Live bd reflected verified all 52 native data operations plus label list-all and two refusals on proposed SHA-256 $digest. Counts are distinct operations, not CLI case totals." >> "$GITHUB_STEP_SUMMARY"`,
 		"Check native bd calls against the pinned proposed package": `set -euo pipefail
 log="$RUNNER_TEMP/proposed.log"
 bazel test //backend/http:http_test --config=ci ${BAZEL_SOLE_RUN:+"$BAZEL_SOLE_RUN"} ${BAZEL_FRESH:+"$BAZEL_FRESH"} \
