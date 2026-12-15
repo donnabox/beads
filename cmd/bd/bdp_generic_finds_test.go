@@ -26,9 +26,9 @@ var findDuplicatesFlags = copyFlags(findDuplicatesCmd)
 
 func TestGenericDuplicates(t *testing.T) {
 	svc := newGenericService(t, readsCore, findsMembers)
-	const request = `POST /sys/packages/stdlib/duplicates/-/call {"arguments":[{"name":"type","value":"issue"},` +
-		`{"name":"fields","value":[["body","title"],["body","description"],["body","design"],["body","acceptanceCriteria"],["body","status"]]},` +
-		`{"name":"where","value":{"kind":"all","of":[` + readsFrame + `,` + findsNotClosed + `]}}]}`
+	const request = `POST /sys/packages/stdlib/duplicates/-/call {"arguments":{` +
+		`"fields":[["body","title"],["body","description"],["body","design"],["body","acceptanceCriteria"],["body","status"]],` +
+		`"type":"issue","where":{"kind":"all","of":[` + readsFrame + `,` + findsNotClosed + `]}}}`
 
 	// Two groups come back; one has a single member and is no group.
 	const answer = `{"outcome":{"kind":"success","value":[` +
@@ -116,8 +116,8 @@ func TestGenericDuplicates(t *testing.T) {
 
 func TestGenericFindDuplicates(t *testing.T) {
 	svc := newGenericService(t, readsCore, findsMembers)
-	const head = `POST /sys/packages/stdlib/similar/-/call {"arguments":[{"name":"type","value":"issue"},`
-	const fields = `{"name":"fields","value":[["body","title"],["body","description"]]},`
+	const head = `POST /sys/packages/stdlib/similar/-/call {"arguments":{`
+	const fields = `"fields":[["body","title"],["body","description"]],`
 
 	svc.answers(200, `{"outcome":{"kind":"success","value":[`+
 		`{"a":{"id":"bd-a1","rev":"r1"},"b":{"id":"bd-b2"},"score":0.82,"reason":"same login failure"},`+
@@ -125,8 +125,8 @@ func TestGenericFindDuplicates(t *testing.T) {
 	reqs, out, _, code := svc.run(false, func() (bool, error) {
 		return bdpFindDuplicates(ctxGeneric, freshFlags(t, findDuplicatesFlags), "mechanical", 0.5, "", 50)
 	})
-	expectOne(t, "find-duplicates", reqs, code, head+`{"name":"mode","value":"lexical"},{"name":"threshold","value":0.5},`+fields+
-		`{"name":"where","value":{"kind":"all","of":[`+readsFrame+`,`+findsNotClosed+`]}},{"name":"limit","value":50}]}`, 0)
+	expectOne(t, "find-duplicates", reqs, code, head+fields+`"limit":50,"mode":"lexical","threshold":0.5,"type":"issue",`+
+		`"where":{"kind":"all","of":[`+readsFrame+`,`+findsNotClosed+`]}}}`, 0)
 	for _, want := range []string{
 		"Found 2 potential duplicate pair(s) (threshold: 50%)", "Pair 1 (82% similar)", "Pair 2 (60% similar)",
 		"Reason: same login failure", "Compare: bd show bd-a1 bd-b2", "Compare: bd show bd-a1 bd-c3",
@@ -141,9 +141,9 @@ func TestGenericFindDuplicates(t *testing.T) {
 	reqs, out, _, code = svc.run(true, func() (bool, error) {
 		return bdpFindDuplicates(ctxGeneric, freshFlags(t, findDuplicatesFlags, "--status", "open"), "ai", 0.4, "open", 1)
 	})
-	expectOne(t, "find-duplicates --method ai", reqs, code, head+`{"name":"mode","value":"semantic"},{"name":"threshold","value":0.4},`+fields+
-		`{"name":"where","value":{"kind":"all","of":[`+readsFrame+
-		`,{"condition":{"field":["body","status"],"kind":"compare","op":"eq","value":"open"},"kind":"cond"}]}},{"name":"limit","value":1}]}`, 0)
+	expectOne(t, "find-duplicates --method ai", reqs, code, head+fields+`"limit":1,"mode":"semantic","threshold":0.4,"type":"issue",`+
+		`"where":{"kind":"all","of":[`+readsFrame+
+		`,{"condition":{"field":["body","status"],"kind":"compare","op":"eq","value":"open"},"kind":"cond"}]}}}`, 0)
 	var got struct {
 		Count  int     `json:"count"`
 		Method string  `json:"method"`
@@ -168,8 +168,8 @@ func TestGenericFindDuplicates(t *testing.T) {
 	reqs, _, _, code = svc.run(true, func() (bool, error) {
 		return bdpFindDuplicates(ctxGeneric, freshFlags(t, findDuplicatesFlags), "mechanical", 0.5, "all", 0)
 	})
-	expectOne(t, "find-duplicates --status all", reqs, code, head+`{"name":"mode","value":"lexical"},{"name":"threshold","value":0.5},`+fields+
-		`{"name":"where","value":{"kind":"all","of":[`+readsFrame+`]}}]}`, 0)
+	expectOne(t, "find-duplicates --status all", reqs, code, head+fields+`"mode":"lexical","threshold":0.5,"type":"issue",`+
+		`"where":{"kind":"all","of":[`+readsFrame+`]}}}`, 0)
 
 	// No pairs: the native sentence.
 	svc.answers(200, `{"outcome":{"kind":"success","value":[]}}`)
@@ -202,7 +202,7 @@ func TestGenericFindDuplicates(t *testing.T) {
 
 func TestGenericLint(t *testing.T) {
 	svc := newGenericService(t, readsCore, findsMembers)
-	const head = `POST /sys/packages/stdlib/lint/-/call {"arguments":[{"name":"where","value":{"kind":"all","of":[`
+	const head = `POST /sys/packages/stdlib/lint/-/call {"arguments":{"where":{"kind":"all","of":[`
 	const open = `,{"condition":{"field":["body","status"],"kind":"compare","op":"eq","value":"open"},"kind":"cond"}`
 
 	// With findings, the text mode exits 1, as natively; JSON exits 0.
@@ -211,7 +211,7 @@ func TestGenericLint(t *testing.T) {
 		`{"resource":"bd-b2","findings":["Acceptance Criteria"]},{"resource":{"id":"bd-c3"},"findings":[]}]}}`
 	svc.answers(200, answer)
 	reqs, out, _, code := svc.run(false, func() (bool, error) { return bdpLint(ctxGeneric, nil, "", "") })
-	expectOne(t, "lint", reqs, code, head+readsFrame+open+`]}}]}`, 1)
+	expectOne(t, "lint", reqs, code, head+readsFrame+open+`]}}}`, 1)
 	if out != "Template warnings (2 issues, 3 warnings):\n\nbd-a1 []: \n  ⚠ Missing: Acceptance Criteria\n  ⚠ Missing: Steps to Reproduce\n\nbd-b2 []: \n  ⚠ Missing: Acceptance Criteria\n\n" {
 		t.Errorf("lint printed %q", out)
 	}
@@ -229,7 +229,7 @@ func TestGenericLint(t *testing.T) {
 	// --type and --status are bd list's; "all" sends no test on the status.
 	reqs, out, _, code = svc.run(false, func() (bool, error) { return bdpLint(ctxGeneric, nil, "bug", "all") })
 	expectOne(t, "lint --type bug --status all", reqs, code,
-		head+`{"condition":{"exact":false,"kind":"isType","type":"issue/bug"},"kind":"cond"}]}}]}`, 1)
+		head+`{"condition":{"exact":false,"kind":"isType","type":"issue/bug"},"kind":"cond"}]}}}`, 1)
 	if !strings.Contains(out, "bd-a1 [bug]: ") {
 		t.Errorf("lint --type bug printed %q", out)
 	}
@@ -237,7 +237,7 @@ func TestGenericLint(t *testing.T) {
 	// Ids are checked whatever their type or status.
 	reqs, _, _, code = svc.run(true, func() (bool, error) { return bdpLint(ctxGeneric, []string{"bd-a1", "bd-b2"}, "bug", "closed") })
 	expectOne(t, "lint of two ids", reqs, code,
-		head+readsAllTypes+`,{"condition":{"field":["id","id"],"kind":"compare","op":"in","value":["bd-a1","bd-b2"]},"kind":"cond"}]}}]}`, 0)
+		head+readsAllTypes+`,{"condition":{"field":["id","id"],"kind":"compare","op":"in","value":["bd-a1","bd-b2"]},"kind":"cond"}]}}}`, 0)
 
 	// Nothing found: exit 0, and no count of what was checked, which the
 	// answer does not hold.

@@ -51,15 +51,15 @@ func (ts *testServer) send(t *testing.T, method, path, body string, headers map[
 func bdpCallBody(t *testing.T, args [][2]string) string {
 	t.Helper()
 	var b strings.Builder
-	b.WriteString(`{"idempotencyKey":"test-key","arguments":[`)
+	b.WriteString(`{"idempotencyKey":"test-key","arguments":{`)
 	for i, a := range args {
 		if i > 0 {
 			b.WriteByte(',')
 		}
 		name, _ := json.Marshal(a[0])
-		fmt.Fprintf(&b, `{"name":%s,"value":%s}`, name, a[1])
+		fmt.Fprintf(&b, `%s:%s`, name, a[1])
 	}
-	b.WriteString(`]}`)
+	b.WriteString(`}}`)
 	return b.String()
 }
 
@@ -138,6 +138,7 @@ func TestBDPCallAnswersAsV0Does(t *testing.T) {
 	for _, tc := range []struct {
 		cfg          func() Config
 		name         string
+		undeclared   bool
 		method, path string
 		body         string
 		headers      map[string]string
@@ -155,7 +156,7 @@ func TestBDPCallAnswersAsV0Does(t *testing.T) {
 			op: OpCreateIssue, args: [][2]string{{"actor", `"alice"`}, {"title", `"one"`}},
 		},
 		{
-			cfg: creator, name: "createIssue with an unknown member", method: "POST", path: "/v0/beads/issues", body: `{"actor":"alice","bogus":1}`,
+			cfg: creator, name: "createIssue with an unknown member", undeclared: true, method: "POST", path: "/v0/beads/issues", body: `{"actor":"alice","bogus":1}`,
 			op: OpCreateIssue, args: [][2]string{{"actor", `"alice"`}, {"bogus", `1`}},
 		},
 		{
@@ -172,6 +173,16 @@ func TestBDPCallAnswersAsV0Does(t *testing.T) {
 			ts := newTestServer(t, tc.cfg())
 			v0Status, v0Raw := ts.send(t, tc.method, tc.path, tc.body, tc.headers)
 			callStatus, callRaw := ts.send(t, "POST", bdpCallPath(tc.op), bdpCallBody(t, tc.args), tc.headers)
+			if tc.undeclared {
+				// The native route rejects an unknown body member. RC6 rejects
+				// the corresponding unknown argument before invoking that route.
+				var problem map[string]any
+				if v0Status != http.StatusBadRequest || callStatus != http.StatusBadRequest || json.Unmarshal(callRaw, &problem) != nil ||
+					problem["code"] != "invalid-parameter" || problem["outcome"] != nil || problem["callId"] != nil {
+					t.Fatalf("want v0 rejection and bare BDP invalid-parameter, got %d %s and %d %s", v0Status, v0Raw, callStatus, callRaw)
+				}
+				return
+			}
 			var reply struct {
 				Outcome struct {
 					Kind    string          `json:"kind"`
@@ -258,17 +269,18 @@ func TestBDPCallRefusesWhatCannotRun(t *testing.T) {
 		status           int
 		code             string
 	}{
-		{"an unknown operation", bdpCallPath("noSuchOp"), `{"arguments":[],"idempotencyKey":"k"}`, 404, "resource-not-found"},
-		{"the streaming operation", bdpCallPath(OpWatchEvents), `{"arguments":[],"idempotencyKey":"k"}`, 404, "resource-not-found"},
-		{"an operation outside v0/", BDPMountPath + "/bdp/getIssue/-/call", `{"arguments":[],"idempotencyKey":"k"}`, 404, "resource-not-found"},
+		{"an unknown operation", bdpCallPath("noSuchOp"), `{"arguments":{},"idempotencyKey":"k"}`, 404, "resource-not-found"},
+		{"the streaming operation", bdpCallPath(OpWatchEvents), `{"arguments":{},"idempotencyKey":"k"}`, 404, "resource-not-found"},
+		{"an operation outside v0/", BDPMountPath + "/bdp/getIssue/-/call", `{"arguments":{},"idempotencyKey":"k"}`, 404, "resource-not-found"},
 		{"a body that is not JSON", bdpCallPath(OpGetContext), `{`, 400, "malformed-request"},
 		{"a body with no arguments", bdpCallPath(OpGetContext), `{"idempotencyKey":"k"}`, 400, "malformed-request"},
-		{"async", bdpCallPath(OpGetContext), `{"arguments":[],"async":true,"idempotencyKey":"k"}`, 400, "invalid-parameter"},
-		{"mode=async", bdpCallPath(OpGetContext) + "?mode=async", `{"arguments":[],"idempotencyKey":"k"}`, 400, "invalid-parameter"},
+		{"async", bdpCallPath(OpGetContext), `{"arguments":{},"async":true,"idempotencyKey":"k"}`, 400, "invalid-parameter"},
+		{"mode=async", bdpCallPath(OpGetContext) + "?mode=async", `{"arguments":{},"idempotencyKey":"k"}`, 400, "invalid-parameter"},
 		{"an undeclared argument", bdpCallPath(OpGetContext), bdpCallBody(t, [][2]string{{"bogus", `1`}}), 400, "invalid-parameter"},
 		{"a missing path argument", bdpCallPath(OpGetIssue), bdpCallBody(t, nil), 400, "invalid-parameter"},
-		{"a repeated argument", bdpCallPath(OpGetIssue), bdpCallBody(t, [][2]string{{"id", `"a"`}, {"id", `"b"`}}), 400, "invalid-parameter"},
+		{"a repeated argument", bdpCallPath(OpGetIssue), bdpCallBody(t, [][2]string{{"id", `"a"`}, {"id", `"b"`}}), 400, "malformed-request"},
 		{"an object path argument", bdpCallPath(OpGetIssue), bdpCallBody(t, [][2]string{{"id", `{}`}}), 400, "invalid-parameter"},
+		{"an array argument as scalar", bdpCallPath(OpCreateIssue), bdpCallBody(t, [][2]string{{"labels", `"tag"`}}), 400, "invalid-parameter"},
 		{"a null query argument", bdpCallPath(OpGetIssue), bdpCallBody(t, [][2]string{{"id", `"a"`}, {"include_comments", `null`}}), 400, "invalid-parameter"},
 	} {
 		status, raw := ts.send(t, "POST", tc.path, tc.body, nil)
@@ -342,10 +354,10 @@ func TestBDPCallTargetIsTheV0RequestBDSends(t *testing.T) {
 			t.Errorf("%s %v = %s %s %s, %v; want %s %s %s", tc.op, tc.args, method, target, body, err, tc.method, tc.target, tc.body)
 		}
 	}
-	if _, _, _, err := BDPCallTarget(OpWatchEvents, []byte(`{"arguments":[]}`)); err == nil {
+	if _, _, _, err := BDPCallTarget(OpWatchEvents, []byte(`{"arguments":{},"idempotencyKey":"k"}`)); err == nil {
 		t.Error("watchEvents rebuilt a v0 request; it is not callable")
 	}
-	if _, _, _, err := BDPCallTarget(OpGetIssue, []byte(`{"arguments":[]}`)); err == nil {
+	if _, _, _, err := BDPCallTarget(OpGetIssue, []byte(`{"arguments":{},"idempotencyKey":"k"}`)); err == nil {
 		t.Error("a call missing its path argument rebuilt a v0 request")
 	}
 }

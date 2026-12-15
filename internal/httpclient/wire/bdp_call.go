@@ -22,20 +22,48 @@ import (
 //   - each top-level member of Request.Body's JSON object is an argument by
 //     name, with its JSON value verbatim.
 //
-// Arguments come in that order: path parameters in template order, query
-// parameters by name, then body members in the order the body spells them.
+// The bridge collects arguments in that order so it can diagnose collisions.
+// On the wire an argument is a property of the arguments object.
 
-// CallArgument is one {name, value} member of a BDP call's arguments.
+// CallArgument is one supplied parameter before duplicate-name checking.
 type CallArgument struct {
 	Name  string `json:"name"`
 	Value any    `json:"value"`
 }
 
-// CallRequest is the body of a BDP `call` (core.lumen#Request), as far as this
-// client fills it in.
+// CallRequest is the body of a BDP call (core.lumen#Request).
 type CallRequest struct {
-	Arguments      []CallArgument `json:"arguments"`
-	IdempotencyKey string         `json:"idempotencyKey"`
+	Arguments      map[string]any    `json:"arguments"`
+	CausedBy       string            `json:"causedBy,omitempty"`
+	CalledBy       string            `json:"calledBy,omitempty"`
+	Provenance     *CallerProvenance `json:"provenance,omitempty"`
+	IdempotencyKey string            `json:"idempotencyKey"`
+	Metadata       map[string]any    `json:"metadata,omitempty"`
+}
+
+// CallerProvenance is the portion of provenance a caller can attest.
+type CallerProvenance struct {
+	Principals []CallerPrincipal `json:"principals,omitempty"`
+	Message    string            `json:"message,omitempty"`
+	Metadata   map[string]any    `json:"metadata,omitempty"`
+}
+
+// CallerPrincipal omits the service-assigned identity basis and authority.
+type CallerPrincipal struct {
+	ID          string   `json:"id"`
+	DisplayName string   `json:"displayName,omitempty"`
+	Roles       []string `json:"roles,omitempty"`
+}
+
+func namedCallArguments(args []CallArgument) (map[string]any, error) {
+	named := make(map[string]any, len(args))
+	for _, arg := range args {
+		if _, exists := named[arg.Name]; exists {
+			return nil, fmt.Errorf("duplicate argument %q", arg.Name)
+		}
+		named[arg.Name] = arg.Value
+	}
+	return named, nil
 }
 
 // PackagesPath is where a scope addresses its package members:
@@ -77,7 +105,11 @@ func EncodeCall(r Request, key string) (*CallRequest, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &CallRequest{Arguments: args, IdempotencyKey: key}, nil
+	named, err := namedCallArguments(args)
+	if err != nil {
+		return nil, err
+	}
+	return &CallRequest{Arguments: named, IdempotencyKey: key}, nil
 }
 
 // CallArguments is r's call arguments, by the rule above.

@@ -41,9 +41,8 @@ import (
 //     segment;
 //   - a query or header parameter is a scalar, or an array of scalars where
 //     the document's schema is an array;
-//   - any other name is a member of the JSON request body, verbatim, on an
-//     operation that declares one. The handler refuses a member it does not
-//     know, as it would on /v0.
+//   - any other declared name is a member of the JSON request body,
+//     verbatim. Nested values (including open metadata) stay opaque.
 //
 // The answer is a Core Reply (core.lumen#Reply):
 //
@@ -210,18 +209,177 @@ func buildBDPCallTable(doc []byte, rows []route) (map[string]*bdpCallOp, error) 
 	return out, nil
 }
 
-// bdpCallRequest is core.lumen#Request, as far as this layer reads it.
+// bdpCallRequest is core.lumen#Request. Keep the original argument order
+// only for rebuilding asbuilt JSON bodies; binding is by exact name.
 type bdpCallRequest struct {
-	Arguments []struct {
-		Name  string          `json:"name"`
-		Value json.RawMessage `json:"value"`
-	} `json:"arguments"`
-	Async    bool   `json:"async"`
-	CausedBy string `json:"causedBy"`
+	Arguments  map[string]json.RawMessage `json:"arguments"`
+	CausedBy   string                     `json:"causedBy,omitempty"`
+	CalledBy   string                     `json:"calledBy,omitempty"`
+	Provenance json.RawMessage            `json:"provenance,omitempty"`
+	Metadata   map[string]json.RawMessage `json:"metadata,omitempty"`
 	// IdempotencyKey is read but not honored yet: a repeated mutating call
 	// with the same key runs again (engdocs/design/bdp.md, "Known gaps").
-	// bd's own client never resends a call that may have run.
 	IdempotencyKey string `json:"idempotencyKey"`
+	Async          bool   `json:"async,omitempty"`
+	order          []string
+	actor          string
+}
+
+// bdpObjectFields reads a single object from an already syntax-checked JSON
+// value. Token unescapes names before comparison, so "a" and "\u0061" are
+// duplicates even though their wire representations differ.
+func bdpObjectFields(raw []byte) (map[string]json.RawMessage, []string, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return nil, nil, errors.New("expected a JSON object")
+	}
+	fields := make(map[string]json.RawMessage)
+	var order []string
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, nil, err
+		}
+		name, ok := tok.(string)
+		if !ok {
+			return nil, nil, errors.New("expected a property name")
+		}
+		if _, exists := fields[name]; exists {
+			return nil, nil, fmt.Errorf("%q is given more than once", name)
+		}
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			return nil, nil, err
+		}
+		fields[name] = value
+		order = append(order, name)
+	}
+	_, err := dec.Token()
+	return fields, order, err
+}
+
+func (req *bdpCallRequest) UnmarshalJSON(data []byte) error {
+	fields, order, err := bdpObjectFields(data)
+	if err != nil {
+		return err
+	}
+	var v bdpCallRequest
+	for _, name := range order {
+		raw := fields[name]
+		if name == "arguments" {
+			v.Arguments, v.order, err = bdpObjectFields(raw)
+			if err != nil {
+				return fmt.Errorf("arguments: %w", err)
+			}
+			continue
+		}
+		if name == "provenance" {
+			v.Provenance = raw
+			continue
+		}
+		var dest any
+		switch name {
+		case "causedBy":
+			dest = &v.CausedBy
+		case "calledBy":
+			dest = &v.CalledBy
+		case "idempotencyKey":
+			dest = &v.IdempotencyKey
+		case "metadata":
+			dest = &v.Metadata
+		case "async":
+			dest = &v.Async // report the sync-only refusal consistently
+		default:
+			return fmt.Errorf("unknown Request property %q", name)
+		}
+		if string(raw) == "null" {
+			return fmt.Errorf("%s must not be null", name)
+		}
+		if err := json.Unmarshal(raw, dest); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	if v.Arguments == nil || fields["idempotencyKey"] == nil {
+		return errors.New("a Request requires arguments and idempotencyKey")
+	}
+	*req = v
+	return nil
+}
+
+// bdpCallContextKey carries the caller's entire envelope through package
+// dispatch without copying request metadata onto the reply or HTTP headers.
+type bdpCallContextKey struct{}
+
+func (req *bdpCallRequest) attach(r *http.Request) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), bdpCallContextKey{}, req))
+}
+
+// bdpCallActor accepts only caller-supplied fields. displayName is a label,
+// never an identity. The native client wraps bare actors in an escaped URN.
+func bdpCallActor(raw json.RawMessage) (string, error) {
+	if err := bdpCatalog().ValidateType("CallerProvenance", raw); err != nil {
+		return "", err
+	}
+	var prov struct {
+		Principals []struct {
+			ID string `json:"id"`
+		} `json:"principals"`
+	}
+	if err := json.Unmarshal(raw, &prov); err != nil || len(prov.Principals) == 0 {
+		return "", err
+	}
+	id := prov.Principals[0].ID
+	if escaped, ok := strings.CutPrefix(id, "urn:beads:actor:"); ok {
+		actor, err := url.PathUnescape(escaped)
+		if err != nil {
+			return "", err
+		}
+		id = actor
+	}
+	actor, refusal := validateNameMember("actor", id)
+	if refusal != nil {
+		return "", errors.New(bdpResultDetail(*refusal))
+	}
+	return actor, nil
+}
+
+// All call routes share one pre-dispatch envelope check, with a smaller
+// size limit on reflection. Unmarshal rejects a second trailing JSON value.
+func (s *Server) bdpReadCallRequest(w http.ResponseWriter, r *http.Request, limit int64) (bdpCallRequest, bool) {
+	var req bdpCallRequest
+	if r.URL.Query().Get("mode") == "async" {
+		s.failBDP(w, r, "invalid-parameter", "mode: this scope is sync-only (core.call.async is false)")
+		return req, false
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+	if err == nil {
+		err = json.Unmarshal(body, &req)
+	}
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			s.failBDP(w, r, "request-too-large", fmt.Sprintf("the call body is larger than %d bytes", limit))
+			return req, false
+		}
+		s.failBDP(w, r, "malformed-request", "the call body is not a Request: "+err.Error())
+		return req, false
+	}
+	if req.Async {
+		s.failBDP(w, r, "invalid-parameter", "async: this scope is sync-only (core.call.async is false)")
+		return req, false
+	}
+	if r.Header.Get("BDP-Provenance") != "" {
+		s.failBDP(w, r, "invalid-parameter", "call takes provenance in its Request body")
+		return req, false
+	}
+	if req.Provenance != nil {
+		req.actor, err = bdpCallActor(req.Provenance)
+		if err != nil {
+			s.failBDP(w, r, "invalid-parameter", "provenance: "+err.Error())
+			return req, false
+		}
+	}
+	return req, true
 }
 
 // maxBDPCallBodyBytes bounds a call's body: the largest v0 request body, plus
@@ -249,29 +407,11 @@ func (s *Server) bdpCall(w http.ResponseWriter, r *http.Request) {
 	rec := requestInfo(r.Context())
 	rec.op = "bdpCall:" + bdpCallPrefix + op.id
 
-	if r.URL.Query().Get("mode") == "async" {
-		s.failBDP(w, r, "invalid-parameter", "mode: this scope is sync-only (core.call.async is false)")
+	req, ok := s.bdpReadCallRequest(w, r, maxBDPCallBodyBytes)
+	if !ok {
 		return
 	}
-	var req bdpCallRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBDPCallBodyBytes))
-	if err := dec.Decode(&req); err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			s.failBDP(w, r, "request-too-large", fmt.Sprintf("the call body is larger than %d bytes", int64(maxBDPCallBodyBytes)))
-			return
-		}
-		s.failBDP(w, r, "malformed-request", "the call body is not a Request: "+err.Error())
-		return
-	}
-	if req.Arguments == nil {
-		s.failBDP(w, r, "malformed-request", "the call body names no arguments")
-		return
-	}
-	if req.Async {
-		s.failBDP(w, r, "invalid-parameter", "async: this scope is sync-only (core.call.async is false)")
-		return
-	}
+	r = req.attach(r)
 
 	v0, pathVals, problem := op.v0Request(r, req)
 	if problem != "" {
@@ -377,60 +517,85 @@ func bdpRouteRow(op string) route {
 	panic("httpapi: no route row answers " + op)
 }
 
+// The reflected signature is also the binding contract. In particular,
+// having a v0 body does not admit arbitrary top-level argument names.
+var bdpAsbuiltArguments = sync.OnceValues(func() (map[string]map[string]bool, error) {
+	members, err := bdpAsbuiltMembers()
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]map[string]bool, len(members))
+	for _, m := range members {
+		params := make(map[string]bool, len(m.Signature.Parameters))
+		for _, p := range m.Signature.Parameters {
+			params[p.Name] = string(p.Type) == bdpAnyArraySchema
+		}
+		out[m.MemberName] = params
+	}
+	return out, nil
+})
+
 // v0Request rebuilds the v0 request a call's arguments stand for. A non-empty
 // problem is why it cannot: the call never runs.
 func (op *bdpCallOp) v0Request(r *http.Request, req bdpCallRequest) (*http.Request, map[string]string, string) {
+	declared, err := bdpAsbuiltArguments()
+	if err != nil {
+		return nil, nil, fmt.Sprintf("cannot read reflected arguments: %v", err)
+	}
 	pathVals := map[string]string{}
 	query := url.Values{}
 	headers := http.Header{}
 	body := map[string]json.RawMessage{}
 	var bodyOrder []string
-	seen := map[string]bool{}
-	for _, a := range req.Arguments {
-		if seen[a.Name] {
-			return nil, nil, fmt.Sprintf("argument %q is given more than once", a.Name)
+	for _, name := range req.order {
+		value := req.Arguments[name]
+		array, declaredName := declared[op.id][name]
+		if !declaredName {
+			return nil, nil, fmt.Sprintf("v0 operation %s declares no argument %q", op.id, name)
 		}
-		seen[a.Name] = true
-		if isPathParam(op, a.Name) {
-			v, ok := bdpScalarText(a.Value)
+		if array && (len(value) == 0 || value[0] != '[') {
+			return nil, nil, fmt.Sprintf("argument %q must be an array", name)
+		}
+		if isPathParam(op, name) {
+			v, ok := bdpScalarText(value)
 			if !ok {
-				return nil, nil, fmt.Sprintf("argument %q: a path argument is a scalar", a.Name)
+				return nil, nil, fmt.Sprintf("argument %q: a path argument is a scalar", name)
 			}
-			pathVals[a.Name] = v
+			pathVals[name] = v
 			continue
 		}
-		if p, ok := op.params[a.Name]; ok {
+		if p, ok := op.params[name]; ok {
 			var texts []string
 			var items []json.RawMessage
-			if p.array && json.Unmarshal(a.Value, &items) == nil {
+			if p.array && json.Unmarshal(value, &items) == nil {
 				for _, it := range items {
 					v, ok := bdpScalarText(it)
 					if !ok {
-						return nil, nil, fmt.Sprintf("argument %q: each item is a scalar", a.Name)
+						return nil, nil, fmt.Sprintf("argument %q: each item is a scalar", name)
 					}
 					texts = append(texts, v)
 				}
 			} else {
-				v, ok := bdpScalarText(a.Value)
+				v, ok := bdpScalarText(value)
 				if !ok {
-					return nil, nil, fmt.Sprintf("argument %q: a %s argument is a scalar, or an array of scalars where the operation declares one", a.Name, p.in)
+					return nil, nil, fmt.Sprintf("argument %q: a %s argument is a scalar, or an array of scalars where the operation declares one", name, p.in)
 				}
 				texts = []string{v}
 			}
 			for _, t := range texts {
 				if p.in == "query" {
-					query.Add(a.Name, t)
+					query.Add(name, t)
 				} else {
-					headers.Add(a.Name, t)
+					headers.Add(name, t)
 				}
 			}
 			continue
 		}
 		if !op.hasBody {
-			return nil, nil, fmt.Sprintf("v0 operation %s declares no argument %q", op.id, a.Name)
+			return nil, nil, fmt.Sprintf("v0 operation %s declares no argument %q", op.id, name)
 		}
-		body[a.Name] = a.Value
-		bodyOrder = append(bodyOrder, a.Name)
+		body[name] = value
+		bodyOrder = append(bodyOrder, name)
 	}
 
 	var path strings.Builder

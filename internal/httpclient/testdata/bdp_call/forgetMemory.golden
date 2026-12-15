@@ -1,18 +1,15 @@
 === call 1 of 2: getContext
 POST /sys/packages/asbuilt/getContext/-/call
 {
-  "arguments": [],
+  "arguments": {},
   "idempotencyKey": "golden-idempotency-key"
 }
 
 === call 2 of 2: forgetMemory
 POST /sys/packages/asbuilt/forgetMemory/-/call
 {
-  "arguments": [
-    {
-      "name": "key",
-      "value": "golden-key"
-    }
-  ],
+  "arguments": {
+    "key": "golden-key"
+  },
   "idempotencyKey": "golden-idempotency-key"
 }

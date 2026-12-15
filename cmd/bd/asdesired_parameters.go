@@ -192,15 +192,22 @@ func reflectedInventory(top *cobra.Command) []httpapi.ReflectedCommand {
 			if f.Hidden || f.Deprecated != "" || f.Name == "help" {
 				return
 			}
-			flag := httpapi.ReflectedFlag{Name: f.Name, Type: f.Value.Type(), Short: f.Shorthand, Usage: f.Usage, Implicit: f.NoOptDefVal, Annotations: f.Annotations}
-			// Never publish ambient settings or secrets from the serving process.
-			if row.Implemented {
+			flag := httpapi.ReflectedFlag{Name: f.Name, Type: f.Value.Type(), Short: f.Shorthand, Usage: f.Usage}
+			// Native defaults, implied values and annotations can contain
+			// settings from the serving process. Only project declarations.
+			if top != rootCmd {
+				flag.Implicit, flag.Annotations = f.NoOptDefVal, f.Annotations
+			}
+			if top != rootCmd && row.Implemented {
 				flag.Default = f.DefValue
 			}
 			row.Flags = append(row.Flags, flag)
 		})
 		out = append(out, row)
 		for _, c := range cmd.Commands() {
+			if cmd == rootCmd && c.Name() == "reflected" {
+				continue
+			}
 			walk(c, path+" "+c.Name())
 		}
 	}
@@ -250,11 +257,17 @@ func reflectedHelp(top *cobra.Command, inherited func(*cobra.Command, []string))
 
 // Decode only the service contract. This path has no catalog lookup, native
 // command registry, command-specific binders, or local execution fallback.
+type liveParamHints struct {
+	Flag, Short string
+	Aliases     []string
+	Hidden      bool
+	Positional  *int
+}
+
 type liveMember struct {
 	route      string
 	localScope bool
-	flags      map[string]string
-	positions  map[string]int
+	hints      map[string]liveParamHints
 
 	PackageAuthority struct{ ID string }
 	MemberName       string
@@ -371,6 +384,7 @@ func buildLiveTree(members []liveMember, invoke liveInvoke) (*cobra.Command, err
 			}
 		}
 		leaf.Short = ui.SanitizeForTerminal(c.About)
+		leaf.Hidden = c.Hidden
 		if m.MemberName == "bd/help" && c.Binding == "" {
 			leaf.Annotations = map[string]string{"bd:client-help": "true"}
 			top.SetHelpCommand(leaf)
@@ -543,13 +557,24 @@ func liveParameters(leaf *cobra.Command, m liveMember) (func([]string) ([]wire.C
 	}
 	var inputs []input
 	var positions []string
+	explicitPositions := false
+	for _, hint := range m.hints {
+		if hint.Positional != nil {
+			explicitPositions = true
+			break
+		}
+	}
 	for _, p := range m.Signature.Parameters {
-		flag := m.flags[p.Name]
+		hint := m.hints[p.Name]
+		flag := hint.Flag
 		if flag == "" {
 			flag = p.Name
 		}
 
-		if ui.SanitizeForTerminal(p.Name) != p.Name || !liveName.MatchString(flag) || asbuiltReservedFlags[flag] || flag == "output-mode" || leaf.Flags().Lookup(flag) != nil {
+		if ui.SanitizeForTerminal(p.Name) != p.Name {
+			return nil, fmt.Errorf("invalid parameter %q", p.Name)
+		}
+		if hint.Short != "" && (len(hint.Short) != 1 || !liveName.MatchString(hint.Short) || hint.Short == "h" || leaf.Flags().ShorthandLookup(hint.Short) != nil) {
 			return nil, fmt.Errorf("invalid or duplicate parameter %q", p.Name)
 		}
 		var typ struct {
@@ -581,7 +606,8 @@ func liveParameters(leaf *cobra.Command, m liveMember) (func([]string) ([]wire.C
 		if p.Required {
 			usage = "Required"
 		}
-		if index, ok := m.positions[p.Name]; ok {
+		if hint.Positional != nil {
+			index := *hint.Positional
 			if index < 0 || index >= len(m.Signature.Parameters) {
 				return nil, fmt.Errorf("invalid position for %s", p.Name)
 			}
@@ -596,7 +622,7 @@ func liveParameters(leaf *cobra.Command, m liveMember) (func([]string) ([]wire.C
 			if p.Required {
 				positions[index] = "<" + p.Name + ">"
 			}
-		} else if p.Required && len(m.positions) == 0 {
+		} else if p.Required && !explicitPositions {
 			i.pos = len(positions)
 			positions = append(positions, "<"+p.Name+">")
 		}
@@ -609,9 +635,20 @@ func liveParameters(leaf *cobra.Command, m liveMember) (func([]string) ([]wire.C
 				break
 			}
 		}
-		leaf.Flags().Var(i.flag, flag, usage)
-		if kind == "boolean" && !array {
-			leaf.Flags().Lookup(flag).NoOptDefVal = "true"
+		for j, name := range append([]string{flag}, hint.Aliases...) {
+			if !liveName.MatchString(name) || asbuiltReservedFlags[name] || name == "output-mode" || leaf.Flags().Lookup(name) != nil {
+				return nil, fmt.Errorf("invalid or duplicate flag %q", name)
+			}
+			short := ""
+			if j == 0 {
+				short = hint.Short
+			}
+			leaf.Flags().VarP(i.flag, name, short, usage)
+			f := leaf.Flags().Lookup(name)
+			f.Hidden = hint.Hidden || j > 0
+			if kind == "boolean" && !array {
+				f.NoOptDefVal = "true"
+			}
 		}
 		inputs = append(inputs, i)
 	}
@@ -681,13 +718,20 @@ func liveDeclarations(raw []json.RawMessage) ([]liveMember, error) {
 func operationDeclarations(raw []json.RawMessage, qualified bool) ([]liveMember, error) {
 	var rows []liveMember
 	var ops []liveMember
+	routes := map[string]bool{}
 	for _, data := range raw {
 		var bead struct {
 			ID          struct{ ID string }
 			Type        string
 			Implemented *bool
 			Metadata    struct {
-				Extern     struct{ CLI struct{ Name, Mount string } }
+				Extern struct {
+					CLI struct {
+						Name, Mount string
+						Aliases     []string
+						Hidden      bool
+					}
+				}
 				Playground struct{ PreviewOnly bool }
 			}
 			Body struct {
@@ -699,12 +743,7 @@ func operationDeclarations(raw []json.RawMessage, qualified bool) ([]liveMember,
 						Required bool
 						Type     json.RawMessage
 						Metadata struct {
-							Extern struct {
-								CLI struct {
-									Flag       string
-									Positional *int
-								}
-							}
+							Extern struct{ CLI liveParamHints }
 						}
 					}
 				}
@@ -738,6 +777,10 @@ func operationDeclarations(raw []json.RawMessage, qualified bool) ([]liveMember,
 				return nil, fmt.Errorf("invalid operation address %q", route)
 			}
 		}
+		if routes[route] {
+			return nil, fmt.Errorf("duplicate operation address %q", route)
+		}
+		routes[route] = true
 		cli := bead.Metadata.Extern.CLI
 		name := cli.Name
 		if name == "" {
@@ -753,11 +796,11 @@ func operationDeclarations(raw []json.RawMessage, qualified bool) ([]liveMember,
 		m.MemberName = "bd/" + strings.ReplaceAll(name, " ", "/")
 		m.Safe = bead.Body.Safe || bead.Body.Pure
 		m.Signature.Async = "no"
-		m.flags = map[string]string{}
-		m.positions = map[string]int{}
+		m.hints = map[string]liveParamHints{}
 		c := &m.Metadata.Extern.CLI
 		c.Path = "bd " + name
 		c.About = bead.Body.About
+		c.Hidden = cli.Hidden
 		c.Runnable = true
 		c.Status = "projected"
 		c.Implemented = true
@@ -772,11 +815,7 @@ func operationDeclarations(raw []json.RawMessage, qualified bool) ([]liveMember,
 					m.localScope = true
 					continue
 				}
-				hints := param.Metadata.Extern.CLI
-				m.flags[param.Name] = hints.Flag
-				if hints.Positional != nil {
-					m.positions[param.Name] = *hints.Positional
-				}
+				m.hints[param.Name] = param.Metadata.Extern.CLI
 				schema, err := liveCoreSchema(param.Type)
 				if err != nil {
 					return nil, fmt.Errorf("%s %s: %w", route, param.Name, err)
@@ -786,9 +825,14 @@ func operationDeclarations(raw []json.RawMessage, qualified bool) ([]liveMember,
 			}
 		}
 		ops = append(ops, m)
-	}
-	if len(rows) > 0 {
-		return rows, nil
+		if !qualified {
+			for _, alias := range cli.Aliases {
+				a := m
+				a.MemberName = "bd/" + strings.Trim(alias, "/")
+				a.Metadata.Extern.CLI.Path = strings.ReplaceAll(a.MemberName, "/", " ")
+				ops = append(ops, a)
+			}
+		}
 	}
 	if len(ops) == 0 {
 		if qualified {
@@ -796,11 +840,55 @@ func operationDeclarations(raw []json.RawMessage, qualified bool) ([]liveMember,
 		}
 		return rows, nil
 	}
-	var root liveMember
-	root.MemberName = "bd"
-	root.PackageAuthority.ID = httpapi.ReflectedCLIAuthority
-	root.Metadata.Extern.CLI = httpapi.ReflectedCommand{Path: "bd", Status: "group"}
-	return append([]liveMember{root}, ops...), nil
+	return joinLiveDeclarations(rows, ops)
+}
+
+// The CLI inventory also describes groups and commands with no server
+// operation. Use the whole member for its signature and canonical address.
+// A shared CLI name alone is never enough to select between operations.
+func joinLiveDeclarations(rows, ops []liveMember) ([]liveMember, error) {
+	if len(rows) == 0 {
+		var root liveMember
+		root.MemberName = "bd"
+		root.PackageAuthority.ID = httpapi.ReflectedCLIAuthority
+		root.Metadata.Extern.CLI = httpapi.ReflectedCommand{Path: "bd", Status: "group"}
+		rows = append(rows, root)
+	}
+	byName := make(map[string]int, len(rows))
+	for i, row := range rows {
+		if _, exists := byName[row.MemberName]; exists {
+			return nil, fmt.Errorf("duplicate CLI declaration %q", row.MemberName)
+		}
+		byName[row.MemberName] = i
+	}
+	inventory := len(rows)
+	for _, op := range ops {
+		i, exists := byName[op.MemberName]
+		if !exists {
+			byName[op.MemberName] = len(rows)
+			rows = append(rows, op)
+			continue
+		}
+		if i >= inventory {
+			return nil, fmt.Errorf("ambiguous command %q: use bd package", op.MemberName)
+		}
+		row := &rows[i]
+		cli := row.Metadata.Extern.CLI
+		if cli.Binding == "" || cli.Binding != op.route {
+			continue
+		}
+		if !cli.Implemented || !cli.Runnable || cli.Status != "projected" || row.Signature.Async != "no" || cli.Path != op.Metadata.Extern.CLI.Path {
+			return nil, fmt.Errorf("inconsistent CLI binding %q", cli.Path)
+		}
+		op.Metadata.Extern.CLI.Flags = cli.Flags
+		*row = op
+	}
+	for _, row := range rows[:inventory] {
+		if row.Metadata.Extern.CLI.Binding != "" && row.route == "" {
+			return nil, fmt.Errorf("no matching operation for %q", row.MemberName)
+		}
+	}
+	return rows, nil
 }
 
 func liveCoreSchema(data json.RawMessage) (json.RawMessage, error) {

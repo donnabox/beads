@@ -1,26 +1,17 @@
 === call 1 of 2: getContext
 POST /sys/packages/asbuilt/getContext/-/call
 {
-  "arguments": [],
+  "arguments": {},
   "idempotencyKey": "golden-idempotency-key"
 }
 
 === call 2 of 2: queryIssues
 POST /sys/packages/asbuilt/queryIssues/-/call
 {
-  "arguments": [
-    {
-      "name": "all",
-      "value": "true"
-    },
-    {
-      "name": "limit",
-      "value": "20"
-    },
-    {
-      "name": "q",
-      "value": "type=bug AND priority\u003c2"
-    }
-  ],
+  "arguments": {
+    "all": "true",
+    "limit": "20",
+    "q": "type=bug AND priority\u003c2"
+  },
   "idempotencyKey": "golden-idempotency-key"
 }

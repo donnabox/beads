@@ -1,26 +1,17 @@
 === call 1 of 2: getContext
 POST /sys/packages/asbuilt/getContext/-/call
 {
-  "arguments": [],
+  "arguments": {},
   "idempotencyKey": "golden-idempotency-key"
 }
 
 === call 2 of 2: removeDependency
 POST /sys/packages/asbuilt/removeDependency/-/call
 {
-  "arguments": [
-    {
-      "name": "actor",
-      "value": "golden-actor"
-    },
-    {
-      "name": "depends_on_id",
-      "value": "bd-2"
-    },
-    {
-      "name": "issue_id",
-      "value": "bd-1"
-    }
-  ],
+  "arguments": {
+    "actor": "golden-actor",
+    "depends_on_id": "bd-2",
+    "issue_id": "bd-1"
+  },
   "idempotencyKey": "golden-idempotency-key"
 }

@@ -1,19 +1,10 @@
 === call 1 of 1: getIssue
 POST /sys/packages/asbuilt/getIssue/-/call
 {
-  "arguments": [
-    {
-      "name": "id",
-      "value": "bd-1"
-    },
-    {
-      "name": "include_comments",
-      "value": "true"
-    },
-    {
-      "name": "include_dependents",
-      "value": "true"
-    }
-  ],
+  "arguments": {
+    "id": "bd-1",
+    "include_comments": "true",
+    "include_dependents": "true"
+  },
   "idempotencyKey": "golden-idempotency-key"
 }

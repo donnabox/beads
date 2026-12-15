@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
+	"unicode/utf8"
 )
 
 // The generic BDP call (`bd call`, piece C10). The v0 dispatcher (doBDP) knows
@@ -104,11 +106,36 @@ func (c *Client) Call(ctx context.Context, op string, args []CallArgument) (*Cal
 // CallAs carries caller attribution in Core provenance, independently of
 // operation arguments. An empty actor omits provenance, as Call does.
 func (c *Client) CallAs(ctx context.Context, op string, args []CallArgument, actor string) (*CallResult, error) {
-	res, err := c.call(ctx, op, args, actor)
+	named, err := namedCallArguments(args)
+	if err != nil {
+		return nil, fmt.Errorf("call %s: %w", op, err)
+	}
+	request := CallRequest{Arguments: named}
+	if actor != "" {
+		request.Provenance = &CallerProvenance{Principals: []CallerPrincipal{actorPrincipal(actor)}}
+	}
+	return c.CallWithRequest(ctx, op, request)
+}
+
+// Core identifies a principal by absolute URI. Preserve existing URIs except
+// for the reserved encoding of local bd actor names, which must round-trip
+// even when a name itself starts with that prefix.
+func actorPrincipal(actor string) CallerPrincipal {
+	const prefix = "urn:beads:actor:"
+	if u, err := url.Parse(actor); err == nil && u.IsAbs() && !strings.HasPrefix(actor, prefix) {
+		return CallerPrincipal{ID: actor}
+	}
+	return CallerPrincipal{ID: prefix + url.PathEscape(actor), DisplayName: actor}
+}
+
+// CallWithRequest sends a complete Core Request. A missing key is minted
+// once before sending, so credential refresh preserves the same envelope.
+func (c *Client) CallWithRequest(ctx context.Context, op string, request CallRequest) (*CallResult, error) {
+	res, err := c.call(ctx, op, request)
 	return res, c.relabel(err)
 }
 
-func (c *Client) call(ctx context.Context, op string, args []CallArgument, actor string) (*CallResult, error) {
+func (c *Client) call(ctx context.Context, op string, request CallRequest) (*CallResult, error) {
 	if c.protocol != ProtocolBDP {
 		return nil, fmt.Errorf("call %s: the client speaks %s, not %s", op, c.Protocol(), ProtocolBDP)
 	}
@@ -116,10 +143,20 @@ func (c *Client) call(ctx context.Context, op string, args []CallArgument, actor
 	if err != nil {
 		return nil, err
 	}
-	if args == nil {
-		args = []CallArgument{}
+	if request.Arguments == nil {
+		request.Arguments = map[string]any{}
 	}
-	body, err := json.Marshal(CallRequest{Arguments: args, IdempotencyKey: NewIdempotencyKey()})
+	for name := range request.Arguments {
+		// encoding/json replaces invalid UTF-8 with U+FFFD. That could
+		// turn two distinct Go keys into the same argument on the wire.
+		if !utf8.ValidString(name) {
+			return nil, fmt.Errorf("call %s: argument name is not valid UTF-8", path)
+		}
+	}
+	if request.IdempotencyKey == "" {
+		request.IdempotencyKey = NewIdempotencyKey()
+	}
+	body, err := json.Marshal(request)
 	if err != nil {
 		return nil, fmt.Errorf("call %s: encoding the call: %w", path, err)
 	}
@@ -127,14 +164,6 @@ func (c *Client) call(ctx context.Context, op string, args []CallArgument, actor
 	var cr Request
 	cr.Op = path
 	cr.Method = http.MethodPost
-	if actor != "" {
-		provenance, err := json.Marshal(map[string]any{"principals": []map[string]string{{"id": actor}}})
-		if err != nil {
-			return nil, err
-		}
-		cr.Header = make(http.Header)
-		cr.Header.Set("BDP-Provenance", string(provenance))
-	}
 	cr.Path = path + "/-/call"
 	u, err := c.resolve(cr.Path, nil)
 	if err != nil {

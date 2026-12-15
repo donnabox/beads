@@ -140,7 +140,7 @@ func TestGenericOperationArguments(t *testing.T) {
 	svc := newGenericService(t, carrierOperationOnly, carrierMembers)
 	svc.answers(200, `{"outcome":{"kind":"success","value":[{"ref":{"id":"gate"},"title":"Run the gate"},{"ref":{"id":"other"},"title":"Unrelated"}]}}`)
 	reqs, out, _, code := svc.run(true, func() (bool, error) { return bdpMemories(ctxGeneric, "GATE") })
-	expectOne(t, "memories GATE", reqs, code, `POST /sys/packages/memory/memories/-/call {"arguments":[{"name":"searchText","value":"GATE"}]}`, 0)
+	expectOne(t, "memories GATE", reqs, code, `POST /sys/packages/memory/memories/-/call {"arguments":{"searchText":"GATE"}}`, 0)
 	if !strings.Contains(out, `"other"`) {
 		t.Errorf("memories GATE --json filtered the service's answer on bd's side: %s", out)
 	}
@@ -149,7 +149,7 @@ func TestGenericOperationArguments(t *testing.T) {
 	withList := newGenericService(t, `{"call":{},"list":{"conditions":["isType"]}}`, carrierMembers)
 	withList.answers(200, `{"outcome":{"kind":"success","value":{"total":3,"groups":[{"key":"x","count":2},{"key":"y","count":1}]}}}`)
 	reqs, out, _, code = withList.run(true, func() (bool, error) { return bdpLabelListAll(ctxGeneric) })
-	expectOne(t, "label list-all", reqs, code, `POST /sys/packages/stdlib/count/-/call {"arguments":[{"name":"where","value":{"kind":"all","of":[{"condition":{"exact":false,"kind":"isType","type":"stdlib/Label"},"kind":"cond"}]}},{"name":"groupBy","value":["body","name"]}]}`, 0)
+	expectOne(t, "label list-all", reqs, code, `POST /sys/packages/stdlib/count/-/call {"arguments":{"groupBy":["body","name"],"where":{"kind":"all","of":[{"condition":{"exact":false,"kind":"isType","type":"stdlib/Label"},"kind":"cond"}]}}}`, 0)
 	if !strings.Contains(out, `"label": "x"`) || !strings.Contains(out, `"count": 2`) {
 		t.Errorf("label list-all --json printed %s", out)
 	}
@@ -209,10 +209,10 @@ func runManyNames(t *testing.T, core string, cmd *cobra.Command, line []string, 
 // refuses, naming stdlib/show first.
 func TestRoutedShowManyName(t *testing.T) {
 	const (
-		showNew   = `POST /sys/packages/stdlib/show/-/call {"arguments":[{"name":"refs","value":[{"id":"a"},{"id":"b"}]}]}`
-		resources = `POST /sys/packages/stdlib/showResources/-/call {"arguments":[{"name":"resources","value":[{"id":"a"},{"id":"b"}]}]}`
-		showMany  = `POST /sys/packages/stdlib/showMany/-/call {"arguments":[{"name":"refs","value":[{"id":"a"},{"id":"b"}]}]}`
-		getMany   = `POST /sys/packages/stdlib/getMany/-/call {"arguments":[{"name":"refs","value":[{"id":"a"},{"id":"b"}]}]}`
+		showNew   = `POST /sys/packages/stdlib/show/-/call {"arguments":{"refs":[{"id":"a"},{"id":"b"}]}}`
+		resources = `POST /sys/packages/stdlib/showResources/-/call {"arguments":{"resources":[{"id":"a"},{"id":"b"}]}}`
+		showMany  = `POST /sys/packages/stdlib/showMany/-/call {"arguments":{"refs":[{"id":"a"},{"id":"b"}]}}`
+		getMany   = `POST /sys/packages/stdlib/getMany/-/call {"arguments":{"refs":[{"id":"a"},{"id":"b"}]}}`
 	)
 	runManyNames(t, readsCore, showCmd, []string{"show", "a", "b"},
 		`{"outcome":{"kind":"success","value":{"found":[],"missing":[{"ref":{"id":"a"}},{"ref":{"id":"b"}}]}}}`,
@@ -238,9 +238,9 @@ func TestRoutedShowManyName(t *testing.T) {
 // stdlib/delete first.
 func TestRoutedDeleteManyName(t *testing.T) {
 	const (
-		deleteNew  = `POST /sys/packages/stdlib/delete/-/call {"arguments":[{"name":"refs","value":[{"id":"a"},{"id":"b"}]}`
-		resources  = `POST /sys/packages/stdlib/deleteResources/-/call {"arguments":[{"name":"resources","value":[{"id":"a"},{"id":"b"}]}`
-		deleteMany = `POST /sys/packages/stdlib/deleteMany/-/call {"arguments":[{"name":"refs","value":[{"id":"a"},{"id":"b"}]}`
+		deleteNew  = `POST /sys/packages/stdlib/delete/-/call {"arguments":{"cascade":true,"refs":[{"id":"a"},{"id":"b"}]}}`
+		resources  = `POST /sys/packages/stdlib/deleteResources/-/call {"arguments":{"cascade":true,"resources":[{"id":"a"},{"id":"b"}]}}`
+		deleteMany = `POST /sys/packages/stdlib/deleteMany/-/call {"arguments":{"cascade":true,"refs":[{"id":"a"},{"id":"b"}]}}`
 	)
 	runManyNames(t, writesCore, deleteCmd, []string{"delete", "a", "b", "--force"},
 		`{"outcome":{"kind":"success","value":[{"ref":{"id":"a"},"status":"deleted","rev":"r9"},{"ref":{"id":"b"},"status":"deleted","rev":"r9"}]}}`,

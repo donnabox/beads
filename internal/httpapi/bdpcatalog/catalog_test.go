@@ -26,7 +26,7 @@ func TestProposedCatalogMatchesPin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Pack != "proposed" || len(c.Ops()) != 90 || c.Commit != "5b19f782483408860fd06a8897e5da698cdf0f4d" {
+	if c.Pack != "proposed" || len(c.Ops()) != 90 || c.Commit != "334454a4fbece71f7b3c6ec14532acecd91de4b7" {
 		t.Fatalf("unexpected proposed catalog %s %d %s", c.Pack, len(c.Ops()), c.Commit)
 	}
 	for _, op := range c.Ops() {

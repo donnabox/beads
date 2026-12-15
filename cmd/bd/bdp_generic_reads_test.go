@@ -88,16 +88,16 @@ func TestGenericCount(t *testing.T) {
 	reqs, out, _, code := svc.run(false, func() (bool, error) {
 		return bdpCount(ctxGeneric, freshFlags(t, registerCountFlags, "--status", "open", "--priority-max", "1"))
 	})
-	expectOne(t, "count", reqs, code, `POST /sys/packages/stdlib/count/-/call {"arguments":[{"name":"where","value":{"kind":"all","of":[`+readsFrame+
+	expectOne(t, "count", reqs, code, `POST /sys/packages/stdlib/count/-/call {"arguments":{"where":{"kind":"all","of":[`+readsFrame+
 		`,{"condition":{"field":["body","priority"],"kind":"compare","op":"le","value":1},"kind":"cond"}`+
-		`,{"condition":{"field":["body","status"],"kind":"compare","op":"eq","value":"open"},"kind":"cond"}]}}]}`, 0)
+		`,{"condition":{"field":["body","status"],"kind":"compare","op":"eq","value":"open"},"kind":"cond"}]}}}`, 0)
 	if out != "7\n" {
 		t.Errorf("count printed %q", out)
 	}
 	// With no filter it counts closed issues too, as natively: no test on
 	// closedAt is sent.
 	reqs, out, _, code = svc.run(true, func() (bool, error) { return bdpCount(ctxGeneric, freshFlags(t, registerCountFlags)) })
-	expectOne(t, "count of everything", reqs, code, `POST /sys/packages/stdlib/count/-/call {"arguments":[{"name":"where","value":{"kind":"all","of":[`+readsFrame+`]}}]}`, 0)
+	expectOne(t, "count of everything", reqs, code, `POST /sys/packages/stdlib/count/-/call {"arguments":{"where":{"kind":"all","of":[`+readsFrame+`]}}}`, 0)
 	var got map[string]any
 	if err := json.Unmarshal([]byte(out), &got); err != nil || got["count"] != float64(7) {
 		t.Errorf("count --json printed %s", out)
@@ -123,8 +123,8 @@ func TestGenericCount(t *testing.T) {
 	reqs, out, _, code = svc.run(false, func() (bool, error) {
 		return bdpCount(ctxGeneric, freshFlags(t, registerCountFlags, "--by-priority"))
 	})
-	expectOne(t, "count --by-priority", reqs, code, `POST /sys/packages/stdlib/count/-/call {"arguments":[{"name":"where","value":{"kind":"all","of":[`+readsFrame+
-		`]}},{"name":"groupBy","value":["body","priority"]}]}`, 0)
+	expectOne(t, "count --by-priority", reqs, code, `POST /sys/packages/stdlib/count/-/call {"arguments":{"groupBy":["body","priority"],"where":{"kind":"all","of":[`+readsFrame+
+		`]}}}`, 0)
 	if out != "Total: 5\n\nP0: 2\nP2: 3\n" {
 		t.Errorf("count --by-priority printed %q", out)
 	}
@@ -156,12 +156,12 @@ func TestGenericSearch(t *testing.T) {
 	reqs, out, _, code := svc.run(false, func() (bool, error) {
 		return bdpSearch(ctxGeneric, freshFlags(t, searchFlags, "--status", "open"), "bd-5q")
 	})
-	expectOne(t, "search", reqs, code, `POST /sys/packages/stdlib/query/-/call {"arguments":[{"name":"where","value":{"kind":"all","of":[`+readsAllTypes+
+	expectOne(t, "search", reqs, code, `POST /sys/packages/stdlib/query/-/call {"arguments":{"limit":50,"sort":[{"direction":"asc","field":["body","priority"]},{"direction":"asc","field":["id","id"]}],"where":{"kind":"all","of":[`+readsAllTypes+
 		`,{"condition":{"field":["body","status"],"kind":"compare","op":"eq","value":"open"},"kind":"cond"}`+
 		`,{"kind":"any","of":[{"condition":{"field":["body","title"],"kind":"matches","pattern":"bd-5q","using":"substring"},"kind":"cond"}`+
 		`,{"kind":"all","of":[{"condition":{"field":["id","id"],"kind":"compare","op":"ge","value":"bd-5q"},"kind":"cond"}`+
-		`,{"condition":{"field":["id","id"],"kind":"compare","op":"lt","value":"bd-5r"},"kind":"cond"}]}]}]}}`+
-		`,{"name":"sort","value":[{"direction":"asc","field":["body","priority"]},{"direction":"asc","field":["id","id"]}]},{"name":"limit","value":50}]}`, 0)
+		`,{"condition":{"field":["id","id"],"kind":"compare","op":"lt","value":"bd-5r"},"kind":"cond"}]}]}]}}}`, 0)
+
 	if out != "Found 1 issues matching 'bd-5q':\nbd-5q1 [P1] [bug] open @sam - Login fails\n" {
 		t.Errorf("search printed %q", out)
 	}
@@ -215,7 +215,7 @@ func TestGenericStale(t *testing.T) {
 		`POST /sys/packages/stdlib/query/-/call `,
 		readsFrame + `,{"condition":{"field":["body","status"],"kind":"compare","op":"eq","value":"in_progress"},"kind":"cond"}`,
 		`{"condition":{"field":["provenance","committedAt"],"kind":"compare","op":"lt","value":"`,
-		`{"name":"sort","value":[{"direction":"asc","field":["provenance","committedAt"]},{"direction":"asc","field":["id","id"]}]},{"name":"limit","value":5}`,
+		`"limit":5,"sort":[{"direction":"asc","field":["provenance","committedAt"]},{"direction":"asc","field":["id","id"]}]`,
 	} {
 		if !strings.Contains(reqs[0], want) {
 			t.Errorf("stale sent\n%s\nwhich lacks\n%s", reqs[0], want)
@@ -267,8 +267,8 @@ func TestGenericStatus(t *testing.T) {
 	trialGroupedCount(t)
 	svc.answers(200, `{"outcome":{"kind":"success","value":{"total":6,"groups":[{"key":"open","count":3},{"key":"in_progress","count":1},{"key":"closed","count":2}]}}}`)
 	reqs, out, _, code := svc.run(true, func() (bool, error) { return bdpStatus(ctxGeneric, false) })
-	expectOne(t, "status", reqs, code, `POST /sys/packages/stdlib/count/-/call {"arguments":[{"name":"where","value":{"kind":"all","of":[`+readsAllTypes+
-		`]}},{"name":"groupBy","value":["body","status"]}]}`, 0)
+	expectOne(t, "status", reqs, code, `POST /sys/packages/stdlib/count/-/call {"arguments":{"groupBy":["body","status"],"where":{"kind":"all","of":[`+readsAllTypes+
+		`]}}}`, 0)
 	var got struct {
 		Summary map[string]any `json:"summary"`
 		Skipped bool           `json:"blocked_count_skipped"`
@@ -420,9 +420,9 @@ func TestRoutedListSortsThroughQuery(t *testing.T) {
 	svc := newGenericService(t, readsCore, readsMembers)
 	svc.answers(200, `{"outcome":{"kind":"success","value":{"initial":[`+readsRow+`],"channel":{"id":"sys/channels/c1"}}}}`)
 	reqs, out, _, code := svc.run(false, routedOn(t, svc, listCmd, "list", "--sort", "title", "--limit", "1"))
-	expectOne(t, "list --sort title", reqs, code, `POST /sys/packages/stdlib/query/-/call {"arguments":[{"name":"where","value":{"kind":"all","of":[`+readsFrame+
-		`,{"condition":{"field":["body","closedAt"],"kind":"missing"},"kind":"cond"}]}}`+
-		`,{"name":"sort","value":[{"direction":"asc","field":["body","title"]},{"direction":"asc","field":["id","id"]}]},{"name":"limit","value":1}]}`, 0)
+	expectOne(t, "list --sort title", reqs, code, `POST /sys/packages/stdlib/query/-/call {"arguments":{"limit":1,"sort":[{"direction":"asc","field":["body","title"]},{"direction":"asc","field":["id","id"]}],"where":{"kind":"all","of":[`+readsFrame+
+		`,{"condition":{"field":["body","closedAt"],"kind":"missing"},"kind":"cond"}]}}}`, 0)
+
 	cursor := bdproute.EncodeResume("sys/channels/c1", "")
 	if !strings.Contains(out, "bd-5q1") || !strings.Contains(out, "Login fails") || !strings.Contains(out, "--cursor "+cursor) {
 		t.Errorf("list --sort title printed %q", out)
@@ -447,7 +447,7 @@ func TestRoutedListSortsThroughQuery(t *testing.T) {
 // when it found none.
 func TestRoutedShowMany(t *testing.T) {
 	svc := newGenericService(t, readsCore, readsMembers)
-	const call = `POST /sys/packages/stdlib/getMany/-/call {"arguments":[{"name":"refs","value":[{"id":"bd-5q1"},{"id":"bd-x"},{"id":"bd-gone"}]}]}`
+	const call = `POST /sys/packages/stdlib/getMany/-/call {"arguments":{"refs":[{"id":"bd-5q1"},{"id":"bd-x"},{"id":"bd-gone"}]}}`
 	svc.answers(200, `{"outcome":{"kind":"success","value":{"found":[{"ref":{"id":"bd-5q1"},"resource":`+readsRow+
 		`}],"missing":[{"ref":{"id":"bd-x"}},{"ref":{"id":"bd-gone"},"retired":true}]}}}`)
 	reqs, out, errOut, code := svc.run(false, routedOn(t, svc, showCmd, "show", "bd-5q1", "bd-x", "bd-gone"))

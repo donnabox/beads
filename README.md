@@ -246,6 +246,17 @@ directly. Project identity verification can still use `asbuilt/getContext`.
 An unsupported data operation fails without a local retry. Coverage is
 partial and the experiment is opt-in.
 
+This build uses the RC6 candidate's named call arguments. Upgrade both
+ends together. A request with no parameters sends `"arguments": {}`.
+The server rejects the old array form and duplicate parameter names before
+dispatch. Calls carry caller provenance in the request body. An idempotency
+key is required, but the server does not yet deduplicate repeated writes.
+
+For the live projection, set `BD_EXPERIMENTAL_PROPOSED=1` on both sides
+and try `bd reflected list --limit 10 --json` in the connected workspace.
+Use `bd reflected --help` to see the commands the service advertises and
+`bd package stdlib list --help` to inspect the qualified operation.
+
 The earlier local projection experiment uses `BD_EXPERIMENTAL_ASDESIRED=1`
 separately. Its tests exercise a different catalog.
 

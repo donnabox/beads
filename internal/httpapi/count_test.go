@@ -32,7 +32,7 @@ func TestBDPAsdesiredCount(t *testing.T) {
 	ts := newTestServer(t, rolesConfig(Config{Protocol: ServeProtocolBoth, Counter: counter}))
 	const durable = `{"kind":"cond","condition":{"kind":"compare","field":["storageClass"],"op":"eq","value":"durable"}}`
 	for _, args := range [][]string{nil, {"where", durable}} {
-		status, body := ts.bdpPkgCall(t, "stdlib/count", args...)
+		status, body := ts.bdpPkgCall(t, "stdlib/count", append([]string{"scope", "null"}, args...)...)
 		got, _ := bdpSuccessValue(t, status, body).(map[string]any)
 		if len(got) != 1 || got["total"] != float64(7) {
 			t.Fatalf("unexpected count reply %v", got)
@@ -42,7 +42,7 @@ func TestBDPAsdesiredCount(t *testing.T) {
 		{"where", strings.Replace(durable, "durable", "ephemeral", 1)},
 		{"groupBy", `["type"]`},
 	} {
-		_, body := ts.bdpPkgCall(t, "stdlib/count", args...)
+		_, body := ts.bdpPkgCall(t, "stdlib/count", append([]string{"scope", "null"}, args...)...)
 		if p := bdpFaultProblem(t, body); p["code"] != "invalid-parameter" {
 			t.Fatalf("expected refusal for %v, got %v", args, p)
 		}

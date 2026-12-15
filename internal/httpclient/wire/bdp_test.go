@@ -102,7 +102,7 @@ func TestBDPEncodeCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := json.Marshal(call)
-	want := `{"arguments":[{"name":"id","value":"..:x"},{"name":"actor","value":"alice"}],"idempotencyKey":"k1"}`
+	want := `{"arguments":{"actor":"alice","id":"..:x"},"idempotencyKey":"k1"}`
 	if string(got) != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
@@ -115,7 +115,7 @@ func TestBDPEncodeCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ = json.Marshal(call)
-	want = `{"arguments":[{"name":"label","value":["a","b"]},{"name":"label_any","value":["c"]},{"name":"limit","value":"10"}],"idempotencyKey":"k2"}`
+	want = `{"arguments":{"label":["a","b"],"label_any":["c"],"limit":"10"},"idempotencyKey":"k2"}`
 	if string(got) != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
@@ -282,15 +282,6 @@ func success(value string) string {
 	return `{"outcome":{"kind":"success","value":` + value + `},"cause":"c","callId":"i"}`
 }
 
-func argValue(call CallRequest, name string) any {
-	for _, a := range call.Arguments {
-		if a.Name == name {
-			return a.Value
-		}
-	}
-	return nil
-}
-
 func TestBDPAsdesiredRefusesBridgeFallback(t *testing.T) {
 	t.Setenv("BD_EXPERIMENTAL_ASDESIRED", "1")
 	ctx := context.Background()
@@ -339,12 +330,12 @@ func TestBDPDispatcherHelloWorld(t *testing.T) {
 		case OpGetContext:
 			return 200, success(ctxBody)
 		case OpGetIssue:
-			if argValue(call, "id") == "bd-404" {
+			if call.Arguments["id"] == "bd-404" {
 				return 404, `{"outcome":{"kind":"fault","problem":{"type":"x","title":"nf","status":404,"code":"resource-not-found","retry":"never","v0":{"type":"about:blank","title":"Not Found","status":404,"code":"not_found"}}},"cause":"c","callId":"i"}`
 			}
-			return 200, success(`{"id":"` + argValue(call, "id").(string) + `","title":"hi"}`)
+			return 200, success(`{"id":"` + call.Arguments["id"].(string) + `","title":"hi"}`)
 		case OpCreateIssue:
-			return 201, success(`{"id":"bd-new","title":"` + argValue(call, "title").(string) + `"}`)
+			return 201, success(`{"id":"bd-new","title":"` + call.Arguments["title"].(string) + `"}`)
 		}
 		return 404, `{"type":"x","title":"no such operation","status":404,"code":"resource-not-found","retry":"never"}`
 	}))
@@ -501,7 +492,7 @@ func TestBDPDispatcherReadMemo(t *testing.T) {
 			// The revision-tolerance check on a decoded issue handshakes.
 			return 200, success(contextBodyWithWireRevision("v0", "p", ClientWireRevision, 0))
 		}
-		return 200, success(`{"id":"` + argValue(call, "id").(string) + `"}`)
+		return 200, success(`{"id":"` + call.Arguments["id"].(string) + `"}`)
 	}))
 	c.EnableReadMemo()
 	get := func(id string) string {

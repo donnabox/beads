@@ -41,6 +41,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/steveyegge/beads/internal/storage"
 	"github.com/steveyegge/beads/internal/storage/embeddeddolt"
 	"github.com/steveyegge/beads/internal/types"
 )
@@ -484,24 +485,19 @@ func checkProposedArguments(t *testing.T, c frontDoorCase, call frontDoorCall) {
 	default:
 		return
 	}
-	var args []struct {
-		Name  string
-		Value any
-	}
-	if err := json.Unmarshal(raw, &args); err != nil {
+	var got map[string]any
+	if err := json.Unmarshal(raw, &got); err != nil {
 		t.Fatal(err)
-	}
-	got := make(map[string]any)
-	for _, arg := range args {
-		got[arg.Name] = arg.Value
 	}
 	ref := func(id string) any { return []any{map[string]any{"id": id}} }
 	want := map[string]any{}
 	switch c.ID {
 	case "gate-create", "gate-add-waiter", "gate-resolve", "purge-dry-run", "recompute-blocked":
-		var actor struct{ Principals []struct{ ID string } }
-		if len(call.provenance) != 1 || json.Unmarshal([]byte(call.provenance[0]), &actor) != nil ||
-			len(actor.Principals) != 1 || actor.Principals[0].ID != "worker" {
+		var actor struct {
+			Principals []struct{ ID, DisplayName string }
+		}
+		if json.Unmarshal(call.envelope["provenance"], &actor) != nil ||
+			len(actor.Principals) != 1 || actor.Principals[0].ID != "urn:beads:actor:worker" || actor.Principals[0].DisplayName != "worker" {
 			t.Error("expected the native actor in BDP provenance")
 		}
 		switch c.ID {
@@ -536,9 +532,6 @@ func checkProposedArguments(t *testing.T, c frontDoorCase, call frontDoorCall) {
 		want["refs"], want["dryRun"] = ref(c.Args[1]), c.ID == "delete-dry-run"
 	case "mol-burn":
 		want["refs"], want["force"] = ref(c.Args[2]), true
-		if len(args) != 2 || args[0].Name != "refs" || args[1].Name != "force" {
-			t.Error("expected molecule refs followed by force")
-		}
 	case "prune-dry-run":
 		cond := func(condition any) any { return map[string]any{"kind": "cond", "condition": condition} }
 		want["scope"] = nil
@@ -618,7 +611,7 @@ func checkProposedArguments(t *testing.T, c frontDoorCase, call frontDoorCall) {
 			want["parent"] = map[string]any{"id": c.Args[3]}
 		}
 	}
-	if len(args) != len(want) || !reflect.DeepEqual(got, want) {
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("%s arguments differ from the native fixture", c.ID)
 	}
 }
@@ -627,10 +620,7 @@ func checkProposedArguments(t *testing.T, c frontDoorCase, call frontDoorCall) {
 // The native rendering checks alone cannot detect an old options envelope.
 func checkProposedList(t *testing.T, id string, raw json.RawMessage) {
 	t.Helper()
-	var args []struct {
-		Name  string
-		Value json.RawMessage
-	}
+	var args map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &args); err != nil {
 		t.Fatalf("decode list arguments: %v", err)
 	}
@@ -641,16 +631,16 @@ func checkProposedList(t *testing.T, id string, raw json.RawMessage) {
 	if len(args) != len(names) {
 		t.Fatalf("got %d list arguments, want %v", len(args), names)
 	}
-	for i, name := range names {
-		if args[i].Name != name {
-			t.Fatalf("list argument %d is %q, want %q", i, args[i].Name, name)
+	for _, name := range names {
+		if _, ok := args[name]; !ok {
+			t.Fatalf("missing list argument %q", name)
 		}
 	}
 	var expr struct {
 		Kind string
 		Of   []json.RawMessage
 	}
-	if string(args[0].Value) != "null" || json.Unmarshal(args[1].Value, &expr) != nil || expr.Kind != "all" || len(expr.Of) == 0 {
+	if string(args["scope"]) != "null" || json.Unmarshal(args["where"], &expr) != nil || expr.Kind != "all" || len(expr.Of) == 0 {
 		t.Error("expected scope null and a nonempty list predicate")
 	}
 	if id == "list-filtered" {
@@ -658,10 +648,10 @@ func checkProposedList(t *testing.T, id string, raw json.RawMessage) {
 			Field     []string
 			Direction string
 		}
-		if json.Unmarshal(args[2].Value, &order) != nil || len(order) != 1 || !reflect.DeepEqual(order[0].Field, []string{"id", "id"}) || order[0].Direction != "asc" || string(args[3].Value) != "3" {
+		if json.Unmarshal(args["sort"], &order) != nil || len(order) != 1 || !reflect.DeepEqual(order[0].Field, []string{"id", "id"}) || order[0].Direction != "asc" || string(args["limit"]) != "3" {
 			t.Error("expected ascending ID order and limit 3")
 		}
-	} else if id == "list" && string(args[2].Value) != "0" {
+	} else if id == "list" && string(args["limit"]) != "0" {
 		t.Error("expected explicit unlimited list")
 	}
 }
@@ -960,11 +950,11 @@ func (m *frontDoorMatrix) checkProposedRefusal(t *testing.T) {
 	}
 }
 
-// Compare the actual request, including ordered arguments and actor attribution.
+// Compare the actual request, including named arguments and actor attribution.
 // Each invocation must supply its own idempotency key. Never print payloads.
 type frontDoorCall struct {
-	envelope   map[string]json.RawMessage
-	provenance []string
+	envelope map[string]json.RawMessage
+	fields   map[string]any
 }
 
 type frontDoorCalls struct {
@@ -977,7 +967,10 @@ func newFrontDoorCalls() *frontDoorCalls {
 }
 
 func (calls *frontDoorCalls) record(id string, body []byte, provenance []string) error {
-	call := frontDoorCall{provenance: provenance}
+	if len(provenance) != 0 {
+		return fmt.Errorf("%s: unexpected legacy caller provenance header", id)
+	}
+	var call frontDoorCall
 	if err := json.Unmarshal(body, &call.envelope); err != nil {
 		return fmt.Errorf("%s: invalid call envelope: %w", id, err)
 	}
@@ -986,19 +979,26 @@ func (calls *frontDoorCalls) record(id string, body []byte, provenance []string)
 		return fmt.Errorf("%s: missing idempotency key", id)
 	}
 	delete(call.envelope, "idempotencyKey")
-	var args []json.RawMessage
+	var args map[string]json.RawMessage
 	if json.Unmarshal(call.envelope["arguments"], &args) != nil || args == nil {
 		return fmt.Errorf("%s: missing or invalid arguments", id)
 	}
 	if calls.keys[key] {
 		return fmt.Errorf("%s: separate invocations reused an idempotency key", id)
 	}
+	// Object order is irrelevant, including inside structured arguments.
+	dec := json.NewDecoder(strings.NewReader(string(body)))
+	dec.UseNumber()
+	if err := dec.Decode(&call.fields); err != nil {
+		return err
+	}
+	delete(call.fields, "idempotencyKey")
 	if before, ok := calls.byCase[id]; ok {
-		if !reflect.DeepEqual(before.envelope, call.envelope) {
-			return fmt.Errorf("%s: catalog request differs between invocations", id)
-		}
-		if !reflect.DeepEqual(before.provenance, call.provenance) {
+		if !reflect.DeepEqual(before.fields["provenance"], call.fields["provenance"]) {
 			return fmt.Errorf("%s: caller provenance differs between invocations", id)
+		}
+		if !reflect.DeepEqual(before.fields, call.fields) {
+			return fmt.Errorf("%s: catalog request differs between invocations", id)
 		}
 	}
 	calls.keys[key] = true
@@ -1008,12 +1008,11 @@ func (calls *frontDoorCalls) record(id string, body []byte, provenance []string)
 
 func TestFrontDoorCallParity(t *testing.T) {
 	body := func(key, value string) []byte {
-		return []byte(fmt.Sprintf("{\"arguments\":[{\"name\":\"key\",\"value\":%q}],\"idempotencyKey\":%q}", value, key))
+		return []byte(fmt.Sprintf(`{"arguments":{"key":%q},"idempotencyKey":%q,"provenance":{"principals":[{"id":"urn:beads:actor:fixture"}]}}`, value, key))
 	}
-	actor := []string{"fixture"}
 	calls := newFrontDoorCalls()
 	for _, key := range []string{"current", "replay", "projected"} {
-		if err := calls.record("get", body(key, "fd.get"), actor); err != nil {
+		if err := calls.record("get", body(key, "fd.get"), nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1023,11 +1022,13 @@ func TestFrontDoorCallParity(t *testing.T) {
 		provenance []string
 		want       string
 	}{
-		{"different value", body("new", "fd.other"), actor, "catalog request"},
-		{"missing actor", body("new", "fd.get"), nil, "caller provenance"},
-		{"missing arguments", []byte("{\"idempotencyKey\":\"new\"}"), actor, "arguments"},
-		{"missing key", body("", "fd.get"), actor, "missing idempotency"},
-		{"reused first key", body("current", "fd.get"), actor, "reused"},
+		{"different value", body("new", "fd.other"), nil, "catalog request"},
+		{"missing actor", []byte(`{"arguments":{"key":"fd.get"},"idempotencyKey":"new"}`), nil, "caller provenance"},
+		{"header actor", body("new", "fd.get"), []string{"fixture"}, "legacy caller provenance"},
+		{"array arguments", []byte(`{"arguments":[],"idempotencyKey":"new"}`), nil, "arguments"},
+		{"missing arguments", []byte("{\"idempotencyKey\":\"new\"}"), nil, "arguments"},
+		{"missing key", body("", "fd.get"), nil, "missing idempotency"},
+		{"reused first key", body("current", "fd.get"), nil, "reused"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := calls.record("get", tc.payload, tc.provenance)
@@ -1883,5 +1884,93 @@ func frontDoorFirstDiff(path string, a, b any) (string, any, any, bool) {
 			return "", nil, nil, true
 		}
 		return path, a, b, false
+	}
+}
+
+// TestE2E_ReflectedProposedCRUD drives the live client through discovery for
+// each invocation. Use declared command and flag names, and check storage
+// independently of both the renderer and the service's response.
+func TestE2E_ReflectedProposedCRUD(t *testing.T) {
+	skipUnlessEmbeddedDolt(t)
+	t.Setenv(e2eProtocolEnv, "bdp")
+	t.Setenv("BD_EXPERIMENTAL_PROPOSED", "1")
+	t.Setenv("BD_EXPERIMENTAL_ASDESIRED", "")
+	bin := buildBD(t)
+	addr, store, counter := startFrontDoorServer(t)
+	side := newFrontDoorSide(t, "reflected")
+	ctx := t.Context()
+	if err := frontDoorPrepare(ctx, bin, loadConnectFrontDoor(t), side, frontDoorConnectArgs(addr), false, false); err != nil {
+		t.Fatal(err)
+	}
+	const id = "e2e-reflected"
+	const title = "Live projection"
+	const prefix = "/v-bdp/sys/packages/"
+	const suffix = "/-/call"
+	const reflectRequest = "POST " + prefix + "stdlib/reflect" + suffix
+	calls := newFrontDoorCalls()
+	run := func(op string, expected string, argv ...string) string {
+		t.Helper()
+		counter.reset()
+		counter.mu.Lock()
+		counter.capturePath = prefix + op + suffix
+		counter.mu.Unlock()
+		r, err := frontDoorExec(ctx, bin, side, "", []string{"BD_EXPERIMENTAL_PROPOSED=1"}, append([]string{"reflected", "--json"}, argv...)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		counter.mu.Lock()
+		defer counter.mu.Unlock()
+		if r.code != 0 || !json.Valid([]byte(r.stdout)) {
+			t.Fatalf("%s: %s, requests %v", op, r, counter.wire)
+		}
+		if counter.callStatus != 200 || counter.proposedSHA256 != proposedSourceSHA256 {
+			t.Fatalf("%s: expected pinned proposed call, got %d %q via %v", op, counter.callStatus, counter.proposedSHA256, counter.wire)
+		}
+		var observed []string
+		discovered := false
+		for _, req := range counter.wire {
+			if req == reflectRequest && !discovered {
+				discovered = true
+				continue
+			}
+			if req == "POST "+counter.capturePath && !discovered {
+				t.Fatal("data call before reflection")
+			}
+			observed = append(observed, req)
+		}
+		if err := checkAsdesiredCall(observed, op, 1); err != nil || !discovered {
+			t.Fatalf("%s discovery: %v via %v", op, err, counter.wire)
+		}
+		if err := calls.record(op, counter.callBody, counter.provenance); err != nil {
+			t.Fatal(err)
+		}
+		var want, got map[string]any
+		if json.Unmarshal([]byte(expected), &want) != nil || json.Unmarshal(calls.byCase[op].envelope["arguments"], &got) != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s: got arguments %v, want %s", op, got, expected)
+		}
+		t.Logf("live reflected verified %s %s", counter.proposedSHA256, op)
+		return r.stdout
+	}
+	run("issue/create", `{"scope":null,"requestedId":{"kind":"exact","value":"e2e-reflected"},"title":"Live projection"}`, "create-issue", title, "--id", `{"kind":"exact","value":"e2e-reflected"}`)
+	row, err := store.GetIssue(ctx, id)
+	if err != nil || row.Title != title || row.CreatedBy != "worker" {
+		t.Fatalf("create not persisted with actor: %v %v", row, err)
+	}
+	for _, result := range []string{
+		run("stdlib/show", `{"scope":null,"refs":[{"id":"e2e-reflected"}]}`, "show", id),
+		run("stdlib/list", `{"scope":null,"limit":10}`, "list", "--limit", "10"),
+	} {
+		if !strings.Contains(result, id) || !strings.Contains(result, title) {
+			t.Fatalf("missing issue from live result: %s", result)
+		}
+	}
+	run("issue/update", `{"refs":[{"id":"e2e-reflected"}],"priority":1}`, "update-issue", id, "--priority", "1")
+	row, err = store.GetIssue(ctx, id)
+	if err != nil || row.Priority != 1 {
+		t.Fatalf("update not persisted: %v %v", row, err)
+	}
+	run("stdlib/delete", `{"refs":[{"id":"e2e-reflected"}],"dryRun":false}`, "delete", id, "--dryRun=false")
+	if _, err = store.GetIssue(ctx, id); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("delete not persisted: %v", err)
 	}
 }

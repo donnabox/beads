@@ -219,7 +219,7 @@ func desiredViewCallWithMetadata(ctx context.Context, t httpclient.Target, path 
 	}
 	ws := bdpWorkspace{caller: actor, command: path, conn: conn, serverURL: t.String()}
 	var raw json.RawMessage
-	if _, err := ws.callOp(ctx, path, arguments, &raw, rejectMissing); err != nil {
+	if _, err := ws.callOp(ctx, path, withConnectedScope(op, arguments), &raw, rejectMissing); err != nil {
 		return nil, err
 	}
 	if err := catalog.ValidateType(op.Returns, raw); err != nil {

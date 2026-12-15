@@ -8013,7 +8013,7 @@
                           "authority": {
                             "scope": "uri",
                             "id": "https://github.com/gastownhall/bdp/blob/main/specs/generated/core.md",
-                            "rev": "48771ca9d3bf798994de8be67bb59b5463307618"
+                            "rev": "4b47af726718a00be9849a635da90a55fabd6d26"
                           },
                           "type": "rel"
                         }
@@ -10143,7 +10143,7 @@
                   "authority": {
                     "scope": "uri",
                     "id": "https://github.com/gastownhall/bdp/blob/main/specs/generated/core.md",
-                    "rev": "48771ca9d3bf798994de8be67bb59b5463307618"
+                    "rev": "4b47af726718a00be9849a635da90a55fabd6d26"
                   },
                   "type": "rel"
                 }
@@ -12490,35 +12490,12 @@
                   {
                     "name": "arguments",
                     "type": {
-                      "kind": "array",
-                      "element": {
-                        "kind": "record",
-                        "properties": [
-                          {
-                            "name": "name",
-                            "type": {
-                              "kind": "scalar",
-                              "of": "string"
-                            },
-                            "required": true
-                          },
-                          {
-                            "name": "value",
-                            "type": {
-                              "kind": "json-type",
-                              "jsonSchema": {
-                                "kind": "inline",
-                                "text": "{}"
-                              }
-                            },
-                            "required": true
-                          }
-                        ],
-                        "open": false
-                      }
+                      "kind": "record",
+                      "properties": [],
+                      "open": true
                     },
                     "required": true,
-                    "about": "Its inputs, in the same name/value shape as [[core.lumen#Request]]."
+                    "about": "Inputs keyed by parameter name."
                   }
                 ],
                 "open": false
@@ -13159,7 +13136,7 @@
                     "authority": {
                       "scope": "uri",
                       "id": "https://github.com/gastownhall/bdp/blob/main/specs/generated/core.md",
-                      "rev": "48771ca9d3bf798994de8be67bb59b5463307618"
+                      "rev": "4b47af726718a00be9849a635da90a55fabd6d26"
                     },
                     "type": "rel"
                   }
@@ -13818,7 +13795,7 @@
                   "authority": {
                     "scope": "uri",
                     "id": "https://github.com/gastownhall/bdp/blob/main/specs/generated/core.md",
-                    "rev": "48771ca9d3bf798994de8be67bb59b5463307618"
+                    "rev": "4b47af726718a00be9849a635da90a55fabd6d26"
                   },
                   "type": "rel"
                 }
@@ -16112,7 +16089,7 @@
                         "authority": {
                           "scope": "uri",
                           "id": "https://github.com/gastownhall/bdp/blob/main/specs/generated/core.md",
-                          "rev": "48771ca9d3bf798994de8be67bb59b5463307618"
+                          "rev": "4b47af726718a00be9849a635da90a55fabd6d26"
                         },
                         "type": "operation"
                       }
@@ -18009,7 +17986,7 @@
                         "authority": {
                           "scope": "uri",
                           "id": "https://github.com/gastownhall/bdp/blob/main/specs/generated/core.md",
-                          "rev": "48771ca9d3bf798994de8be67bb59b5463307618"
+                          "rev": "4b47af726718a00be9849a635da90a55fabd6d26"
                         },
                         "type": "operation"
                       }

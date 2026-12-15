@@ -105,16 +105,15 @@ func stampPrincipal(body []byte, subject string) []byte {
 // members travel as the call's top-level arguments, so the principal
 // arguments ("actor", "author") are the ones set to subject.
 func stampCallPrincipal(members map[string]json.RawMessage, body []byte, subject string) []byte {
-	var args []map[string]json.RawMessage
+	var args map[string]json.RawMessage
 	if err := json.Unmarshal(members["arguments"], &args); err != nil {
 		return body
 	}
 	encoded, _ := json.Marshal(subject)
 	stamped := false
-	for _, arg := range args {
-		var name string
-		if json.Unmarshal(arg["name"], &name) == nil && (name == "actor" || name == "author") {
-			arg["value"] = encoded
+	for _, name := range []string{"actor", "author"} {
+		if _, ok := args[name]; ok {
+			args[name] = encoded
 			stamped = true
 		}
 	}

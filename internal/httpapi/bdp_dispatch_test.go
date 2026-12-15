@@ -228,7 +228,7 @@ func TestBDPGenericCreateRunsTheTypesCreate(t *testing.T) {
 	d := newDispatchRecorder()
 	ts := dispatchServer(t, d, dispatchTypes)
 	for typ, want := range map[string]string{"issue/task": "issue/create", "issue/issue": "issue/create", "ISSUE/Bug": "stdlib/create", "issue/Task": "stdlib/create", "issue": "stdlib/create", "memo": "stdlib/create"} {
-		status, body := ts.bdpPkgCall(t, "stdlib/create", "type", `"`+typ+`"`, "body", `{"title":"a"}`)
+		status, body := ts.bdpPkgCall(t, "stdlib/create", "scope", "null", "type", `"`+typ+`"`, "body", `{"title":"a"}`)
 		got, _ := bdpSuccessValue(t, status, body).(map[string]any)
 		if got["by"] != want {
 			t.Errorf("create of %s ran %v, want %s", typ, got["by"], want)
@@ -252,18 +252,18 @@ func TestBDPTypedParameterAndMemberCollide(t *testing.T) {
 	d := newDispatchRecorder()
 	ts := dispatchServer(t, d, dispatchTypes)
 
-	status, body := ts.bdpPkgCall(t, "issue/create", "title", `"a"`, "body", `{"title":"b"}`)
+	status, body := ts.bdpPkgCall(t, "issue/create", "scope", "null", "title", `"a"`, "body", `{"title":"b"}`)
 	p := bdpFaultProblem(t, body)
 	if status != http.StatusBadRequest || p["code"] != "invalid-parameter" || !strings.Contains(p["detail"].(string), "body.title") {
 		t.Errorf("issue/create title + body.title: %d %v", status, p)
 	}
 	// The parameter's property, not its name, is what collides.
-	status, body = ts.bdpPkgCall(t, "issue/create", "acceptance", `"a"`, "body", `{"acceptanceCriteria":"b"}`)
+	status, body = ts.bdpPkgCall(t, "issue/create", "scope", "null", "acceptance", `"a"`, "body", `{"acceptanceCriteria":"b"}`)
 	if p := bdpFaultProblem(t, body); status != http.StatusBadRequest || p["code"] != "invalid-parameter" {
 		t.Errorf("acceptance + body.acceptanceCriteria: %d %v", status, p)
 	}
 	// One or the other is fine.
-	status, body = ts.bdpPkgCall(t, "issue/create", "title", `"a"`, "body", `{"description":"b"}`)
+	status, body = ts.bdpPkgCall(t, "issue/create", "scope", "null", "title", `"a"`, "body", `{"description":"b"}`)
 	bdpSuccessValue(t, status, body)
 
 	status, body = ts.bdpPkgCall(t, "issue/update", "refs", `[{"id":"t1"}]`, "priority", `1`, "set", `{"priority":2}`)
@@ -277,11 +277,11 @@ func TestBDPTypedParameterAndMemberCollide(t *testing.T) {
 func TestBDPRegisteredCreateRefusesAnotherType(t *testing.T) {
 	d := newDispatchRecorder()
 	ts := dispatchServer(t, d, dispatchTypes)
-	status, body := ts.bdpPkgCall(t, "issue/create", "type", `"memo"`, "title", `"a"`)
+	status, body := ts.bdpPkgCall(t, "issue/create", "scope", "null", "type", `"memo"`, "title", `"a"`)
 	if p := bdpFaultProblem(t, body); status != http.StatusBadRequest || p["code"] != "invalid-parameter" {
 		t.Errorf("issue/create of a memo: %d %v", status, p)
 	}
-	status, body = ts.bdpPkgCall(t, "issue/create", "type", `"issue/task"`, "title", `"a"`)
+	status, body = ts.bdpPkgCall(t, "issue/create", "scope", "null", "type", `"issue/task"`, "title", `"a"`)
 	if got, _ := bdpSuccessValue(t, status, body).(map[string]any); got["by"] != "issue/create" {
 		t.Errorf("issue/create of a task ran %v", got)
 	}

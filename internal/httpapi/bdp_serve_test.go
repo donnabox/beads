@@ -319,3 +319,23 @@ func TestBDPRootDiscovery(t *testing.T) {
 		}
 	}
 }
+
+func TestBDPProposedReflectedBindings(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_PROPOSED", "1")
+	s := &Server{cfg: Config{ReflectedCommands: []ReflectedCommand{
+		{Path: "bd show", Status: "projected", Implemented: true, Runnable: true},
+		{Path: "bd view", Status: "unavailable", Runnable: true},
+		{Path: "bd create-issue", Status: "projected", Implemented: true, Runnable: true},
+		{Path: "bd dep", Status: "group"},
+		{Path: "bd native-only", Status: "projected", Implemented: true, Runnable: true, Binding: "issue/show"},
+	}}}
+	rows := s.reflectedBindings()
+	for i, want := range []string{"stdlib/show", "stdlib/show", "issue/create", "", ""} {
+		if rows[i].Binding != want || rows[i].Implemented != (want != "") {
+			t.Errorf("%s: got binding %q implemented %v, want %q", rows[i].Path, rows[i].Binding, rows[i].Implemented, want)
+		}
+	}
+	if rows[3].Status != "group" || rows[4].Status != "unavailable" {
+		t.Error("expected a group and an unavailable local command")
+	}
+}

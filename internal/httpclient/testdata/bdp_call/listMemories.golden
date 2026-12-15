@@ -1,18 +1,15 @@
 === call 1 of 2: getContext
 POST /sys/packages/asbuilt/getContext/-/call
 {
-  "arguments": [],
+  "arguments": {},
   "idempotencyKey": "golden-idempotency-key"
 }
 
 === call 2 of 2: listMemories
 POST /sys/packages/asbuilt/listMemories/-/call
 {
-  "arguments": [
-    {
-      "name": "search",
-      "value": "gold"
-    }
-  ],
+  "arguments": {
+    "search": "gold"
+  },
   "idempotencyKey": "golden-idempotency-key"
 }

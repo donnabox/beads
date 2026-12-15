@@ -1,28 +1,19 @@
 === call 1 of 2: getContext
 POST /sys/packages/asbuilt/getContext/-/call
 {
-  "arguments": [],
+  "arguments": {},
   "idempotencyKey": "golden-idempotency-key"
 }
 
 === call 2 of 2: claimNextIssue
 POST /sys/packages/asbuilt/claimNextIssue/-/call
 {
-  "arguments": [
-    {
-      "name": "label",
-      "value": [
-        "a"
-      ]
-    },
-    {
-      "name": "sort",
-      "value": "hybrid"
-    },
-    {
-      "name": "actor",
-      "value": "golden-actor"
-    }
-  ],
+  "arguments": {
+    "actor": "golden-actor",
+    "label": [
+      "a"
+    ],
+    "sort": "hybrid"
+  },
   "idempotencyKey": "golden-idempotency-key"
 }

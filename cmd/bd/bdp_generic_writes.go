@@ -157,12 +157,8 @@ func routedReporter(mode, serverURL string) bdpProblemReporter {
 
 // batchItemResource is the id an item names as its resource, or "".
 func batchItemResource(it bdproute.BatchItem) string {
-	for _, a := range it.Arguments {
-		if ref, ok := a.Value.(map[string]string); ok && a.Name == "resource" {
-			return ref["id"]
-		}
-	}
-	return ""
+	ref, _ := it.Arguments["resource"].(map[string]string)
+	return ref["id"]
 }
 
 // routedSendUpdateMany is bd update with several ids: one atomic batch of

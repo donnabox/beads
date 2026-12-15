@@ -66,17 +66,17 @@ func TestBatchItems(t *testing.T) {
 		want string
 	}{
 		{"patch", PatchItem("1", Request{ID: "a/b", Patch: []PatchOp{{"op": "add", "path": "/body/title", "value": "T"}}, IfRevision: "r1"}),
-			`{"id":"1","op":"patch","arguments":[{"name":"resource","value":{"id":"a/b"}},{"name":"patch","value":[{"op":"add","path":"/body/title","value":"T"}]},{"name":"ifRevision","value":"r1"}]}`},
+			`{"id":"1","op":"patch","arguments":{"ifRevision":"r1","patch":[{"op":"add","path":"/body/title","value":"T"}],"resource":{"id":"a/b"}}}`},
 		{"create", CreateItem("7", Request{Type: "issue/task", Body: map[string]any{"title": "T"}}),
-			`{"id":"7","op":"create","arguments":[{"name":"type","value":"issue/task"},{"name":"body","value":{"title":"T"}}]}`},
+			`{"id":"7","op":"create","arguments":{"body":{"title":"T"},"type":"issue/task"}}`},
 		{"create at an id", CreateItem("7", Request{Type: "issue/task", RequestedID: "bd-9", Body: map[string]any{"title": "T"}}),
-			`{"id":"7","op":"create","arguments":[{"name":"requestedId","value":{"kind":"exact","value":"bd-9"}},{"name":"type","value":"issue/task"},{"name":"body","value":{"title":"T"}}]}`},
+			`{"id":"7","op":"create","arguments":{"body":{"title":"T"},"requestedId":{"kind":"exact","value":"bd-9"},"type":"issue/task"}}`},
 		{"put", PutItem("2", "labels/a/x", TypeLabel, map[string]any{"name": "x"}),
-			`{"id":"2","op":"put","arguments":[{"name":"resource","value":{"id":"labels/a/x"}},{"name":"type","value":"stdlib/Label"},{"name":"body","value":{"name":"x"}}]}`},
+			`{"id":"2","op":"put","arguments":{"body":{"name":"x"},"resource":{"id":"labels/a/x"},"type":"stdlib/Label"}}`},
 		{"delete", DeleteItem("3", "labels/a/x", nil),
-			`{"id":"3","op":"delete","arguments":[{"name":"resource","value":{"id":"labels/a/x"}}]}`},
+			`{"id":"3","op":"delete","arguments":{"resource":{"id":"labels/a/x"}}}`},
 		{"guarded delete", DeleteItem("3", "labels/a/x", []Condition{{"kind": "has", "field": []string{"body", "name"}}}),
-			`{"id":"3","op":"delete","arguments":[{"name":"resource","value":{"id":"labels/a/x"}},{"name":"precondition","value":[{"field":["body","name"],"kind":"has"}]}]}`},
+			`{"id":"3","op":"delete","arguments":{"precondition":[{"field":["body","name"],"kind":"has"}],"resource":{"id":"labels/a/x"}}}`},
 	} {
 		if got := asJSON(t, tc.item); got != tc.want {
 			t.Errorf("%s item:\n got %s\nwant %s", tc.name, got, tc.want)
@@ -93,10 +93,10 @@ func TestLowerUpdateMany(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const patch = `{"name":"patch","value":[{"op":"add","path":"/body/title","value":"T"}]}`
+	const patch = `"patch":[{"op":"add","path":"/body/title","value":"T"}]`
 	want := `{"primitive":"call","operation":"batch","items":[` +
-		`{"id":"1","op":"patch","arguments":[{"name":"resource","value":{"id":"a"}},` + patch + `]},` +
-		`{"id":"2","op":"patch","arguments":[{"name":"resource","value":{"id":"b"}},` + patch + `]}],"atomic":true}`
+		`{"id":"1","op":"patch","arguments":{` + patch + `,"resource":{"id":"a"}}},` +
+		`{"id":"2","op":"patch","arguments":{` + patch + `,"resource":{"id":"b"}}}],"atomic":true}`
 	if got := asJSON(t, req); got != want {
 		t.Errorf("update of a, b, a:\n got %s\nwant %s", got, want)
 	}

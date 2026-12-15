@@ -721,7 +721,7 @@ func runAsdesired(ctx context.Context, t httpclient.Target, path string, args []
 		preview = !force || dry
 		wireArgs = append(wireArgs, arg("dryRun", preview))
 	}
-	gone, err := ws.callOp(ctx, op.Path, wireArgs, &valueJSON, policy)
+	gone, err := ws.callOp(ctx, op.Path, withConnectedScope(op, wireArgs), &valueJSON, policy)
 	if err != nil {
 		return err
 	}
@@ -1020,6 +1020,20 @@ type proposedMemory struct {
 	Metadata struct{ Replaced *bool }
 }
 
+// A connected workspace supplies the local scope. A required nullable
+// parameter must still be present on the wire, even for a local call.
+func withConnectedScope(op *bdpcatalog.Operation, args []wire.CallArgument) []wire.CallArgument {
+	if scope := op.Param("scope"); scope != nil && scope.Required {
+		for _, a := range args {
+			if a.Name == "scope" {
+				return args
+			}
+		}
+		return append([]wire.CallArgument{arg("scope", nil)}, args...)
+	}
+	return args
+}
+
 func proposedMemoryArgs() []wire.CallArgument {
 	return []wire.CallArgument{arg("scope", nil), arg("where", map[string]any{"kind": "cond", "condition": map[string]any{"kind": "compare", "field": []string{"type"}, "op": "eq", "value": "memory/memory"}})}
 }
@@ -1301,7 +1315,7 @@ func desiredPrimeMemories(t httpclient.Target, compact bool) string {
 	}
 	ws := bdpWorkspace{command: path, conn: conn, serverURL: t.String()}
 	var raw json.RawMessage
-	if _, err = ws.callOp(ctx, path, args, &raw, rejectMissing); err != nil {
+	if _, err = ws.callOp(ctx, path, withConnectedScope(op, args), &raw, rejectMissing); err != nil {
 		return fail(err)
 	}
 	if err = c.ValidateType(op.Returns, raw); err != nil {

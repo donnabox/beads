@@ -998,9 +998,16 @@ func (s *Server) reflectedBindings() []ReflectedCommand {
 	}
 	bindings := map[string][]string{}
 	ops := s.bdpPackageOps()
-	for _, op := range bdpCatalog().Ops() {
+	catalog := bdpCatalog()
+	for _, op := range catalog.Ops() {
 		if ops[op.Path] != nil && op.CLI != "" {
 			bindings["bd "+op.CLI] = append(bindings["bd "+op.CLI], op.Path)
+			if catalog.Pack == "proposed" {
+				for _, alias := range op.CLIAliases {
+					path := "bd " + strings.ReplaceAll(strings.Trim(alias, "/"), "/", " ")
+					bindings[path] = append(bindings[path], op.Path)
+				}
+			}
 		}
 	}
 	primary := map[string]string{"bd create": "issue/createOne", "bd dep add": "issue/dep/add", "bd show": "issue/show", "bd memories": "memory/listValues", "bd prune": "issue/prunePreview", "bd purge": "issue/purgePreview"}
@@ -1009,6 +1016,18 @@ func (s *Server) reflectedBindings() []ReflectedCommand {
 		c := &rows[i]
 		c.Binding = ""
 		c.Operations = nil
+		if catalog.Pack == "proposed" {
+			// The old projection's primary routes don't describe this catalog.
+			// A native command alone does not make a remote operation available.
+			c.Operations = bindings[c.Path]
+			if len(c.Operations) == 1 {
+				c.Binding = c.Operations[0]
+				c.Status, c.Runnable, c.Implemented = "projected", true, true
+			} else if c.Runnable {
+				c.Status, c.Implemented = "unavailable", false
+			}
+			continue
+		}
 		if !c.Implemented || c.Status != "projected" || !c.Runnable {
 			continue
 		}
@@ -1105,16 +1124,22 @@ func (c *bdpPkgCall) with(op *bdpcatalog.Operation, args map[string]json.RawMess
 // bdpPackageCall answers POST /v-bdp/sys/packages/<path>/-/call for op.
 func (s *Server) bdpPackageCall(op *bdpcatalog.Operation) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		req, ok := s.bdpReadCallRequest(w, r)
+		req, ok := s.bdpReadCallRequest(w, r, maxBDPCallBodyBytes)
 		if !ok {
 			return
+		}
+		if op.Path == "stdlib/batch" {
+			if err := bdpBatchArgumentNames(req.Arguments["items"]); err != nil {
+				s.failBDP(w, r, "malformed-request", err.Error())
+				return
+			}
 		}
 		call, problem := bdpBind(op, req, bdpBase(r))
 		if problem != "" {
 			s.failBDP(w, r, "invalid-parameter", problem)
 			return
 		}
-		value, err := s.bdpInvoke(r, call)
+		value, err := s.bdpInvoke(req.attach(r), call)
 		if op.Authority == "urn:beads:proposed:"+op.Package {
 			w.Header().Set("X-Beads-Proposed-SHA256", op.Revision)
 		}
@@ -1122,76 +1147,51 @@ func (s *Server) bdpPackageCall(op *bdpcatalog.Operation) http.HandlerFunc {
 	}
 }
 
-// bdpReadCallRequest decodes a call's body as core.lumen#Request, refusing
-// what the sync-only call layer cannot run. It answers the refusal itself.
-func (s *Server) bdpReadCallRequest(w http.ResponseWriter, r *http.Request) (bdpCallRequest, bool) {
-	var req bdpCallRequest
-	if r.URL.Query().Get("mode") == "async" {
-		s.failBDP(w, r, "invalid-parameter", "mode: this scope is sync-only (core.call.async is false)")
-		return req, false
+// BatchItem embeds another arguments object. Check its keys before the
+// schema validator converts the items to maps. Leave item types to bdpBind.
+func bdpBatchArgumentNames(raw json.RawMessage) error {
+	var items []json.RawMessage
+	if json.Unmarshal(raw, &items) != nil {
+		return nil
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBDPCallBodyBytes))
-	if err := dec.Decode(&req); err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			s.failBDP(w, r, "request-too-large", fmt.Sprintf("the call body is larger than %d bytes", int64(maxBDPCallBodyBytes)))
-			return req, false
+	for i, item := range items {
+		if len(item) == 0 || item[0] != '{' {
+			continue
 		}
-		s.failBDP(w, r, "malformed-request", "the call body is not a Request: "+err.Error())
-		return req, false
+		fields, _, err := bdpObjectFields(item)
+		if err != nil {
+			return fmt.Errorf("items[%d]: %w", i, err)
+		}
+		if _, _, err := bdpObjectFields(fields["arguments"]); err != nil {
+			return fmt.Errorf("items[%d].arguments: %w", i, err)
+		}
 	}
-	if req.Arguments == nil {
-		s.failBDP(w, r, "malformed-request", "the call body names no arguments")
-		return req, false
-	}
-	if req.Async {
-		s.failBDP(w, r, "invalid-parameter", "async: this scope is sync-only (core.call.async is false)")
-		return req, false
-	}
-	return req, true
+	return nil
 }
 
 // bdpBind binds a Request's arguments to op's parameters. A non-empty problem
 // is why the call cannot run.
 func bdpBind(op *bdpcatalog.Operation, req bdpCallRequest, base string) (*bdpPkgCall, string) {
-	call := &bdpPkgCall{op: op, args: map[string]json.RawMessage{}, base: base}
-	for _, a := range req.Arguments {
-		p := op.Param(a.Name)
+	call := &bdpPkgCall{op: op, args: req.Arguments, order: req.order, base: base}
+	for _, name := range req.order {
+		p := op.Param(name)
 		if p == nil {
-			return nil, fmt.Sprintf("%s declares no parameter %q", op.Path, a.Name)
+			return nil, fmt.Sprintf("%s declares no parameter %q", op.Path, name)
 		}
-		if call.has(a.Name) {
-			return nil, fmt.Sprintf("argument %q is given more than once", a.Name)
-		}
-		value := bytes.TrimSpace(a.Value)
-		if len(value) == 0 {
-			return nil, fmt.Sprintf("argument %q has no value", a.Name)
-		}
+		value := req.Arguments[name]
 		if err := op.Validate(p, value); err != nil {
-			return nil, fmt.Sprintf("argument %q is not a %s: %v", a.Name, p.Type, err)
+			return nil, fmt.Sprintf("argument %q is not a %s: %v", name, p.Type, err)
 		}
 		if p.Type == "Scope" {
-			if problem := bdpLocalScope(a.Name, value, base); problem != "" {
+			if problem := bdpLocalScope(name, value, base); problem != "" {
 				return nil, problem
 			}
 		}
-		call.args[a.Name] = value
-		call.order = append(call.order, a.Name)
 	}
 	for _, p := range op.Params {
-		if !p.Required || call.has(p.Name) {
-			continue
+		if p.Required && !call.has(p.Name) {
+			return nil, fmt.Sprintf("%s requires argument %q", op.Path, p.Name)
 		}
-		// OPEN(asdesired): every stdlib operation declares a required `scope:
-		// Scope`, and the CLI fills it from --scope. A call that omits it is
-		// read as Scope's `null` arm, this scope: refusing it would refuse
-		// every client that, like bd's asbuilt calls, sends only what the
-		// operation needs. Neither Core nor asdesired says whether a required
-		// Scope may be omitted.
-		if p.Type == "Scope" {
-			continue
-		}
-		return nil, fmt.Sprintf("%s requires argument %q", op.Path, p.Name)
 	}
 	return call, ""
 }

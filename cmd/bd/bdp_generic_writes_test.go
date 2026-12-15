@@ -94,11 +94,11 @@ func TestGenericQuick(t *testing.T) {
 // says so.
 func TestRoutedDeleteMany(t *testing.T) {
 	svc := newGenericService(t, writesCore, writesMembers)
-	const refs = `{"name":"refs","value":[{"id":"a"},{"id":"b"},{"id":"c"}]}`
+	const refs = `[{"id":"a"},{"id":"b"},{"id":"c"}]`
 	svc.answers(200, `{"outcome":{"kind":"success","value":[{"ref":{"id":"a"},"status":"deleted","rev":"r9"},`+
 		`{"ref":{"id":"b"},"status":"not-found"},{"ref":{"id":"c"},"status":"blocked","reason":"has-dependents"}]}}`)
 	reqs, out, errOut, code := svc.run(false, routedOn(t, svc, deleteCmd, "delete", "a", "b", "c", "a", "--force"))
-	expectOne(t, "delete of three", reqs, code, deleteManyCall+`{"arguments":[`+refs+`,{"name":"cascade","value":true}]}`, 1)
+	expectOne(t, "delete of three", reqs, code, deleteManyCall+`{"arguments":{"cascade":true,"refs":`+refs+`}}`, 1)
 	if !strings.Contains(out, "Deleted 1 issue(s)\n  a\n") {
 		t.Errorf("delete printed %q", out)
 	}
@@ -115,7 +115,7 @@ func TestRoutedDeleteMany(t *testing.T) {
 	// Without --force it is a preview, as natively: deleteMany's dry run.
 	svc.answers(200, `{"outcome":{"kind":"success","value":[{"ref":{"id":"a"},"status":"would-delete"},{"ref":{"id":"b"},"status":"would-delete"}]}}`)
 	reqs, out, _, code = svc.run(false, routedOn(t, svc, deleteCmd, "delete", "a", "b"))
-	expectOne(t, "delete preview", reqs, code, deleteManyCall+`{"arguments":[{"name":"refs","value":[{"id":"a"},{"id":"b"}]},{"name":"dryRun","value":true}]}`, 0)
+	expectOne(t, "delete preview", reqs, code, deleteManyCall+`{"arguments":{"dryRun":true,"refs":[{"id":"a"},{"id":"b"}]}}`, 0)
 	if !strings.Contains(out, "Would delete: 2 issues\n  a\n  b\n") || !strings.Contains(out, "nothing was deleted") {
 		t.Errorf("delete preview printed %q", out)
 	}
@@ -131,10 +131,10 @@ func TestRoutedDeleteMany(t *testing.T) {
 // Several ids in one bd update are one atomic batch of one patch each.
 func TestRoutedUpdateMany(t *testing.T) {
 	svc := newGenericService(t, writesCore, writesMembers)
-	const patch = `{"name":"patch","value":[{"op":"add","path":"/body/title","value":"T"}]}`
-	const call = batchCall + `{"arguments":[{"name":"items","value":[` +
-		`{"id":"1","op":"patch","arguments":[{"name":"resource","value":{"id":"a"}},` + patch + `]},` +
-		`{"id":"2","op":"patch","arguments":[{"name":"resource","value":{"id":"b"}},` + patch + `]}]},{"name":"atomic","value":true}]}`
+	const patch = `[{"op":"add","path":"/body/title","value":"T"}]`
+	const call = batchCall + `{"arguments":{"atomic":true,"items":[` +
+		`{"id":"1","op":"patch","arguments":{"patch":` + patch + `,"resource":{"id":"a"}}},` +
+		`{"id":"2","op":"patch","arguments":{"patch":` + patch + `,"resource":{"id":"b"}}}]}}`
 	svc.answers(200, batchAnswer("1 2", `{"kind":"success","value":{"id":"a","rev":"r2"}}`, `{"kind":"success","value":{"id":"b","rev":"r3"}}`))
 	reqs, out, _, code := svc.run(false, routedOn(t, svc, updateCmd, "update", "a", "b", "--title", "T"))
 	expectOne(t, "update of two", reqs, code, call, 0)
@@ -178,15 +178,15 @@ func TestRoutedUpdateMany(t *testing.T) {
 func TestGenericLabelsMany(t *testing.T) {
 	svc := newGenericService(t, writesCore, writesMembers)
 	put := func(n, issue, label string) string {
-		return `{"id":"` + n + `","op":"put","arguments":[{"name":"resource","value":{"id":"labels/` + issue + `/` + label + `"}},{"name":"type","value":"stdlib/Label"},` +
-			`{"name":"body","value":{"name":"` + label + `","target":{"id":"` + issue + `"}}}]}`
+		return `{"id":"` + n + `","op":"put","arguments":{"body":{"name":"` + label + `","target":{"id":"` + issue + `"}},` +
+			`"resource":{"id":"labels/` + issue + `/` + label + `"},"type":"stdlib/Label"}}`
 	}
 	svc.answers(200, batchAnswer("4 3 2 1", itemOK, itemOK, itemOK, itemOK))
 	reqs, out, _, code := svc.run(false, func() (bool, error) {
 		return bdpLabelEdit(ctxGeneric, "label add", []string{"a", "b"}, []string{"x", "y"}, labelOperationAdded)
 	})
-	expectOne(t, "add of four", reqs, code, batchCall+`{"arguments":[{"name":"items","value":[`+
-		put("1", "a", "x")+","+put("2", "a", "y")+","+put("3", "b", "x")+","+put("4", "b", "y")+`]},{"name":"atomic","value":true}]}`, 0)
+	expectOne(t, "add of four", reqs, code, batchCall+`{"arguments":{"atomic":true,"items":[`+
+		put("1", "a", "x")+","+put("2", "a", "y")+","+put("3", "b", "x")+","+put("4", "b", "y")+`]}}`, 0)
 	if !strings.Contains(out, "Added labels 'x', 'y' to a\n") || !strings.Contains(out, "Added labels 'x', 'y' to b\n") {
 		t.Errorf("add printed %q", out)
 	}
@@ -202,14 +202,14 @@ func TestGenericLabelsMany(t *testing.T) {
 	// A remove is not atomic, and each delete applies only to a live
 	// label: one that finds none is reported as unchanged.
 	del := func(n, issue, label string) string {
-		return `{"id":"` + n + `","op":"delete","arguments":[{"name":"resource","value":{"id":"labels/` + issue + `/` + label + `"}},` +
-			`{"name":"precondition","value":[{"field":["body","name"],"kind":"has"}]}]}`
+		return `{"id":"` + n + `","op":"delete","arguments":{"precondition":[{"field":["body","name"],"kind":"has"}],` +
+			`"resource":{"id":"labels/` + issue + `/` + label + `"}}}`
 	}
 	svc.answers(200, batchAnswer("2 1", itemMissing, itemOK))
 	reqs, out, _, code = svc.run(true, func() (bool, error) {
 		return bdpLabelEdit(ctxGeneric, "label remove", []string{"a", "b"}, []string{"x"}, labelOperationRemoved)
 	})
-	expectOne(t, "remove of two", reqs, code, batchCall+`{"arguments":[{"name":"items","value":[`+del("1", "a", "x")+","+del("2", "b", "x")+`]}]}`, 0)
+	expectOne(t, "remove of two", reqs, code, batchCall+`{"arguments":{"items":[`+del("1", "a", "x")+","+del("2", "b", "x")+`]}}`, 0)
 	var rows []map[string]any
 	if err := json.Unmarshal([]byte(out), &rows); err != nil || len(rows) != 2 || rows[0]["status"] != "removed" || rows[1]["status"] != "unchanged" {
 		t.Errorf("remove --json printed %s", out)
@@ -253,11 +253,11 @@ func batchOps(t *testing.T, script string) []batchOp {
 func TestGenericBatch(t *testing.T) {
 	svc := newGenericService(t, writesCore, writesMembers)
 	const script = "# two lines\nupdate bd-1 priority=1 title=\"New title\"\n\ncreate bug 0 Crash on start\n"
-	const call = batchCall + `{"arguments":[{"name":"items","value":[` +
-		`{"id":"2","op":"patch","arguments":[{"name":"resource","value":{"id":"bd-1"}},{"name":"patch","value":[` +
-		`{"op":"add","path":"/body/priority","value":1},{"op":"add","path":"/body/title","value":"New title"}]}]},` +
-		`{"id":"4","op":"create","arguments":[{"name":"type","value":"issue/bug"},{"name":"body","value":{"priority":0,"status":"open","title":"Crash on start"}}]}]},` +
-		`{"name":"atomic","value":true}]}`
+	const call = batchCall + `{"arguments":{"atomic":true,"items":[` +
+		`{"id":"2","op":"patch","arguments":{"patch":[` +
+		`{"op":"add","path":"/body/priority","value":1},{"op":"add","path":"/body/title","value":"New title"}],"resource":{"id":"bd-1"}}},` +
+		`{"id":"4","op":"create","arguments":{"body":{"priority":0,"status":"open","title":"Crash on start"},"type":"issue/bug"}}]}}`
+
 	svc.answers(200, batchAnswer("2 4", `{"kind":"success","value":{"id":"bd-1","rev":"r2"}}`, `{"kind":"success","value":{"id":"bd-9","rev":"r1"}}`))
 	reqs, out, _, code := svc.run(false, func() (bool, error) { return bdpBatch(ctxGeneric, batchOps(t, script), false) })
 	expectOne(t, "batch", reqs, code, call, 0)

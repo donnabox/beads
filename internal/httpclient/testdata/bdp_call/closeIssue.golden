@@ -1,30 +1,18 @@
 === call 1 of 2: getContext
 POST /sys/packages/asbuilt/getContext/-/call
 {
-  "arguments": [],
+  "arguments": {},
   "idempotencyKey": "golden-idempotency-key"
 }
 
 === call 2 of 2: closeIssue
 POST /sys/packages/asbuilt/closeIssue/-/call
 {
-  "arguments": [
-    {
-      "name": "id",
-      "value": "bd-1"
-    },
-    {
-      "name": "actor",
-      "value": "golden-actor"
-    },
-    {
-      "name": "expected_version",
-      "value": "7"
-    },
-    {
-      "name": "reason",
-      "value": "done"
-    }
-  ],
+  "arguments": {
+    "actor": "golden-actor",
+    "expected_version": "7",
+    "id": "bd-1",
+    "reason": "done"
+  },
   "idempotencyKey": "golden-idempotency-key"
 }

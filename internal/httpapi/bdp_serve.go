@@ -67,11 +67,11 @@ const (
 	bdpVersion = "0.2.3"
 	// bdpSpecRevision is the pin's spec-revision, which discovery echoes as
 	// `revision`. TestBDPDiscoveryRevisionIsThePins holds it to the pin.
-	bdpSpecRevision = "48771ca9d3bf798994de8be67bb59b5463307618"
+	bdpSpecRevision = "4b47af726718a00be9849a635da90a55fabd6d26"
 	// bdpSpecCommit is the pin's commit, where the documents the surface
 	// cites by URL live. TestBDPDiscoveryRevisionIsThePins holds it to the
 	// pin.
-	bdpSpecCommit = "5b19f782483408860fd06a8897e5da698cdf0f4d"
+	bdpSpecCommit = "334454a4fbece71f7b3c6ec14532acecd91de4b7"
 )
 
 // bdpProblemTypePrefix prefixes every Core problem-type URI.

@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/steveyegge/beads/internal/storage"
@@ -40,11 +42,11 @@ func (ts *testServer) bdpPkgCall(t *testing.T, path string, args ...string) (int
 	if len(args)%2 != 0 {
 		t.Fatal("args are name/value pairs")
 	}
-	var parts []string
+	var pairs [][2]string
 	for i := 0; i < len(args); i += 2 {
-		parts = append(parts, fmt.Sprintf(`{"name":%q,"value":%s}`, args[i], args[i+1]))
+		pairs = append(pairs, [2]string{args[i], args[i+1]})
 	}
-	return ts.bdpPkgCallRaw(t, path, `{"arguments":[`+strings.Join(parts, ",")+`]}`)
+	return ts.bdpPkgCallRaw(t, path, bdpCallBody(t, pairs))
 }
 
 // bdpSuccessValue is a Reply's success value; it fails the test otherwise.
@@ -87,7 +89,7 @@ func TestBDPPackageOpsAreRoutedFromTheCatalog(t *testing.T) {
 		"issue/dep/list": echoOp,
 	}})
 
-	status, body := ts.bdpPkgCall(t, "stdlib/show", "refs", `[{"id":"bd-1"}]`)
+	status, body := ts.bdpPkgCall(t, "stdlib/show", "scope", "null", "refs", `[{"id":"bd-1"}]`)
 	got, _ := bdpSuccessValue(t, status, body).(map[string]any)
 	if refs, _ := got["refs"].([]any); len(refs) != 1 {
 		t.Errorf("stdlib/show got %v, want its refs bound", got)
@@ -147,7 +149,7 @@ func TestBDPPackageArgumentsAreBoundToTheCatalog(t *testing.T) {
 		{"missing required", "stdlib/label/add", []string{"refs", `[{"id":"a"}]`}, `requires argument "labels"`},
 		{"wrong type", "stdlib/label/add", []string{"refs", `"a"`, "labels", `["x"]`}, `argument "refs" is not a [ ref<any> ]`},
 		{"wrong item type", "stdlib/label/add", []string{"refs", `[{"id":"a"}]`, "labels", `[1]`}, `/0`},
-		{"repeat", "stdlib/label/add", []string{"refs", `[{"id":"a"}]`, "labels", `["x"]`, "labels", `["y"]`}, `given more than once`},
+		{"missing scope", "stdlib/count", nil, `requires argument "scope"`},
 		{"another scope", "stdlib/count", []string{"scope", `"http://elsewhere.example/v-bdp"`}, `answers only for itself`},
 	} {
 		status, body := ts.bdpPkgCall(t, tc.path, tc.args...)
@@ -165,15 +167,14 @@ func TestBDPPackageArgumentsAreBoundToTheCatalog(t *testing.T) {
 	}
 	mu.Unlock()
 
-	// A required Scope may be omitted (this scope), given null, or given as
-	// this scope's own base URL.
-	for _, args := range [][]string{nil, {"scope", `null`}, {"scope", `"` + base + `"`}} {
+	// A required Scope can be null or this scope's own base URL.
+	for _, args := range [][]string{{"scope", `null`}, {"scope", `"` + base + `"`}} {
 		status, body := ts.bdpPkgCall(t, "stdlib/count", args...)
 		bdpSuccessValue(t, status, body)
 	}
 
 	// The envelope's own refusals are the asbuilt call's.
-	status, body := ts.bdpPkgCallRaw(t, "stdlib/count", `{"arguments":[],"async":true}`)
+	status, body := ts.bdpPkgCallRaw(t, "stdlib/count", `{"arguments":{},"async":true,"idempotencyKey":"k"}`)
 	if status != http.StatusBadRequest || body["code"] != "invalid-parameter" {
 		t.Errorf("async: %d %v", status, body)
 	}
@@ -206,7 +207,7 @@ func TestBDPPackageErrorsFaultAtCoreCodes(t *testing.T) {
 			ts := newTestServer(t, Config{Protocol: ServeProtocolBDP, bdpOps: map[string]bdpPackageOp{
 				"stdlib/count": func(*Server, *http.Request, *bdpPkgCall) (any, error) { return nil, tc.err },
 			}})
-			status, body := ts.bdpPkgCall(t, "stdlib/count")
+			status, body := ts.bdpPkgCall(t, "stdlib/count", "scope", "null")
 			p := bdpFaultProblem(t, body)
 			if status != tc.status || p["code"] != tc.code || p["status"] != float64(tc.status) {
 				t.Fatalf("%d %v, want %d %s", status, p, tc.status, tc.code)
@@ -244,7 +245,7 @@ func TestBDPStateRefusalIsTheCallsFailure(t *testing.T) {
 			ts := newTestServer(t, Config{Protocol: ServeProtocolBDP, bdpOps: map[string]bdpPackageOp{
 				"stdlib/count": func(*Server, *http.Request, *bdpPkgCall) (any, error) { return nil, tc.err },
 			}})
-			status, body := ts.bdpPkgCall(t, "stdlib/count")
+			status, body := ts.bdpPkgCall(t, "stdlib/count", "scope", "null")
 			outcome, _ := body["outcome"].(map[string]any)
 			failure, _ := outcome["error"].(map[string]any)
 			if status != http.StatusConflict || outcome["kind"] != "failure" || failure["code"] != tc.code {
@@ -426,7 +427,7 @@ func TestBDPTypes(t *testing.T) {
 			return []string{"review-note", "alert"}, nil
 		},
 	}))
-	status, body := ts.bdpPkgCall(t, "stdlib/types")
+	status, body := ts.bdpPkgCall(t, "stdlib/types", "scope", "null")
 	value := bdpSuccessValue(t, status, body)
 	raw, err := json.Marshal(value)
 	if err != nil {
@@ -458,11 +459,11 @@ func TestBDPTypes(t *testing.T) {
 func TestBDPTypesProviderAndSections(t *testing.T) {
 	p := &fakeProvider{readConfig: emptyConfig{}}
 	ts := newTestServer(t, Config{Protocol: ServeProtocolBoth, Provider: p})
-	_, body := ts.bdpPkgCall(t, "stdlib/types", "sections", "true")
+	_, body := ts.bdpPkgCall(t, "stdlib/types", "scope", "null", "sections", "true")
 	if bdpFaultProblem(t, body)["code"] != "invalid-parameter" || len(p.openedUOWs()) != 0 {
 		t.Fatalf("expected sections refusal before reading config: %v", body)
 	}
-	status, body := ts.bdpPkgCall(t, "stdlib/types")
+	status, body := ts.bdpPkgCall(t, "stdlib/types", "scope", "null")
 	bdpSuccessValue(t, status, body)
 	if len(p.openedUOWs()) != 1 {
 		t.Fatal("expected a single configuration read")
@@ -476,7 +477,7 @@ func TestBDPTypesRefusesLossyName(t *testing.T) {
 			return []string{"Review_Note"}, nil
 		},
 	}))
-	_, body := ts.bdpPkgCall(t, "stdlib/types")
+	_, body := ts.bdpPkgCall(t, "stdlib/types", "scope", "null")
 	if bdpFaultProblem(t, body)["code"] != "capability-not-supported" {
 		t.Fatalf("expected refusal, not a renamed type: %v", body)
 	}
@@ -515,5 +516,65 @@ func TestBDPProposedReclaimGuards(t *testing.T) {
 		if _, err := proposedReclaimGrace(c); err == nil {
 			t.Errorf("would reclaim with unsupported scope or duration: %s", args)
 		}
+	}
+}
+
+// TestBDPProposedCallEnvelope exercises the actual binder over HTTP. A
+// malformed envelope or parameter refusal must never reach the operation.
+func TestBDPProposedCallEnvelope(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_PROPOSED", "1")
+	var calls atomic.Int32
+	probe := func(_ *Server, r *http.Request, c *bdpPkgCall) (any, error) {
+		calls.Add(1)
+		req, ok := r.Context().Value(bdpCallContextKey{}).(*bdpCallRequest)
+		if !ok {
+			return nil, fmt.Errorf("dispatch lost the call envelope")
+		}
+		actor, err := bdpActor(r)
+		return map[string]any{"request": req, "actor": actor, "args": c.args}, err
+	}
+	ts := newTestServer(t, Config{Protocol: ServeProtocolBDP, bdpOps: map[string]bdpPackageOp{
+		"stdlib/show": probe, "stdlib/batch": probe,
+	}})
+	const show = "stdlib/show"
+	const fields = `"idempotencyKey":"probe","causedBy":"root","calledBy":"parent","metadata":{"test":42},"provenance":{"principals":[{"id":"urn:beads:actor:ann%2Fdev","displayName":"not-ann","roles":["writer"]}],"message":"audit","metadata":{"note":"hi"}}`
+	const arguments = `{"refs":[{"id":"a"},{"id":"b"}],"scope":null}`
+	const envelope = `{` + fields + `,"arguments":` + arguments + `}`
+	status, body := ts.bdpPkgCallRaw(t, show, envelope)
+	got := bdpSuccessValue(t, status, body).(map[string]any)
+	var want map[string]any
+	if err := json.Unmarshal([]byte(envelope), &want); err != nil {
+		t.Fatal(err)
+	}
+	if got["actor"] != "ann/dev" || body["cause"] != "root" || !reflect.DeepEqual(got["request"], want) || !reflect.DeepEqual(got["args"], want["arguments"]) {
+		t.Fatalf("wrong actor, envelope or bound arguments: %v", body)
+	}
+	const batch = "stdlib/batch"
+	const item = `{"id":"first","op":"stdlib/show","arguments":` + arguments + `}`
+	status, body = ts.bdpPkgCall(t, batch, "items", `[`+item+`]`)
+	bdpSuccessValue(t, status, body)
+	for _, tc := range []struct{ name, path, raw, code string }{
+		{"missing arguments", show, `{"idempotencyKey":"k"}`, "malformed-request"},
+		{"wrong case", show, `{"Arguments":{},"idempotencyKey":"k"}`, "malformed-request"},
+		{"missing key", show, `{"arguments":{"scope":null}}`, "malformed-request"},
+		{"legacy arguments", show, `{"arguments":[{"name":"scope","value":null}],"idempotencyKey":"k"}`, "malformed-request"},
+		{"null arguments", show, `{"arguments":null,"idempotencyKey":"k"}`, "malformed-request"},
+		{"escaped duplicate", show, `{"arguments":{"scope":null,"refs":[],"r\u0065fs":[]},"idempotencyKey":"k"}`, "malformed-request"},
+		{"duplicate envelope", show, `{"arguments":{"scope":null},"argume\u006ets":{},"idempotencyKey":"k"}`, "malformed-request"},
+		{"trailing body", show, envelope + ` {}`, "malformed-request"},
+		{"case-sensitive", show, `{"arguments":{"scope":null,"Refs":[]},"idempotencyKey":"k"}`, "invalid-parameter"},
+		{"missing required", show, `{"arguments":{"refs":[]},"idempotencyKey":"k"}`, "invalid-parameter"},
+		{"null value", show, `{"arguments":{"scope":null,"refs":null},"idempotencyKey":"k"}`, "invalid-parameter"},
+		{"closed provenance", show, `{"arguments":{"scope":null},"idempotencyKey":"k","provenance":{"inception":"create"}}`, "invalid-parameter"},
+		{"forged basis", show, strings.Replace(envelope, `"roles":`, `"basis":"channel-authenticated","roles":`, 1), "invalid-parameter"},
+		{"batch array", batch, `{"arguments":{"items":[{"id":"a","op":"stdlib/show","arguments":[]}]},"idempotencyKey":"k"}`, "malformed-request"},
+		{"batch duplicate", batch, `{"arguments":{"items":[{"id":"a","op":"stdlib/show","arguments":{"refs":[],"r\u0065fs":[]}}]},"idempotencyKey":"k"}`, "malformed-request"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, body := ts.bdpPkgCallRaw(t, tc.path, tc.raw)
+			if _, wrapped := body["outcome"]; wrapped || status != http.StatusBadRequest || body["code"] != tc.code || calls.Load() != 2 {
+				t.Errorf("want bare 400 %s without dispatch, got %d %v (%d calls)", tc.code, status, body, calls.Load())
+			}
+		})
 	}
 }

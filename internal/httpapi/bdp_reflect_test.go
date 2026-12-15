@@ -130,11 +130,11 @@ func TestBDPReflectRefusesWhatCannotRun(t *testing.T) {
 		name, body, code string
 	}{
 		{"unknown argument", bdpCallBody(t, [][2]string{{"kind", `"operation"`}}), "invalid-parameter"},
-		{"repeat", bdpCallBody(t, [][2]string{{"memberType", `"type"`}, {"memberType", `"type"`}}), "invalid-parameter"},
+		{"repeat", bdpCallBody(t, [][2]string{{"memberType", `"type"`}, {"memberType", `"type"`}}), "malformed-request"},
 		{"memberType value", bdpCallBody(t, [][2]string{{"memberType", `"op"`}}), "invalid-parameter"},
 		{"authority kind", bdpCallBody(t, [][2]string{{"authority", `7`}}), "invalid-parameter"},
 		{"authority rev kind", bdpCallBody(t, [][2]string{{"authority", `{"id":"x","rev":7}`}}), "invalid-parameter"},
-		{"async", `{"idempotencyKey":"k","arguments":[],"async":true}`, "invalid-parameter"},
+		{"async", `{"idempotencyKey":"k","arguments":{},"async":true}`, "invalid-parameter"},
 		{"no arguments", `{"idempotencyKey":"k"}`, "malformed-request"},
 		{"not JSON", `{`, "malformed-request"},
 	} {
@@ -170,13 +170,13 @@ func TestBDPReflectCLI(t *testing.T) {
 	if list.Metadata.Extern.CLI.Binding != "stdlib/list" || len(list.Signature.Parameters) < 2 || list.Signature.Parameters[1].Name != "limit" {
 		t.Fatalf("wrong list binding: %+v", list)
 	}
-	if code, body := ts.bdpPkgCall(t, list.MemberName, "limit", "1"); code != 200 || body["outcome"].(map[string]any)["kind"] != "success" {
+	if code, body := ts.bdpPkgCall(t, list.MemberName, "scope", "null", "limit", "1"); code != 200 || body["outcome"].(map[string]any)["kind"] != "success" {
 		t.Fatalf("list: %d %v", code, body)
 	}
 	if len(reader.list) != 1 || reader.list[0].Limit == nil || *reader.list[0].Limit != 1 {
 		t.Fatalf("Go reader got %+v", reader.list)
 	}
-	if code, _ := ts.bdpPkgCall(t, list.MemberName, "limit", `"bad"`); code != 400 {
+	if code, _ := ts.bdpPkgCall(t, list.MemberName, "scope", "null", "limit", `"bad"`); code != 400 {
 		t.Errorf("invalid limit: %d", code)
 	}
 	if code, _ := ts.bdpPkgCall(t, members[2].MemberName); code != 404 {

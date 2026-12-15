@@ -1,24 +1,18 @@
 === call 1 of 2: getContext
 POST /sys/packages/asbuilt/getContext/-/call
 {
-  "arguments": [],
+  "arguments": {},
   "idempotencyKey": "golden-idempotency-key"
 }
 
 === call 2 of 2: listBlockingAnnotations
 POST /sys/packages/asbuilt/listBlockingAnnotations/-/call
 {
-  "arguments": [
-    {
-      "name": "is_blocked",
-      "value": "true"
-    },
-    {
-      "name": "issue_id",
-      "value": [
-        "bd-1"
-      ]
-    }
-  ],
+  "arguments": {
+    "is_blocked": "true",
+    "issue_id": [
+      "bd-1"
+    ]
+  },
   "idempotencyKey": "golden-idempotency-key"
 }

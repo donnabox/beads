@@ -44,7 +44,9 @@ func TestServedBDPCorePrimitivesOverAStore(t *testing.T) {
 		if contentType != "" {
 			req.Header.Set("Content-Type", contentType)
 		}
-		req.Header.Set("BDP-Provenance", `{"principals":[{"id":"mailto:core@example.com","displayName":"core-writer"}]}`)
+		if !strings.HasSuffix(path, "/-/call") {
+			req.Header.Set("BDP-Provenance", `{"principals":[{"id":"mailto:core@example.com","displayName":"core-writer"}]}`)
+		}
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -88,7 +90,7 @@ func TestServedBDPCorePrimitivesOverAStore(t *testing.T) {
 	// The catalog operation returns the same resource as Core and reports
 	// an absent ref separately in the same round trip.
 	status, _, raw = send(http.MethodPost, "/sys/packages/stdlib/show/-/call",
-		`{"arguments":[{"name":"refs","value":[{"id":"bdc-a1"},{"id":"bdc-absent"}]}]}`, "application/json")
+		`{"arguments":{"scope":null,"refs":[{"id":"bdc-a1"},{"id":"bdc-absent"}]},"idempotencyKey":"show-refs"}`, "application/json")
 	var reply struct {
 		Outcome struct {
 			Kind  string

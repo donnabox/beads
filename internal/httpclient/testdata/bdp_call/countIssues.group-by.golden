@@ -1,22 +1,16 @@
 === call 1 of 2: getContext
 POST /sys/packages/asbuilt/getContext/-/call
 {
-  "arguments": [],
+  "arguments": {},
   "idempotencyKey": "golden-idempotency-key"
 }
 
 === call 2 of 2: countIssues
 POST /sys/packages/asbuilt/countIssues/-/call
 {
-  "arguments": [
-    {
-      "name": "group_by",
-      "value": "status"
-    },
-    {
-      "name": "status",
-      "value": "open"
-    }
-  ],
+  "arguments": {
+    "group_by": "status",
+    "status": "open"
+  },
   "idempotencyKey": "golden-idempotency-key"
 }

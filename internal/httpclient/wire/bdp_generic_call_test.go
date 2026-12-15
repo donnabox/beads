@@ -30,24 +30,72 @@ func TestNormalizeCallOp(t *testing.T) {
 }
 
 func TestBDPGenericCallProvenance(t *testing.T) {
-	headers := make(chan string, 2)
-	c, _ := newTestClient(t, Options{Protocol: ProtocolBDP}, nil, func(w http.ResponseWriter, r *http.Request) {
-		headers <- r.Header.Get("BDP-Provenance")
+	c, rec := newTestClient(t, Options{Protocol: ProtocolBDP}, nil, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, `{"outcome":{"kind":"success","value":{}}}`)
 	})
 	ctx := context.Background()
 	const op = "/sys/packages/stdlib/comment"
-	if _, err := c.CallAs(ctx, op, nil, `a"b`); err != nil {
+	for i, tc := range []struct{ actor, want string }{
+		{`a"b /%`, `{"principals":[{"id":"urn:beads:actor:a%22b%20%2F%25","displayName":"a\"b /%"}]}`},
+		{"mailto:a@example.com", `{"principals":[{"id":"mailto:a@example.com"}]}`},
+		{"urn:beads:actor:x", `{"principals":[{"id":"urn:beads:actor:urn:beads:actor:x","displayName":"urn:beads:actor:x"}]}`},
+		{"", ""},
+	} {
+		if tc.actor != "" {
+			if _, err := c.CallAs(ctx, op, nil, tc.actor); err != nil {
+				t.Fatal(err)
+			}
+		} else if _, err := c.Call(ctx, op, nil); err != nil {
+			t.Fatal(err)
+		}
+		got := rec.at(t, i)
+		if got.header.Get("BDP-Provenance") != "" {
+			t.Error("call leaked provenance into a header")
+		}
+		var sent map[string]json.RawMessage
+		if err := json.Unmarshal(got.body, &sent); err != nil {
+			t.Fatal(err)
+		}
+		if string(sent["provenance"]) != tc.want {
+			t.Errorf("actor %q: provenance %s, want %s", tc.actor, sent["provenance"], tc.want)
+		}
+	}
+}
+
+func TestBDPGenericCallRequestEnvelope(t *testing.T) {
+	c, rec := newTestClient(t, Options{Protocol: ProtocolBDP}, nil, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"outcome":{"kind":"success","value":{}}}`)
+	})
+	request := CallRequest{
+		Arguments: map[string]any{"refs": []string{"a", "b"}, "optional": nil, "count": 0},
+		CausedBy:  "root", CalledBy: "parent", IdempotencyKey: "caller-key",
+		Metadata: map[string]any{"trace": 42},
+		Provenance: &CallerProvenance{
+			Principals: []CallerPrincipal{{ID: "urn:agent:a", DisplayName: "A", Roles: []string{"initiator"}}},
+			Message:    "change", Metadata: map[string]any{"ticket": "abc"},
+		},
+	}
+	if _, err := c.CallWithRequest(t.Context(), "sys/test", request); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Call(ctx, op, nil); err != nil {
-		t.Fatal(err)
+	const want = `{"arguments":{"count":0,"optional":null,"refs":["a","b"]},"causedBy":"root","calledBy":"parent","provenance":{"principals":[{"id":"urn:agent:a","displayName":"A","roles":["initiator"]}],"message":"change","metadata":{"ticket":"abc"}},"idempotencyKey":"caller-key","metadata":{"trace":42}}`
+	if got := string(rec.at(t, 0).body); got != want {
+		t.Errorf("request %s, want %s", got, want)
 	}
-	if got := <-headers; got != `{"principals":[{"id":"a\"b"}]}` {
-		t.Errorf("provenance: %s", got)
+}
+
+func TestBDPGenericCallRefusesAmbiguousNames(t *testing.T) {
+	c, rec := newTestClient(t, Options{Protocol: ProtocolBDP}, nil, func(http.ResponseWriter, *http.Request) {})
+	for _, args := range [][]CallArgument{
+		{{Name: "limit", Value: nil}, {Name: "limit", Value: 1}},
+		{{Name: "\xff", Value: 0}, {Name: "\ufffd", Value: 1}},
+	} {
+		if _, err := c.Call(t.Context(), "sys/test", args); err == nil {
+			t.Errorf("accepted ambiguous arguments: %+v", args)
+		}
 	}
-	if got := <-headers; got != "" {
-		t.Errorf("leaked provenance: %s", got)
+	if rec.count() != 0 {
+		t.Fatalf("sent %d calls with ambiguous arguments", rec.count())
 	}
 }
 
@@ -99,7 +147,7 @@ func TestBDPGenericCall(t *testing.T) {
 			if !idempotencyKeyRe.MatchString(sent.IdempotencyKey) {
 				t.Errorf("idempotency key %q", sent.IdempotencyKey)
 			}
-			if b, _ := json.Marshal(sent.Arguments); string(b) != `[{"name":"member-type","value":"operation"},{"name":"limit","value":"10"}]` {
+			if b, _ := json.Marshal(sent.Arguments); string(b) != `{"limit":"10","member-type":"operation"}` {
 				t.Errorf("arguments %s", b)
 			}
 			for k := range got.header {
@@ -111,7 +159,7 @@ func TestBDPGenericCall(t *testing.T) {
 	}
 }
 
-func TestBDPGenericCallNoArgumentsIsAnEmptyList(t *testing.T) {
+func TestBDPGenericCallNoArgumentsIsAnEmptyObject(t *testing.T) {
 	c, rec := newTestClient(t, Options{Protocol: ProtocolBDP}, nil, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, `{"outcome":{"kind":"success","value":null}}`)
 	})
@@ -120,8 +168,8 @@ func TestBDPGenericCallNoArgumentsIsAnEmptyList(t *testing.T) {
 	}
 	var sent map[string]json.RawMessage
 	_ = json.Unmarshal(rec.at(t, 0).body, &sent)
-	if string(sent["arguments"]) != "[]" {
-		t.Errorf("arguments = %s, want []", sent["arguments"])
+	if string(sent["arguments"]) != "{}" {
+		t.Errorf("arguments = %s, want {}", sent["arguments"])
 	}
 }
 

@@ -1593,6 +1593,7 @@ go_test(
         "//internal/hooks",
         "//internal/httpapi",
         "//internal/httpapi/apigen",
+        "//internal/httpapi/bdpcatalog",
         "//internal/httpclient",
         "//internal/httpclient/encode",
         "//internal/httpclient/wire",

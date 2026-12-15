@@ -4,15 +4,97 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
+	"github.com/steveyegge/beads/internal/httpapi/bdpcatalog"
 	"github.com/steveyegge/beads/internal/httpclient/wire"
 	"github.com/steveyegge/beads/internal/storage/depid"
 )
+
+// Test every declaration independently of which handlers a particular
+// server has installed. Discovery and help must not invoke any of them.
+func TestAsdesiredProposedLiveDeclarations(t *testing.T) {
+	catalog, err := bdpcatalog.Proposed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops := catalog.Ops()
+	if len(ops) != 90 {
+		t.Fatalf("got %d proposed operations, want 90", len(ops))
+	}
+	var raw []json.RawMessage
+	for _, op := range ops {
+		var member map[string]json.RawMessage
+		if err := json.Unmarshal(op.Member, &member); err != nil {
+			t.Fatal(err)
+		}
+		member["id"], err = json.Marshal(wire.Ref{ID: wire.PackagesPath + op.Path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := json.Marshal(member)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw = append(raw, data)
+	}
+	for _, qualified := range []bool{false, true} {
+		members, err := operationDeclarations(raw, qualified)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tree, err := buildLiveTree(members, func(string, []wire.CallArgument, bool) (*wire.CallResult, error) {
+			t.Fatal("discovery invoked a command")
+			return nil, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, op := range ops {
+			names := append([]string{op.CLI}, op.CLIAliases...)
+			if qualified {
+				names = []string{op.Path}
+			}
+			for _, name := range names {
+				path := strings.Fields(strings.ReplaceAll(name, "/", " "))
+				leaf, rest, err := tree.Find(path)
+				if err != nil || len(rest) != 0 || leaf == nil || !leaf.Runnable() || !strings.HasSuffix(leaf.Long, "BDP member: "+op.Path) {
+					t.Fatalf("missing binding for %q to %q, rest=%q err=%v", path, op.Path, rest, err)
+				}
+				for _, p := range op.Params {
+					if p.Name == "scope" {
+						continue
+					}
+					var metadata struct{ Extern struct{ CLI liveParamHints } }
+					if len(p.Metadata) > 0 {
+						if err := json.Unmarshal(p.Metadata, &metadata); err != nil {
+							t.Fatal(err)
+						}
+					}
+					hint := metadata.Extern.CLI
+					flagName := hint.Flag
+					if flagName == "" {
+						flagName = p.Name
+					}
+					f := leaf.Flags().Lookup(flagName)
+					if f == nil || f.Shorthand != hint.Short {
+						t.Fatalf("%q missing flag %q (-%s)", name, flagName, hint.Short)
+					}
+					for _, alias := range hint.Aliases {
+						a := leaf.Flags().Lookup(alias)
+						if a == nil || a.Value != f.Value {
+							t.Fatalf("%q flag %q missing alias %q", name, flagName, alias)
+						}
+					}
+				}
+			}
+		}
+	}
+}
 
 func TestAsdesiredEdge(t *testing.T) {
 	source, target := wire.Ref{ID: "bd-a"}, wire.Ref{ID: "bd-b"}
@@ -436,9 +518,85 @@ func TestAsdesiredLiveNestedHelp(t *testing.T) {
 
 func TestLivePositionalNameWithControlSequence(t *testing.T) {
 	name := "id\x1b]0;title\x07"
-	m := liveMember{flags: map[string]string{name: "ref"}, positions: map[string]int{name: 0}}
+	m := liveMember{hints: map[string]liveParamHints{name: {Flag: "ref", Positional: new(int)}}}
 	m.Signature.Parameters = []reflectedParam{{Name: name, Required: true, Type: json.RawMessage(`{"kind":"json-type","jsonSchema":{"text":"{\"type\":\"string\"}"}}`)}}
 	if _, err := liveParameters(&cobra.Command{Use: "show"}, m); err == nil {
 		t.Fatal("accepted terminal escape in positional parameter with safe flag alias")
+	}
+}
+
+// The command inventory is not a second source of signatures. The same
+// operation must bind identically with or without an inventory.
+func TestAsdesiredLiveOperationJoin(t *testing.T) {
+	const root = `{"packageAuthority":{"id":"urn:beads:cli:reflected"},"memberName":"bd","metadata":{"extern":{"cli":{"path":"bd","status":"group"}}}}`
+	const group = `{"packageAuthority":{"id":"urn:beads:cli:reflected"},"memberName":"bd/tools","metadata":{"extern":{"cli":{"path":"bd tools","status":"group"}}}}`
+	const command = `{"packageAuthority":{"id":"urn:beads:cli:reflected"},"memberName":"bd/tools/read","safe":true,"signature":{"async":"no","parameters":[]},"metadata":{"extern":{"cli":{"path":"bd tools read","binding":"example/lookup","status":"projected","runnable":true,"implemented":true}}}}`
+	const unavailable = `{"packageAuthority":{"id":"urn:beads:cli:reflected"},"memberName":"bd/tools/offline","metadata":{"extern":{"cli":{"path":"bd tools offline","status":"unavailable","runnable":true}}}}`
+	const op = `{"type":"operation","id":{"id":"sys/packages/example/lookup"},"body":{"safe":false,"signature":{"parameters":[
+		{"name":"scope","required":true,"type":{"kind":"union"}},
+		{"name":"target","required":true,"type":{"kind":"ref"},"metadata":{"extern":{"cli":{"positional":0,"flag":"item","aliases":["ref"]}}}},
+		{"name":"limit","type":{"kind":"scalar","of":"integer"},"metadata":{"extern":{"cli":{"short":"n"}}}}
+	]}},"metadata":{"extern":{"cli":{"name":"read","mount":"/tools","aliases":["/inspect"]}}}}`
+	full := []json.RawMessage{json.RawMessage(op), json.RawMessage(root), json.RawMessage(group), json.RawMessage(command), json.RawMessage(unavailable)}
+	for _, tc := range []struct {
+		name               string
+		raw                []json.RawMessage
+		argv               []string
+		qualified, refused bool
+	}{
+		{"inventory", full, []string{"tools", "read", "abc", "-n", "3"}, false, false},
+		{"alias", full, []string{"inspect", "--ref", "abc", "--limit", "3"}, false, false},
+		{"standalone", full[:1], []string{"tools", "read", "--item", "abc", "-n", "3"}, false, false},
+		{"package", full, []string{"example", "lookup", "abc", "-n", "3"}, true, false},
+		{"unavailable", full, []string{"tools", "offline"}, false, true},
+		{"readonly", full, []string{"tools", "read", "abc", "-n", "3", "--readonly"}, false, true},
+		{"duplicate via alias", full, []string{"inspect", "--ref", "abc", "--item", "xyz"}, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows, err := operationDeclarations(tc.raw, tc.qualified)
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			tree, err := buildLiveTree(rows, func(route string, args []wire.CallArgument, safe bool) (*wire.CallResult, error) {
+				calls++
+				want := []wire.CallArgument{arg("scope", nil), arg("target", wire.Ref{ID: "abc"}), arg("limit", int64(3))}
+				if route != "example/lookup" || safe || !reflect.DeepEqual(args, want) {
+					t.Fatalf("got %q safe=%v args=%#v", route, safe, args)
+				}
+				return &wire.CallResult{Kind: "success", Outcome: json.RawMessage(`{"kind":"success","value":3}`)}, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			tree.SetOut(new(bytes.Buffer))
+			tree.SetArgs(tc.argv)
+			err = tree.Execute()
+			if tc.refused {
+				if err == nil || calls != 0 {
+					t.Fatalf("expected refusal, err=%v calls=%d", err, calls)
+				}
+			} else if err != nil || calls != 1 {
+				t.Fatalf("err=%v calls=%d", err, calls)
+			}
+		})
+	}
+	for _, bad := range []string{op, strings.Replace(op, "example/lookup", "other/lookup", 1), strings.Replace(op, `"short":"n"`, `"short":"h"`, 1)} {
+		raw := []json.RawMessage{json.RawMessage(bad)}
+		if bad == op || strings.Contains(bad, "other/lookup") {
+			raw = append(raw, json.RawMessage(op))
+		}
+		rows, err := liveDeclarations(raw)
+		if err == nil {
+			_, err = buildLiveTree(rows, nil)
+		}
+		if err == nil {
+			t.Fatalf("accepted ambiguous or invalid declaration %s", bad)
+		}
+	}
+	wrong := append([]json.RawMessage(nil), full...)
+	wrong[3] = json.RawMessage(strings.Replace(command, "example/lookup", "other/lookup", 1))
+	if _, err := liveDeclarations(wrong); err == nil {
+		t.Fatal("accepted a binding to an undeclared operation")
 	}
 }

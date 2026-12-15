@@ -278,7 +278,7 @@ func TestGenericKVOnOperations(t *testing.T) {
 
 	svc.answers(200, `{"outcome":{"kind":"success","value":{"key":"color","value":"blue"}}}`)
 	reqs, out, _, code := svc.run(false, func() (bool, error) { return bdpKVGet(ctxGeneric, "color") })
-	expectOne(t, "get", reqs, code, `POST /sys/packages/stdlib/kv/get/-/call {"arguments":[{"name":"key","value":"color"}]}`, 0)
+	expectOne(t, "get", reqs, code, `POST /sys/packages/stdlib/kv/get/-/call {"arguments":{"key":"color"}}`, 0)
 	if out != "blue\n" {
 		t.Errorf("get printed %q", out)
 	}
@@ -305,13 +305,13 @@ func TestGenericKVOnOperations(t *testing.T) {
 	}
 	svc.answers(200, `{"outcome":{"kind":"success","value":{"key":"color","value":"blue"}}}`)
 	reqs, _, _, code = svc.run(false, func() (bool, error) { return bdpKVSet(ctxGeneric, "color", "blue") })
-	expectOne(t, "set", reqs, code, `POST /sys/packages/stdlib/kv/set/-/call {"arguments":[{"name":"key","value":"color"},{"name":"value","value":"blue"}]}`, 0)
+	expectOne(t, "set", reqs, code, `POST /sys/packages/stdlib/kv/set/-/call {"arguments":{"key":"color","value":"blue"}}`, 0)
 	reqs, _, _, code = svc.run(false, func() (bool, error) { return bdpKVClear(ctxGeneric, "color") })
-	expectOne(t, "clear", reqs, code, `POST /sys/packages/stdlib/kv/clear/-/call {"arguments":[{"name":"key","value":"color"}]}`, 0)
+	expectOne(t, "clear", reqs, code, `POST /sys/packages/stdlib/kv/clear/-/call {"arguments":{"key":"color"}}`, 0)
 
 	svc.answers(200, `{"outcome":{"kind":"success","value":[{"key":"app.a","value":"1"},{"key":"zed","value":"2"}]}}`)
 	reqs, out, _, code = svc.run(true, func() (bool, error) { return bdpKVList(ctxGeneric, "app.") })
-	expectOne(t, "list", reqs, code, `POST /sys/packages/stdlib/kv/list/-/call {"arguments":[{"name":"prefix","value":"app."}]}`, 0)
+	expectOne(t, "list", reqs, code, `POST /sys/packages/stdlib/kv/list/-/call {"arguments":{"prefix":"app."}}`, 0)
 	if !strings.Contains(out, `"app.a": "1"`) || strings.Contains(out, "zed") {
 		t.Errorf("list --prefix app. --json printed %s", out)
 	}
@@ -404,19 +404,19 @@ func TestGenericMemoryOnOperations(t *testing.T) {
 	memoryKeyFlag = "gate"
 	svc.answers(200, `{"outcome":{"kind":"success","value":{"id":"gate","rev":"r1"}}}`)
 	reqs, out, _, code := svc.run(false, func() (bool, error) { return bdpRemember(ctxGeneric, "Always run the gate") })
-	expectOne(t, "remember", reqs, code, `POST /sys/packages/memory/remember/-/call {"arguments":[{"name":"title","value":"Always run the gate"},{"name":"key","value":"gate"},{"name":"body","value":"Always run the gate"}]}`, 0)
+	expectOne(t, "remember", reqs, code, `POST /sys/packages/memory/remember/-/call {"arguments":{"body":"Always run the gate","key":"gate","title":"Always run the gate"}}`, 0)
 	if !strings.HasPrefix(out, "Remembered [gate]") {
 		t.Errorf("remember printed %q", out)
 	}
 	svc.answers(200, `{"outcome":{"kind":"success","value":{"title":"t","body":"Always run the gate"}}}`)
 	reqs, out, _, code = svc.run(false, func() (bool, error) { return bdpRecall(ctxGeneric, "gate") })
-	expectOne(t, "recall", reqs, code, `POST /sys/packages/memory/recall/-/call {"arguments":[{"name":"key","value":"gate"}]}`, 0)
+	expectOne(t, "recall", reqs, code, `POST /sys/packages/memory/recall/-/call {"arguments":{"key":"gate"}}`, 0)
 	if out != "Always run the gate\n" {
 		t.Errorf("recall printed %q", out)
 	}
 	svc.answers(200, `{"outcome":{"kind":"success","value":null}}`)
 	reqs, _, _, code = svc.run(false, func() (bool, error) { return bdpForget(ctxGeneric, "gate") })
-	expectOne(t, "forget", reqs, code, `POST /sys/packages/memory/forget/-/call {"arguments":[{"name":"key","value":"gate"}]}`, 0)
+	expectOne(t, "forget", reqs, code, `POST /sys/packages/memory/forget/-/call {"arguments":{"key":"gate"}}`, 0)
 }
 
 // bd comments, bd comment and bd comments add: a comment is a

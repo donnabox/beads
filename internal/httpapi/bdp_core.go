@@ -127,9 +127,8 @@ func (s *Server) bdpNonIssueWrite(w http.ResponseWriter, r *http.Request, primit
 	s.failBDP(w, r, "resource-not-found", r.Method+" /"+path)
 }
 
-// bdpActor is the actor a write records: the first principal the request's
-// BDP-Provenance header attests (core.lumen#CallerProvenance), its
-// displayName or else its id.
+// bdpActor records the first attested principal from the call envelope
+// or, for direct data writes, the BDP-Provenance header.
 //
 // OPEN(core): Core's provenance is optional on every write, and bd records
 // an actor on every one. A write that attests no principal is recorded as
@@ -141,6 +140,15 @@ func bdpActor(r *http.Request) (string, error) {
 // A signed comment requires a real principal even if other writes accept
 // the default actor. An empty fallback refuses missing attribution.
 func bdpActorOr(r *http.Request, fallback string) (string, error) {
+	if req, ok := r.Context().Value(bdpCallContextKey{}).(*bdpCallRequest); ok {
+		if req.actor != "" {
+			return req.actor, nil
+		}
+		if fallback == "" {
+			return "", bdpFail("invalid-parameter", "call provenance requires a principal")
+		}
+		return fallback, nil
+	}
 	raw := strings.TrimSpace(r.Header.Get("BDP-Provenance"))
 	if raw == "" {
 		if fallback == "" {

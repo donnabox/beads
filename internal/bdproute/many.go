@@ -40,30 +40,20 @@ func ManyArgument(op string) string {
 // gives its parameters. The target is an ordinary argument, `resource`.
 type BatchItem struct {
 	// ID is bd's label for the item, echoed on its result.
-	ID        string          `json:"id"`
-	Op        string          `json:"op"`
-	Arguments []BatchArgument `json:"arguments"`
-}
-
-// BatchArgument is one named input of a batch item.
-type BatchArgument struct {
-	Name  string `json:"name"`
-	Value any    `json:"value"`
-}
-
-func resourceArg(id string) BatchArgument {
-	return BatchArgument{Name: "resource", Value: map[string]string{"id": id}}
+	ID        string         `json:"id"`
+	Op        string         `json:"op"`
+	Arguments map[string]any `json:"arguments"`
 }
 
 // PatchItem is a lowered patch as a batch item (core.lumen#patch:
 // resource, patch, ifRevision, precondition).
 func PatchItem(label string, req Request) BatchItem {
-	it := BatchItem{ID: label, Op: "patch", Arguments: []BatchArgument{resourceArg(req.ID), {Name: "patch", Value: req.Patch}}}
+	it := BatchItem{ID: label, Op: "patch", Arguments: map[string]any{"resource": map[string]string{"id": req.ID}, "patch": req.Patch}}
 	if req.IfRevision != "" {
-		it.Arguments = append(it.Arguments, BatchArgument{Name: "ifRevision", Value: req.IfRevision})
+		it.Arguments["ifRevision"] = req.IfRevision
 	}
 	if len(req.Precondition) > 0 {
-		it.Arguments = append(it.Arguments, BatchArgument{Name: "precondition", Value: req.Precondition})
+		it.Arguments["precondition"] = req.Precondition
 	}
 	return it
 }
@@ -71,13 +61,12 @@ func PatchItem(label string, req Request) BatchItem {
 // CreateItem is a lowered create as a batch item (core.lumen#create:
 // requestedId, type, body, metadata). The scope is the batch's own.
 func CreateItem(label string, req Request) BatchItem {
-	it := BatchItem{ID: label, Op: "create"}
+	it := BatchItem{ID: label, Op: "create", Arguments: map[string]any{"type": req.Type, "body": req.Body}}
 	if req.RequestedID != "" {
-		it.Arguments = append(it.Arguments, BatchArgument{Name: "requestedId", Value: map[string]any{"kind": "exact", "value": req.RequestedID}})
+		it.Arguments["requestedId"] = map[string]any{"kind": "exact", "value": req.RequestedID}
 	}
-	it.Arguments = append(it.Arguments, BatchArgument{Name: "type", Value: req.Type}, BatchArgument{Name: "body", Value: req.Body})
 	if req.Metadata != nil {
-		it.Arguments = append(it.Arguments, BatchArgument{Name: "metadata", Value: req.Metadata})
+		it.Arguments["metadata"] = req.Metadata
 	}
 	return it
 }
@@ -85,15 +74,15 @@ func CreateItem(label string, req Request) BatchItem {
 // PutItem is a put of a whole resource as a batch item (core.lumen#put:
 // resource, type, body).
 func PutItem(label, id, typ string, body map[string]any) BatchItem {
-	return BatchItem{ID: label, Op: "put", Arguments: []BatchArgument{resourceArg(id), {Name: "type", Value: typ}, {Name: "body", Value: body}}}
+	return BatchItem{ID: label, Op: "put", Arguments: map[string]any{"resource": map[string]string{"id": id}, "type": typ, "body": body}}
 }
 
 // DeleteItem is a delete as a batch item (core.lumen#delete: resource,
 // precondition).
 func DeleteItem(label, id string, precondition []Condition) BatchItem {
-	it := BatchItem{ID: label, Op: "delete", Arguments: []BatchArgument{resourceArg(id)}}
+	it := BatchItem{ID: label, Op: "delete", Arguments: map[string]any{"resource": map[string]string{"id": id}}}
 	if len(precondition) > 0 {
-		it.Arguments = append(it.Arguments, BatchArgument{Name: "precondition", Value: precondition})
+		it.Arguments["precondition"] = precondition
 	}
 	return it
 }

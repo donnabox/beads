@@ -498,11 +498,17 @@ func startServeEventsJournalMaintenance(beadsDir string, source any) func() {
 func serveListen(opts serveOptions, cfg httpapi.Config) error {
 	opts.applyTo(&cfg)
 	if cfg.Protocol != httpapi.ServeProtocolV0 {
-		tree, err := asdesiredTree(nil)
-		if err != nil {
-			return fmt.Errorf("build reflected CLI: %w", err)
+		if os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {
+			// Publish declarations only. The installed operations determine
+			// which commands can actually run.
+			cfg.ReflectedCommands = reflectedInventory(rootCmd)
+		} else {
+			tree, err := asdesiredTree(nil)
+			if err != nil {
+				return fmt.Errorf("build reflected CLI: %w", err)
+			}
+			cfg.ReflectedCommands = reflectedInventory(tree)
 		}
-		cfg.ReflectedCommands = reflectedInventory(tree)
 	}
 	// The journal's retention floor is the workspace's, read from the same
 	// setting every prune of this workspace honors.

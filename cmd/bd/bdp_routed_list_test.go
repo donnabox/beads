@@ -128,17 +128,14 @@ func TestRoutedSendListOperationIsOneCall(t *testing.T) {
 	}
 	arguments := func() map[string]string {
 		var call struct {
-			Arguments []struct {
-				Name  string          `json:"name"`
-				Value json.RawMessage `json:"value"`
-			} `json:"arguments"`
+			Arguments map[string]json.RawMessage `json:"arguments"`
 		}
 		if err := json.Unmarshal([]byte(got[0].body), &call); err != nil {
 			t.Fatalf("the call's body %s: %v", got[0].body, err)
 		}
 		args := map[string]string{}
-		for _, a := range call.Arguments {
-			args[a.Name] = string(a.Value)
+		for name, value := range call.Arguments {
+			args[name] = string(value)
 		}
 		return args
 	}

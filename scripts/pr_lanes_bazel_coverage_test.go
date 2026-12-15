@@ -88,6 +88,18 @@ var bazelPRLaneRCLines = map[string][]string{
 // skips or re-runs tests.
 var bazelPRLaneSteps = map[string]map[string]string{
 	bazelJobName: {
+		"Check live reflected CRUD against the pinned proposed package": `set -euo pipefail
+log="$RUNNER_TEMP/reflected.log"
+bazel test //backend/http:http_test --config=ci ${BAZEL_SOLE_RUN:+"$BAZEL_SOLE_RUN"} ${BAZEL_FRESH:+"$BAZEL_FRESH"} \
+  --test_env=BEADS_TEST_SKIP= --test_env=BEADS_TEST_EMBEDDED_DOLT=1 \
+  --test_env=BEADS_HTTP_TEST_REQUIRED=1 \
+  --test_filter='^TestE2E_ReflectedProposedCRUD$' --test_output=all 2>&1 | tee "$log"
+if grep -q -- '--- SKIP: TestE2E_ReflectedProposedCRUD' "$log"; then exit 1; fi
+grep -q -- '--- PASS: TestE2E_ReflectedProposedCRUD (' "$log"
+digest=$(sha256sum third_party/bdp/spec/specs/src/packages/proposed/proposed.lumen.md | cut -d' ' -f1)
+for op in issue/create stdlib/show stdlib/list issue/update stdlib/delete; do
+  grep -Fq "live reflected verified $digest $op" "$log"
+done`,
 		"Check native bd calls against the pinned proposed package": `set -euo pipefail
 log="$RUNNER_TEMP/proposed.log"
 bazel test //backend/http:http_test --config=ci ${BAZEL_SOLE_RUN:+"$BAZEL_SOLE_RUN"} ${BAZEL_FRESH:+"$BAZEL_FRESH"} \

@@ -314,22 +314,18 @@ func bdpYAMLGet(n *yaml.Node, key string) *yaml.Node {
 // bdpReflectArgs reads reflect's arguments. A non-empty problem is a bare
 // invalid-parameter refusal.
 func bdpReflectArgs(req bdpCallRequest) (memberType string, authority *bdpAuthorityRef, problem string) {
-	seen := map[string]bool{}
-	for _, a := range req.Arguments {
-		if seen[a.Name] {
-			return "", nil, a.Name + ": given more than once"
-		}
-		seen[a.Name] = true
-		switch a.Name {
+	for _, name := range req.order {
+		value := req.Arguments[name]
+		switch name {
 		case "memberType":
 			var t string
-			if json.Unmarshal(a.Value, &t) != nil || (t != "type" && t != "operation" && t != "channel") {
-				return "", nil, fmt.Sprintf("memberType: is \"type\", \"operation\" or \"channel\", not %s", a.Value)
+			if json.Unmarshal(value, &t) != nil || (t != "type" && t != "operation" && t != "channel") {
+				return "", nil, fmt.Sprintf("memberType: is \"type\", \"operation\" or \"channel\", not %s", value)
 			}
 			memberType = t
 		case "authority":
 			var url string
-			if json.Unmarshal(a.Value, &url) == nil {
+			if string(value) != "null" && json.Unmarshal(value, &url) == nil {
 				authority = &bdpAuthorityRef{ID: url}
 				continue
 			}
@@ -337,7 +333,7 @@ func bdpReflectArgs(req bdpCallRequest) (memberType string, authority *bdpAuthor
 				ID  *string         `json:"id"`
 				Rev json.RawMessage `json:"rev"`
 			}
-			if json.Unmarshal(a.Value, &ref) != nil || ref.ID == nil {
+			if json.Unmarshal(value, &ref) != nil || ref.ID == nil {
 				return "", nil, "authority: an Authority is a URL string or a ResourceRef object with a string id"
 			}
 			authority = &bdpAuthorityRef{ID: *ref.ID}
@@ -347,7 +343,7 @@ func bdpReflectArgs(req bdpCallRequest) (memberType string, authority *bdpAuthor
 				}
 			}
 		default:
-			return "", nil, a.Name + ": " + bdpReflectCall + " declares authority? and memberType? only"
+			return "", nil, name + ": " + bdpReflectCall + " declares authority? and memberType? only"
 		}
 	}
 	return memberType, authority, ""
@@ -359,21 +355,8 @@ func (s *Server) bdpReflect(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		panic("httpapi: the embedded v0 document does not reflect: " + err.Error())
 	}
-	if r.URL.Query().Get("mode") == "async" {
-		s.failBDP(w, r, "invalid-parameter", "mode: this scope is sync-only (core.call.async is false)")
-		return
-	}
-	var req bdpCallRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
-		s.failBDP(w, r, "malformed-request", "the call body is not a Request: "+err.Error())
-		return
-	}
-	if req.Arguments == nil {
-		s.failBDP(w, r, "malformed-request", "the call body names no arguments")
-		return
-	}
-	if req.Async {
-		s.failBDP(w, r, "invalid-parameter", "async: this scope is sync-only (core.call.async is false)")
+	req, ok := s.bdpReadCallRequest(w, r, 1<<20)
+	if !ok {
 		return
 	}
 	memberType, authority, problem := bdpReflectArgs(req)

@@ -882,7 +882,7 @@ func TestBDPLabelListAll(t *testing.T) {
 	issues[0].Labels = append(issues[0].Labels, "first")
 	m := newBDPMemStore(issues...)
 	ts := bdpCoreServer(t, m)
-	status, body := ts.bdpPkgCall(t, "stdlib/label/listAll")
+	status, body := ts.bdpPkgCall(t, "stdlib/label/listAll", "scope", "null")
 	result, err := json.Marshal(bdpSuccessValue(t, status, body))
 	want := fmt.Sprintf(`[{"count":1,"label":"first"},{"count":%d,"label":"urgent"}]`, len(issues))
 	if err != nil || string(result) != want || len(m.lists) != 2 {
@@ -898,7 +898,7 @@ func TestBDPComments(t *testing.T) {
 		{ID: "c1", IssueID: "bd-1", Author: "bob", Text: "second", CreatedAt: at.Add(time.Hour)},
 	}
 	ts := bdpCoreServer(t, m)
-	status, body := ts.bdpPkgCall(t, "stdlib/comments", "ref", `{"id":"bd-1"}`)
+	status, body := ts.bdpPkgCall(t, "stdlib/comments", "scope", "null", "ref", `{"id":"bd-1"}`)
 	got := bdpSuccessValue(t, status, body)
 	var want []any
 	if err := json.Unmarshal([]byte(`[
@@ -910,16 +910,16 @@ func TestBDPComments(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("comments = %v, want %v", got, want)
 	}
-	status, body = ts.bdpPkgCall(t, "stdlib/comments", "ref", `{"id":"bd-2"}`)
+	status, body = ts.bdpPkgCall(t, "stdlib/comments", "scope", "null", "ref", `{"id":"bd-2"}`)
 	if rows, ok := bdpSuccessValue(t, status, body).([]any); !ok || len(rows) != 0 {
 		t.Fatalf("expected an empty comments array: %v", body)
 	}
-	status, body = ts.bdpPkgCall(t, "stdlib/comments", "ref", `{"id":"bd-99"}`)
+	status, body = ts.bdpPkgCall(t, "stdlib/comments", "scope", "null", "ref", `{"id":"bd-99"}`)
 	if status != http.StatusNotFound || bdpFaultProblem(t, body)["code"] != "resource-not-found" {
 		t.Errorf("absent issue: %d %v", status, body)
 	}
 	for _, args := range [][]string{nil, {"ref", `{"id":"bd-1","rev":"v1"}`}, {"ref", `{"id":"bd-1","scope":"https://example.org"}`}} {
-		status, body = ts.bdpPkgCall(t, "stdlib/comments", args...)
+		status, body = ts.bdpPkgCall(t, "stdlib/comments", append([]string{"scope", "null"}, args...)...)
 		if status != http.StatusBadRequest || bdpFaultProblem(t, body)["code"] != "invalid-parameter" {
 			t.Errorf("args %v: %d %v", args, status, body)
 		}
@@ -937,10 +937,10 @@ func TestBDPStatus(t *testing.T) {
 		status, _, raw := ts.bdpSend(t, http.MethodPost, "/"+bdpPackagePrefix+"issue/status/-/call", body, nil)
 		return status, raw
 	}
-	if status, _ := send(`{"arguments":[{"name":"assigned","value":true}]}`); status < 400 || len(reporter.statsRequests()) != 0 {
+	if status, _ := send(`{"idempotencyKey":"k","arguments":{"assigned":true}}`); status < 400 || len(reporter.statsRequests()) != 0 {
 		t.Fatalf("assigned filter ignored: %d", status)
 	}
-	const body = `{"arguments":[]}`
+	const body = `{"idempotencyKey":"k","arguments":{}}`
 	status, raw := send(body)
 	var reply map[string]any
 	if err := json.Unmarshal(raw, &reply); err != nil {
@@ -965,21 +965,21 @@ func TestBDPDepAdd(t *testing.T) {
 		t.Run(path, func(t *testing.T) {
 			editor := &roleDependencyEditor{}
 			ts := newTestServer(t, rolesConfig(Config{Protocol: ServeProtocolBDP, DependencyEditor: editor}))
-			const body = `{"arguments":[{"name":"source","value":{"id":"bd-1"}},{"name":"target","value":{"id":"bd-2"}}]}`
-			prov := map[string]string{"BDP-Provenance": `{"principals":[{"id":"ann"}]}`}
-			send := func(request string, headers map[string]string) (int, []byte) {
-				status, _, raw := ts.bdpSend(t, http.MethodPost, "/"+bdpPackagePrefix+path+"/-/call", request, headers)
+			const body = `{"idempotencyKey":"k","arguments":{"source":{"id":"bd-1"},"target":{"id":"bd-2"}}}`
+			const prov = `"provenance":{"principals":[{"id":"urn:beads:actor:ann"}]},`
+			send := func(request, provenance string) (int, []byte) {
+				status, _, raw := ts.bdpSend(t, http.MethodPost, "/"+bdpPackagePrefix+path+"/-/call", strings.Replace(request, "{", "{"+provenance, 1), nil)
 				return status, raw
 			}
-			if status, _ := send(body, nil); status != http.StatusBadRequest {
+			if status, _ := send(body, ""); status != http.StatusBadRequest {
 				t.Fatalf("missing principal: %d", status)
 			}
 			for _, bad := range []string{
 				strings.Replace(body, "bd-2", "external:a:b", 1),
 				strings.Replace(body, `"id":"bd-1"`, `"id":"bd-1","rev":"old"`, 1),
-				strings.Replace(body, `]}`, `,{"name":"type","value":"related"}]}`, 1),
-				strings.Replace(body, `]}`, `,{"name":"noCycleCheck","value":true}]}`, 1),
-				strings.Replace(body, `]}`, `,{"name":"file","value":"-"}]}`, 1),
+				strings.Replace(body, `"source":`, `"type":"related","source":`, 1),
+				strings.Replace(body, `"source":`, `"noCycleCheck":true,"source":`, 1),
+				strings.Replace(body, `"source":`, `"file":"-","source":`, 1),
 			} {
 				if status, raw := send(bad, prov); status < 400 || status >= 500 {
 					t.Fatalf("invalid request %s: %d %s", bad, status, raw)
@@ -1014,13 +1014,13 @@ func TestBDPDepRemove(t *testing.T) {
 	editor := &roleDependencyEditor{removed: true}
 	ts := newTestServer(t, rolesConfig(Config{Protocol: ServeProtocolBDP, DependencyEditor: editor}))
 	const path = "issue/dep/remove"
-	const body = `{"arguments":[{"name":"source","value":{"id":"bd-1"}},{"name":"target","value":{"id":"bd-2"}}]}`
-	prov := map[string]string{"BDP-Provenance": `{"principals":[{"id":"ann"}]}`}
-	send := func(request string, headers map[string]string) (int, []byte) {
-		status, _, raw := ts.bdpSend(t, http.MethodPost, "/"+bdpPackagePrefix+path+"/-/call", request, headers)
+	const body = `{"idempotencyKey":"k","arguments":{"source":{"id":"bd-1"},"target":{"id":"bd-2"}}}`
+	const prov = `"provenance":{"principals":[{"id":"urn:beads:actor:ann"}]},`
+	send := func(request, provenance string) (int, []byte) {
+		status, _, raw := ts.bdpSend(t, http.MethodPost, "/"+bdpPackagePrefix+path+"/-/call", strings.Replace(request, "{", "{"+provenance, 1), nil)
 		return status, raw
 	}
-	if status, _ := send(body, nil); status != http.StatusBadRequest {
+	if status, _ := send(body, ""); status != http.StatusBadRequest {
 		t.Fatalf("missing principal: %d", status)
 	}
 	if status, _ := send(strings.Replace(body, "bd-2", "external:a:b", 1), prov); status != http.StatusBadRequest {
@@ -1056,13 +1056,13 @@ func TestBDPHeartbeat(t *testing.T) {
 	if status, _ := ts.bdpPkgCall(t, path, "ref", `{"id":"bd-1"}`); status != http.StatusBadRequest || len(h.heartbeatRequests()) != 0 {
 		t.Fatalf("missing actor: status %d", status)
 	}
-	prov := map[string]string{"BDP-Provenance": `{"principals":[{"id":"mailto:ann@example.com","displayName":"ann"}]}`}
+	const prov = `{"principals":[{"id":"urn:beads:actor:ann","displayName":"other"}]}`
 	send := func(extra string) (int, []byte) {
 		status, _, raw := ts.bdpSend(t, http.MethodPost, "/"+bdpPackagePrefix+path+"/-/call",
-			`{"arguments":[{"name":"ref","value":{"id":"bd-1"}}`+extra+`]}`, prov)
+			`{"idempotencyKey":"k","provenance":`+prov+`,"arguments":{"ref":{"id":"bd-1"}`+extra+`}}`, nil)
 		return status, raw
 	}
-	if status, raw := send(`,{"name":"ttl","value":"2h"}`); status == http.StatusOK || len(h.heartbeatRequests()) != 0 {
+	if status, raw := send(`,"ttl":"2h"`); status == http.StatusOK || len(h.heartbeatRequests()) != 0 {
 		t.Fatalf("unsupported lease length: %d %s", status, raw)
 	}
 	status, raw := send("")
@@ -1122,11 +1122,11 @@ func TestBDPLabelReads(t *testing.T) {
 	m.issues["bd-1"].Labels = []string{"mode-extra:no", "mode:one:two", "urgent"}
 	m.issues["bd-2"].Labels = nil
 	ts := bdpCoreServer(t, m)
-	status, body := ts.bdpPkgCall(t, "stdlib/label/list", "ref", `{"id":"bd-2"}`)
+	status, body := ts.bdpPkgCall(t, "stdlib/label/list", "scope", "null", "ref", `{"id":"bd-2"}`)
 	if labels, ok := bdpSuccessValue(t, status, body).([]any); !ok || len(labels) != 0 {
 		t.Fatalf("expected an empty label array: %v", body)
 	}
-	status, body = ts.bdpPkgCall(t, "stdlib/label/list", "ref", `{"id":"bd-1"}`)
+	status, body = ts.bdpPkgCall(t, "stdlib/label/list", "scope", "null", "ref", `{"id":"bd-1"}`)
 	if got, err := json.Marshal(bdpSuccessValue(t, status, body)); err != nil || string(got) != `["mode-extra:no","mode:one:two","urgent"]` {
 		t.Fatalf("labels = %s, err = %v", got, err)
 	}
@@ -1137,12 +1137,12 @@ func TestBDPLabelReads(t *testing.T) {
 		}
 	}
 	for _, ref := range []string{`{"id":"bd-1","scope":"https://example.org"}`, `{"id":"bd-1","rev":"v1"}`} {
-		status, body = ts.bdpPkgCall(t, "stdlib/label/list", "ref", ref)
+		status, body = ts.bdpPkgCall(t, "stdlib/label/list", "scope", "null", "ref", ref)
 		if status != http.StatusBadRequest || bdpFaultProblem(t, body)["code"] != "invalid-parameter" {
 			t.Errorf("ref %s: %d %v", ref, status, body)
 		}
 	}
-	status, body = ts.bdpPkgCall(t, "stdlib/label/list", "ref", `{"id":"bd-99"}`)
+	status, body = ts.bdpPkgCall(t, "stdlib/label/list", "scope", "null", "ref", `{"id":"bd-99"}`)
 	if status != http.StatusNotFound || bdpFaultProblem(t, body)["code"] != "resource-not-found" {
 		t.Errorf("absent ref: %d %v", status, body)
 	}
@@ -1151,7 +1151,7 @@ func TestBDPLabelReads(t *testing.T) {
 func TestBDPShowMany(t *testing.T) {
 	m := newBDPMemStore(bdpSampleIssues()...)
 	ts := bdpCoreServer(t, m)
-	status, body := ts.bdpPkgCall(t, "stdlib/show", "refs", `[{"id":"bd-2"},{"id":"bd-99"},{"id":"bd-1"},{"id":"bd-2"}]`)
+	status, body := ts.bdpPkgCall(t, "stdlib/show", "scope", "null", "refs", `[{"id":"bd-2"},{"id":"bd-99"},{"id":"bd-1"},{"id":"bd-2"}]`)
 	result := bdpSuccessValue(t, status, body).(map[string]any)
 	found := result["found"].([]any)
 	missing := result["missing"].([]any)
@@ -1171,7 +1171,7 @@ func TestBDPShowMany(t *testing.T) {
 		{"refs", `[{"id":"bd-1"}]`, "current", "true"},
 		{"refs", `[{"id":"bd-1"}]`, "asOf", `"rev"`},
 	} {
-		status, body = ts.bdpPkgCall(t, "stdlib/show", args...)
+		status, body = ts.bdpPkgCall(t, "stdlib/show", append([]string{"scope", "null"}, args...)...)
 		if status != http.StatusBadRequest || bdpFaultProblem(t, body)["code"] != "invalid-parameter" {
 			t.Errorf("show %v: %d %v", args, status, body)
 		}
@@ -1182,7 +1182,7 @@ func TestBDPShowCurrent(t *testing.T) {
 	m := newBDPMemStore(bdpSampleIssues()...)
 	q := &roleQuerier{page: issueops.IssuePage{Items: []*issueops.IssueWithCounts{{Issue: m.get("bd-1")}}}}
 	ts := newTestServer(t, rolesConfig(Config{Protocol: ServeProtocolBDP, BatchGetter: m, Querier: q}))
-	status, body := ts.bdpPkgCall(t, "stdlib/show", "current", "true")
+	status, body := ts.bdpPkgCall(t, "stdlib/show", "scope", "null", "current", "true")
 	result := bdpSuccessValue(t, status, body).(map[string]any)
 	if len(result["found"].([]any)) != 1 || len(result["missing"].([]any)) != 0 || len(q.queryRequests()) != 1 {
 		t.Fatalf("show current = %v, queries %v", result, q.queryRequests())
