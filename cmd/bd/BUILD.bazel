@@ -487,6 +487,7 @@ go_library(
         "//internal/migration/legacysqlite",
         "//internal/molecules",
         "//internal/notion",
+        "//internal/primememory",
         "//internal/proxiedopen",
         "//internal/query",
         "//internal/recipes",

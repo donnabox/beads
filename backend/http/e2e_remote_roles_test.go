@@ -167,19 +167,22 @@ func newHTTPFixture(t *testing.T, bin, addr string) *remoteRolesFixture {
 // that asks for more of the row.
 type requestCounter struct {
 	// Only the parity matrix opts into capturing a measured catalog call.
-	capturePath string
-	callBody    []byte
-	provenance  []string
-	wire        []string // Actual HTTP requests before the BDP-to-v0 translation.
-	mu          sync.Mutex
-	paths       []string
-	uris        []string
+	capturePath    string
+	proposedSHA256 string // Measured POST only, never the handshake.
+	callStatus     int
+	callBody       []byte
+	provenance     []string
+	wire           []string // Actual HTTP requests before the BDP-to-v0 translation.
+	mu             sync.Mutex
+	paths          []string
+	uris           []string
 }
 
 func (c *requestCounter) reset() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.capturePath, c.callBody, c.provenance = "", nil, nil
+	c.proposedSHA256, c.callStatus = "", 0
 	c.wire = nil
 	c.paths = nil
 	c.uris = nil
@@ -241,7 +244,17 @@ func startMaskingProxy(t *testing.T, upstream string, mask func(map[string]any))
 	}
 	counter := &requestCounter{}
 	proxy := httputil.NewSingleHostReverseProxy(target)
-	if mask != nil {
+	if mask == nil {
+		proxy.ModifyResponse = func(resp *http.Response) error {
+			counter.mu.Lock()
+			defer counter.mu.Unlock()
+			if counter.capturePath != "" && resp.Request.Method == http.MethodPost && resp.Request.URL.Path == counter.capturePath {
+				counter.callStatus = resp.StatusCode
+				counter.proposedSHA256 = strings.Join(resp.Header.Values("X-Beads-Proposed-SHA256"), ",")
+			}
+			return nil
+		}
+	} else {
 		proxy.ModifyResponse = func(resp *http.Response) error {
 			path := resp.Request.URL.Path
 			if (path != "/v0/beads/context" && path != httpapi.BDPMountPath+"/sys/packages/asbuilt/getContext/-/call") || resp.StatusCode != http.StatusOK {

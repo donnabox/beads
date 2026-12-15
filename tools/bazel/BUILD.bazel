@@ -237,6 +237,7 @@ release_cross_build(
         "//internal/migration:migration",
         "//internal/molecules:molecules",
         "//internal/notion:notion",
+        "//internal/primememory:primememory",
         "//internal/procid:procid",
         "//internal/proxiedopen:proxiedopen",
         "//internal/query:query",

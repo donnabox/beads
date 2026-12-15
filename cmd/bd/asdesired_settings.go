@@ -58,6 +58,13 @@ func desiredRestoreIssue(ctx context.Context, t httpclient.Target, id string) (*
 	if err != nil || ref.Pinned() || ref.ID == "" {
 		return nil, HandleErrorRespectJSON("restore requires an unversioned issue ID")
 	}
+	if os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {
+		rows, err := proposedShowRows(ctx, t, []string{id})
+		if err != nil {
+			return nil, err
+		}
+		return &rows[0].Issue, nil
+	}
 	raw, err := desiredViewRead(ctx, t, "issue/show", []wire.CallArgument{arg("ref", ref)})
 	if err != nil {
 		return nil, err
@@ -126,7 +133,7 @@ func desiredViewRead(ctx context.Context, t httpclient.Target, path string, argu
 }
 
 func desiredViewCall(ctx context.Context, t httpclient.Target, path string, arguments []wire.CallArgument, actor string) (json.RawMessage, error) {
-	catalog, err := bdpcatalog.Reflected()
+	catalog, err := bdpcatalog.Runtime()
 	if err != nil {
 		return nil, HandleErrorRespectJSON("%v", err)
 	}

@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"errors"
 	"net/http"
+	"os"
 
 	"github.com/steveyegge/beads/issueops"
 )
@@ -73,19 +75,57 @@ func (s *Server) bdpShowMany(r *http.Request, c *bdpPkgCall) (any, error) {
 			seen[ref.ID] = true
 		}
 	}
-	getter, err := s.batchGetter(r)
-	if err != nil {
-		return nil, err
-	}
-	batch, err := getter.GetMany(r.Context(), issueops.GetManyRequest{IDs: ids})
-	if err != nil {
-		return nil, err
-	}
-	byID := make(map[string]bdpIssueRep, len(batch.Issues))
-	for _, is := range batch.Issues {
-		if is != nil {
-			byID[is.ID] = bdpRepOf(is)
+	byID := make(map[string]bdpIssueRep, len(ids))
+	if os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {
+		// A native detail view also needs annotations and both edge directions.
+		// Collect them here, preserving ShowResult's per-ref missing semantics.
+		reader, err := s.reader(r)
+		if err != nil {
+			return nil, err
 		}
+		for _, id := range ids {
+			row, err := reader.Get(r.Context(), issueops.GetRequest{ID: id, IncludeComments: true, IncludeDependents: true})
+			if errors.Is(err, issueops.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			rep := proposedIssueRep(&row.Issue)
+			body := rep.Body
+			body["revision"] = row.Revision
+			body["labels"] = row.Labels
+			body["dependencies"] = row.Dependencies
+			body["dependents"] = row.Dependents
+			body["comments"] = row.Comments
+			body["dependencyCount"] = row.DependencyCount
+			body["dependentCount"] = row.DependentCount
+			body["commentCount"] = row.CommentCount
+			body["parent"] = row.Parent
+			body["gatedBy"] = row.GatedBy
+			body["unresolvableDependencies"] = row.UnresolvableDependencies
+			body["unresolvableDependents"] = row.UnresolvableDependents
+			body["epicTotalChildren"] = row.EpicTotalChildren
+			body["epicClosedChildren"] = row.EpicClosedChildren
+			body["epicCloseable"] = row.EpicCloseable
+			byID[id] = rep
+		}
+	} else {
+		getter, err := s.batchGetter(r)
+		if err != nil {
+			return nil, err
+		}
+		batch, err := getter.GetMany(r.Context(), issueops.GetManyRequest{IDs: ids})
+		if err != nil {
+			return nil, err
+		}
+
+		for _, is := range batch.Issues {
+			if is != nil {
+				byID[is.ID] = bdpRepOf(is)
+			}
+		}
+
 	}
 	for _, ref := range refs {
 		if rep, ok := byID[ref.ID]; ok {

@@ -219,6 +219,7 @@ func frontDoorPrepare(ctx context.Context, bin string, f *frontDoorFile, sd *fro
 // frontDoorMatrix is one part's server and workspaces.
 type frontDoorMatrix struct {
 	asdesired  string
+	proposed   bool
 	expectedOp string
 	calls      *frontDoorCalls
 	bin        string
@@ -364,6 +365,217 @@ func prepareFrontDoorMatrix(t *testing.T, f *frontDoorFile) *frontDoorMatrix {
 // The normal fixture setup uses the existing transport. Only the command
 // under test opts in. A successful response from the old tunnel must fail here.
 func TestE2E_AsdesiredFrontDoor(t *testing.T) {
+	testCatalogFrontDoor(t, nil)
+}
+
+// TestE2E_ProposedFrontDoor runs plain bd commands against the pinned proposed
+// package. Pin each case and its wire destination independently of the legacy
+// projection. Missing fixtures, unavailable operations and fallback must fail.
+// Setup and verification use the ordinary transport outside the measured call.
+func TestE2E_ProposedFrontDoor(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_PROPOSED", "1")
+	t.Setenv("BD_EXPERIMENTAL_ASDESIRED", "")
+	testCatalogFrontDoor(t, map[string]string{
+		"ado-status":                "ops/config/list",
+		"assign":                    "issue/assign",
+		"blocked":                   "issue/blocked",
+		"children":                  "stdlib/children",
+		"close":                     "issue/close",
+		"codex-hook-session-start":  "memory/prime",
+		"comment":                   "stdlib/comment",
+		"comments":                  "stdlib/comments",
+		"comments-add":              "stdlib/comment",
+		"config-get":                "ops/config/get",
+		"config-list":               "ops/config/list",
+		"config-set":                "ops/config/set",
+		"config-show":               "ops/config/list",
+		"config-unset":              "ops/config/unset",
+		"count":                     "stdlib/count",
+		"count-filtered":            "stdlib/count",
+		"count-all":                 "stdlib/count",
+		"create":                    "issue/create",
+		"create-parent":             "issue/create",
+		"cursor-hook-session-start": "memory/prime",
+		"dep-add":                   "issue/dep/add",
+		"dep-cycles":                "issue/dep/cycles",
+		"dep-list":                  "issue/dep/list",
+		"dep-remove":                "issue/dep/remove",
+		"dep-tree":                  "issue/dep/tree",
+		"forget":                    "memory/forget",
+		"gate-show":                 "stdlib/show",
+		"github-status":             "ops/config/list",
+		"gitlab-status":             "ops/config/list",
+		"heartbeat":                 "issue/heartbeat",
+		"label-add":                 "stdlib/label/add",
+		"label-list":                "stdlib/label/list",
+		"label-remove":              "stdlib/label/remove",
+		"link":                      "stdlib/link",
+		"list":                      "stdlib/list",
+		"list-filtered":             "stdlib/list",
+		"list-label-view":           "stdlib/list",
+		"mol-progress":              "issue/mol/progress",
+		"notion-status":             "ops/config/list",
+		"orphans":                   "issue/orphans",
+		"ping":                      "ops/ping",
+		"prime":                     "memory/prime",
+		"promote":                   "issue/promote",
+		"query":                     "stdlib/query",
+		"ready":                     "issue/ready",
+		"ready-mol":                 "issue/ready",
+		"recall":                    "memory/recall",
+		"reopen":                    "issue/reopen",
+		"restore":                   "stdlib/show",
+		"search":                    "stdlib/search",
+		"set-state":                 "issue/setState",
+		"set-state-reason":          "issue/setState",
+		"show":                      "stdlib/show",
+		"show-text":                 "stdlib/show",
+		"state":                     "issue/state",
+		"state-list":                "stdlib/label/list",
+		"stats":                     "issue/status",
+		"status":                    "issue/status",
+		"types":                     "stdlib/types",
+		"update":                    "issue/update",
+		"update-claim":              "issue/update",
+		"where":                     "ops/config/list",
+
+		// These cases still run in the paired experimental check. Require an
+		// explicit disposition when a new data fixture enters the corpus.
+		"create-graph":      pendingProposed,
+		"delete":            pendingProposed,
+		"delete-dry-run":    pendingProposed,
+		"export":            pendingProposed,
+		"gate-add-waiter":   pendingProposed,
+		"gate-check":        pendingProposed,
+		"gate-create":       pendingProposed,
+		"gate-discover":     pendingProposed,
+		"gate-list":         pendingProposed,
+		"gate-resolve":      pendingProposed,
+		"human-dismiss":     pendingProposed,
+		"memories":          pendingProposed,
+		"mol-burn":          pendingProposed,
+		"mol-current":       pendingProposed,
+		"mol-distill":       pendingProposed,
+		"mol-show":          pendingProposed,
+		"mol-squash":        pendingProposed,
+		"prune-dry-run":     pendingProposed,
+		"purge-dry-run":     pendingProposed,
+		"reclaim":           pendingProposed,
+		"recompute-blocked": pendingProposed,
+		"remember":          pendingProposed,
+		"statuses":          pendingProposed,
+		"todo-done":         pendingProposed,
+	})
+}
+
+const pendingProposed = ""
+
+// CI also checks this against the actual vendored proposed.lumen.md bytes.
+const proposedSourceSHA256 = "a345fa869862692fd058191f1f64f73440783069ab739d0b13a506f9146ee40d"
+
+// A correct-looking CLI response is insufficient if the old command shape
+// crosses the wire. Check the native CRUD arguments against the fixture.
+func checkProposedArguments(t *testing.T, c frontDoorCase, raw json.RawMessage) {
+	t.Helper()
+	switch c.ID {
+	case "list", "list-filtered", "list-label-view":
+		checkProposedList(t, c.ID, raw)
+		return
+	case "show", "show-text", "gate-show", "restore", "update", "update-claim", "create", "create-parent":
+	default:
+		return
+	}
+	var args []struct {
+		Name  string
+		Value any
+	}
+	if err := json.Unmarshal(raw, &args); err != nil {
+		t.Fatal(err)
+	}
+	got := make(map[string]any)
+	for _, arg := range args {
+		got[arg.Name] = arg.Value
+	}
+	ref := func(id string) any { return []any{map[string]any{"id": id}} }
+	want := map[string]any{}
+	switch c.ID {
+	case "show", "show-text", "restore", "gate-show":
+		id := c.Args[1]
+		if c.ID == "gate-show" {
+			id = c.Args[2]
+		}
+		want["scope"], want["refs"] = nil, ref(id)
+	case "update", "update-claim":
+		want["refs"] = ref(c.Args[1])
+		if c.ID == "update" {
+			want["priority"] = float64(1)
+		} else {
+			want["claim"] = true
+		}
+	case "create", "create-parent":
+		want["scope"], want["type"], want["status"], want["title"] = nil, "issue/task", "open", c.Args[1]
+		body, _ := got["body"].(map[string]any)
+		owner, ok := body["owner"].(string)
+		if !ok {
+			t.Fatal("missing proposed create owner")
+		}
+		want["body"] = map[string]any{"owner": owner}
+		if c.ID == "create" {
+			want["requestedId"] = map[string]any{"kind": "exact", "value": c.Args[3]}
+		} else {
+			want["parent"] = map[string]any{"id": c.Args[3]}
+		}
+	}
+	if len(args) != len(want) || !reflect.DeepEqual(got, want) {
+		t.Errorf("%s arguments differ from the native fixture", c.ID)
+	}
+}
+
+// The proposed list operation takes a QueryExpr and independent parameters.
+// The native rendering checks alone cannot detect an old options envelope.
+func checkProposedList(t *testing.T, id string, raw json.RawMessage) {
+	t.Helper()
+	var args []struct {
+		Name  string
+		Value json.RawMessage
+	}
+	if err := json.Unmarshal(raw, &args); err != nil {
+		t.Fatalf("decode list arguments: %v", err)
+	}
+	names := []string{"scope", "where", "limit"}
+	if id == "list-filtered" {
+		names = []string{"scope", "where", "sort", "limit"}
+	}
+	if len(args) != len(names) {
+		t.Fatalf("got %d list arguments, want %v", len(args), names)
+	}
+	for i, name := range names {
+		if args[i].Name != name {
+			t.Fatalf("list argument %d is %q, want %q", i, args[i].Name, name)
+		}
+	}
+	var expr struct {
+		Kind string
+		Of   []json.RawMessage
+	}
+	if string(args[0].Value) != "null" || json.Unmarshal(args[1].Value, &expr) != nil || expr.Kind != "all" || len(expr.Of) == 0 {
+		t.Error("expected scope null and a nonempty list predicate")
+	}
+	if id == "list-filtered" {
+		var order []struct {
+			Field     []string
+			Direction string
+		}
+		if json.Unmarshal(args[2].Value, &order) != nil || len(order) != 1 || !reflect.DeepEqual(order[0].Field, []string{"id", "id"}) || order[0].Direction != "asc" || string(args[3].Value) != "3" {
+			t.Error("expected ascending ID order and limit 3")
+		}
+	} else if id == "list" && string(args[2].Value) != "0" {
+		t.Error("expected explicit unlimited list")
+	}
+}
+
+func testCatalogFrontDoor(t *testing.T, proposed map[string]string) {
+	t.Helper()
 	skipUnlessEmbeddedDolt(t)
 	t.Setenv(e2eProtocolEnv, "bdp")
 	f := loadConnectFrontDoor(t)
@@ -384,7 +596,7 @@ func TestE2E_AsdesiredFrontDoor(t *testing.T) {
 	}
 	// Variants keep the original checks (including write verification)
 	// but are counted separately from the unmodified corpus.
-	variants := 0
+	variantIDs := make(map[string]bool)
 	variant := func(base selection, id string, args ...string) selection {
 		r, ok := byID[base.id]
 		if _, exists := byID[id]; exists || !ok || r.c.Class != classWorks {
@@ -392,7 +604,7 @@ func TestE2E_AsdesiredFrontDoor(t *testing.T) {
 		}
 		r.c.ID, r.c.Args = id, args
 		byID[id] = r
-		variants++
+		variantIDs[id] = true
 		return selection{id, base.op, base.write}
 	}
 	status := selection{"status", "issue/status", false}
@@ -505,6 +717,7 @@ func TestE2E_AsdesiredFrontDoor(t *testing.T) {
 		{"link", "stdlib/link", true},
 		{"dep-remove", "issue/dep/remove", true},
 	}
+	variants := len(variantIDs)
 	selectedWorks := 0
 	selected := make(map[string]bool, len(cases))
 	for _, tc := range cases {
@@ -515,7 +728,9 @@ func TestE2E_AsdesiredFrontDoor(t *testing.T) {
 		if byID[tc.id].c.Class == classWorks {
 			selectedWorks++
 		}
-		t.Logf("asdesired selected case: %s", tc.id)
+		if proposed == nil {
+			t.Logf("asdesired selected case: %s", tc.id)
+		}
 	}
 	for id, r := range byID {
 		if r.c.Class == classWorks && !selected[id] {
@@ -525,13 +740,52 @@ func TestE2E_AsdesiredFrontDoor(t *testing.T) {
 	if selectedWorks-variants != works {
 		t.Fatalf("selected %d original works cases, want %d", selectedWorks-variants, works)
 	}
-	t.Logf("asdesired: %d selected for each CLI (%d of %d works, %d refusals, %d variants, %d total corpus cases)", len(cases), selectedWorks-variants, works, len(cases)-selectedWorks, variants, len(runs))
+	modes := []string{"current", "projected"}
+	if proposed == nil {
+		t.Logf("asdesired: %d selected for each CLI (%d of %d works, %d refusals, %d variants, %d total corpus cases)", len(cases), selectedWorks-variants, works, len(cases)-selectedWorks, variants, len(runs))
+	} else {
+		modes = []string{"current"}
+		var native []selection
+		pending := 0
+		for _, tc := range cases {
+			kind := "working"
+			if variantIDs[tc.id] {
+				kind = "variant"
+			} else if byID[tc.id].c.Class == classRefuses {
+				kind = "refusal"
+			}
+			if tc.op != "" {
+				op, ok := proposed[tc.id]
+				if !ok || byID[tc.id].c.Class != classWorks {
+					t.Fatalf("unclassified proposed data fixture %s", tc.id)
+				}
+				if op == pendingProposed {
+					t.Logf("proposed pending case: %s %s", tc.id, kind)
+					pending++
+					continue
+				}
+				tc.op = op
+			} else if _, ok := proposed[tc.id]; ok {
+				t.Fatalf("client fixture %s cannot count as a proposed data call", tc.id)
+			}
+			native = append(native, tc)
+			t.Logf("proposed selected case: %s %s", tc.id, kind)
+		}
+		if want := len(proposed) + 18 + 1; len(native)+pending != want {
+			t.Fatalf("found %d fixtures, want %d including 18 client-side cases and one refusal", len(native)+pending, want)
+		}
+		cases = native
+	}
 	// Share only the observed requests, never the backing stores.
 	calls := newFrontDoorCalls()
 	// The two parsers start from independent copies of the same seed.
 	// The second state change follows the original write and its replay.
-	for _, mode := range []string{"current", "projected"} {
+	for _, mode := range modes {
 		m := prepareFrontDoorMatrix(t, f)
+		m.proposed = proposed != nil
+		if m.proposed {
+			t.Run("server-refusal", m.checkProposedRefusal)
+		}
 		for _, tc := range cases {
 			r, ok := byID[tc.id]
 			if tc.id == "gate-create" {
@@ -576,6 +830,50 @@ func TestE2E_AsdesiredFrontDoor(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A real server refusal is terminal. The nonexistent issue must provoke one
+// proposed write, a 404 Problem and no other data request or local mutation.
+func (m *frontDoorMatrix) checkProposedRefusal(t *testing.T) {
+	const op = "stdlib/label/add"
+	before, err := frontDoorStoreStateOf(m.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := frontDoorLocalSnapshot(m.served.dir)
+	c := m.counter
+	c.reset()
+	c.mu.Lock()
+	c.capturePath = "/v-bdp/sys/packages/" + op + "/-/call"
+	c.mu.Unlock()
+	res, err := frontDoorExec(t.Context(), m.bin, m.served, "", []string{"BD_EXPERIMENTAL_PROPOSED=1"},
+		"label", "add", "e2e-missing-refusal-target", "fd:unwritten", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.mu.Lock()
+	wire := append([]string(nil), c.wire...)
+	status, digest := c.callStatus, c.proposedSHA256
+	c.capturePath = ""
+	c.mu.Unlock()
+	if err := checkAsdesiredCall(wire, op, 1); err != nil {
+		t.Errorf("refusal: %v, requests %v", err, wire)
+	} else if wire[len(wire)-1] != "POST /v-bdp/sys/packages/"+op+"/-/call" {
+		t.Errorf("additional requests after refusal: %v", wire)
+	}
+	if status != 404 || digest != proposedSourceSHA256 || res.code != 4 || !frontDoorHasCode(res, "resource-not-found") {
+		t.Errorf("expected proposed resource-not-found and exit 4, got HTTP %d, digest %q, %s", status, digest, res)
+	}
+	after, err := frontDoorStoreStateOf(m.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := frontDoorStoreDiff(before, after); diff != "" {
+		t.Errorf("server store changed after refusal: %s", diff)
+	}
+	if diff := frontDoorSnapshotDiff(local, frontDoorLocalSnapshot(m.served.dir)); len(diff) > 0 {
+		t.Errorf("local workspace changed after refusal: %v", diff)
 	}
 }
 
@@ -840,7 +1138,11 @@ func (m *frontDoorMatrix) runCase(t *testing.T, r frontDoorRun) []string {
 		t.Helper()
 		env := frontDoorExpand(sd, c.Env)
 		if measuring && sd == served && m.asdesired != "" {
-			env = append(env, "BD_EXPERIMENTAL_ASDESIRED=1")
+			if m.proposed {
+				env = append(env, "BD_EXPERIMENTAL_PROPOSED=1")
+			} else {
+				env = append(env, "BD_EXPERIMENTAL_ASDESIRED=1")
+			}
 		}
 		res, err := frontDoorExec(context.Background(), m.bin, sd, c.Stdin, env, frontDoorExpand(sd, args)...)
 		if err != nil {
@@ -932,15 +1234,51 @@ func (m *frontDoorMatrix) runCase(t *testing.T, r frontDoorRun) []string {
 		counter.mu.Lock()
 		requests = append([]string(nil), counter.wire...)
 		body, provenance := counter.callBody, counter.provenance
+		observed, status := counter.proposedSHA256, counter.callStatus
 		counter.capturePath = ""
 		counter.mu.Unlock()
 		if localOnly {
+			if m.proposed {
+				// These commands may verify project identity. No data calls,
+				// including compatibility reads, are allowed on this path.
+				kind := "local"
+				var want []string
+				switch c.ID {
+				case "audit-record", "backup-status", "config-validate", "cook", "init-safety", "upgrade-status",
+					"rules-audit", "mol-seed", "dep-bare", "dolt-commit", "vc-commit", "mol-wisp":
+					want = []string{"POST /v-bdp/sys/packages/asbuilt/getContext/-/call"}
+				case "heartbeat-ttl":
+					kind = "refusal"
+				}
+				if !reflect.DeepEqual(requests, want) {
+					failf("%s made requests %v, want %v", c.ID, requests, want)
+				} else {
+					t.Logf("proposed %s %s", kind, c.ID)
+				}
+			}
 			if err := checkAsdesiredCall(requests, "", 0); err != nil || ((c.ID == "heartbeat-ttl" || c.ID == "comments-list") && len(requests) != 0) {
 				failf("%s reached the server: %v", c.ID, requests)
 			}
 		} else {
+			if m.proposed {
+				wantStatus := 200
+				if c.ID == "dep-remove" && len(c.Verify) == 0 {
+					// Replaying the removal returns resource-not-found.
+					wantStatus = 404
+				}
+				if status != wantStatus {
+					failf("%s returned HTTP %d, want %d", m.expectedOp, status, wantStatus)
+				}
+				if observed != proposedSourceSHA256 {
+					failf("wrong or missing proposed digest for %s: got %q, want %s", m.expectedOp, observed, proposedSourceSHA256)
+				} else {
+					t.Logf("proposed verified %s %s %s", observed, c.ID, m.expectedOp)
+				}
+			}
 			if err := m.calls.record(c.ID, body, provenance); err != nil {
 				failf("%v", err)
+			} else if m.proposed {
+				checkProposedArguments(t, c, m.calls.byCase[c.ID].envelope["arguments"])
 			}
 			if err := checkAsdesiredCall(requests, m.expectedOp, 1); err != nil {
 				failf("%v; wire: %v", err, requests)

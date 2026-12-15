@@ -237,8 +237,17 @@ The path after `package` names the package and operation, including any nested
 segments. Try `bd package issue dep --help` and `bd package stdlib list --json`.
 Unavailable members are listed for discovery and refuse execution locally.
 
-For the experimental native routing and reflected CLI, set
-`BD_EXPERIMENTAL_ASDESIRED=1`.
+To exercise the pinned BDP `proposed` operations, start the server with
+`BD_EXPERIMENTAL_PROPOSED=1 bd serve --protocol bdp --addr 127.0.0.1:12345`.
+In a separate client workspace, run `bd connect http://127.0.0.1:12345`,
+then `BD_EXPERIMENTAL_PROPOSED=1 bd list --json`. Use the same setting for
+other native commands. Supported commands call the declared operations
+directly. Project identity verification can still use `asbuilt/getContext`.
+An unsupported data operation fails without a local retry. Coverage is
+partial and the experiment is opt-in.
+
+The earlier local projection experiment uses `BD_EXPERIMENTAL_ASDESIRED=1`
+separately. Its tests exercise a different catalog.
 
 Run `bd reflected --help` for the live command tree,
 `bd reflected dep --help` for a dependency group when offered, and

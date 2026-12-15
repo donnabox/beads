@@ -34,6 +34,30 @@ func TestAsdesiredEdge(t *testing.T) {
 	}
 }
 
+func TestAsdesiredProposedDependencyReads(t *testing.T) {
+	const related = `{"id":{"id":"bd-b"},"type":"issue/task","body":{"title":"B"}}`
+	edge := fmt.Sprintf(`[{"id":{"id":"%s"},"type":"issue/blocks","body":{"source":{"id":"bd-a"},"target":{"id":"bd-b"},"related":%s}}]`, depid.New("bd-a", "bd-b"), related)
+	rows, err := proposedDepRows([]byte(edge), wire.Ref{ID: "bd-a"}, "down")
+	if err != nil || len(rows) != 1 || rows[0].ID != "bd-b" || rows[0].Title != "B" || rows[0].DependencyType != "blocks" {
+		t.Fatalf("dependency expansion: %+v, %v", rows, err)
+	}
+	if _, err := proposedDepRows([]byte(edge), wire.Ref{ID: "bd-a"}, "up"); err == nil {
+		t.Fatal("accepted an edge in the wrong direction")
+	}
+	tree := `[{"issue":{"id":{"id":"bd-a"},"type":"issue/task","body":{"title":"A"}},"depth":0},{"issue":` + related + `,"depth":1,"parent":{"id":"bd-a"},"edge":"blocks","repeated":true}]`
+	nodes, err := proposedDepTree([]byte(tree), "bd-a", 0, "")
+	if err != nil || len(nodes) != 2 || nodes[1].ParentID != "bd-a" || !nodes[1].Deduped || nodes[1].EdgeFromParent != "blocks" {
+		t.Fatalf("tree: %+v, %v", nodes, err)
+	}
+	report, err := proposedCycleReport([]byte("[]"))
+	if err != nil || report.Cycles == nil || len(report.Cycles) != 0 {
+		t.Fatalf("empty cycle report: %+v, %v", report, err)
+	}
+	if _, err := proposedCycleReport([]byte(`[[{"id":"bd-a"},{"id":"bd-b"}]]`)); err == nil || !strings.Contains(err.Error(), "member issue details") {
+		t.Fatalf("references alone cannot establish missing member records, got %v", err)
+	}
+}
+
 func TestAsdesiredStatistics(t *testing.T) {
 	const raw = `{"total":10,"byStatus":{"open":4,"in_progress":3,"deferred":2,"closed":1},"blocked":3,"ready":1,"pinned":2,"templates":1,"gates":3,"epicsCloseable":4,"averageLeadTimeHours":1.5}`
 	stats, err := asdesiredStatistics([]byte(raw))

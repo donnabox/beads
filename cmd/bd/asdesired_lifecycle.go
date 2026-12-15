@@ -166,8 +166,20 @@ func mountLifecycle(top *cobra.Command, catalog *bdpcatalog.Catalog, run asbuilt
 	return nil
 }
 
+func lifecycleMember(c *bdpcatalog.Catalog, path string) string {
+	if c.Pack == "proposed" {
+		switch path {
+		case "issue/updateOne":
+			return "issue/update"
+		case "issue/createOne":
+			return "issue/create"
+		}
+	}
+	return path
+}
+
 func bindLifecycle(cmd *cobra.Command, path string, words []string, run asbuiltRunner) error {
-	catalog, err := bdpcatalog.Reflected()
+	catalog, err := bdpcatalog.Runtime()
 	if err != nil {
 		return err
 	}
@@ -177,7 +189,7 @@ func bindLifecycle(cmd *cobra.Command, path string, words []string, run asbuiltR
 	if path == "issue/createOne" && cmd.Flags().Changed("graph") {
 		path = "issue/createGraph"
 	}
-	op := catalog.Op(path)
+	op := catalog.Op(lifecycleMember(catalog, path))
 	if op == nil || op.Safe != lifecycleReadOnly(path) {
 		return fmt.Errorf("missing write operation %s", path)
 	}
@@ -453,6 +465,79 @@ func bindLifecycle(cmd *cobra.Command, path string, words []string, run asbuiltR
 }
 
 func printLifecycle(path string, raw json.RawMessage, ref wire.Ref, refs []wire.Ref, args []wire.CallArgument) error {
+	if os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {
+		switch path {
+		case "issue/updateOne":
+			var outcomes []struct {
+				Ref      wire.Ref
+				Status   string
+				Resource json.RawMessage
+				Reason   string
+				Problem  json.RawMessage
+			}
+			if err := json.Unmarshal(raw, &outcomes); err != nil {
+				return err
+			}
+			if len(outcomes) != 1 || len(refs) != 1 || outcomes[0].Ref.ID != refs[0].ID {
+				return fmt.Errorf("invalid update outcome")
+			}
+			out := outcomes[0]
+			if out.Status != "updated" {
+				return HandleErrorRespectJSON("update %s: %s %s %s", out.Ref.ID, out.Status, out.Reason, out.Problem)
+			}
+			raw = append(append([]byte{'['}, out.Resource...), ']')
+			fallthrough
+		case "issue/assign", "issue/promote", "issue/reopen", "issue/close", "issue/createOne":
+			single := path == "issue/assign" || path == "issue/promote" || path == "issue/createOne"
+			if single {
+				raw = append(append([]byte{'['}, raw...), ']')
+			}
+			rows, err := proposedListRows(raw)
+			if err != nil {
+				return err
+			}
+			issues := make([]*types.Issue, len(rows))
+			for i, row := range rows {
+				issues[i] = row.Issue
+			}
+			var result any = issues
+			if single {
+				if len(issues) != 1 {
+					return fmt.Errorf("expected one issue from %s", path)
+				}
+				result = issues[0]
+			}
+			if path == "issue/close" && len(rows) == 1 {
+				var values []struct {
+					Body struct {
+						AutoClosedMolecule       json.RawMessage
+						MoleculeAutoCloseRefusal string
+					}
+				}
+				if err := json.Unmarshal(raw, &values); err != nil {
+					return err
+				}
+				body := values[0].Body
+				var auto *types.Issue
+				if len(body.AutoClosedMolecule) > 0 {
+					extra, err := proposedListRows(append(append([]byte{'['}, body.AutoClosedMolecule...), ']'))
+					if err != nil || len(extra) != 1 {
+						return fmt.Errorf("invalid auto-closed molecule")
+					}
+					auto = extra[0].Issue
+				}
+				result = []any{struct {
+					*types.Issue
+					AutoClosed *types.Issue `json:"auto_closed_molecule,omitempty"`
+					Refusal    string       `json:"molecule_auto_close_refusal,omitempty"`
+				}{issues[0], auto, body.MoleculeAutoCloseRefusal}}
+			}
+			raw, err = json.Marshal(result)
+			if err != nil {
+				return err
+			}
+		}
+	}
 	var reason string
 	for _, arg := range args {
 		if arg.Name == "reason" {
@@ -731,6 +816,9 @@ var lifecycleCreateOutput createOutputOptions
 
 func bindLifecycleCreate(cmd *cobra.Command, op *bdpcatalog.Operation, words []string, run asbuiltRunner) error {
 	args := []wire.CallArgument{{Name: "owner", Value: getOwner()}}
+	if op.Path == "issue/create" {
+		args = []wire.CallArgument{{Name: "scope", Value: nil}, {Name: "body", Value: map[string]string{"owner": getOwner()}}}
+	}
 	if op.Path == "issue/createGraph" {
 		if len(words) != 0 {
 			return HandleErrorRespectJSON("cannot specify both title and --graph")
@@ -862,13 +950,34 @@ func bindLifecycleCreate(cmd *cobra.Command, op *bdpcatalog.Operation, words []s
 		row.Notes += in.appendNotes
 	}
 	add("title", row.Title)
-	add("type", row.IssueType)
+	if op.Path == "issue/create" {
+		add("type", "issue/"+string(row.IssueType))
+	} else {
+		add("type", row.IssueType)
+	}
 	if !in.priorityDefault {
 		add("priority", row.Priority)
 	}
 	initial, err := initialCreateFields(row)
 	if err != nil {
 		return err
+	}
+	if op.Path == "issue/create" {
+		for _, key := range []string{"status", "description", "design", "notes", "labels", "assignee", "ephemeral", "metadata"} {
+			if value, ok := initial[key]; ok {
+				add(key, value)
+				delete(initial, key)
+			}
+		}
+		if len(initial) != 0 {
+			return HandleErrorRespectJSON("unsupported initial fields for issue/create: %v", initial)
+		}
+		for _, a := range args {
+			if op.Param(a.Name) == nil {
+				return HandleErrorRespectJSON("issue/create does not support %s", a.Name)
+			}
+		}
+		return run("issue/createOne", args)
 	}
 	add("initial", initial)
 	return run(op.Path, args)

@@ -10,6 +10,9 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/steveyegge/beads/internal/bdproute"
+	"github.com/steveyegge/beads/internal/httpapi/bdpcatalog"
+	"github.com/steveyegge/beads/internal/httpclient"
 	"github.com/steveyegge/beads/internal/httpclient/wire"
 	"github.com/steveyegge/beads/internal/metrics"
 	"github.com/steveyegge/beads/internal/storage"
@@ -53,6 +56,13 @@ Examples:
 				if err != nil {
 					return err
 				}
+				catalog, err := bdpcatalog.Runtime()
+				if err != nil {
+					return HandleErrorRespectJSON("%v", err)
+				}
+				if catalog.Pack == "proposed" {
+					return proposedFilteredCount(cmd, t, req, by)
+				}
 				args := []wire.CallArgument{arg("filter", req)}
 				if by != "" {
 					args = append(args, arg("bucket", string(by)))
@@ -93,6 +103,78 @@ Examples:
 		}
 		return executeCount(rootCtx, counter, request, groupBy)
 	},
+}
+
+func proposedFilteredCount(cmd *cobra.Command, t httpclient.Target, req issueops.CountRequest, by issueops.CountGroup) error {
+	if extra := bdpChangedFlags(cmd, "status", "type", "assignee", "priority", "include-ephemeral", "by-status", "by-type", "by-priority", "by-assignee", "output-mode"); len(extra) != 0 {
+		return HandleErrorRespectJSON("unsupported proposed count flags: %v", extra)
+	}
+	var terms []any
+	eq := func(field []string, value any) {
+		terms = append(terms, map[string]any{"kind": "cond", "condition": bdproute.Condition{
+			"kind": "compare", "field": field, "op": "eq", "value": value,
+		}})
+	}
+	if !req.IncludeEphemeral {
+		eq([]string{"storageClass"}, "durable")
+	}
+	if req.Status != "" && req.Status != "all" {
+		eq([]string{"body", "status"}, req.Status)
+	}
+	if req.IssueType != "" {
+		eq([]string{"type"}, "issue/"+req.IssueType)
+	}
+	if req.Assignee != "" {
+		eq([]string{"body", "assignee"}, req.Assignee)
+	}
+	if req.Priority != nil {
+		eq([]string{"body", "priority"}, *req.Priority)
+	}
+	args := []wire.CallArgument{arg("scope", nil)}
+	if len(terms) != 0 {
+		args = append(args, arg("where", map[string]any{"kind": "all", "of": terms}))
+	}
+	if by != "" {
+		group := bdproute.GroupPath(string(by))
+		if group == nil {
+			return HandleErrorRespectJSON("unsupported count group %s", by)
+		}
+		args = append(args, arg("groupBy", group))
+	}
+	raw, err := desiredViewRead(rootCtx, t, desiredCount, args)
+	if err != nil {
+		return err
+	}
+	if cmd.Flags().Changed("output-mode") {
+		return desiredModeOutput(cmd, raw)
+	}
+	var response struct {
+		Total  *int64
+		Groups []struct {
+			Key   json.RawMessage
+			Count int
+		}
+	}
+	if json.Unmarshal(raw, &response) != nil || response.Total == nil || *response.Total < 0 || (by != "") != (response.Groups != nil) {
+		return HandleErrorRespectJSON("invalid stdlib/count result")
+	}
+	if by == "" {
+		return printCountTotal(*response.Total)
+	}
+	groups := make(map[string]int, len(response.Groups))
+	var total int64
+	for _, group := range response.Groups {
+		key := bdpGroupName(string(by), group.Key)
+		if _, seen := groups[key]; seen || group.Count < 0 || int64(group.Count) > *response.Total-total {
+			return HandleErrorRespectJSON("invalid stdlib/count group %q", key)
+		}
+		groups[key] = group.Count
+		total += int64(group.Count)
+	}
+	if total != *response.Total {
+		return HandleErrorRespectJSON("stdlib/count groups do not add up to total")
+	}
+	return renderGroupedCount(issueops.CountByGroupResult{Groups: groups, Total: total})
 }
 
 // openCounter hands back the count role for whichever route this invocation is

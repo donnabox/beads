@@ -8,16 +8,19 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/steveyegge/beads/internal/config"
 	"github.com/steveyegge/beads/internal/httpapi/bdpcatalog"
+	"github.com/steveyegge/beads/internal/primememory"
 	"github.com/steveyegge/beads/internal/storage"
 	"github.com/steveyegge/beads/internal/storage/depid"
 	"github.com/steveyegge/beads/internal/storage/uow"
 	"github.com/steveyegge/beads/internal/types"
 	"github.com/steveyegge/beads/issueops"
+	"github.com/steveyegge/beads/memoryops"
 )
 
 // The catalog-driven call layer (OPS-1506, slice 1). [EXPERIMENTAL]
@@ -228,6 +231,9 @@ func (s *Server) bdpConfigList(r *http.Request, _ *bdpPkgCall) (any, error) {
 // CLI's durable-only predicate down to Counter. Never widen an unsupported
 // predicate into an unfiltered count.
 func (s *Server) bdpCount(r *http.Request, c *bdpPkgCall) (any, error) {
+	if bdpCatalog().Pack == "proposed" {
+		return s.proposedCount(r, c)
+	}
 	if c.has("groupBy") {
 		return nil, bdpInvalid("groupBy", "grouped counts are not supported")
 	}
@@ -261,6 +267,154 @@ func (s *Server) bdpCount(r *http.Request, c *bdpPkgCall) (any, error) {
 		return nil, err
 	}
 	return map[string]int64{"total": result.Total}, nil
+}
+
+// Lower only conjunctions the native counter can answer exactly.
+// Never drop a condition or fall back to an unfiltered count.
+func proposedCountFilter(raw json.RawMessage) (issueops.CountRequest, error) {
+	req := issueops.CountRequest{IncludeEphemeral: true}
+	if raw == nil {
+		return req, nil
+	}
+	var expr struct {
+		Kind string
+		Of   []json.RawMessage
+	}
+	if err := json.Unmarshal(raw, &expr); err != nil {
+		return req, bdpInvalid("where", "invalid count expression")
+	}
+	terms := expr.Of
+	if expr.Kind == "cond" {
+		terms = []json.RawMessage{raw}
+	} else if expr.Kind != "all" || terms == nil {
+		return req, bdpInvalid("where", "expected a condition or conjunction")
+	}
+	seen := map[string]bool{}
+	for _, term := range terms {
+		var node struct {
+			Kind      string
+			Condition json.RawMessage
+		}
+		if err := json.Unmarshal(term, &node); err != nil || node.Kind != "cond" {
+			return req, bdpInvalid("where", "expected a comparison")
+		}
+		cond, err := bdpParseCondition(node.Condition)
+		if err != nil || cond.kind != "compare" || cond.op != "eq" {
+			return req, bdpInvalid("where", "only equality comparisons are supported")
+		}
+		field := strings.Join(cond.field, ".")
+		if seen[field] {
+			return req, bdpInvalid("where", "repeated field %q", field)
+		}
+		seen[field] = true
+		value, _ := cond.value.(string)
+		switch field {
+		case "storageClass":
+			if value != "durable" {
+				return req, bdpInvalid("where", "expected durable storage class")
+			}
+			req.IncludeEphemeral = false
+		case "type":
+			typ, err := bdpIssueTypeFromPath(value)
+			if err != nil || typ == "" {
+				return req, bdpInvalid("where", "expected an issue type path")
+			}
+			req.IssueType = string(typ)
+		case "body.status":
+			if value == "" || value == "all" {
+				return req, bdpInvalid("where", "expected a literal status")
+			}
+			req.Status = value
+		case "body.assignee":
+			if value == "" {
+				return req, bdpInvalid("where", "expected a nonempty assignee")
+			}
+			req.Assignee = value
+		case "body.priority":
+			n, ok := cond.value.(json.Number)
+			priority, err := strconv.Atoi(n.String())
+			if !ok || err != nil {
+				return req, bdpInvalid("where", "expected an integer priority")
+			}
+			req.Priority = &priority
+		default:
+			return req, bdpInvalid("where", "unsupported count field %q", field)
+		}
+	}
+	return req, nil
+}
+
+func (s *Server) proposedCount(r *http.Request, c *bdpPkgCall) (any, error) {
+	req, err := proposedCountFilter(c.raw("where"))
+	if err != nil {
+		return nil, err
+	}
+	counter, err := s.counter(r)
+	if err != nil {
+		return nil, err
+	}
+	if !c.has("groupBy") {
+		res, err := counter.Count(r.Context(), req)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]int64{"total": res.Total}, nil
+	}
+	var path []string
+	if err := c.decode("groupBy", &path); err != nil {
+		return nil, err
+	}
+	var by issueops.CountGroup
+	switch {
+	case len(path) == 1 && path[0] == "type":
+		by = issueops.CountGroupType
+	case len(path) == 2 && path[0] == "body" && (path[1] == "priority" || path[1] == "status" || path[1] == "assignee"):
+		by = issueops.CountGroup(path[1])
+	default:
+		return nil, bdpInvalid("groupBy", "unsupported count field %v", path)
+	}
+	res, err := counter.CountByGroup(r.Context(), issueops.CountByGroupRequest{Filter: req, GroupBy: by})
+	if err != nil {
+		return nil, err
+	}
+	type bucket struct {
+		Key     any `json:"key,omitempty"`
+		Count   int `json:"count"`
+		sortKey string
+	}
+	groups := make([]bucket, 0, len(res.Groups))
+	var total int64
+	for name, count := range res.Groups {
+		var key any = name
+		switch by {
+		case issueops.CountGroupPriority:
+			key, err = strconv.Atoi(strings.TrimPrefix(name, "P"))
+			if err != nil {
+				return nil, err
+			}
+		case issueops.CountGroupType:
+			key = bdpIssueTypePath(name)
+		case issueops.CountGroupAssignee:
+			if name == "(unassigned)" {
+				key = nil
+			}
+		}
+		order, err := json.Marshal(key)
+		if err != nil {
+			return nil, err
+		}
+		groups = append(groups, bucket{Key: key, Count: count, sortKey: string(order)})
+		total += int64(count)
+	}
+	// CountByGroup can perform its scalar count against a later snapshot.
+	// These groups partition the result, so derive total from the same rows.
+	sort.Slice(groups, func(i, j int) bool {
+		if groups[i].Count != groups[j].Count {
+			return groups[i].Count > groups[j].Count
+		}
+		return groups[i].sortKey < groups[j].sortKey
+	})
+	return map[string]any{"total": total, "groups": groups}, nil
 }
 
 func (c *bdpPkgCall) localID() (string, error) {
@@ -336,6 +490,51 @@ type bdpCommentRep struct {
 	Type      string         `json:"type"`
 	Body      bdpCommentBody `json:"body"`
 	CreatedAt time.Time      `json:"createdAt"`
+}
+
+// bdpPrime supplies the memory section. Workspace instructions and hook
+// envelopes belong to the client that runs in the invoking workspace.
+func (s *Server) bdpPrime(r *http.Request, c *bdpPkgCall) (any, error) {
+	var only, compact bool
+	var maxCount, maxChars int
+	if err := c.decode("memoriesOnly", &only); err != nil {
+		return nil, err
+	}
+	if !only {
+		return nil, bdpFail("capability-not-supported", "memory/prime requires memoriesOnly")
+	}
+	for _, name := range []string{"export", "full", "hookJson", "noMemories", "stealth"} {
+		var enabled bool
+		if err := c.decode(name, &enabled); err != nil {
+			return nil, err
+		}
+		if enabled {
+			return nil, bdpInvalid(name, "unsupported with memoriesOnly")
+		}
+	}
+	if err := c.decode("mcp", &compact); err != nil {
+		return nil, err
+	}
+	if err := c.decode("maxMemories", &maxCount); err != nil {
+		return nil, err
+	}
+	if err := c.decode("maxMemoryChars", &maxChars); err != nil {
+		return nil, err
+	}
+	if maxCount < 0 || maxChars < 0 {
+		return nil, bdpInvalid("memoriesOnly", "memory limits must be nonnegative")
+	}
+	m, err := s.memories(r)
+	if err != nil {
+		return nil, err
+	}
+	result, err := m.List(r.Context(), memoryops.ListRequest{})
+	if err != nil {
+		return nil, err
+	}
+	return struct {
+		Context string `json:"context"`
+	}{primememory.Render(result.Memories, compact, maxCount, maxChars)}, nil
 }
 
 func (s *Server) bdpComment(r *http.Request, c *bdpPkgCall) (any, error) {
@@ -739,15 +938,36 @@ func (s *Server) bdpPackageOps() map[string]bdpPackageOp {
 	if s.cfg.bdpOps != nil {
 		return s.cfg.bdpOps
 	}
+	if cat := bdpCatalog(); cat.Pack == "proposed" {
+		ops := map[string]bdpPackageOp{
+			"memory/prime":  (*Server).bdpPrime,
+			"issue/ready":   (*Server).bdpDesiredRead,
+			"issue/orphans": (*Server).bdpDesiredRead,
+			"issue/create":  (*Server).bdpCreateOne,
+			"issue/update":  (*Server).bdpProposedUpdate,
+		}
+		for path, fn := range bdpServedOps {
+			// These legacy implementations have different parameters or
+			// result types. In particular, reclaim must never ignore a filter.
+			switch path {
+			case "issue/reclaim", "issue/mol/burn", "issue/mol/squash", "issue/mol/current", "stdlib/export":
+				continue
+			}
+			if cat.Op(path) != nil {
+				ops[path] = fn
+			}
+		}
+		return ops
+	}
 	return bdpServedOps
 }
 
 // bdpCatalog is the catalog the call layer serves. A vendored catalog that
 // does not load is a build defect, caught by bdpcatalog's own tests.
 func bdpCatalog() *bdpcatalog.Catalog {
-	c, err := bdpcatalog.Reflected()
+	c, err := bdpcatalog.Runtime()
 	if err != nil {
-		panic("httpapi: the vendored asdesired catalog does not load: " + err.Error())
+		panic("httpapi: the vendored package catalog does not load: " + err.Error())
 	}
 	return c
 }
@@ -878,6 +1098,9 @@ func (s *Server) bdpPackageCall(op *bdpcatalog.Operation) http.HandlerFunc {
 			return
 		}
 		value, err := s.bdpInvoke(r, call)
+		if op.Authority == "urn:beads:proposed:"+op.Package {
+			w.Header().Set("X-Beads-Proposed-SHA256", op.Revision)
+		}
 		s.bdpAnswer(w, r, req, value, err)
 	}
 }

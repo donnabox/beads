@@ -1073,6 +1073,41 @@ jobs:
           if [ -n "$DETAILS" ]; then args+=("$DETAILS"); fi
           python3 tools/bazel/equivalence.py --bep "$RUNNER_TEMP/bazel-bep.json" "${args[@]}"
 
+      # Like the paired check below, run after equivalence and fail on skips.
+      - name: Check native bd calls against the pinned proposed package
+        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/proposed.log"
+          bazel test //backend/http:http_test --config=ci ${BAZEL_SOLE_RUN:+"$BAZEL_SOLE_RUN"} ${BAZEL_FRESH:+"$BAZEL_FRESH"} \
+            --test_env=BEADS_TEST_SKIP= --test_env=BEADS_TEST_EMBEDDED_DOLT=1 \
+            --test_env=BEADS_HTTP_TEST_REQUIRED=1 \
+            --test_filter='^TestE2E_ProposedFrontDoor$' --test_output=all 2>&1 | tee "$log"
+          if grep -q -- '--- SKIP: TestE2E_ProposedFrontDoor' "$log"; then exit 1; fi
+          grep -q -- '--- PASS: TestE2E_ProposedFrontDoor (' "$log"
+          grep -q -- '--- PASS: TestE2E_ProposedFrontDoor/server-refusal (' "$log"
+          digest=$(sha256sum third_party/bdp/spec/specs/src/packages/proposed/proposed.lumen.md | cut -d' ' -f1)
+          sed -nE 's/.*proposed selected case: ([a-z0-9-]+).*/\1/p' "$log" | sort -u > "$RUNNER_TEMP/proposed-expected"
+          sed -nE 's@.*--- PASS: TestE2E_ProposedFrontDoor/([^/]+)/current .*@\1@p' "$log" | sort -u > "$RUNNER_TEMP/proposed-passed"
+          sed -nE "s/.*proposed verified $digest ([a-z0-9-]+) .*/\1/p" "$log" | sort -u > "$RUNNER_TEMP/proposed-verified"
+          sed -nE 's/.*proposed local ([a-z0-9-]+).*/\1/p' "$log" | sort -u > "$RUNNER_TEMP/proposed-local"
+          sed -nE 's/.*proposed refusal ([a-z0-9-]+).*/\1/p' "$log" | sort -u > "$RUNNER_TEMP/proposed-refused"
+          cat "$RUNNER_TEMP"/proposed-{verified,local,refused} | sort > "$RUNNER_TEMP/proposed-observed"
+          diff -u "$RUNNER_TEMP/proposed-expected" "$RUNNER_TEMP/proposed-passed"
+          diff -u "$RUNNER_TEMP/proposed-expected" "$RUNNER_TEMP/proposed-observed"
+          actual=$(wc -l < "$RUNNER_TEMP/proposed-verified")
+          [[ "$actual" -ge 62 && $(wc -l < "$RUNNER_TEMP/proposed-local") -eq 18 ]]
+          [[ $(cat "$RUNNER_TEMP/proposed-refused") == heartbeat-ttl ]]
+          count_cases() {
+            sed -nE "s/.*proposed $1 case: ([a-z0-9-]+) $2.*/\1/p" "$log" | sort -u | wc -l
+          }
+          working=$(count_cases selected working)
+          variants=$(count_cases selected variant)
+          [[ $((working + $(count_cases pending working))) -eq 98 ]]
+          [[ $((variants + $(count_cases pending variant))) -eq 6 ]]
+          [[ $((working + variants)) -eq $((actual + 18)) ]]
+          echo "Native bd verified $actual/86 data cases on proposed SHA-256 $digest. Passed $working/98 working cases (including 18 client-side), $variants/6 variants, one client refusal and one server refusal." >> "$GITHUB_STEP_SUMMARY"
+
       # Require named passes for both parsers independently of tier selection.
       # Run after equivalence so filtered XML cannot hide missing tests.
       - name: Check current and projected CLI over the experimental BDP catalog

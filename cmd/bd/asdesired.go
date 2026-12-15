@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -606,11 +607,20 @@ func runAsdesired(ctx context.Context, t httpclient.Target, path string, args []
 			args = append(args, wire.CallArgument{Name: "includeDependents", Value: true}, wire.CallArgument{Name: "includeComments", Value: true})
 		}
 	}
-	catalog, err := bdpcatalog.Reflected()
+	catalog, err := bdpcatalog.Runtime()
 	if err != nil {
 		return HandleErrorRespectJSON("%v", err)
 	}
-	op := catalog.Op(path)
+	operation := lifecycleMember(catalog, path)
+	if catalog.Pack == "proposed" && path == desiredStateList {
+		operation = desiredLabels
+	}
+	if path == desiredComment && catalog.Pack == "proposed" && author != "" {
+		// The proposed operation attributes the comment to its caller.
+		// An author override cannot change the caller's provenance.
+		return HandleErrorRespectJSON("proposed stdlib/comment does not support --author")
+	}
+	op := catalog.Op(operation)
 	if op == nil || op.Safe == asdesiredWrite(path) {
 		return HandleErrorRespectJSON("missing or mismatched catalog operation %s", path)
 	}
@@ -661,7 +671,7 @@ func runAsdesired(ctx context.Context, t httpclient.Target, path string, args []
 	if path == desiredRecall || path == desiredForget || path == desiredDepRemove {
 		policy = allowMissingInReply
 	}
-	gone, err := ws.callOp(ctx, path, args, &valueJSON, policy)
+	gone, err := ws.callOp(ctx, op.Path, args, &valueJSON, policy)
 	if err != nil {
 		return err
 	}
@@ -944,6 +954,16 @@ func runDesiredGate(cmd *cobra.Command, args []string, path string, arity int) (
 	if len(args) != arity || !jsonOutput {
 		return true, HandleErrorRespectJSON("experimental gate requires --json and %d arguments", arity)
 	}
+	if path == "issue/gate/show" && os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {
+		gate, err := desiredRestoreIssue(rootCtx, t, args[0])
+		if err != nil {
+			return true, err
+		}
+		if gate.IssueType != types.IssueType("gate") {
+			return true, HandleErrorRespectJSON("expected a gate")
+		}
+		return true, outputJSON(gate)
+	}
 	var call []wire.CallArgument
 	if arity > 0 {
 		ref, err := wire.ParseRef(args[0])
@@ -1057,6 +1077,21 @@ func desiredPrimeMemories(t httpclient.Target, compact bool) string {
 	if t.ExpectProjectID == "" {
 		return fail(fmt.Errorf("missing project identity"))
 	}
+	c, err := bdpcatalog.Runtime()
+	if err != nil {
+		return fail(err)
+	}
+	path := desiredMemories
+	var args []wire.CallArgument
+	if c.Pack == "proposed" {
+		path = "memory/prime"
+		maxCount, maxChars := primeMemoryCaps()
+		args = []wire.CallArgument{arg("maxMemories", maxCount), arg("maxMemoryChars", maxChars), arg("mcp", compact), arg("memoriesOnly", true)}
+	}
+	op := c.Op(path)
+	if op == nil || !op.Safe {
+		return fail(fmt.Errorf("missing or unsafe catalog operation %s", path))
+	}
 	conn, err := httpclient.Dial(t, httpclient.DialOptions{UserAgent: "bd/" + Version + " " + httpclient.WireUserAgentSuffix})
 	if err != nil {
 		return fail(err)
@@ -1064,17 +1099,22 @@ func desiredPrimeMemories(t httpclient.Target, compact bool) string {
 	if _, err = conn.Handshake(ctx); err != nil {
 		return fail(err)
 	}
-	ws := bdpWorkspace{command: desiredMemories, conn: conn, serverURL: t.String()}
+	ws := bdpWorkspace{command: path, conn: conn, serverURL: t.String()}
 	var raw json.RawMessage
-	if _, err = ws.callOp(ctx, desiredMemories, nil, &raw, rejectMissing); err != nil {
+	if _, err = ws.callOp(ctx, path, args, &raw, rejectMissing); err != nil {
 		return fail(err)
 	}
-	c, err := bdpcatalog.Reflected()
-	if err != nil {
+	if err = c.ValidateType(op.Returns, raw); err != nil {
 		return fail(err)
 	}
-	if err = c.ValidateType(c.Op(desiredMemories).Returns, raw); err != nil {
-		return fail(err)
+	if path == "memory/prime" {
+		var prime struct {
+			Context *string `json:"context"`
+		}
+		if err := json.Unmarshal(raw, &prime); err != nil || prime.Context == nil {
+			return fail(fmt.Errorf("invalid memory/prime context"))
+		}
+		return *prime.Context
 	}
 	values, err := decodeDesiredMemories(raw)
 	if err != nil {

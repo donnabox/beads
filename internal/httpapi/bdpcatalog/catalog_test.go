@@ -16,7 +16,32 @@ import (
 // in the directory. A failure means the copy was edited by hand: rerun the
 // script at the PIN's commit (or a later one) instead.
 func TestExperimentalCatalogMatchesPin(t *testing.T) {
-	sub, err := fs.Sub(experimentalFiles, experimentalDir)
+	checkCatalogPin(t, experimentalDir)
+}
+
+func TestProposedCatalogMatchesPin(t *testing.T) {
+	checkCatalogPin(t, "proposed")
+	t.Setenv("BD_EXPERIMENTAL_PROPOSED", "1")
+	c, err := Runtime()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Pack != "proposed" || len(c.Ops()) != 90 || c.Commit != "5b19f782483408860fd06a8897e5da698cdf0f4d" {
+		t.Fatalf("unexpected proposed catalog %s %d %s", c.Pack, len(c.Ops()), c.Commit)
+	}
+	for _, op := range c.Ops() {
+		if op.Revision != "a345fa869862692fd058191f1f64f73440783069ab739d0b13a506f9146ee40d" || op.Authority != "urn:beads:proposed:"+op.Package {
+			t.Fatalf("wrong source for %s", op.Path)
+		}
+	}
+	if c.Op("issue/createOne") != nil || c.Op("stdlib/list") == nil {
+		t.Fatal("wrong operation inventory")
+	}
+}
+
+func checkCatalogPin(t *testing.T, dir string) {
+	t.Helper()
+	sub, err := fs.Sub(experimentalFiles, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,9 +81,9 @@ func TestExperimentalCatalogMatchesPin(t *testing.T) {
 		}
 		sum := sha256.Sum256(b)
 		if w, ok := want[e.Name()]; !ok {
-			t.Errorf("%s is not in PIN; rerun scripts/bdp-asdesired-vendor.sh", e.Name())
+			t.Errorf("%s is not in PIN; regenerate the catalog", e.Name())
 		} else if hex.EncodeToString(sum[:]) != w {
-			t.Errorf("%s does not match PIN's sha256; rerun scripts/bdp-asdesired-vendor.sh, never edit by hand", e.Name())
+			t.Errorf("%s does not match PIN's sha256; regenerate the catalog, never edit by hand", e.Name())
 		}
 	}
 	if len(got) != len(want) {
@@ -293,5 +318,16 @@ func TestAsdesiredLiteralMarkers(t *testing.T) {
 		if marker["const"] != tc.want {
 			t.Errorf("%s.%s: want literal %v, got %v", tc.typ, tc.field, tc.want, marker)
 		}
+	}
+}
+
+func TestProposedArrayMinimum(t *testing.T) {
+	s := newSchemas()
+	schema := map[string]any{"minItems": json.Number("1")}
+	if s.checkArray("", schema, []any{}, "", 0) == nil {
+		t.Fatal("accepted empty array")
+	}
+	if err := s.checkArray("", schema, []any{"application/json"}, "", 0); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -56,7 +56,7 @@ func (c *Client) Protocol() Protocol {
 // AsdesiredEnabled reports whether the CLI experiment is enabled for BDP
 // connections. v0 connections are unaffected.
 func AsdesiredEnabled() bool {
-	return os.Getenv("BD_EXPERIMENTAL_ASDESIRED") == "1"
+	return os.Getenv("BD_EXPERIMENTAL_ASDESIRED") == "1" || os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1"
 }
 
 // doBDP is Do's twin for ProtocolBDP. It differs from Do only where the wire

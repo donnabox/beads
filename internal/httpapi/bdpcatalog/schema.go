@@ -19,7 +19,7 @@ import (
 // bundle by file (`core.schema.json#/$defs/Name`).
 //
 // The validator implements the keywords those bundles use, and no others:
-// type, enum, const, properties, required, additionalProperties, items,
+// type, enum, const, properties, required, additionalProperties, items, minItems,
 // uniqueItems, minLength, maxLength, minimum, maximum, pattern, oneOf, anyOf,
 // allOf, not and $ref, and `format` for the three formats they name (uri,
 // date-time, duration). It must assert `uri`: Core's Scope is a oneOf whose
@@ -42,7 +42,7 @@ type node struct {
 
 var assertionKeywords = map[string]bool{
 	"type": true, "enum": true, "const": true, "properties": true, "required": true,
-	"additionalProperties": true, "items": true, "uniqueItems": true, "minLength": true,
+	"additionalProperties": true, "items": true, "minItems": true, "uniqueItems": true, "minLength": true,
 	"maxLength": true, "minimum": true, "maximum": true, "pattern": true, "oneOf": true,
 	"anyOf": true, "allOf": true, "not": true, "$ref": true, "format": true,
 }
@@ -456,6 +456,9 @@ func checkNumber(sch map[string]any, v json.Number, ptr string) *ValidationError
 }
 
 func (s *Schemas) checkArray(bundle string, sch map[string]any, v []any, ptr string, depth int) *ValidationError {
+	if min, ok := intKeyword(sch, "minItems"); ok && len(v) < min {
+		return &ValidationError{ptr, fmt.Sprintf("must contain at least %d items", min)}
+	}
 	if items, ok := sch["items"]; ok {
 		for i, it := range v {
 			if e := s.validate(node{bundle, items}, it, ptr+"/"+strconv.Itoa(i), depth+1); e != nil {

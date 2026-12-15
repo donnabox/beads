@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"os"
 	"path"
 	"strings"
 	"sync"
@@ -16,7 +17,7 @@ import (
 
 // experimentalFiles holds the vendored asdesired catalog.
 //
-//go:embed experimental/asdesired
+//go:embed experimental/asdesired proposed
 var experimentalFiles embed.FS
 
 const experimentalDir = "experimental/asdesired"
@@ -140,11 +141,33 @@ var Reflected = sync.OnceValues(func() (*Catalog, error) {
 	return &view, nil
 })
 
+// Proposed is generated exclusively from the source recorded in the BDP pin.
+var Proposed = sync.OnceValues(func() (*Catalog, error) {
+	sub, err := fs.Sub(experimentalFiles, "proposed")
+	if err != nil {
+		return nil, err
+	}
+	return loadCatalog(sub, "proposed", "urn:beads:proposed:")
+})
+
+// Runtime selects one catalog for binding, validation, dispatch and reflection.
+// Never retry a missing proposed operation through the compatibility catalog.
+func Runtime() (*Catalog, error) {
+	if os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {
+		return Proposed()
+	}
+	return Reflected()
+}
+
 const AuthorityPrefix = "urn:beads:asdesired:"
 
 // Load joins source types to members by qualified path and parameter name.
 // Types never supply metadata, requiredness or operation safety.
 func Load(dir fs.FS) (*Catalog, error) {
+	return loadCatalog(dir, "asdesired", AuthorityPrefix)
+}
+
+func loadCatalog(dir fs.FS, pack, prefix string) (*Catalog, error) {
 	const catalogFile = "asdesired.members.json"
 	schemas := newSchemas()
 	entries, err := fs.ReadDir(dir, ".")
@@ -185,7 +208,7 @@ func Load(dir fs.FS) (*Catalog, error) {
 	if len(rows) == 0 || len(rows) != len(types) {
 		return nil, fmt.Errorf("members and type expressions disagree")
 	}
-	c := &Catalog{Pack: "asdesired", ops: map[string]*Operation{}, schemas: schemas}
+	c := &Catalog{Pack: pack, ops: map[string]*Operation{}, schemas: schemas}
 	for _, row := range rows {
 		var member struct {
 			Type     string
@@ -214,7 +237,7 @@ func Load(dir fs.FS) (*Catalog, error) {
 			return nil, err
 		}
 		b := member.Body
-		pkg, ok := strings.CutPrefix(b.PackageAuthority.ID, AuthorityPrefix)
+		pkg, ok := strings.CutPrefix(b.PackageAuthority.ID, prefix)
 		name := b.MemberName
 		key := pkg + "/" + name
 		if !ok || member.Type != "operation" || pkg == "" || strings.Contains(pkg, "/") || name == "" || path.Clean(key) != key || b.PackageAuthority.Rev == "" {

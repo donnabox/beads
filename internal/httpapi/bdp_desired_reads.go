@@ -2,11 +2,14 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
-	"github.com/steveyegge/beads/internal/types"
 	"net/http"
+	"os"
 	"sort"
 
+	"github.com/steveyegge/beads/internal/storage/depid"
+	"github.com/steveyegge/beads/internal/types"
 	"github.com/steveyegge/beads/issueops"
 	"github.com/steveyegge/beads/memoryops"
 )
@@ -81,6 +84,13 @@ func (s *Server) bdpDesiredRead(r *http.Request, c *bdpPkgCall) (any, error) {
 			return nil, err
 		}
 		return map[string]any{"root": graph.Root, "issues": graph.Issues, "dependencies": graph.Dependencies}, nil
+	case "issue/ready":
+		return s.proposedReady(r, c, limit)
+	case "issue/orphans":
+		if c.has("fix") || c.has("where") {
+			return nil, bdpInvalid("orphans", "unsupported write or filter")
+		}
+		return s.bdpDesiredOrphanCandidates(r, c)
 	case "issue/orphansRead":
 		return s.bdpDesiredOrphanCandidates(r, c)
 	case "stdlib/export":
@@ -123,6 +133,9 @@ func (s *Server) bdpDesiredRead(r *http.Request, c *bdpPkgCall) (any, error) {
 		}
 		return reader.Get(ctx, req)
 	case "stdlib/list", "stdlib/children", "stdlib/search":
+		if os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {
+			return s.proposedList(r, c, limit)
+		}
 		req := issueops.ListRequest{}
 		if err := c.decode("options", &req); err != nil {
 			return nil, err
@@ -156,6 +169,9 @@ func (s *Server) bdpDesiredRead(r *http.Request, c *bdpPkgCall) (any, error) {
 		}
 		return s.desiredPage(r, c, page)
 	case "stdlib/query":
+		if os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {
+			return s.proposedList(r, c, limit)
+		}
 		req := issueops.QueryRequest{}
 		if err := c.decode("options", &req); err != nil {
 			return nil, err
@@ -174,6 +190,9 @@ func (s *Server) bdpDesiredRead(r *http.Request, c *bdpPkgCall) (any, error) {
 		}
 		return s.desiredPage(r, c, page)
 	case "issue/blocked":
+		if os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" && len(c.args) > 0 {
+			return nil, bdpInvalid("blocked", "unsupported filter or flag check")
+		}
 		if c.has("ids") {
 			var ids []string
 			if err := c.decode("ids", &ids); err != nil {
@@ -204,7 +223,13 @@ func (s *Server) bdpDesiredRead(r *http.Request, c *bdpPkgCall) (any, error) {
 			return nil, err
 		}
 		result, err := lister.ListBlocked(ctx, req)
-		return result.Items, err
+		if err != nil {
+			return nil, err
+		}
+		if os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {
+			return proposedBlockedRows(result.Items), nil
+		}
+		return result.Items, nil
 	case "issue/readyRead":
 		if c.has("mol") {
 			if limit != nil {
@@ -302,6 +327,10 @@ func (s *Server) bdpDesiredRead(r *http.Request, c *bdpPkgCall) (any, error) {
 			return nil, err
 		}
 		req := issueops.RelatedRequest{ID: refs[0].ID, Direction: issueops.RelationOut}
+		proposed := bdpCatalog().Pack == "proposed"
+		if proposed && len(ids) != 1 {
+			return nil, bdpFail("capability-not-supported", "issue/dep/list requires one anchor")
+		}
 		var kind string
 		if err := c.decode("type", &kind); err != nil {
 			return nil, err
@@ -331,6 +360,13 @@ func (s *Server) bdpDesiredRead(r *http.Request, c *bdpPkgCall) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		if proposed {
+			part, err := relations.Related(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return proposedDependencyRows(c, req, part)
+		}
 		rows := []*issueops.RelatedIssue{}
 		for _, anchor := range ids {
 			req.ID = anchor
@@ -352,7 +388,31 @@ func (s *Server) bdpDesiredRead(r *http.Request, c *bdpPkgCall) (any, error) {
 				return nil, err
 			}
 		}
+		var reverse bool
+		if err := c.decode("reverse", &reverse); err != nil {
+			return nil, err
+		}
+		if reverse {
+			if c.has("direction") && req.Direction != issueops.TreeUp {
+				return nil, bdpInvalid("reverse", "conflicts with direction")
+			}
+			req.Direction = issueops.TreeUp
+		}
 		tree, err := walker.WalkTree(ctx, req)
+		if err == nil && bdpCatalog().Pack == "proposed" {
+			rows := make([]proposedDependencyNode, 0, len(tree.Nodes))
+			for _, n := range tree.Nodes {
+				row := proposedDependencyNode{
+					Issue: proposedIssueRep(&n.Issue), Depth: n.Depth, Edge: n.EdgeFromParent,
+					Truncated: n.Truncated, Repeated: n.Deduped,
+				}
+				if n.ParentID != "" {
+					row.Parent = &bdpRepID{ID: n.ParentID}
+				}
+				rows = append(rows, row)
+			}
+			return rows, nil
+		}
 		return tree.Nodes, err
 	case "issue/dep/cycles":
 		detector, err := s.cycleDetector(r)
@@ -364,9 +424,77 @@ func (s *Server) bdpDesiredRead(r *http.Request, c *bdpPkgCall) (any, error) {
 			return nil, err
 		}
 		report, err := detector.DetectCycles(ctx, req)
+		if err == nil && bdpCatalog().Pack == "proposed" {
+			// The CLI requests the complete walk so its rendering cap never
+			// changes the number of cycles reported.
+			count := 50
+			if limit != nil {
+				count = *limit
+			}
+			if count == 0 || count > len(report.Cycles) {
+				count = len(report.Cycles)
+			}
+			cycles := make([][]bdpRepID, count)
+			for i, cycle := range report.Cycles[:count] {
+				for _, member := range cycle.Members {
+					cycles[i] = append(cycles[i], bdpRepID{ID: member.ID})
+				}
+			}
+			return cycles, nil
+		}
 		return report.Cycles, err
 	}
 	return nil, bdpInvalid("operation", "unknown read")
+}
+
+type proposedDependencyNode struct {
+	Issue     bdpIssueRep          `json:"issue"`
+	Depth     int                  `json:"depth"`
+	Parent    *bdpRepID            `json:"parent,omitempty"`
+	Edge      types.DependencyType `json:"edge,omitempty"`
+	Truncated bool                 `json:"truncated,omitempty"`
+	Repeated  bool                 `json:"repeated,omitempty"`
+}
+
+// Dependency bodies are open. Expand the opposite endpoint as related
+// alongside the two canonical references so bd can render the same snapshot.
+func proposedDependencyRows(c *bdpPkgCall, req issueops.RelatedRequest, rows []*issueops.RelatedIssue) ([]bdpIssueRep, error) {
+	var predicate proposedPredicate
+	if c.has("where") {
+		var err error
+		predicate, err = parseProposedPredicate(c.raw("where"), 0)
+		if err != nil {
+			return nil, err
+		}
+	}
+	result := make([]bdpIssueRep, 0, len(rows))
+	for _, row := range rows {
+		if !row.DependencyType.IsWellKnown() {
+			return nil, bdpFail("capability-not-supported", "custom dependency type %q", row.DependencyType)
+		}
+		source, target := req.ID, row.ID
+		if req.Direction == issueops.RelationIn {
+			source, target = target, source
+		}
+		edge := bdpIssueRep{
+			ID: bdpRepID{ID: depid.New(source, target)}, Type: "issue/" + string(row.DependencyType),
+			Body: map[string]any{
+				"source": bdpRepID{ID: source}, "target": bdpRepID{ID: target},
+				"related": proposedIssueRep(&row.Issue),
+			},
+		}
+		if predicate != nil {
+			fields, err := bdpGeneric(edge)
+			if err != nil {
+				return nil, err
+			}
+			if !predicate(fields) {
+				continue
+			}
+		}
+		result = append(result, edge)
+	}
+	return result, nil
 }
 
 func (s *Server) bdpDesiredGraph(r *http.Request, id string) (*issueops.MoleculeGraph, error) {
@@ -516,6 +644,15 @@ func (s *Server) bdpDesiredOrphanCandidates(r *http.Request, c *bdpPkgCall) (any
 			candidates = append(candidates, row.Issue)
 		}
 	}
+	if c.op.Path == "issue/orphans" {
+		out := make([]bdpIssueRep, 0, len(candidates))
+		for _, is := range candidates {
+			rep := proposedIssueRep(is)
+			rep.Body["issuePrefix"] = prefix.Value
+			out = append(out, rep)
+		}
+		return out, nil
+	}
 	return map[string]any{"prefix": prefix.Value, "candidates": candidates}, nil
 }
 
@@ -623,6 +760,281 @@ func (s *Server) bdpDesiredMolecule(r *http.Request, c *bdpPkgCall) (any, error)
 		return map[string]any{"deleted": ids, "deleted_count": result.Deleted, "dependencies_removed": result.Dependencies, "labels_removed": result.Labels, "events_removed": result.Events, "references_updated": result.ReferencesUpdated, "orphaned_issues": result.Orphaned, "deleted_ids": result.DeletedIDs}, nil
 	}
 	return nil, bdpInvalid("operation", "unknown molecule operation")
+}
+
+func (s *Server) proposedReady(r *http.Request, c *bdpPkgCall, limit *int) (any, error) {
+	for name := range c.args {
+		switch name {
+		case "limit", "mol", "sort", "includeDeferred", "plain":
+		default:
+			return nil, bdpInvalid(name, "unsupported ready argument")
+		}
+	}
+	if c.has("mol") {
+		if len(c.args) > 1 {
+			return nil, bdpInvalid("mol", "molecule steps cannot be paged or filtered")
+		}
+		id, err := c.desiredReadID("mol")
+		if err != nil {
+			return nil, err
+		}
+		graph, err := s.bdpDesiredGraph(r, id)
+		if err != nil {
+			return nil, err
+		}
+		view := issueops.MoleculeViewOf(graph)
+		out := make([]bdpIssueRep, 0, len(view.Ready))
+		for _, step := range view.Ready {
+			rep := proposedIssueRep(step)
+			rep.Body["parallelInfo"] = view.Analysis.Steps[step.ID]
+			rep.Body["moleculeTitle"] = view.Graph.Root.Title
+			rep.Body["totalSteps"] = view.Analysis.TotalSteps
+			rep.Body["parallelGroups"] = view.Analysis.ParallelGroups
+			out = append(out, rep)
+		}
+		return out, nil
+	}
+	req := issueops.ReadyRequest{Sort: "priority", Limit: limit}
+	if err := c.decode("sort", &req.Sort); err != nil {
+		return nil, err
+	}
+	if err := c.decode("includeDeferred", &req.IncludeDeferred); err != nil {
+		return nil, err
+	}
+	reader, err := s.reader(r)
+	if err != nil {
+		return nil, err
+	}
+	page, err := reader.Ready(r.Context(), req)
+	if err != nil {
+		return nil, err
+	}
+	return proposedRows(page, nil, nil)
+}
+
+func proposedBlockedRows(rows []*types.BlockedIssue) []map[string]any {
+	result := make([]map[string]any, 0, len(rows))
+	for _, row := range rows {
+		refs := make([]bdpRef, 0, len(row.BlockedBy))
+		for _, id := range row.BlockedBy {
+			refs = append(refs, bdpRef{ID: id})
+		}
+		rep := proposedIssueRep(&row.Issue)
+		rep.Body["blockedByCount"] = row.BlockedByCount
+		result = append(result, map[string]any{"issue": rep, "blockedBy": refs})
+	}
+	return result
+}
+
+// proposedIssueRep adds the read-only Beads properties this scope
+// can compute from the issue row alongside the normal Core properties.
+func proposedIssueRep(is *types.Issue) bdpIssueRep {
+	rep := bdpRepOf(is)
+	if len(is.Dependencies) > 0 {
+		rep.Body["dependencies"] = is.Dependencies
+	}
+	if len(is.Comments) > 0 {
+		rep.Body["comments"] = is.Comments
+	}
+	if len(is.BondedFrom) > 0 {
+		rep.Body["bondedFrom"] = is.BondedFrom
+	}
+	if is.SourceFormula != "" {
+		rep.Body["sourceFormula"] = is.SourceFormula
+	}
+	if is.SourceLocation != "" {
+		rep.Body["sourceLocation"] = is.SourceLocation
+	}
+	if is.CompactedAtCommit != nil {
+		rep.Body["compactedAtCommit"] = is.CompactedAtCommit
+	}
+	if is.OriginalSize != 0 {
+		rep.Body["originalSize"] = is.OriginalSize
+	}
+	if is.IsTemplate {
+		rep.Body["isTemplate"] = true
+	}
+	if is.IsBlocked {
+		rep.Body["isBlocked"] = true
+	}
+	if len(is.Labels) > 0 {
+		rep.Body["labels"] = is.Labels
+	}
+	if is.MolType != "" {
+		rep.Body["molType"] = is.MolType
+	}
+	if is.WispType != "" {
+		rep.Body["wispType"] = is.WispType
+	}
+	if is.WorkType != "" {
+		rep.Body["workType"] = is.WorkType
+	}
+	if is.StorageClass != "" {
+		rep.Body["storageClass"] = is.StorageClass
+	}
+	if is.NoHistory {
+		rep.Body["noHistory"] = true
+	}
+	if len(is.Metadata) > 0 {
+		rep.Metadata = is.Metadata
+	}
+	return rep
+}
+
+// proposedList answers the caller's QueryExpr over unfiltered issue resources.
+// Apply limit after matching. Core sort keys other than id require a more
+// general comparator and must never be silently ignored.
+func (s *Server) proposedList(r *http.Request, c *bdpPkgCall, limit *int) (any, error) {
+	if c.has("select") {
+		return nil, bdpInvalid("select", "projection is unavailable on this scope")
+	}
+	var order []struct {
+		Field     []string
+		Direction string
+	}
+	if err := c.decode("sort", &order); err != nil {
+		return nil, err
+	}
+	unlimited := 0
+	req := issueops.ListRequest{Limit: &unlimited, IncludeAllTypes: true, AllFlag: true}
+	if len(order) > 0 {
+		if len(order) != 1 || len(order[0].Field) != 2 || order[0].Field[0] != "id" || order[0].Field[1] != "id" {
+			return nil, bdpInvalid("sort", "only the resource id is supported")
+		}
+		req.SortBy = "id"
+		req.Reverse = order[0].Direction == "desc"
+	}
+	var predicate proposedPredicate
+	if c.has("where") {
+		var err error
+		predicate, err = parseProposedPredicate(c.raw("where"), 0)
+		if err != nil {
+			return nil, err
+		}
+	}
+	var rows issueops.IssuePage
+	var err error
+	if c.op.Path == "stdlib/query" {
+		q := issueops.QueryRequest{IncludeClosed: true, Limit: &unlimited, SortBy: req.SortBy, Reverse: req.Reverse}
+		if err := c.decode("q", &q.Expression); err != nil {
+			return nil, err
+		}
+		querier, e := s.querier(r)
+		if e != nil {
+			return nil, e
+		}
+		rows, err = querier.Query(r.Context(), q)
+	} else {
+		switch c.op.Path {
+		case "stdlib/search":
+			if err := c.decode("text", &req.Query); err != nil {
+				return nil, err
+			}
+			if err := c.decode("reverse", &req.Reverse); err != nil {
+				return nil, err
+			}
+		case "stdlib/children":
+			req.ParentID, err = c.desiredReadID("parent")
+			if err != nil {
+				return nil, err
+			}
+		}
+		reader, e := s.reader(r)
+		if e != nil {
+			return nil, e
+		}
+		rows, err = reader.List(r.Context(), req)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if rows.HasMore {
+		return nil, bdpFail("limit-exceeded", "incomplete listing")
+	}
+	return proposedRows(rows, predicate, limit)
+}
+
+func proposedRows(rows issueops.IssuePage, predicate proposedPredicate, limit *int) ([]bdpIssueRep, error) {
+	result := make([]bdpIssueRep, 0, len(rows.Items))
+	for _, row := range rows.Items {
+		rep := proposedIssueRep(row.Issue)
+		// This scope serves authority-free, duck-typed issue resources. Add
+		// list-specific computed properties alongside Core's issue properties.
+		rep.Body["dependencyCount"] = row.DependencyCount
+		rep.Body["dependentCount"] = row.DependentCount
+		rep.Body["commentCount"] = row.CommentCount
+		if row.CommentsOmitted != nil {
+			rep.Body["commentsOmitted"] = *row.CommentsOmitted
+		}
+		if row.Parent != nil {
+			rep.Body["parent"] = *row.Parent
+		}
+		if predicate != nil {
+			g, err := bdpGeneric(rep)
+			if err != nil {
+				return nil, err
+			}
+			if !predicate(g) {
+				continue
+			}
+		}
+		result = append(result, rep)
+		if limit != nil && *limit > 0 && len(result) == *limit {
+			break
+		}
+	}
+	return result, nil
+}
+
+type proposedPredicate func(map[string]any) bool
+
+func parseProposedPredicate(raw json.RawMessage, depth int) (proposedPredicate, error) {
+	if depth > 64 {
+		return nil, bdpInvalid("where", "query expression is too deep")
+	}
+	var node struct {
+		Kind      string
+		Of        []json.RawMessage
+		Expr      json.RawMessage
+		Condition json.RawMessage
+	}
+	if err := json.Unmarshal(raw, &node); err != nil {
+		return nil, bdpInvalid("where", "invalid query expression")
+	}
+	switch node.Kind {
+	case "cond":
+		condition, err := bdpParseCondition(node.Condition)
+		if err != nil {
+			return nil, bdpInvalid("where", "%v", err)
+		}
+		return func(rep map[string]any) bool { return condition.match(rep, bdpSupertypes) }, nil
+	case "not":
+		child, err := parseProposedPredicate(node.Expr, depth+1)
+		if err != nil {
+			return nil, err
+		}
+		return func(rep map[string]any) bool { return !child(rep) }, nil
+	case "all", "any":
+		children := make([]proposedPredicate, 0, len(node.Of))
+		for _, v := range node.Of {
+			p, err := parseProposedPredicate(v, depth+1)
+			if err != nil {
+				return nil, err
+			}
+			children = append(children, p)
+		}
+		all := node.Kind == "all"
+		return func(rep map[string]any) bool {
+			for _, p := range children {
+				if p(rep) != all {
+					return !all
+				}
+			}
+			return all
+		}, nil
+	default:
+		return nil, bdpInvalid("where", "unsupported query expression %q", node.Kind)
+	}
 }
 
 // Evaluate Core predicates before the offset and limit. The reader owns all

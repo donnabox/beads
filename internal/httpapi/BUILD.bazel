@@ -69,6 +69,7 @@ go_library(
         "//internal/httpapi/apigen",
         "//internal/httpapi/bdpcatalog",
         "//internal/httpapi/spec",
+        "//internal/primememory",
         "//internal/storage",
         "//internal/storage/depid",
         "//internal/storage/domain",

@@ -154,8 +154,11 @@ func (s *Server) bdpLifecycleWrite(r *http.Request, c *bdpPkgCall) (any, error) 
 	case "issue/assign":
 		patch := issueops.IssuePatch{Assignee: issueops.Field[string]{Set: true, Value: assignee}}
 		result, err := ops.Update(ctx, issueops.UpdateRequest{Actor: actor, IssueID: id, Patch: patch, ExpectedVersion: expected, ForceAssigneeTransfer: force})
+		if err == nil && c.op.Authority == "urn:beads:proposed:issue" {
+			return proposedIssueRep(result.Issue), nil
+		}
 		return result.Issue, err
-	case "issue/updateOne":
+	case "issue/updateOne", "issue/update":
 		req := issueops.UpdateRequest{Actor: actor, IssueID: id, Claim: claim, ExpectedVersion: expected}
 		if c.has("priority") {
 			req.Patch.Priority = issueops.Field[int]{Set: true, Value: priority}
@@ -188,6 +191,9 @@ func (s *Server) bdpLifecycleWrite(r *http.Request, c *bdpPkgCall) (any, error) 
 			return []any{}, nil
 		}
 		result.Issue.Dependencies = nil
+		if c.op.Authority == "urn:beads:proposed:issue" {
+			return []bdpIssueRep{proposedIssueRep(result.Issue)}, nil
+		}
 		return []*issueops.Issue{result.Issue}, nil
 	case "issue/promote":
 		reader, err := s.reader(r)
@@ -204,6 +210,9 @@ func (s *Server) bdpLifecycleWrite(r *http.Request, c *bdpPkgCall) (any, error) 
 		}
 		if result.CommentErr != nil {
 			return nil, bdpFail("internal-error", "promoted %s but its audit comment failed", id)
+		}
+		if c.op.Authority == "urn:beads:proposed:issue" {
+			return proposedIssueRep(result.Issue), nil
 		}
 		return result.Issue, nil
 	}
@@ -223,6 +232,43 @@ func (s *Server) bdpCreateOne(r *http.Request, c *bdpPkgCall) (any, error) {
 	for name, dest := range map[string]any{"title": &row.Title, "type": &row.IssueType, "priority": &row.Priority, "owner": &row.Owner, "requestedId": &requested, "parent": &parent} {
 		if err := c.decode(name, dest); err != nil {
 			return nil, err
+		}
+	}
+	if c.op.Path == "issue/create" {
+		for _, k := range c.order {
+			switch k {
+			case "scope", "body", "title", "type", "priority", "parent", "requestedId", "force", "noInheritLabels":
+			case "status", "description", "design", "notes", "labels", "assignee", "ephemeral", "metadata":
+				value := map[string]json.RawMessage{k: c.raw(k)}
+				raw, err := json.Marshal(value)
+				if err != nil {
+					return nil, err
+				}
+				if err = json.Unmarshal(raw, row); err != nil {
+					return nil, bdpInvalid(k, "%v", err)
+				}
+			default:
+				return nil, bdpInvalid(k, "unsupported create parameter")
+			}
+		}
+		if c.has("body") {
+			var body map[string]string
+			if err := c.decode("body", &body); err != nil {
+				return nil, err
+			}
+			for k, v := range body {
+				if k != "owner" {
+					return nil, bdpInvalid("body", "unsupported property %s", k)
+				}
+				row.Owner = v
+			}
+		}
+		if c.has("type") {
+			typ, err := bdpIssueTypeFromPath(string(row.IssueType))
+			if err != nil {
+				return nil, err
+			}
+			row.IssueType = typ
 		}
 	}
 	if strings.TrimSpace(row.Title) == "" {
@@ -281,6 +327,9 @@ func (s *Server) bdpCreateOne(r *http.Request, c *bdpPkgCall) (any, error) {
 	result, err := ops.Create(r.Context(), req)
 	if err != nil {
 		return nil, err
+	}
+	if c.op.Path == "issue/create" {
+		return proposedIssueRep(result.Issue), nil
 	}
 	return result.Issue, nil
 }
@@ -690,6 +739,9 @@ func (s *Server) bdpCloseFollowup(r *http.Request, c *bdpPkgCall, ops issueops.L
 			return nil, err
 		}
 	}
+	if c.op.Authority == "urn:beads:proposed:issue" && (suggest || advance || c.has("claimNext")) {
+		return nil, bdpInvalid("refs", "close follow-ups are unavailable on this service")
+	}
 	if req.ExpectedVersion != nil && (suggest || advance) {
 		return nil, bdpInvalid("ifRevision", "cannot combine revision guards with follow-ups")
 	}
@@ -719,6 +771,16 @@ func (s *Server) bdpCloseFollowup(r *http.Request, c *bdpPkgCall, ops issueops.L
 	result.Issue.Dependencies = nil
 	if result.AutoClosedMolecule != nil {
 		result.AutoClosedMolecule.Dependencies = nil
+	}
+	if c.op.Authority == "urn:beads:proposed:issue" {
+		rep := proposedIssueRep(result.Issue)
+		if result.AutoClosedMolecule != nil {
+			rep.Body["autoClosedMolecule"] = bdpRepOf(result.AutoClosedMolecule)
+		}
+		if result.MoleculeAutoCloseRefusal != "" {
+			rep.Body["moleculeAutoCloseRefusal"] = result.MoleculeAutoCloseRefusal
+		}
+		return []bdpIssueRep{rep}, nil
 	}
 	closed := []any{struct {
 		*issueops.Issue
@@ -784,4 +846,29 @@ func bdpUnblockedAfterClose(r *http.Request, relations issueops.Relations, id st
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
+}
+
+// bdpProposedUpdate receives the refs this type owns after BDP dispatch.
+// Refuse unsupported parameters before writing, including any unhandled guard.
+func (s *Server) bdpProposedUpdate(r *http.Request, c *bdpPkgCall) (any, error) {
+	for _, k := range c.order {
+		switch k {
+		case "refs", "claim", "priority", "ifRevision", "ifStatus", "ifAssignee", "force":
+		default:
+			return nil, bdpInvalid(k, "unsupported update parameter")
+		}
+	}
+	rows, err := s.bdpLifecycleWrite(r, c)
+	if err != nil {
+		return nil, err
+	}
+	issues, ok := rows.([]*issueops.Issue)
+	if !ok || len(issues) != 1 || issues[0] == nil {
+		return nil, bdpFail("internal-error", "expected one updated issue")
+	}
+	var refs []json.RawMessage
+	if err := c.decode("refs", &refs); err != nil {
+		return nil, err
+	}
+	return []any{map[string]any{"ref": refs[0], "status": "updated", "resource": proposedIssueRep(issues[0])}}, nil
 }

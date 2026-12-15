@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/steveyegge/beads/internal/httpapi/bdpcatalog"
 	"github.com/steveyegge/beads/internal/httpclient"
 	"github.com/steveyegge/beads/internal/httpclient/wire"
+	storageops "github.com/steveyegge/beads/internal/storage/issueops"
 	"github.com/steveyegge/beads/internal/types"
 	"github.com/steveyegge/beads/internal/ui"
 	"github.com/steveyegge/beads/internal/uimd"
@@ -158,7 +160,7 @@ func nativeDesiredRead(t httpclient.Target, cmd *cobra.Command, path string, arg
 	case "issue/blocked":
 		return desiredBlocked(t, cmd)
 	case "issue/show":
-		if len(argv) != 1 || len(bdpChangedFlags(cmd)) != 0 {
+		if os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" || len(argv) != 1 || len(bdpChangedFlags(cmd)) != 0 {
 			return desiredShow(t, cmd, argv)
 		}
 	}
@@ -527,11 +529,223 @@ type desiredCollectionPage struct {
 	Blocking issueops.BlockingResult        `json:"blocking"`
 }
 
+// proposedListArgs spells the native list defaults as a QueryExpr. A caller
+// omitting where at the service receives all resources, including closed ones.
+func proposedListArgs(cmd *cobra.Command, path string, in listInput, args []wire.CallArgument) ([]wire.CallArgument, error) {
+	if extra := bdpChangedFlags(cmd, "query", "long", "limit", "id", "sort", "reverse", "status", "state", "all", "type", "assignee", "no-assignee", "skip-labels", "include-all-types", "include-gates", "include-templates", "include-infra", "include-ephemeral", "output-mode", "format", "json", "where", "priority", "priority-min", "priority-max", "label", "label-any", "exclude-label", "watch", "pretty", "flat", "no-pager"); len(extra) > 0 {
+		return nil, HandleErrorRespectJSON("unsupported proposed list flags: %v", extra)
+	}
+	var terms []any
+	add := func(c bdproute.Condition, negative bool) {
+		term := map[string]any{"kind": "cond", "condition": c}
+		if negative {
+			term = map[string]any{"kind": "not", "expr": term}
+		}
+		terms = append(terms, term)
+	}
+	compare := func(field, op string, value any, negative bool) {
+		add(bdproute.Condition{"kind": "compare", "field": strings.Split(field, "."), "op": op, "value": value}, negative)
+	}
+	if len(args) > 0 && args[0].Name == "where" {
+		conditions, _ := args[0].Value.([]bdproute.Condition)
+		for _, cond := range conditions {
+			add(cond, false)
+		}
+	}
+	if in.Status != "" && in.Status != "all" {
+		compare("body.status", "in", strings.Split(in.Status, ","), false)
+	} else if !in.AllFlag && in.Status == "" {
+		compare("body.status", "in", []string{"closed", "pinned"}, true)
+	}
+	if !in.AllFlag && in.Status != "pinned" && in.Status != "hooked" {
+		compare("body.pinned", "eq", true, true)
+	}
+	cfg := workapi.ListConfig{}
+	if !in.IncludeAllTypes {
+		if !in.IncludeTemplates {
+			compare("body.isTemplate", "eq", true, true)
+		}
+		if !in.IncludeGates && in.IssueType != "gate" {
+			compare("type", "eq", "issue/gate", true)
+		}
+		if !in.IncludeInfra && !cfg.IsInfra(in.IssueType) {
+			var excluded []string
+			for _, t := range cfg.InfraTypes() {
+				excluded = append(excluded, "issue/"+t)
+			}
+			compare("type", "in", excluded, true)
+			if !in.IncludeEphemeral {
+				compare("storageClass", "eq", "ephemeral", true)
+			}
+		}
+	}
+	if in.IDFilter != "" {
+		compare("id.id", "in", strings.Split(in.IDFilter, ","), false)
+	}
+	if in.IssueType != "" {
+		compare("type", "eq", "issue/"+in.IssueType, false)
+	}
+	if in.NoAssignee {
+		add(bdproute.Condition{"kind": "missing", "field": []string{"body", "assignee"}}, false)
+	} else if in.Assignee != "" {
+		compare("body.assignee", "eq", in.Assignee, false)
+	}
+	if in.Priority != nil {
+		compare("body.priority", "eq", *in.Priority, false)
+	}
+	if in.PriorityMin != nil {
+		compare("body.priority", "ge", *in.PriorityMin, false)
+	}
+	if in.PriorityMax != nil {
+		compare("body.priority", "le", *in.PriorityMax, false)
+	}
+	for _, label := range in.Labels {
+		add(bdproute.Condition{"kind": "contains", "field": []string{"body", "labels"}, "value": label}, false)
+	}
+	for _, label := range in.ExcludeLabels {
+		add(bdproute.Condition{"kind": "contains", "field": []string{"body", "labels"}, "value": label}, true)
+	}
+	if len(in.LabelsAny) > 0 {
+		add(bdproute.Condition{"kind": "contains-any", "field": []string{"body", "labels"}, "values": in.LabelsAny}, false)
+	}
+	var param wire.CallArgument
+	if len(args) > 0 {
+		param = args[0]
+	}
+	args = []wire.CallArgument{arg("scope", nil)}
+	if path == "stdlib/children" {
+		args = append(args, param)
+	}
+	if len(terms) > 0 {
+		args = append(args, arg("where", map[string]any{"kind": "all", "of": terms}))
+	}
+	if path == "stdlib/children" {
+		return args, nil
+	}
+	if path == "stdlib/search" {
+		args = append(args, param, arg("limit", in.effectiveLimit))
+	}
+	if in.SortBy != "" || in.Reverse {
+		if in.SortBy != "id" {
+			return nil, HandleErrorRespectJSON("proposed list only supports explicit sorting by id")
+		}
+		dir := "asc"
+		if in.Reverse {
+			dir = "desc"
+		}
+		args = append(args, arg("sort", []map[string]any{{"field": []string{"id", "id"}, "direction": dir}}))
+	}
+	if path == "stdlib/search" {
+		return args, nil
+	}
+	return append(args, arg("limit", in.effectiveLimit)), nil
+}
+
+func proposedQueryArgs(req issueops.QueryRequest) ([]wire.CallArgument, error) {
+	if req.Offset != 0 || req.SortBy != "" || req.Reverse {
+		return nil, HandleErrorRespectJSON("proposed query does not support offset or custom order")
+	}
+	plan, err := workapi.BuildQueryPlan(req)
+	if err != nil {
+		return nil, HandleErrorRespectJSON("%v", err)
+	}
+	args := []wire.CallArgument{arg("scope", nil), arg("q", req.Expression)}
+	for _, excluded := range plan.Filter.ExcludeStatus {
+		if excluded == types.StatusClosed {
+			condition := bdproute.Condition{"kind": "compare", "field": []string{"body", "status"}, "op": "eq", "value": "closed"}
+			args = append(args, arg("where", map[string]any{"kind": "not", "expr": map[string]any{"kind": "cond", "condition": condition}}))
+			break
+		}
+	}
+	if req.Limit != nil {
+		args = append(args, arg("limit", *req.Limit))
+	}
+	return args, nil
+}
+
+type proposedIssueResource struct {
+	bdpStreamResource
+	StorageClass string
+}
+
+// decode converts Core envelope properties and the scope's camel-case
+// computed issue fields to the native renderer's snake-case names.
+func (res proposedIssueResource) decode(out any) error {
+	typ, ok := strings.CutPrefix(res.typeName(), "issue/")
+	if !ok || typ == "" || res.ID.ID == "" || res.Body == nil {
+		return fmt.Errorf("expected an unprojected issue resource")
+	}
+	fields := make(map[string]any, len(res.Body)+5)
+	for member, v := range res.Body {
+		var name strings.Builder
+		for _, c := range member {
+			if c >= 'A' && c <= 'Z' {
+				name.WriteByte('_')
+				c += 'a' - 'A'
+			}
+			name.WriteRune(c)
+		}
+		if member == "timeout" {
+			var duration string
+			if err := json.Unmarshal(v, &duration); err != nil {
+				return err
+			}
+			timeout, err := time.ParseDuration(strings.ToLower(strings.TrimPrefix(duration, "PT")))
+			if err != nil {
+				return err
+			}
+			fields["timeout"] = timeout
+			continue
+		}
+		fields[name.String()] = v
+	}
+	fields["id"] = res.ID.ID
+	fields["issue_type"] = typ
+	if res.CreatedAt != "" {
+		fields["created_at"] = res.CreatedAt
+	}
+	if len(res.Metadata) > 0 {
+		fields["metadata"] = res.Metadata
+	}
+	if res.StorageClass == "ephemeral" {
+		fields["ephemeral"] = true
+	}
+	data, err := json.Marshal(fields)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(data, out)
+}
+
+// proposedListRows converts Core representations to the native list renderer.
+func proposedListRows(raw json.RawMessage) ([]*types.IssueWithCounts, error) {
+	var resources []proposedIssueResource
+	if err := json.Unmarshal(raw, &resources); err != nil {
+		return nil, err
+	}
+	rows := make([]*types.IssueWithCounts, 0, len(resources))
+	for _, res := range resources {
+		row := &types.IssueWithCounts{Issue: &types.Issue{}}
+		if err := res.decode(row); err != nil {
+			return nil, err
+		}
+		rows = append(rows, row)
+	}
+	return rows, nil
+}
+
 func desiredFetchPage(t httpclient.Target, path string, args []wire.CallArgument) (desiredCollectionPage, error) {
 	var page desiredCollectionPage
 	raw, err := desiredViewRead(rootCtx, t, path, args)
 	if err != nil {
 		return page, err
+	}
+	if strings.HasPrefix(path, "stdlib/") && os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {
+		page.Items, err = proposedListRows(raw)
+		if err != nil {
+			return page, HandleErrorRespectJSON("%v", err)
+		}
+		return page, nil
 	}
 	if err := json.Unmarshal(raw, &page); err != nil {
 		return page, HandleErrorRespectJSON("%v", err)
@@ -571,7 +785,14 @@ func desiredCollection(t httpclient.Target, cmd *cobra.Command, path string, arg
 		}
 		req := in.request
 		req.Expression, req.Limit = "", nil
-		page, err := desiredFetchPage(t, path, []wire.CallArgument{arg("q", in.expression), arg("limit", in.limit), arg("options", req)})
+		args := []wire.CallArgument{arg("q", in.expression), arg("limit", in.limit), arg("options", req)}
+		if os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {
+			args, err = proposedQueryArgs(in.request)
+			if err != nil {
+				return err
+			}
+		}
+		page, err := desiredFetchPage(t, path, args)
 		if err != nil {
 			return err
 		}
@@ -601,7 +822,16 @@ func desiredCollection(t httpclient.Target, cmd *cobra.Command, path string, arg
 		}
 		limit := *req.Limit
 		req.Query, req.Limit = "", nil
-		page, err := desiredFetchPage(t, path, []wire.CallArgument{arg("text", text), arg("limit", limit), arg("options", req)})
+		args := []wire.CallArgument{arg("text", text), arg("limit", limit), arg("options", req)}
+		if os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {
+			req.SortBy, _ = cmd.Flags().GetString("sort")
+			req.Reverse, _ = cmd.Flags().GetBool("reverse")
+			args, err = proposedListArgs(cmd, path, listInput{ListRequest: req, effectiveLimit: limit}, args[:1])
+			if err != nil {
+				return err
+			}
+		}
+		page, err := desiredFetchPage(t, path, args)
 		if err != nil {
 			return err
 		}
@@ -655,17 +885,25 @@ func desiredCollection(t httpclient.Target, cmd *cobra.Command, path string, arg
 			args = append(args, arg("where", conditions))
 		}
 	}
-	req := in.ListRequest
-	req.Limit = nil
-	if !jsonOutput && !cmd.Flags().Changed("output-mode") {
-		req.SkipCounts = true
-		req.IncludeComments = false
-		args = append(args, arg("decorate", true))
-		if in.prettyFormat && in.ParentID != "" && !in.ReadyFlag {
-			args = append(args, arg("hierarchy", true))
+	if os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {
+		var err error
+		args, err = proposedListArgs(cmd, path, in, args)
+		if err != nil {
+			return err
 		}
+	} else {
+		req := in.ListRequest
+		req.Limit = nil
+		if !jsonOutput && !cmd.Flags().Changed("output-mode") {
+			req.SkipCounts = true
+			req.IncludeComments = false
+			args = append(args, arg("decorate", true))
+			if in.prettyFormat && in.ParentID != "" && !in.ReadyFlag {
+				args = append(args, arg("hierarchy", true))
+			}
+		}
+		args = append(args, arg("options", req), arg("limit", in.effectiveLimit))
 	}
-	args = append(args, arg("options", req), arg("limit", in.effectiveLimit))
 	last := ""
 	for {
 		page, err := desiredFetchPage(t, path, args)
@@ -743,7 +981,117 @@ func renderDesiredList(cmd *cobra.Command, page desiredCollectionPage, issues []
 	return ui.ToPager(buf.String(), ui.PagerOptions{NoPager: in.noPager})
 }
 
+func proposedReady(t httpclient.Target, cmd *cobra.Command, in readyInput) error {
+	if extra := bdpChangedFlags(cmd, "json", "plain", "pretty", "flat", "sort", "limit", "include-deferred", "mol"); len(extra) > 0 || len(in.dirLabels) > 0 {
+		return HandleErrorRespectJSON("unsupported proposed ready filters: %v", extra)
+	}
+	args := []wire.CallArgument{}
+	if in.molID != "" {
+		if cmd.Flags().Changed("limit") || cmd.Flags().Changed("sort") || in.IncludeDeferred {
+			return HandleErrorRespectJSON("molecule steps cannot be paged or filtered")
+		}
+		ref, err := wire.ParseRef(in.molID)
+		if err != nil {
+			return HandleErrorRespectJSON("%v", err)
+		}
+		args = append(args, arg("mol", ref))
+	} else {
+		if in.IncludeDeferred {
+			args = append(args, arg("includeDeferred", true))
+		}
+		// Request the complete frontier so native output can retain the total.
+		args = append(args, arg("limit", 0))
+		if in.Sort != "" {
+			args = append(args, arg("sort", in.Sort))
+		}
+	}
+	raw, err := desiredViewCall(rootCtx, t, "issue/ready", args, currentActor())
+	if err != nil {
+		return err
+	}
+	if in.molID != "" {
+		var reps []proposedIssueResource
+		if err := json.Unmarshal(raw, &reps); err != nil {
+			return HandleErrorRespectJSON("%v", err)
+		}
+		if len(reps) == 0 {
+			return HandleErrorRespectJSON("empty ready set has no molecule summary")
+		}
+		result := MoleculeReadyOutput{MoleculeID: in.molID, ReadySteps: len(reps)}
+		for i, rep := range reps {
+			var info ParallelInfo
+			if err := json.Unmarshal(rep.Body["parallelInfo"], &info); err != nil || info.StepID != rep.ID.ID {
+				return HandleErrorRespectJSON("invalid molecule step")
+			}
+			if i == 0 {
+				if json.Unmarshal(rep.Body["moleculeTitle"], &result.MoleculeTitle) != nil || json.Unmarshal(rep.Body["totalSteps"], &result.TotalSteps) != nil || json.Unmarshal(rep.Body["parallelGroups"], &result.ParallelGroups) != nil {
+					return HandleErrorRespectJSON("invalid molecule summary")
+				}
+			}
+			issue := new(types.Issue)
+			if err := rep.decode(issue); err != nil {
+				return HandleErrorRespectJSON("%v", err)
+			}
+			result.Steps = append(result.Steps, &MoleculeReadyStep{Issue: issue, ParallelInfo: &info, ParallelGroup: info.ParallelGroup})
+		}
+		if jsonOutput {
+			return outputJSON(result)
+		}
+		return renderDesiredMoleculeSteps(result)
+	}
+	items, err := proposedListRows(raw)
+	if err != nil {
+		return HandleErrorRespectJSON("%v", err)
+	}
+	total := len(items)
+	var pagination *PaginationMeta
+	if n := *in.Limit; n > 0 && n < total {
+		items = items[:n]
+		pagination = &PaginationMeta{Returned: n, Truncated: true, Total: total}
+	}
+	if cap := in.filter.MaxRows; cap > 0 && len(items) > cap {
+		return HandleErrorRespectJSON("ready exceeds --max-rows %d", cap)
+	}
+	if jsonOutput {
+		return outputJSONWithPagination(items, pagination)
+	}
+	renderDesiredReadyText(in, queryPageIssues(items), nil, pagination != nil, total)
+	return nil
+}
+
+func proposedBlocked(t httpclient.Target, cmd *cobra.Command) error {
+	if extra := bdpChangedFlags(cmd, "json"); len(extra) > 0 {
+		return HandleErrorRespectJSON("unsupported proposed blocked flags: %v", extra)
+	}
+	raw, err := desiredViewRead(rootCtx, t, "issue/blocked", []wire.CallArgument{})
+	if err != nil {
+		return err
+	}
+	var reps []struct {
+		Issue     proposedIssueResource
+		BlockedBy []wire.Ref
+	}
+	if err := json.Unmarshal(raw, &reps); err != nil {
+		return HandleErrorRespectJSON("%v", err)
+	}
+	rows := make([]*types.BlockedIssue, 0, len(reps))
+	for _, rep := range reps {
+		row := new(types.BlockedIssue)
+		if err := rep.Issue.decode(row); err != nil {
+			return HandleErrorRespectJSON("%v", err)
+		}
+		for _, ref := range rep.BlockedBy {
+			row.BlockedBy = append(row.BlockedBy, ref.ID)
+		}
+		rows = append(rows, row)
+	}
+	return renderDesiredBlocked(rows)
+}
+
 func desiredBlocked(t httpclient.Target, cmd *cobra.Command) error {
+	if os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {
+		return proposedBlocked(t, cmd)
+	}
 	flags, _ := cmd.Flags().GetBool("flags")
 	if flags {
 		for _, name := range blockedFlagFilterFlags {
@@ -819,6 +1167,9 @@ func desiredReady(t httpclient.Target, cmd *cobra.Command) error {
 	in, err := gatherReadyInput(cmd, resolveMaxRows)
 	if err != nil {
 		return err
+	}
+	if os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {
+		return proposedReady(t, cmd, in)
 	}
 	if in.claim {
 		return desiredClaimNext(t, cmd, in)
@@ -912,7 +1263,7 @@ func desiredClaimNext(t httpclient.Target, cmd *cobra.Command, in readyInput) er
 	if req.Actor == "" || t.ExpectProjectID == "" {
 		return HandleErrorRespectJSON("claim requires a verified project and actor")
 	}
-	cat, err := bdpcatalog.Reflected()
+	cat, err := bdpcatalog.Runtime()
 	if err != nil {
 		return HandleErrorRespectJSON("%v", err)
 	}
@@ -963,9 +1314,61 @@ func (q desiredCurrentQuerier) Query(_ context.Context, req issueops.QueryReques
 	if req.Limit != nil {
 		args = append(args, arg("limit", *req.Limit))
 	}
-	req.Limit, req.Expression = nil, ""
-	page, err := desiredFetchPage(q.target, "stdlib/query", append(args, arg("options", req)))
+	if os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {
+		var err error
+		args, err = proposedQueryArgs(req)
+		if err != nil {
+			return issueops.IssuePage{}, err
+		}
+	} else {
+		req.Limit, req.Expression = nil, ""
+		args = append(args, arg("options", req))
+	}
+	page, err := desiredFetchPage(q.target, "stdlib/query", args)
 	return issueops.IssuePage{Items: page.Items, HasMore: page.HasMore}, err
+}
+
+func proposedShowRows(ctx context.Context, t httpclient.Target, ids []string) ([]*types.IssueDetails, error) {
+	refs := make([]wire.Ref, 0, len(ids))
+	for _, id := range ids {
+		ref, err := wire.ParseRef(id)
+		if err != nil || ref.ID == "" || ref.Pinned() {
+			return nil, HandleErrorRespectJSON("expected a local, unversioned issue ID")
+		}
+		refs = append(refs, ref)
+	}
+	raw, err := desiredViewRead(ctx, t, "stdlib/show", []wire.CallArgument{arg("scope", nil), arg("refs", refs)})
+	if err != nil {
+		return nil, err
+	}
+	var result struct {
+		Found []struct {
+			Ref      wire.Ref
+			Resource proposedIssueResource
+		}
+		Missing []struct{ Ref wire.Ref }
+	}
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return nil, HandleErrorRespectJSON("%v", err)
+	}
+	if len(result.Missing) > 0 {
+		return nil, HandleErrorRespectJSON("issue %s not found", result.Missing[0].Ref.ID)
+	}
+	if len(result.Found) != len(refs) {
+		return nil, HandleErrorRespectJSON("incomplete stdlib/show response")
+	}
+	rows := make([]*types.IssueDetails, len(refs))
+	for i, hit := range result.Found {
+		if hit.Ref != refs[i] || hit.Resource.ID.ID != refs[i].ID {
+			return nil, HandleErrorRespectJSON("unexpected stdlib/show identity")
+		}
+		row := new(types.IssueDetails)
+		if err := hit.Resource.decode(row); err != nil {
+			return nil, HandleErrorRespectJSON("%v", err)
+		}
+		rows[i] = row
+	}
+	return rows, nil
 }
 
 func desiredShow(t httpclient.Target, cmd *cobra.Command, argv []string) error {
@@ -981,6 +1384,10 @@ func desiredShow(t httpclient.Target, cmd *cobra.Command, argv []string) error {
 	}
 	if in.asOfRef != "" {
 		return HandleErrorRespectJSON("--as-of requires a versioned scope")
+	}
+	proposed := os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1"
+	if proposed && (in.currentMode || in.thread || in.refs || in.children || in.watchMode || in.briefDeps) {
+		return HandleErrorRespectJSON("unsupported proposed show view")
 	}
 	if in.currentMode {
 		if len(in.ids) > 0 {
@@ -1006,6 +1413,14 @@ func desiredShow(t httpclient.Target, cmd *cobra.Command, argv []string) error {
 	omitOut, _ := cmd.Flags().GetBool("no-outbound")
 	var results []any
 	relations := map[string][]*types.IssueWithDependencyMetadata{}
+	var found []*types.IssueDetails
+	if proposed {
+		var err error
+		found, err = proposedShowRows(rootCtx, t, in.ids)
+		if err != nil {
+			return err
+		}
+	}
 	for index, id := range in.ids {
 		ref, err := wire.ParseRef(id)
 		if err != nil {
@@ -1052,13 +1467,29 @@ func desiredShow(t httpclient.Target, cmd *cobra.Command, argv []string) error {
 		}
 		args = append(args, arg("includeComments", req.IncludeComments), arg("includeDependents", req.IncludeDependents && !omitIn && !omit), arg("briefDeps", req.BriefDeps))
 		fetch := func() (*types.IssueDetails, error) {
-			raw, err := desiredViewRead(rootCtx, t, "issue/show", args)
-			if err != nil {
-				return nil, err
-			}
 			var row types.IssueDetails
-			if err := json.Unmarshal(raw, &row); err != nil {
-				return nil, HandleErrorRespectJSON("%v", err)
+			if proposed {
+				row = *found[index]
+				if !req.IncludeComments {
+					row.Comments = nil
+					if row.CommentCount != nil && *row.CommentCount > 0 {
+						omitted := true
+						row.CommentsOmitted = &omitted
+					}
+				}
+				if !req.IncludeDependents {
+					row.Dependents = nil
+					row.UnresolvableDependents = nil
+				}
+			} else {
+				raw, err := desiredViewRead(rootCtx, t, "issue/show", args)
+				if err != nil {
+					return nil, err
+				}
+
+				if err := json.Unmarshal(raw, &row); err != nil {
+					return nil, HandleErrorRespectJSON("%v", err)
+				}
 			}
 			if row.ID != ref.ID {
 				return nil, HandleErrorRespectJSON("unexpected issue id")
@@ -1136,17 +1567,112 @@ func desiredShow(t httpclient.Target, cmd *cobra.Command, argv []string) error {
 	return nil
 }
 
+// A reference alone cannot say whether the member has a record. Never
+// present a nonempty report as partial or manufacture missing issue data.
+func proposedCycleReport(raw json.RawMessage) (issueops.CycleReport, error) {
+	var refs [][]wire.Ref
+	if err := json.Unmarshal(raw, &refs); err != nil {
+		return issueops.CycleReport{}, err
+	}
+	if refs == nil {
+		return issueops.CycleReport{}, fmt.Errorf("missing issue/dep/cycles result")
+	}
+	if len(refs) > 0 {
+		return issueops.CycleReport{}, fmt.Errorf("issue/dep/cycles returned %d cycles as references only. Native output requires member issue details", len(refs))
+	}
+	return issueops.CycleReport{Cycles: []issueops.Cycle{}}, nil
+}
+
+func proposedDepRows(raw json.RawMessage, anchor wire.Ref, direction string) ([]*issueops.RelatedIssue, error) {
+	var edges []json.RawMessage
+	if err := json.Unmarshal(raw, &edges); err != nil {
+		return nil, err
+	}
+	rows := make([]*issueops.RelatedIssue, 0, len(edges))
+	for _, data := range edges {
+		var edge struct {
+			Type string
+			Body struct{ Related proposedIssueResource }
+		}
+		if err := json.Unmarshal(data, &edge); err != nil {
+			return nil, err
+		}
+		kind, ok := strings.CutPrefix(edge.Type, "issue/")
+		row := &issueops.RelatedIssue{DependencyType: types.DependencyType(kind)}
+		if !ok || !row.DependencyType.IsWellKnown() {
+			return nil, fmt.Errorf("unknown dependency type %q", edge.Type)
+		}
+		if err := edge.Body.Related.decode(&row.Issue); err != nil {
+			return nil, fmt.Errorf("missing or invalid related issue: %w", err)
+		}
+		source, target := anchor, wire.Ref{ID: row.ID}
+		if direction == "up" {
+			source, target = target, source
+		}
+		if err := validateDesiredEdgeKind(desiredDepAdd, data, source, target, edge.Type); err != nil {
+			return nil, err
+		}
+		rows = append(rows, row)
+	}
+	return rows, nil
+}
+
+func proposedDepTree(raw json.RawMessage, root string, maxRows int, source string) ([]*types.TreeNode, error) {
+	var rows []struct {
+		Issue               proposedIssueResource
+		Depth               int
+		Parent              *wire.Ref
+		Edge                types.DependencyType
+		Truncated, Repeated bool
+	}
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		return nil, err
+	}
+	if maxRows > 0 && len(rows) > maxRows {
+		return nil, handleMaxRowsError(&storageops.ErrTooManyRows{Found: len(rows), Cap: maxRows, Source: source})
+	}
+	nodes := make([]*types.TreeNode, 0, len(rows))
+	for _, row := range rows {
+		node := &types.TreeNode{Depth: row.Depth, EdgeFromParent: row.Edge, Truncated: row.Truncated, Deduped: row.Repeated}
+		if err := row.Issue.decode(&node.Issue); err != nil {
+			return nil, err
+		}
+		if row.Depth == 0 {
+			if node.ID != root || row.Parent != nil {
+				return nil, fmt.Errorf("mismatched dependency tree root for %s", root)
+			}
+		} else {
+			if row.Depth < 0 || row.Parent == nil || row.Parent.ID == "" || row.Parent.Pinned() {
+				return nil, fmt.Errorf("invalid parent for %s", node.ID)
+			}
+			node.ParentID = row.Parent.ID
+		}
+		nodes = append(nodes, node)
+	}
+	return nodes, nil
+}
+
 func desiredDepRead(t httpclient.Target, cmd *cobra.Command, path string, argv []string) error {
 	flags := cmd.Flags()
+	proposed := os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1"
 	if path == "issue/dep/cycles" {
 		tracks, _ := flags.GetBool("include-tracks")
 		limit, _ := flags.GetInt("limit")
-		raw, err := desiredViewRead(rootCtx, t, path, []wire.CallArgument{arg("includeTracks", tracks)})
+		args := []wire.CallArgument{arg("includeTracks", tracks)}
+		if proposed {
+			args = append(args, arg("limit", 0)) // limit is a rendering cap in native bd.
+		}
+		raw, err := desiredViewRead(rootCtx, t, path, args)
 		if err != nil {
 			return err
 		}
 		var report issueops.CycleReport
-		if err := json.Unmarshal(raw, &report.Cycles); err != nil {
+		if proposed {
+			report, err = proposedCycleReport(raw)
+		} else {
+			err = json.Unmarshal(raw, &report.Cycles)
+		}
+		if err != nil {
 			return HandleErrorRespectJSON("%v", err)
 		}
 		return renderDesiredCycles(report, limit)
@@ -1168,7 +1694,19 @@ func desiredDepRead(t httpclient.Target, cmd *cobra.Command, path string, argv [
 			direction = "down"
 		}
 		kind, _ := flags.GetString("type")
-		raw, err := desiredViewRead(rootCtx, t, path, []wire.CallArgument{arg("refs", refs), arg("direction", direction), arg("type", kind)})
+		args := []wire.CallArgument{arg("refs", refs), arg("direction", direction)}
+		if proposed {
+			if len(refs) != 1 {
+				return HandleErrorRespectJSON("proposed dep list requires one anchor")
+			}
+			if kind != "" {
+				where := map[string]any{"kind": "cond", "condition": bdproute.Condition{"kind": "compare", "field": []string{"type"}, "op": "eq", "value": "issue/" + kind}}
+				args = append([]wire.CallArgument{arg("where", where)}, args...)
+			}
+		} else {
+			args = append(args, arg("type", kind))
+		}
+		raw, err := desiredViewRead(rootCtx, t, path, args)
 		if err != nil {
 			return err
 		}
@@ -1180,7 +1718,12 @@ func desiredDepRead(t httpclient.Target, cmd *cobra.Command, path string, argv [
 			return printDepListEdges(anchors)
 		}
 		var rows []*issueops.RelatedIssue
-		if err := json.Unmarshal(raw, &rows); err != nil {
+		if proposed {
+			rows, err = proposedDepRows(raw, refs[0], direction)
+		} else {
+			err = json.Unmarshal(raw, &rows)
+		}
+		if err != nil {
 			return HandleErrorRespectJSON("%v", err)
 		}
 		return renderDesiredDepRows(rows, argv, direction)
@@ -1205,13 +1748,27 @@ func desiredDepRead(t httpclient.Target, cmd *cobra.Command, path string, argv [
 	if err != nil {
 		return err
 	}
-	args := []wire.CallArgument{arg("ref", refs[0]), arg("direction", direction), arg("maxDepth", depth), arg("status", status), arg("maxRows", cap), arg("maxRowsSource", source)}
+	args := []wire.CallArgument{arg("ref", refs[0]), arg("direction", direction), arg("maxDepth", depth)}
+	if status != "" || !proposed {
+		args = append(args, arg("status", status))
+	}
+	if !proposed {
+		args = append(args, arg("maxRows", cap), arg("maxRowsSource", source))
+	}
 	raw, err := desiredViewRead(rootCtx, t, path, args)
 	if err != nil {
 		return err
 	}
 	var nodes []*types.TreeNode
-	if err := json.Unmarshal(raw, &nodes); err != nil {
+	if proposed {
+		nodes, err = proposedDepTree(raw, refs[0].ID, cap, source)
+	} else {
+		err = json.Unmarshal(raw, &nodes)
+	}
+	if err != nil {
+		if isReportedExit(err) {
+			return err
+		}
 		return HandleErrorRespectJSON("%v", err)
 	}
 	return renderDesiredTree(nodes, argv[0], refs[0].ID, format, issueops.TreeDirection(direction), depth)
@@ -1227,13 +1784,39 @@ func desiredOrphans(t httpclient.Target, cmd *cobra.Command) error {
 	}
 	details, _ := cmd.Flags().GetBool("details")
 	fix, _ := cmd.Flags().GetBool("fix")
-	raw, err := desiredViewRead(rootCtx, t, "issue/orphansRead", args)
-	if err != nil {
-		return err
-	}
 	var in desiredOrphanCandidates
-	if err := json.Unmarshal(raw, &in); err != nil {
-		return HandleErrorRespectJSON("%v", err)
+	if os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {
+		if fix || len(args) > 0 {
+			return HandleErrorRespectJSON("proposed orphans supports unfiltered reads only")
+		}
+		args = []wire.CallArgument{arg("details", details)}
+		raw, err := desiredViewCall(rootCtx, t, "issue/orphans", args, currentActor())
+		if err != nil {
+			return err
+		}
+		var reps []proposedIssueResource
+		if err := json.Unmarshal(raw, &reps); err != nil {
+			return HandleErrorRespectJSON("%v", err)
+		}
+		for i, rep := range reps {
+			issue := new(types.Issue)
+			if err := rep.decode(issue); err != nil {
+				return HandleErrorRespectJSON("%v", err)
+			}
+			if i == 0 && json.Unmarshal(rep.Body["issuePrefix"], &in.Prefix) != nil {
+				return HandleErrorRespectJSON("missing issue prefix")
+			}
+			in.Candidates = append(in.Candidates, issue)
+		}
+	} else {
+		raw, err := desiredViewRead(rootCtx, t, "issue/orphansRead", args)
+		if err != nil {
+			return err
+		}
+
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return HandleErrorRespectJSON("%v", err)
+		}
 	}
 	rows, err := findOrphanedIssuesWithProvider(".", &in)
 	if err != nil {

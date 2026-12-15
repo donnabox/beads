@@ -481,3 +481,24 @@ func TestBDPTypesRefusesLossyName(t *testing.T) {
 		t.Fatalf("expected refusal, not a renamed type: %v", body)
 	}
 }
+
+func TestBDPProposedMounts(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_PROPOSED", "1")
+	s := &Server{}
+	ops := s.bdpPackageOps()
+	for _, p := range []string{"issue/update", "issue/create", "stdlib/list", "ops/config/set"} {
+		if ops[p] == nil {
+			t.Errorf("missing proposed implementation %s", p)
+		}
+	}
+	for _, p := range []string{"issue/createOne", "issue/updateOne", "issue/reclaim", "issue/mol/burn", "issue/mol/squash"} {
+		if ops[p] != nil {
+			t.Errorf("incompatible handler exposed for %s", p)
+		}
+	}
+	for p := range ops {
+		if bdpCatalog().Op(p) == nil {
+			t.Errorf("undeclared handler %s", p)
+		}
+	}
+}
