@@ -256,6 +256,12 @@ func TestAsdesiredProjection(t *testing.T) {
 }
 
 func TestAsdesiredParameters(t *testing.T) {
+	before := serveCmd.Flags().Lookup("json")
+	defer func() {
+		if serveCmd.Flags().Lookup("json") != before {
+			t.Fatal("projection merged inherited --json into native serve flags")
+		}
+	}()
 	tree, err := asdesiredTree(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -268,16 +274,16 @@ func TestAsdesiredParameters(t *testing.T) {
 	for path := range paths {
 		a, _, _ := rootCmd.Find(strings.Fields(path))
 		b, _, _ := tree.Find(strings.Fields(path))
-		flags := func(cmd *cobra.Command) []desiredParameter {
+		flags := func(local *pflag.FlagSet) []desiredParameter {
 			var out []desiredParameter
-			cmd.LocalFlags().VisitAll(func(f *pflag.Flag) {
+			local.VisitAll(func(f *pflag.Flag) {
 				if !f.Hidden && f.Name != "help" && f.Deprecated == "" {
 					out = append(out, desiredParameter{f.Name, f.Shorthand, f.Value.Type(), f.DefValue, f.NoOptDefVal, f.Usage, f.Annotations})
 				}
 			})
 			return out
 		}
-		want, got := flags(a), flags(b)
+		want, got := flags(projectionLocalFlags(a)), flags(b.LocalFlags())
 		if !reflect.DeepEqual(want, got) {
 			t.Errorf("%s: CLI descriptors differ", path)
 		}

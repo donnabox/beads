@@ -18,6 +18,26 @@ import (
 	"github.com/steveyegge/beads/internal/ui"
 )
 
+// projectionLocalFlags reads Cobra's local flags without calling LocalFlags,
+// which permanently merges inherited flags into the native command's Flags().
+// A local shadow has a different identity from the nearest inherited flag.
+func projectionLocalFlags(c *cobra.Command) *pflag.FlagSet {
+	local := pflag.NewFlagSet(c.Name(), pflag.ContinueOnError)
+	c.Flags().VisitAll(func(f *pflag.Flag) {
+		for parent := c.Parent(); parent != nil; parent = parent.Parent() {
+			if inherited := parent.PersistentFlags().Lookup(f.Name); inherited != nil {
+				if inherited == f {
+					return
+				}
+				break
+			}
+		}
+		local.AddFlag(f)
+	})
+	local.AddFlagSet(c.PersistentFlags())
+	return local
+}
+
 // The local CLI overlay covers client options as well as wire parameters.
 // Carry the native value bindings for custom parsers (e.g. repeated --status)
 // and flags backed by command variables, but keep Cobra's parser, name lookup,
@@ -57,8 +77,9 @@ func mountDesiredParameters(top *cobra.Command) error {
 
 		old := leaf.Flags()
 		leaf.ResetFlags()
+		nativeFlags := projectionLocalFlags(native)
 		for _, p := range params {
-			f := native.LocalFlags().Lookup(p.Name)
+			f := nativeFlags.Lookup(p.Name)
 			if f == nil || f.Value.Type() != p.Type {
 				return fmt.Errorf("%s --%s: expected %s binding", path, p.Name, p.Type)
 			}
@@ -141,7 +162,7 @@ func mountDesiredParameters(top *cobra.Command) error {
 				}
 				// Copy only declarations. Even a custom native Value.Set must not
 				// run for an unavailable command.
-				child.LocalFlags().VisitAll(func(f *pflag.Flag) {
+				projectionLocalFlags(child).VisitAll(func(f *pflag.Flag) {
 					if f.Name == "help" || f.Hidden || f.Deprecated != "" || leaf.Flags().Lookup(f.Name) != nil {
 						return
 					}
@@ -189,7 +210,7 @@ func reflectedInventory(top *cobra.Command) []httpapi.ReflectedCommand {
 			row.About = "Reflected CLI"
 			row.Use = "bd reflected"
 		}
-		cmd.LocalFlags().VisitAll(func(f *pflag.Flag) {
+		projectionLocalFlags(cmd).VisitAll(func(f *pflag.Flag) {
 			if f.Hidden || f.Deprecated != "" || f.Name == "help" {
 				return
 			}
