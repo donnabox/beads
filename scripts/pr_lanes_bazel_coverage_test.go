@@ -88,6 +88,16 @@ var bazelPRLaneRCLines = map[string][]string{
 // skips or re-runs tests.
 var bazelPRLaneSteps = map[string]map[string]string{
 	bazelJobName: {
+		"Verify native and projected Core writes without proposed": `set -euo pipefail
+log="$RUNNER_TEMP/core-writes.log"
+bazel test //backend/http:http_test --config=ci ${BAZEL_SOLE_RUN:+"$BAZEL_SOLE_RUN"} ${BAZEL_FRESH:+"$BAZEL_FRESH"} \
+  --test_env=BEADS_TEST_SKIP= --test_env=BEADS_TEST_EMBEDDED_DOLT=1 \
+  --test_env=BEADS_HTTP_TEST_REQUIRED=1 \
+  --test_filter='^TestE2E_CoreWrites$' --test_output=all 2>&1 | tee "$log"
+if grep -q -- '--- SKIP: TestE2E_CoreWrites' "$log"; then exit 1; fi
+for surface in native reflected package; do
+  grep -Fq -- "--- PASS: TestE2E_CoreWrites/$surface (" "$log"
+done`,
 		"Check live reflected operations against the pinned proposed package": `set -euo pipefail
 log="$RUNNER_TEMP/reflected.log"
 bazel test //backend/http:http_test --config=ci ${BAZEL_SOLE_RUN:+"$BAZEL_SOLE_RUN"} ${BAZEL_FRESH:+"$BAZEL_FRESH"} \
@@ -682,8 +692,12 @@ func TestBazelPRLanesArePinned(t *testing.T) {
 		for name, want := range steps {
 			step := job.step(t, name)
 			switch name {
-			case "Check native bd calls against the pinned proposed package", "Check current and projected CLI over the experimental BDP catalog":
-				// Both BDP checks must run on local fork dispatches too.
+			case "Verify native and projected Core writes without proposed",
+				"Check live reflected operations against the pinned proposed package",
+				"Compare live reflected and native requests on independent stores",
+				"Check native bd calls against the pinned proposed package",
+				"Check current and projected CLI over the experimental BDP catalog":
+				// These BDP checks must run on local fork dispatches too.
 				if step.If != "${{ !cancelled() && steps.test.outcome != 'skipped' }}" {
 					t.Errorf("%s step %q must run whenever the main test step runs unless cancelled, got if %q", lane, name, step.If)
 				}
