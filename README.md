@@ -267,10 +267,16 @@ Check each result's `status` before assuming an edit succeeded. A service can
 reject individual updates even when it accepts the request. String choices
 such as `--type human` on `gate create` accept ordinary shell words.
 
-CI checks the live projection against every distinct data operation in the
-native test matrix. It checks discovery, arguments, results, stored effects
-and refusals. Multiple native commands can use the same operation, and
-client-only commands have no corresponding service call.
+CI runs native and live reflected commands against separate copies of the
+same fixture. It compares the full named request and caller provenance for
+80 remote cases and six variants across 52 operations. Each invocation must
+use a fresh key. The projected CLI must discover the operation, print its
+returned value and produce the expected stored effects. A separate live
+suite checks refusals and label enumeration. The native suite also covers
+18 client-only cases that have no corresponding service call.
+
+For proposed writes, including config changes and memory removal, set
+`BEADS_ACTOR` when your environment does not supply an actor.
 
 The earlier local projection experiment uses `BD_EXPERIMENTAL_ASDESIRED=1`
 separately. Its tests exercise a different catalog.

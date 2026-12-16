@@ -171,6 +171,7 @@ type requestCounter struct {
 	proposedSHA256 string // Measured POST only, never the handshake.
 	callStatus     int
 	callBody       []byte
+	callReply      []byte
 	provenance     []string
 	wire           []string // Actual HTTP requests before the BDP-to-v0 translation.
 	mu             sync.Mutex
@@ -182,6 +183,7 @@ func (c *requestCounter) reset() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.capturePath, c.callBody, c.provenance = "", nil, nil
+	c.callReply = nil
 	c.proposedSHA256, c.callStatus = "", 0
 	c.wire = nil
 	c.paths = nil
@@ -249,6 +251,14 @@ func startMaskingProxy(t *testing.T, upstream string, mask func(map[string]any))
 			counter.mu.Lock()
 			defer counter.mu.Unlock()
 			if counter.capturePath != "" && resp.Request.Method == http.MethodPost && resp.Request.URL.Path == counter.capturePath {
+				// Preserve the measured reply for exact generic output comparison.
+				raw, err := io.ReadAll(resp.Body)
+				_ = resp.Body.Close()
+				if err != nil {
+					return err
+				}
+				resp.Body = io.NopCloser(bytes.NewReader(raw))
+				counter.callReply = raw
 				counter.callStatus = resp.StatusCode
 				counter.proposedSHA256 = strings.Join(resp.Header.Values("X-Beads-Proposed-SHA256"), ",")
 			}

@@ -1144,6 +1144,32 @@ jobs:
           [[ $((working + variants)) -eq $((actual + 18)) ]]
           echo "Native bd verified $actual/86 data cases on proposed SHA-256 $digest. Passed $working/98 working cases (including 18 client-side), $variants/6 variants, one client refusal and one server refusal." >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Compare live reflected and native requests on independent stores
+        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/paired.log"
+          bazel test //backend/http:http_test --config=ci ${BAZEL_SOLE_RUN:+"$BAZEL_SOLE_RUN"} ${BAZEL_FRESH:+"$BAZEL_FRESH"} \
+            --test_env=BEADS_TEST_SKIP= --test_env=BEADS_TEST_EMBEDDED_DOLT=1 \
+            --test_env=BEADS_HTTP_TEST_REQUIRED=1 \
+            --test_filter='^TestE2E_ReflectedProposedFrontDoor$' --test_output=all 2>&1 | tee "$log"
+          name=TestE2E_ReflectedProposedFrontDoor
+          if grep -q -- "--- SKIP: $name" "$log"; then exit 1; fi
+          grep -q -- "--- PASS: $name (" "$log"
+          grep -q -- "--- PASS: $name/server-refusal (" "$log"
+          digest=$(sha256sum third_party/bdp/spec/specs/src/packages/proposed/proposed.lumen.md | cut -d' ' -f1)
+          sed -nE "s@.*reflected verified $digest (original|variant) ([^ ]+) ([^ ]+).*@\\1 \\2 \\3@p" "$log" > "$RUNNER_TEMP/paired-records"
+          [[ $(grep -c '^original ' "$RUNNER_TEMP/paired-records") -eq 80 ]]
+          [[ $(grep -c '^variant ' "$RUNNER_TEMP/paired-records") -eq 6 ]]
+          [[ $(cut -d' ' -f3 "$RUNNER_TEMP/paired-records" | sort -u | wc -l) -eq 52 ]]
+          cut -d' ' -f2 "$RUNNER_TEMP/paired-records" | sort > "$RUNNER_TEMP/paired-ids"
+          diff -u "$RUNNER_TEMP/proposed-verified" "$RUNNER_TEMP/paired-ids"
+          for mode in current reflected; do
+            sed -nE "s@.*--- PASS: $name/([^/]+)/$mode .*@\\1@p" "$log" | sort > "$RUNNER_TEMP/paired-$mode"
+            diff -u "$RUNNER_TEMP/paired-ids" "$RUNNER_TEMP/paired-$mode"
+          done
+          echo "Live reflection matched native bd on 80 remote cases and 6 variants across 52 operations at proposed SHA-256 $digest. The native suite checks 18 client-only cases separately." >> "$GITHUB_STEP_SUMMARY"
+
       # Require named passes for both parsers independently of tier selection.
       # Run after equivalence so filtered XML cannot hide missing tests.
       - name: Check current and projected CLI over the experimental BDP catalog

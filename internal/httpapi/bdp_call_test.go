@@ -16,6 +16,37 @@ import (
 	"github.com/steveyegge/beads/issueops"
 )
 
+func TestBDPCallRequestIdempotencyKey(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		key  string
+		want bool
+	}{
+		{"empty", "", false},
+		{"minimum", "a", true},
+		{"alphabet", "AZaz09_-", true},
+		{"maximum", strings.Repeat("A", 256), true},
+		{"too long", strings.Repeat("A", 257), false},
+		{"padding", "a=", false},
+		{"slash", "a/b", false},
+		{"newline", "a\n", false},
+		{"non-ASCII", "café", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := fmt.Sprintf(`{"arguments":{},"idempotencyKey":%q}`, tc.key)
+			var req bdpCallRequest
+			err := json.Unmarshal([]byte(body), &req)
+			if tc.want {
+				if err != nil || req.IdempotencyKey != tc.key {
+					t.Fatalf("decoded key %q, error %v, want %q", req.IdempotencyKey, err, tc.key)
+				}
+			} else if err == nil || err.Error() != "invalid idempotencyKey" {
+				t.Fatalf("want invalid idempotencyKey, got %v", err)
+			}
+		})
+	}
+}
+
 // send posts body to path with headers and returns the status and the raw
 // response body.
 func (ts *testServer) send(t *testing.T, method, path, body string, headers map[string]string) (int, []byte) {

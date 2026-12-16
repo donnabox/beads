@@ -644,7 +644,11 @@ func runAsdesired(ctx context.Context, t httpclient.Target, path string, args []
 	}
 	if write {
 		CheckReadonly(op.CLI)
-		if path != desiredForget && path != desiredConfigSet && path != desiredConfigUnset && strings.TrimSpace(caller) == "" {
+		legacyAnonymous := path == desiredForget || path == desiredConfigSet || path == desiredConfigUnset
+		if legacyAnonymous && catalog.Pack == "proposed" {
+			caller = currentActor()
+		}
+		if (!legacyAnonymous || catalog.Pack == "proposed") && strings.TrimSpace(caller) == "" {
 			return HandleErrorRespectJSON("%s requires an actor", path)
 		}
 		if t.ExpectProjectID == "" {

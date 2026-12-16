@@ -219,6 +219,7 @@ func frontDoorPrepare(ctx context.Context, bin string, f *frontDoorFile, sd *fro
 
 // frontDoorMatrix is one part's server and workspaces.
 type frontDoorMatrix struct {
+	liveInputs map[string]reflectedFrontDoorInput
 	asdesired  string
 	proposed   bool
 	expectedOp string
@@ -662,6 +663,11 @@ func checkProposedList(t *testing.T, id string, raw json.RawMessage) {
 
 func testCatalogFrontDoor(t *testing.T, proposed map[string]string) {
 	t.Helper()
+	testCatalogFrontDoorWithInputs(t, proposed, nil)
+}
+
+func testCatalogFrontDoorWithInputs(t *testing.T, proposed map[string]string, inputs map[string]reflectedFrontDoorInput) {
+	t.Helper()
 	skipUnlessEmbeddedDolt(t)
 	t.Setenv(e2eProtocolEnv, "bdp")
 	f := loadConnectFrontDoor(t)
@@ -853,6 +859,18 @@ func testCatalogFrontDoor(t *testing.T, proposed map[string]string) {
 			t.Fatalf("found %d fixtures, want %d including 18 client-side cases and one refusal", len(cases), want)
 		}
 	}
+	if inputs != nil {
+		if len(inputs) != 86 || len(inputs) != len(proposed) || works != 98 || variants != 6 {
+			t.Fatalf("stale reflected front door fixture inventory")
+		}
+		for id, op := range proposed {
+			in, ok := inputs[id]
+			if !ok || in.Operation != op || len(in.Argv) == 0 {
+				t.Fatalf("missing or mismatched reflected input for %s", id)
+			}
+		}
+		modes = append(modes, "reflected")
+	}
 	// Share only the observed requests, never the backing stores.
 	calls := newFrontDoorCalls()
 	// The two parsers start from independent copies of the same seed.
@@ -860,10 +878,16 @@ func testCatalogFrontDoor(t *testing.T, proposed map[string]string) {
 	for _, mode := range modes {
 		m := prepareFrontDoorMatrix(t, f)
 		m.proposed = proposed != nil
-		if m.proposed {
+		m.liveInputs = inputs
+		if m.proposed && mode != "reflected" {
 			t.Run("server-refusal", m.checkProposedRefusal)
 		}
 		for _, tc := range cases {
+			if inputs != nil && tc.op == "" {
+				// The existing native gate covers 18 local actions and a refusal.
+				// This paired test exercises only actual remote operations.
+				continue
+			}
 			r, ok := byID[tc.id]
 			if tc.id == "gate-create" {
 				r.c.Verify = [][]string{{"show", r.c.Args[3], "--json"}}
@@ -881,6 +905,17 @@ func testCatalogFrontDoor(t *testing.T, proposed map[string]string) {
 			}
 			t.Run(tc.id+"/"+mode, func(t *testing.T) {
 				m.asdesired, m.expectedOp, m.calls = mode, tc.op, calls
+				if mode == "reflected" {
+					t.Cleanup(func() {
+						if !t.Failed() && !t.Skipped() {
+							kind := "original"
+							if variantIDs[tc.id] {
+								kind = "variant"
+							}
+							t.Logf("reflected verified %s %s %s %s", proposedSourceSHA256, kind, tc.id, tc.op)
+						}
+					})
+				}
 				for _, msg := range m.runCase(t, r) {
 					t.Error(msg)
 				}
@@ -1221,10 +1256,16 @@ func (m *frontDoorMatrix) runCase(t *testing.T, r frontDoorRun) []string {
 		}
 		oracle = twin
 	}
+	live := m.asdesired == "reflected"
 	measuring := false
 	run := func(sd *frontDoorSide, args []string) frontDoorResult {
 		t.Helper()
 		env := frontDoorExpand(sd, c.Env)
+		if m.liveInputs != nil && (c.ID == "create" || c.ID == "create-parent" || c.ID == "create-graph") {
+			// Only these create operations declare an owner in their input.
+			// Gate ownership instead comes from the server environment.
+			env = append(env, "GIT_AUTHOR_EMAIL="+matrixOwner)
+		}
 		if measuring && sd == served && m.asdesired != "" {
 			if m.proposed {
 				env = append(env, "BD_EXPERIMENTAL_PROPOSED=1")
@@ -1276,6 +1317,13 @@ func (m *frontDoorMatrix) runCase(t *testing.T, r frontDoorRun) []string {
 		sr, listened = m.runListening(t, served, c)
 	} else {
 		args := c.Args
+		if live {
+			input, ok := m.liveInputs[c.ID]
+			if !ok || input.Operation != m.expectedOp {
+				t.Fatalf("no reflected action for %s", c.ID)
+			}
+			args = append([]string{"reflected", "--json"}, input.Argv...)
+		}
 		if m.asdesired == "projected" {
 			// The paired payload oracle exercises the local Lumen projection.
 			// Live reflection has an additional discovery round trip and its
@@ -1285,18 +1333,20 @@ func (m *frontDoorMatrix) runCase(t *testing.T, r frontDoorRun) []string {
 		measuring = true
 		if m.asdesired != "" && len(c.Verify) > 0 {
 			// A projected write must honor the same local veto before any data call.
-			switch m.expectedOp {
-			case "memory/forget", "issue/dep/remove", "issue/dep/add", "stdlib/link":
-				// These results lack fields the text renderers require.
-				textArgs := make([]string, 0, len(args))
-				for _, word := range args {
-					if word != "--json" {
-						textArgs = append(textArgs, word)
+			if !live {
+				switch m.expectedOp {
+				case "memory/forget", "issue/dep/remove", "issue/dep/add", "stdlib/link":
+					// These results lack fields the text renderers require.
+					textArgs := make([]string, 0, len(args))
+					for _, word := range args {
+						if word != "--json" {
+							textArgs = append(textArgs, word)
+						}
 					}
-				}
-				rejected := run(served, textArgs)
-				if rejected.code != 1 || !strings.Contains(rejected.stderr, "requires --json") {
-					return []string{fmt.Sprintf("unsafe text write: %s", rejected)}
+					rejected := run(served, textArgs)
+					if rejected.code != 1 || !strings.Contains(rejected.stderr, "requires --json") {
+						return []string{fmt.Sprintf("unsafe text write: %s", rejected)}
+					}
 				}
 			}
 			readonlyArgs := append(append([]string(nil), args...), "--readonly")
@@ -1304,7 +1354,7 @@ func (m *frontDoorMatrix) runCase(t *testing.T, r frontDoorRun) []string {
 			counter.mu.Lock()
 			wire := append([]string(nil), counter.wire...)
 			counter.mu.Unlock()
-			if err := checkAsdesiredCall(wire, m.expectedOp, 0); err != nil || refused.code != 1 || !strings.Contains(refused.stderr, "read-only") {
+			if err := checkMatrixRequests(wire, m.expectedOp, 0, live); err != nil || refused.code != 1 || !strings.Contains(refused.stderr, "read-only") {
 				return []string{fmt.Sprintf("readonly must refuse before a data call: %s, wire %v, error %v", refused, wire, err)}
 			}
 			counter.reset()
@@ -1323,6 +1373,7 @@ func (m *frontDoorMatrix) runCase(t *testing.T, r frontDoorRun) []string {
 		requests = append([]string(nil), counter.wire...)
 		body, provenance := counter.callBody, counter.provenance
 		observed, status := counter.proposedSHA256, counter.callStatus
+		reply := counter.callReply
 		counter.capturePath = ""
 		counter.mu.Unlock()
 		if localOnly {
@@ -1363,12 +1414,18 @@ func (m *frontDoorMatrix) runCase(t *testing.T, r frontDoorRun) []string {
 					t.Logf("proposed verified %s %s %s", observed, c.ID, m.expectedOp)
 				}
 			}
+			// record compares the full decoded RC6 envelope with the native
+			// call, excluding only the separately checked per-invocation key.
 			if err := m.calls.record(c.ID, body, provenance); err != nil {
 				failf("%v", err)
+			} else if live {
+				if err := checkReflectedOutput(sr, reply, c.ID == "dep-remove" && len(c.Verify) == 0); err != nil {
+					failf("%v", err)
+				}
 			} else if m.proposed {
 				checkProposedArguments(t, c, m.calls.byCase[c.ID])
 			}
-			if err := checkAsdesiredCall(requests, m.expectedOp, 1); err != nil {
+			if err := checkMatrixRequests(requests, m.expectedOp, 1, live); err != nil {
 				failf("%v; wire: %v", err, requests)
 			}
 		}
@@ -1390,34 +1447,52 @@ func (m *frontDoorMatrix) runCase(t *testing.T, r frontDoorRun) []string {
 	switch c.Class {
 	case classWorks:
 		lr := run(twin, c.Args)
-		if m.asdesired != "" && c.ID == "restore" && !strings.Contains(frontDoorRefusalText(sr), "not compacted") {
-			failf("expected not compacted: %s", sr)
-		}
-		if m.asdesired != "" && c.ID == "comments-list" {
-			if !strings.Contains(sr.stderr, "bd comments <issue-id>") || sr.stderr != lr.stderr {
-				failf("missing or different usage hint: served %q, embedded %q", sr.stderr, lr.stderr)
+		if live {
+			// Native behavior is asserted by the current subtest. Here the
+			// declared generic operation must return its exact value, even for
+			// wrappers like restore (which refuses after a successful show).
+			if lr.code != c.wantExit() {
+				failf("embedded exit %d, want %d", lr.code, c.wantExit())
 			}
-		}
-		if sr.code != c.wantExit() || lr.code != c.wantExit() {
-			failf("exit: served %d, embedded %d, want %d on both\nserved: %s\nembedded: %s", sr.code, lr.code, c.wantExit(), sr, lr)
-			return fails
-		}
-		if c.ExpectStdout != "" && !regexp.MustCompile(c.ExpectStdout).MatchString(sr.stdout) {
-			failf("served stdout does not match expect_stdout %q: %s", c.ExpectStdout, sr)
-		}
-		if d := frontDoorCompare(c, sr.stdout, lr.stdout); d != "" {
-			failf("output parity with the embedded twin (%s): %s", c.compareMode(), d)
+		} else {
+			if m.asdesired != "" && c.ID == "restore" && !strings.Contains(frontDoorRefusalText(sr), "not compacted") {
+				failf("expected not compacted: %s", sr)
+			}
+			if m.asdesired != "" && c.ID == "comments-list" {
+				if !strings.Contains(sr.stderr, "bd comments <issue-id>") || sr.stderr != lr.stderr {
+					failf("missing or different usage hint: served %q, embedded %q", sr.stderr, lr.stderr)
+				}
+			}
+			if sr.code != c.wantExit() || lr.code != c.wantExit() {
+				failf("exit: served %d, embedded %d, want %d on both\nserved: %s\nembedded: %s", sr.code, lr.code, c.wantExit(), sr, lr)
+				return fails
+			}
+			if c.ExpectStdout != "" && !regexp.MustCompile(c.ExpectStdout).MatchString(sr.stdout) {
+				failf("served stdout does not match expect_stdout %q: %s", c.ExpectStdout, sr)
+			}
+			if d := frontDoorCompare(c, sr.stdout, lr.stdout); d != "" {
+				failf("output parity with the embedded twin (%s): %s", c.compareMode(), d)
+			}
 		}
 		if m.asdesired != "" && c.ID == "gate-create" {
 			var created struct{ ID string }
+			var decodeErr error
+			if live {
+				var gate struct{ ID struct{ ID string } }
+				decodeErr = json.Unmarshal([]byte(sr.stdout), &gate)
+				created.ID = gate.ID.ID
+			} else {
+				decodeErr = json.Unmarshal([]byte(sr.stdout), &created)
+			}
 			deps, err := store.GetDependencies(t.Context(), c.Args[3])
-			if json.Unmarshal([]byte(sr.stdout), &created) != nil || created.ID == "" || err != nil || len(deps) != 1 || deps[0].ID != created.ID || deps[0].IssueType != "gate" {
+			if decodeErr != nil || created.ID == "" || err != nil || len(deps) != 1 || deps[0].ID != created.ID || deps[0].IssueType != "gate" {
 				failf("created gate did not block %s: %v", c.Args[3], err)
 			}
 			// Gate IDs are independently minted. Compare the target after
 			// replacing only the ID each side actually printed.
-			var left, right struct{ ID string }
-			if json.Unmarshal([]byte(sr.stdout), &left) != nil || json.Unmarshal([]byte(lr.stdout), &right) != nil || left.ID == "" || right.ID == "" {
+			left := created
+			var right struct{ ID string }
+			if json.Unmarshal([]byte(lr.stdout), &right) != nil || left.ID == "" || right.ID == "" {
 				return append(fails, "gate IDs missing")
 			}
 			a, b := run(served, c.Verify[0]), run(twin, c.Verify[0])
@@ -2292,4 +2367,240 @@ func testReflectedGate(t *testing.T, store *embeddeddolt.EmbeddedDoltStore, run 
 		t.Fatalf("gate closure: %v %v", row, err)
 	}
 
+}
+
+// This is test input, not derived from a native call, response, server
+// advertisement, or CLI implementation. Each row is one expected wire action.
+// Only the parameters after "bd reflected --json" appear in the table.
+// Use GIT_AUTHOR_EMAIL=matrix@example.invalid on both sides of the fixture.
+const matrixOwner = "matrix@example.invalid"
+
+type reflectedFrontDoorInput struct {
+	Operation string
+	Argv      []string
+}
+
+func reflectedFrontDoorInputs() map[string]reflectedFrontDoorInput {
+	j := func(v any) string {
+		b, err := json.Marshal(v)
+		if err != nil {
+			panic(err)
+		}
+		return string(b)
+	}
+	type obj = map[string]any
+	cond := func(c obj) obj { return obj{"kind": "cond", "condition": c} }
+	cmp := func(field, op string, value any) obj {
+		return cond(obj{"kind": "compare", "field": strings.Split(field, "."), "op": op, "value": value})
+	}
+	eq := func(field string, value any) obj { return cmp(field, "eq", value) }
+	not := func(x obj) obj { return obj{"kind": "not", "expr": x} }
+	missing := func(field string) obj { return cond(obj{"kind": "missing", "field": strings.Split(field, ".")}) }
+	all := func(xs ...obj) string { return j(obj{"kind": "all", "of": xs}) }
+
+	closed := eq("body.status", "closed")
+	durable := eq("storageClass", "durable")
+	openTask := eq("type", "issue/task")
+	ephemeral := eq("storageClass", "ephemeral")
+	template := eq("body.isTemplate", true)
+	infra := cmp("type", "in", []string{"issue/agent", "issue/role", "issue/message"})
+	ordinary := []obj{not(eq("body.pinned", true)), not(template), not(eq("type", "issue/gate")), not(infra), not(ephemeral)}
+	defaultStatus := not(cmp("body.status", "in", []string{"closed", "pinned"}))
+	listWhere := func(first obj, extra ...obj) string {
+		terms := append([]obj{first}, ordinary...)
+		return all(append(terms, extra...)...)
+	}
+	planNode := func(key, typ, id, title string) obj {
+		return obj{"key": key, "type": typ, "body": obj{"id": id, "title": title, "owner": matrixOwner}}
+	}
+	graph := j(obj{
+		"nodes": []obj{planNode("g", "issue/epic", "e2e-ngraph", "FD graph root"), planNode("g.1", "issue/task", "e2e-ngraph.1", "FD graph step")},
+		"edges": []obj{{"type": "issue/parent-child", "source": "g.1", "target": "g"}},
+	})
+	owner := j(obj{"owner": matrixOwner})
+	subgraph := j(obj{"include": []string{"/body/subgraph"}})
+	in := func(op string, argv ...string) reflectedFrontDoorInput { return reflectedFrontDoorInput{op, argv} }
+	config := func() reflectedFrontDoorInput { return in("ops/config/list", "config", "list") }
+	prime := func() reflectedFrontDoorInput {
+		return in("memory/prime", "prime", "--maxMemories", "0", "--maxMemoryChars", "0", "--mcp=false", "--memoriesOnly")
+	}
+	return map[string]reflectedFrontDoorInput{
+		"ado-status":                config(),
+		"assign":                    in("issue/assign", "assign", "e2e-tassign", "bob"),
+		"blocked":                   in("issue/blocked", "blocked"),
+		"children":                  in("stdlib/children", "children", "e2e-fdepic", "--where", all(ordinary...)),
+		"close":                     in("issue/close", "close", "e2e-tclose", "--reason", "Closed"),
+		"codex-hook-session-start":  prime(),
+		"comment":                   in("stdlib/comment", "comment", "e2e-tcomment", "hello"),
+		"comments":                  in("stdlib/comments", "comments", "e2e-fdalpha"),
+		"comments-add":              in("stdlib/comment", "comment", "e2e-tcomments", "hello there"),
+		"config-get":                in("ops/config/get", "config", "get", "issue_prefix"),
+		"config-list":               config(),
+		"config-set":                in("ops/config/set", "config", "set", "fd.set", "x"),
+		"config-show":               config(),
+		"config-unset":              in("ops/config/unset", "config", "unset", "fd.unset"),
+		"count":                     in("stdlib/count", "count", "--where", j(durable)),
+		"count-all":                 in("stdlib/count", "count"),
+		"count-filtered":            in("stdlib/count", "count", "--where", all(durable, eq("body.status", "open"), openTask), "--groupBy", "body", "--groupBy", "priority"),
+		"create":                    in("issue/create", "create-issue", "FD created", "--type", "issue/task", "--status", "open", "--id", j(obj{"kind": "exact", "value": "e2e-ncreate"}), "--properties", owner),
+		"create-graph":              in("stdlib/createGraph", "createGraph", "--plan", graph),
+		"create-parent":             in("issue/create", "create-issue", "FD child of the epic", "--type", "issue/task", "--status", "open", "--parent", "e2e-fdepic", "--properties", owner),
+		"cursor-hook-session-start": prime(),
+		"delete":                    in("stdlib/delete", "delete", "e2e-tdelete", "--dryRun=false"),
+		"delete-dry-run":            in("stdlib/delete", "delete", "e2e-tdelprev", "--dryRun=true"),
+		"dep-add":                   in("issue/dep/add", "dep", "add", "e2e-tdepadd", "e2e-fdbravo"),
+		"dep-cycles":                in("issue/dep/cycles", "dep", "cycles", "--includeTracks=false", "--limit", "0"),
+		"dep-list":                  in("issue/dep/list", "dep", "list", "e2e-fdblocked", "--direction", "down"),
+		"dep-remove":                in("issue/dep/remove", "dep", "remove", "e2e-tdeprm", "e2e-fdbravo"),
+		"dep-tree":                  in("issue/dep/tree", "dep", "tree", "e2e-fdblocked", "--direction", "down", "--maxDepth", "50"),
+		"export":                    in("stdlib/export", "export", "--where", all(not(ephemeral), not(template), not(infra)), "--includeMemories=false"),
+		"forget":                    in("memory/forget", "forget", "fdforget"),
+		"gate-add-waiter":           in("issue/gate/addWaiter", "gate", "add-waiter", "e2e-tgate1", "fdwaiter"),
+		"gate-check":                in("issue/gate/list", "gate", "list", "--limit", "100", "--where", all(not(closed), not(template))),
+		"gate-create":               in("issue/gate/create", "gate", "create", "--blocks", "e2e-tgateblk", "--type", "human", "--title", "FD human gate"),
+		"gate-discover":             in("issue/gate/list", "gate", "list", "--limit", "0", "--where", all(not(closed))),
+		"gate-list":                 in("issue/gate/list", "gate", "list", "--limit", "50", "--where", all(not(closed))),
+		"gate-resolve":              in("issue/update", "update-issue", "e2e-tgate2", "--precondition", j(eq("type", "issue/gate")["condition"]), "--status", "closed"),
+		"gate-show":                 in("stdlib/show", "show", "e2e-fdgate"),
+		"github-status":             config(),
+		"gitlab-status":             config(),
+		"heartbeat":                 in("issue/heartbeat", "heartbeat", "e2e-theartbeat"),
+		"human-dismiss":             in("issue/close", "close", "e2e-thumand", "--reason", "Dismissed", "--force"),
+		"label-add":                 in("stdlib/label/add", "label", "add", "e2e-tlabadd", "fd:added"),
+		"label-list":                in("stdlib/label/list", "label", "list", "e2e-fdalpha"),
+		"label-remove":              in("stdlib/label/remove", "label", "remove", "e2e-tlabrm", "fd:rm"),
+		"link":                      in("stdlib/link", "link", "e2e-tlink1", "e2e-tlink2"),
+		"list":                      in("stdlib/list", "list", "--limit", "0", "--where", listWhere(defaultStatus)),
+		"list-filtered":             in("stdlib/list", "list", "--limit", "3", "--sort", j(obj{"field": []string{"id", "id"}, "direction": "asc"}), "--where", listWhere(cmp("body.status", "in", []string{"open"}), openTask, missing("body.assignee"))),
+		"list-label-view":           in("stdlib/list", "list", "--limit", "0", "--where", listWhere(defaultStatus, cmp("id.id", "in", []string{"e2e-tclose"}))),
+		"memories":                  in("stdlib/list", "list", "--where", j(eq("type", "memory/memory"))),
+		"mol-burn":                  in("issue/mol/burn", "mol", "burn", "e2e-tburn", "--force"),
+		"mol-current":               in("stdlib/show", "show", "e2e-fdmol", "--select", subgraph),
+		"mol-distill":               in("stdlib/show", "show", "e2e-fdepic", "--select", subgraph),
+		"mol-progress":              in("issue/mol/progress", "mol", "progress", "e2e-fdmol"),
+		"mol-show":                  in("stdlib/show", "show", "e2e-fdmol", "--select", subgraph),
+		"mol-squash":                in("issue/mol/squash", "mol", "squash", "e2e-tsquash"),
+		"notion-status":             config(),
+		"orphans":                   in("issue/orphans", "orphans", "--details=false"),
+		"ping":                      in("ops/ping", "ping"),
+		"prime":                     prime(),
+		"promote":                   in("issue/promote", "promote", "e2e-tpromote"),
+		"prune-dry-run":             in("stdlib/list", "list", "--where", all(durable, closed, missing("body.wispType"), cond(obj{"kind": "matches", "field": []string{"id", "id"}, "pattern": "*", "using": "glob"}))),
+		"purge-dry-run":             in("issue/purge", "purge", "--force=false"),
+		"query":                     in("stdlib/query", "query", "status=open", "--limit", "0"),
+		"ready":                     in("issue/ready", "ready", "--limit", "0", "--sort", "priority"),
+		"ready-mol":                 in("issue/ready", "ready", "--mol", "e2e-fdmol"),
+		"recall":                    in("memory/recall", "recall", "fdmem"),
+		"reclaim":                   in("issue/reclaim", "reclaim", "--olderThan", "PT600S"),
+		"recompute-blocked":         in("issue/recomputeBlocked", "recompute-blocked"),
+		"remember":                  in("memory/remember", "remember", "FD remembered", "--key", "fdremember"),
+		"reopen":                    in("issue/reopen", "reopen", "e2e-treopen"),
+		"restore":                   in("stdlib/show", "show", "e2e-trestore"),
+		"search":                    in("stdlib/search", "search", "alpha", "--limit", "50"),
+		"set-state":                 in("issue/setState", "set-state", "e2e-tstate", "mode=fast"),
+		"set-state-reason":          in("issue/setState", "set-state", "e2e-tstate", "mode=slow", "--reason", "waiting for review"),
+		"show":                      in("stdlib/show", "show", "e2e-fdalpha"),
+		"show-text":                 in("stdlib/show", "show", "e2e-fdalpha"),
+		"state":                     in("issue/state", "state", "e2e-fdalpha", "mode"),
+		"state-list":                in("stdlib/label/list", "label", "list", "e2e-fdalpha"),
+		"stats":                     in("issue/status", "status"),
+		"status":                    in("issue/status", "status"),
+		"statuses":                  config(),
+		"todo-done":                 in("issue/close", "close", "e2e-ttodo", "--reason", "Completed", "--force"),
+		"types":                     in("stdlib/types", "types"),
+		"update":                    in("issue/update", "update-issue", "e2e-tupdate", "--priority", "1"),
+		"update-claim":              in("issue/update", "update-issue", "e2e-tclaim", "--claim"),
+		"where":                     config(),
+	}
+}
+
+func checkMatrixRequests(wire []string, op string, want int, live bool) error {
+	if !live {
+		return checkAsdesiredCall(wire, op, want)
+	}
+	discovered := false
+	var data []string
+	for _, req := range wire {
+		switch req {
+		case "POST /v-bdp/sys/packages/stdlib/reflect/-/call":
+			if discovered {
+				return fmt.Errorf("duplicate discovery")
+			}
+			discovered = true
+			continue
+		case "POST /v-bdp/sys/packages/" + op + "/-/call":
+			if !discovered {
+				return fmt.Errorf("data call before discovery")
+			}
+		}
+		data = append(data, req)
+	}
+	if !discovered && want != 0 {
+		return fmt.Errorf("missing live discovery")
+	}
+	return checkAsdesiredCall(data, op, want)
+}
+
+// A generic success prints just Reply.outcome.value. The response is captured
+// from the same request, without rebuilding it from the native renderer.
+// Compare the full value, including nulls, nested arrays, order and numbers.
+func checkReflectedOutput(sr frontDoorResult, raw []byte, removed bool) error {
+	if removed {
+		// Generic fault output is the complete outcome. Its problem is nested.
+		var fault struct {
+			Kind    string
+			Problem struct {
+				Code   string
+				Status int
+				Retry  string
+			}
+		}
+		var response struct{ Outcome json.RawMessage }
+		if sr.code != 4 || json.Unmarshal([]byte(sr.stdout), &fault) != nil || fault.Kind != "fault" ||
+			fault.Problem.Code != "resource-not-found" || fault.Problem.Status != 404 || fault.Problem.Retry != "never" ||
+			json.Unmarshal(raw, &response) != nil {
+			return fmt.Errorf("expected resource-not-found on repeated removal")
+		}
+		return compareReflectedJSON(sr.stdout, response.Outcome)
+	}
+	var reply struct {
+		Outcome struct {
+			Kind  string
+			Value json.RawMessage
+		}
+	}
+	if sr.code != 0 || json.Unmarshal(raw, &reply) != nil || reply.Outcome.Kind != "success" || len(reply.Outcome.Value) == 0 || !json.Valid([]byte(sr.stdout)) {
+		return fmt.Errorf("expected successful generic JSON, exit %d", sr.code)
+	}
+	return compareReflectedJSON(sr.stdout, reply.Outcome.Value)
+}
+
+func compareReflectedJSON(stdout string, value json.RawMessage) error {
+	parse := func(s string) (any, error) {
+		dec := json.NewDecoder(strings.NewReader(s))
+		dec.UseNumber()
+		var v any
+		err := dec.Decode(&v)
+		return v, err
+	}
+	got, err := parse(stdout)
+	if err != nil {
+		return err
+	}
+	want, err := parse(string(value))
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(got, want) {
+		return fmt.Errorf("stdout differs from the complete live response value")
+	}
+	return nil
+}
+
+// Separate from TestE2E_ProposedFrontDoor. This test compares remote calls
+// and persisted effects, not the native wrapper's formatting or local actions.
+func TestE2E_ReflectedProposedFrontDoor(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_PROPOSED", "1")
+	t.Setenv("BD_EXPERIMENTAL_ASDESIRED", "")
+	testCatalogFrontDoorWithInputs(t, proposedNativeCases(), reflectedFrontDoorInputs())
 }

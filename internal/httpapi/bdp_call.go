@@ -302,7 +302,7 @@ func (req *bdpCallRequest) UnmarshalJSON(data []byte) error {
 	if v.Arguments == nil || fields["idempotencyKey"] == nil {
 		return errors.New("a Request requires arguments and idempotencyKey")
 	}
-	if !bdpKeyPattern.MatchString(v.IdempotencyKey) {
+	if !validBDPIdempotencyKey(v.IdempotencyKey) {
 		return errors.New("invalid idempotencyKey")
 	}
 	*req = v
@@ -899,7 +899,20 @@ func bdpNewCallID() string {
 	return base64.RawURLEncoding.EncodeToString(b[:])
 }
 
-var bdpKeyPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,256}$`)
+// Check the bounded ASCII alphabet directly. Compiling a counted repetition
+// at package init expands all 256 copies on every bd invocation.
+func validBDPIdempotencyKey(key string) bool {
+	if len(key) == 0 || len(key) > 256 {
+		return false
+	}
+	for i := 0; i < len(key); i++ {
+		c := key[i]
+		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
 
 // Compound operations can write several records before returning a failure.
 // Reserve the key before dispatch and publish a complete reply before trying
