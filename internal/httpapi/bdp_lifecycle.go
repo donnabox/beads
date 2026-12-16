@@ -266,6 +266,16 @@ func (s *Server) bdpCreateOne(r *http.Request, c *bdpPkgCall) (any, error) {
 		for _, k := range c.order {
 			switch k {
 			case "scope", "body", "title", "type", "priority", "parent", "requestedId", "force", "noInheritLabels":
+			case "waitsForGate":
+				// The projection supplies the default even when no waitsFor
+				// edge is requested. Only that inert default is supported.
+				var gate string
+				if err := c.decode(k, &gate); err != nil {
+					return nil, err
+				}
+				if gate != "all-children" || c.has("waitsFor") {
+					return nil, bdpInvalid(k, "unsupported wait gate")
+				}
 			case "status", "description", "design", "notes", "labels", "assignee", "ephemeral", "metadata":
 				value := map[string]json.RawMessage{k: c.raw(k)}
 				raw, err := json.Marshal(value)

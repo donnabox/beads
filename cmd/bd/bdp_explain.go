@@ -14,7 +14,6 @@ import (
 
 	"github.com/steveyegge/beads/internal/bdproute"
 	"github.com/steveyegge/beads/internal/httpclient"
-	"github.com/steveyegge/beads/internal/httpclient/wire"
 )
 
 // bd bdp explain: what bd would send for one command line of its five core
@@ -79,7 +78,6 @@ Examples:
 		if err != nil {
 			return bdpLocalError("%v", err)
 		}
-		profile.ListAsOperation = routedListAsOperation()
 		line := explainLine(args)
 		if err := explainPrint(os.Stdout, mode, line, profile, plan, bdproute.Choose(plan, profile)); err != nil {
 			return bdpLocalError("printing the explanation: %v", err)
@@ -192,28 +190,11 @@ func explainCommandLine(command string, args []string) (flags []string, ids int,
 // capabilities, and the operations it reflects. A service with no reflect
 // is profiled without one.
 func explainProfile(ctx context.Context, conn *httpclient.Conn, serverURL string) (bdproute.Profile, error) {
-	core, err := conn.CoreCapabilities(ctx)
+	rec, err := discoverRoutedProfile(ctx, conn, serverURL)
 	if err != nil {
 		return bdproute.Profile{}, err
 	}
-	res, err := conn.Call(ctx, reflectOp, []wire.CallArgument{{Name: "memberType", Value: "operation"}})
-	if err != nil {
-		return bdproute.Profile{}, err
-	}
-	if res.Kind != "success" {
-		return bdproute.NewProfile(serverURL, core, false, nil), nil
-	}
-	var o struct {
-		Value []reflectedMember `json:"value"`
-	}
-	if err := json.Unmarshal(res.Outcome, &o); err != nil {
-		return bdproute.Profile{}, fmt.Errorf("%s at %s answered a value that is not a list of package members: %v", reflectOp, serverURL, err)
-	}
-	members := make([]bdproute.Member, 0, len(o.Value))
-	for _, m := range o.Value {
-		members = append(members, bdproute.Member{Authority: m.PackageAuthority.ID, Name: m.MemberName})
-	}
-	return bdproute.NewProfile(serverURL, core, true, members), nil
+	return rec.profile(), nil
 }
 
 // explainPrint writes the explanation in the output mode.
@@ -245,6 +226,9 @@ func explainPrint(w io.Writer, mode, line string, profile bdproute.Profile, plan
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintf(tw, "  primitives\t%s\n", list(profile.Primitives))
 	fmt.Fprintf(tw, "  reflect\t%s\n", reflect)
+	if len(profile.CoreWrites) > 0 {
+		fmt.Fprintf(tw, "  Core operations\t%s\n", list(profile.CoreWrites))
+	}
 	fmt.Fprintf(tw, "  issue model\t%s\n", profile.Model)
 	fmt.Fprintf(tw, "  stdlib operations\t%s\n", list(profile.Stdlib))
 	fmt.Fprintf(tw, "  issue operations\t%s\n", list(profile.Issue))

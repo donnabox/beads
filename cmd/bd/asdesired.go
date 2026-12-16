@@ -235,7 +235,7 @@ func init() {
 			return nil
 		},
 	})
-	if !asdesiredEnabled() {
+	if !asdesiredEnabled() && os.Getenv("BD_EXPERIMENTAL_CORE_WRITES") != "1" {
 		return
 	}
 	bdpClassify(bdpClassBDP, "", bdpcatalog.ReflectedPack)
@@ -615,6 +615,8 @@ func runAsdesired(ctx context.Context, t httpclient.Target, path string, args []
 	operation := lifecycleMember(catalog, path)
 	if catalog.Pack == "proposed" {
 		switch path {
+		case desiredDepAdd, desiredLink:
+			args = append(args, arg("type", "blocks"))
 		case desiredRemember:
 			operation = "memory/remember"
 			args = []wire.CallArgument{arg("text", body), arg("key", key)}
@@ -1039,7 +1041,7 @@ func withConnectedScope(op *bdpcatalog.Operation, args []wire.CallArgument) []wi
 }
 
 func proposedMemoryArgs() []wire.CallArgument {
-	return []wire.CallArgument{arg("scope", nil), arg("where", map[string]any{"kind": "cond", "condition": map[string]any{"kind": "compare", "field": []string{"type"}, "op": "eq", "value": "memory/memory"}})}
+	return []wire.CallArgument{arg("scope", nil), arg("limit", 0), arg("where", map[string]any{"kind": "cond", "condition": map[string]any{"kind": "compare", "field": []string{"type"}, "op": "eq", "value": "memory/memory"}})}
 }
 
 func decodeDesiredMemories(raw json.RawMessage) (map[string]string, error) {

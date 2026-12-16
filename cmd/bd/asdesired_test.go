@@ -624,3 +624,99 @@ func TestAsdesiredLiteralChoices(t *testing.T) {
 		t.Error("mixed union accepted a bare word")
 	}
 }
+
+func TestLiveDeleteDefault(t *testing.T) {
+	catalog, err := bdpcatalog.Proposed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var member map[string]json.RawMessage
+	if err := json.Unmarshal(catalog.Op("stdlib/delete").Member, &member); err != nil {
+		t.Fatal(err)
+	}
+	member["id"] = json.RawMessage(`{"id":"sys/packages/stdlib/delete"}`)
+	data, err := json.Marshal(member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, qualified := range []bool{false, true} {
+		for _, flag := range []string{"", "--dryRun=true", "--dryRun=false"} {
+			t.Run(fmt.Sprintf("qualified=%t/%s", qualified, flag), func(t *testing.T) {
+				rows, err := operationDeclarations([]json.RawMessage{data}, qualified)
+				if err != nil {
+					t.Fatal(err)
+				}
+				argv := []string{"delete", "demo-one"}
+				if qualified {
+					argv = append([]string{"stdlib"}, argv...)
+				}
+				if flag != "" {
+					argv = append(argv, flag)
+				}
+				calls := 0
+				tree, err := buildLiveTree(rows, func(route string, args []wire.CallArgument, safe bool) (*wire.CallResult, error) {
+					calls++
+					got := map[string]any{}
+					for _, a := range args {
+						got[a.Name] = a.Value
+					}
+					b, err := json.Marshal(got)
+					want := fmt.Sprintf(`{"dryRun":%t,"refs":[{"id":"demo-one"}]}`, flag != "--dryRun=false")
+					if err != nil || route != "stdlib/delete" || safe || string(b) != want {
+						t.Fatalf("%s %s want %s: %v", route, b, want, err)
+					}
+					return &wire.CallResult{Kind: "success", Outcome: json.RawMessage(`{"value":[]}`)}, nil
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				tree.SetArgs(argv)
+				if err := tree.Execute(); err != nil || calls != 1 {
+					t.Fatalf("calls=%d err=%v", calls, err)
+				}
+			})
+		}
+	}
+}
+
+func TestLiveReferenceStream(t *testing.T) {
+	for _, stdin := range []string{"", "demo-b\r\ndemo-a\n"} {
+		for _, qualified := range []bool{true, false} {
+			raw := json.RawMessage(`{"id":{"id":"sys/packages/sample/check"},"type":"operation","body":{"safe":true,"signature":{"parameters":[{"name":"refs","type":{"kind":"array","element":{"kind":"ref"}},"metadata":{"extern":{"cli":{"source":{"stdin":true}}}}},{"name":"flags","type":{"kind":"scalar","of":"bool"}}]}}}`)
+			members, err := operationDeclarations([]json.RawMessage{raw}, qualified)
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			tree, err := buildLiveTree(members, func(route string, args []wire.CallArgument, safe bool) (*wire.CallResult, error) {
+				calls++
+				if stdin == "" {
+					if len(args) != 1 || args[0].Name != "flags" || args[0].Value != true {
+						t.Fatalf("empty stdin: %v", args)
+					}
+				} else {
+					if len(args) != 2 || args[0].Name != "refs" || args[1].Value != true {
+						t.Fatalf("arguments: %v", args)
+					}
+					b, err := json.Marshal(args[0].Value)
+					if err != nil || string(b) != `[{"id":"demo-b"},{"id":"demo-a"}]` {
+						t.Fatalf("refs %s %v", b, err)
+					}
+				}
+				return &wire.CallResult{Kind: "success", Outcome: json.RawMessage(`{"value":[]}`)}, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			tree.SetIn(strings.NewReader(stdin))
+			argv := []string{"check", "--flags=true"}
+			if qualified {
+				argv = append([]string{"sample"}, argv...)
+			}
+			tree.SetArgs(argv)
+			if err := tree.Execute(); err != nil || calls != 1 {
+				t.Fatalf("calls=%d err=%v", calls, err)
+			}
+		}
+	}
+}

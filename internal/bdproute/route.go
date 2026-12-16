@@ -243,6 +243,21 @@ func Choose(p Plan, pr Profile) Route {
 	if len(p.Unknown) > 0 {
 		return Route{Refused: []string{"no routing rule for " + dashed(p.Unknown) + " (a flag the table does not know)"}}
 	}
+	if op := pr.CoreWrite(p.Command, p.IDs); op != "" {
+		if !pr.Offers("call") {
+			return Route{Refused: []string{op + " requires call"}}
+		}
+		for _, f := range p.flags {
+			r := Rules[p.Command][f]
+			if p.Command == "create" && f == "dry-run" {
+				return Route{Refused: []string{"core/create does not support --dry-run"}}
+			}
+			if r.Class != Primitive && r.Class != ClientOnly && !r.Managed {
+				return Route{Refused: []string{fmt.Sprintf("%s cannot carry --%s: %s", op, f, r.Why)}}
+			}
+		}
+		return Route{Carrier: "call " + op}
+	}
 	if pr.Model == ModelAsBuilt {
 		return Route{Carrier: "as-built", With: []string{"the whole command through sys/packages/asbuilt, as today"}}
 	}

@@ -8,6 +8,11 @@ go_library(
         "types.go",
     ],
     embedsrcs = [
+        "core/PIN",
+        "core/core.schema.json",
+        "core/issue.schema.json",
+        "core/members.json",
+        "core/types.json",
         "experimental/asdesired/PIN",
         "experimental/asdesired/asdesired.lumen.md",
         "experimental/asdesired/asdesired.members.json",

@@ -1,0 +1,35 @@
+{
+  "core/create": {
+    "parameters": {
+      "type": "PathString",
+      "authority": "Authority | null",
+      "body": "any",
+      "metadata": "Metadata",
+      "requestedId": "RequestedId"
+    },
+    "returns": "rep<any>"
+  },
+  "core/update": {
+    "parameters": {
+      "target": "unpinned<any>",
+      "type": "PathString | null",
+      "authority": "Authority | null",
+      "body": "Edit<any>",
+      "metadata": "Edit<Metadata>",
+      "ifRevision": "Rev",
+      "precondition": "Filter",
+      "upsert": "bool"
+    },
+    "returns": "rep<any>"
+  },
+  "core/delete": {
+    "parameters": {
+      "target": "unpinned<any>",
+      "ifRevision": "Rev",
+      "precondition": "Filter",
+      "cascade": "bool",
+      "dryRun": "bool"
+    },
+    "returns": "DeleteResult"
+  }
+}

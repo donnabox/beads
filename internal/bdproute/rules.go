@@ -176,7 +176,7 @@ func init() {
 		"dry-run")
 	add("delete", Rule{Class: Primitive, Step: retire, Needs: []string{"delete.ifRevision"}, Why: "If-Match on the one delete"},
 		"if-revision")
-	add("delete", Rule{Class: Primitive, Step: retire, Why: "the confirmation gate, plus Core cascade=true: reap the edges that would otherwise block the delete"},
+	add("delete", Rule{Class: Primitive, Step: retire, Why: "confirm deletion without granting cascade consent"},
 		"force")
 	add("delete", Rule{Class: Issue, Step: act, Carrier: CarrierUndeclared, Why: "also delete the parent-child descendants; Core cascade reaps edges, never the issues at their far end"},
 		"cascade")

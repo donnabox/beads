@@ -1151,6 +1151,12 @@ func bindLifecycleCreate(cmd *cobra.Command, op *bdpcatalog.Operation, words []s
 	add("title", row.Title)
 	if op.Path == "issue/create" {
 		add("type", "issue/"+string(row.IssueType))
+		if waits == nil {
+			add("waitsForGate", "all-children")
+		}
+		if in.priorityDefault {
+			add("priority", 2)
+		}
 	} else {
 		add("type", row.IssueType)
 	}

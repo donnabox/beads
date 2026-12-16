@@ -331,3 +331,64 @@ func TestProposedArrayMinimum(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCoreWritesCatalog(t *testing.T) {
+	checkCatalogPin(t, "core")
+	t.Setenv("BD_EXPERIMENTAL_CORE_WRITES", "1")
+	t.Setenv("BD_EXPERIMENTAL_PROPOSED", "1") // no fallback even with both switches
+	c, err := Runtime()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Pack != "core" || c.Commit != "bd9cc8fbb66669b0cf943597a342fcc75f5a490e" || len(c.Ops()) != 3 {
+		t.Fatalf("unexpected profile %s %s %d", c.Pack, c.Commit, len(c.Ops()))
+	}
+	for _, typ := range []string{"Task", "Issue", "Duration", "CallerProvenance"} {
+		if !c.Declares(typ) {
+			t.Fatalf("missing %s", typ)
+		}
+	}
+	for _, verb := range []string{"create", "update", "delete"} {
+		op := c.Op("core/" + verb)
+		if op == nil || op.Param("scope") != nil || op.Safe {
+			t.Fatalf("invalid %s operation: %+v", verb, op)
+		}
+		if err := c.ValidateType("Resource", op.Member); err != nil {
+			t.Fatalf("%s resource: %v", verb, err)
+		}
+		var member struct {
+			ID   struct{ ID, Rev string }
+			Type string
+			Body json.RawMessage
+		}
+		if err := json.Unmarshal(op.Member, &member); err != nil {
+			t.Fatal(err)
+		}
+		if member.ID.ID != "sys/packages/"+op.Path || member.ID.Rev != c.Commit || member.Type != "package/Operation" {
+			t.Fatalf("%s has wrong identity %v %s", verb, member.ID, member.Type)
+		}
+		if err := c.ValidateType("Operation", member.Body); err != nil {
+			t.Fatalf("%s operation: %v", verb, err)
+		}
+	}
+	for _, test := range []struct {
+		name, arg, value string
+		valid            bool
+	}{
+		{"update", "target", `{"id":"one","rev":"now"}`, false},
+		{"delete", "target", `{"id":"one"}`, true},
+		{"delete", "dryRun", "false", true},
+		{"update", "body", `{"kind":"replace","value":7}`, true},
+		{"update", "metadata", `{"kind":"replace","value":7}`, false},
+		{"update", "metadata", `{"kind":"replace","value":{}}`, true},
+	} {
+		op := c.Op("core/" + test.name)
+		p := op.Param(test.arg)
+		if p == nil {
+			t.Fatalf("%s missing %s", op.Path, test.arg)
+		}
+		if err := op.Validate(p, json.RawMessage(test.value)); (err == nil) != test.valid {
+			t.Fatalf("%s %s %s expected valid=%v, err=%v", op.Path, test.arg, test.value, test.valid, err)
+		}
+	}
+}

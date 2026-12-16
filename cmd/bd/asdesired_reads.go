@@ -646,7 +646,7 @@ func proposedPrunePreview(t httpclient.Target, cmd *cobra.Command, words []strin
 		cond(bdproute.Condition{"kind": "matches", "field": []string{"id", "id"}, "pattern": pattern, "using": "glob"}),
 	}}
 	var meta map[string]json.RawMessage
-	raw, err := desiredViewCallWithMetadata(rootCtx, t, "stdlib/list", []wire.CallArgument{arg("scope", nil), arg("where", where)}, "", &meta)
+	raw, err := desiredViewCallWithMetadata(rootCtx, t, "stdlib/list", []wire.CallArgument{arg("scope", nil), arg("limit", 0), arg("where", where)}, "", &meta)
 	if err != nil {
 		return err
 	}
@@ -1159,7 +1159,7 @@ func proposedReady(t httpclient.Target, cmd *cobra.Command, in readyInput) error
 		if err != nil {
 			return HandleErrorRespectJSON("%v", err)
 		}
-		args = append(args, arg("mol", ref))
+		args = append(args, arg("mol", ref), arg("limit", 100), arg("sort", "priority"))
 	} else {
 		if in.IncludeDeferred {
 			args = append(args, arg("includeDeferred", true))

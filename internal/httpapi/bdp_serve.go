@@ -146,7 +146,6 @@ func (s *Server) bdpMounts() []mount {
 		{pattern: "GET " + BDPMountPath, handler: discovery, bdpOp: "bdpDiscovery"},
 		{pattern: "GET " + BDPMountPath + "/{$}", handler: discovery, bdpOp: "bdpDiscovery"},
 		{pattern: "GET " + BDPMountPath + "/sys/capabilities", handler: s.bdpRoute("bdpGetCapabilities", s.bdpCapabilities), bdpOp: "bdpGetCapabilities"},
-		{pattern: "POST " + BDPMountPath + "/" + bdpCallPrefix + "{op}/-/call", handler: s.bdpRoute("bdpCall", s.bdpCall), bdpOp: "bdpCall"},
 		{pattern: "POST " + BDPMountPath + "/" + bdpReflectCall + "/-/call", handler: s.bdpRoute("bdpReflect", s.bdpReflect), bdpOp: "bdpReflect"},
 		{pattern: "GET " + BDPMountPath + bdpChangesPath, handler: s.bdpRoute("bdpGetChanges", s.bdpChangesDescriptor), bdpOp: "bdpGetChanges"},
 		{pattern: "GET " + BDPMountPath + bdpChangesPullPath, handler: s.bdpStreamRoute("bdpPull", s.bdpChanges), bdpOp: "bdpPull"},
@@ -173,6 +172,11 @@ func (s *Server) bdpMounts() []mount {
 		// Core's listing before gastownhall/bdp#819, kept so an older client
 		// is refused as such rather than with a 404.
 		{pattern: "GET " + BDPMountPath + "/-/list", handler: s.bdpRoute("bdpList", s.bdpNotOffered("list")), bdpOp: "bdpList"},
+	}
+	// A Core-only installation must not offer the v0 bridge. Its absence
+	// also tells bd connect to use discovery rather than a v0 project pin.
+	if bdpCatalog().Pack != "core" {
+		out = append(out, mount{pattern: "POST " + BDPMountPath + "/" + bdpCallPrefix + "{op}/-/call", handler: s.bdpRoute("bdpCall", s.bdpCall), bdpOp: "bdpCall"})
 	}
 	// The catalog's operations this build serves (bdp_packages.go).
 	out = append(out, s.bdpPackageMounts()...)
@@ -319,7 +323,7 @@ type bdpCoreCaps struct {
 		HistoryRestore bool `json:"historyRestore"`
 	} `json:"import,omitempty"`
 	Call struct {
-		Async bool `json:"async"`
+		Async *bool `json:"async,omitempty"`
 	} `json:"call"`
 }
 
@@ -339,6 +343,9 @@ func (s *Server) bdpCapabilities(w http.ResponseWriter, r *http.Request) {
 	rep.ID.ID = "sys/capabilities"
 	rep.Type = "core/capabilities"
 	core := &rep.Body.Core
+	if bdpCatalog().Pack != "core" {
+		core.Call.Async = new(bool)
+	}
 	core.Enumerate.Conditions = bdpConditionKinds
 	core.Enumerate.MatchModes = bdpMatchModes
 	core.Enumerate.MaxLimit = bdpMaxLimit

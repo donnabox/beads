@@ -538,6 +538,7 @@ func checkProposedArguments(t *testing.T, c frontDoorCase, call frontDoorCall) {
 	case "mol-burn":
 		want["refs"], want["force"] = ref(c.Args[2]), true
 	case "prune-dry-run":
+		want["limit"] = float64(0)
 		cond := func(condition any) any { return map[string]any{"kind": "cond", "condition": condition} }
 		want["scope"] = nil
 		want["where"] = map[string]any{"kind": "all", "of": []any{
@@ -572,6 +573,7 @@ func checkProposedArguments(t *testing.T, c frontDoorCase, call frontDoorCall) {
 	case "remember":
 		want["text"], want["key"] = c.Args[1], c.Args[3]
 	case "memories":
+		want["limit"] = float64(0)
 		want["scope"] = nil
 		want["where"] = map[string]any{
 			"kind":      "cond",
@@ -603,6 +605,7 @@ func checkProposedArguments(t *testing.T, c frontDoorCase, call frontDoorCall) {
 			want["claim"] = true
 		}
 	case "create", "create-parent":
+		want["priority"], want["waitsForGate"] = float64(2), "all-children"
 		want["scope"], want["type"], want["status"], want["title"] = nil, "issue/task", "open", c.Args[1]
 		body, _ := got["body"].(map[string]any)
 		owner, ok := body["owner"].(string)
@@ -2194,7 +2197,7 @@ func TestE2E_ReflectedProposedCRUD(t *testing.T) {
 	run("memory/prime", `{"memoriesOnly":true}`, `{"context":""}`, "prime", "--memoriesOnly")
 
 	const item = `{"id":{"id":"e2e-reflected"},"type":"issue/task","body":{"title":"Live projection","status":"open","createdBy":"worker"}}`
-	run("issue/create", `{"scope":null,"requestedId":{"kind":"exact","value":"e2e-reflected"},"title":"Live projection"}`, item, "create-issue", title, "--id", `{"kind":"exact","value":"e2e-reflected"}`)
+	run("issue/create", `{"priority":2,"waitsForGate":"all-children","scope":null,"requestedId":{"kind":"exact","value":"e2e-reflected"},"title":"Live projection"}`, item, "create-issue", title, "--id", `{"kind":"exact","value":"e2e-reflected"}`)
 	row, err := store.GetIssue(ctx, id)
 	if err != nil || row.Title != title || row.CreatedBy != "worker" {
 		t.Fatalf("create not persisted with actor: %v %v", row, err)
@@ -2208,14 +2211,14 @@ func TestE2E_ReflectedProposedCRUD(t *testing.T) {
 	run("stdlib/export", scope, `[{"kind":"export-begin"},`+item+`,{"kind":"export-end"}]`, "export")
 	run("stdlib/types", scope, `[{"type":"issue/issue"},{"type":"issue/bug"},{"type":"issue/chore"},{"type":"issue/decision"},{"type":"issue/epic"},{"type":"issue/event"},{"type":"issue/feature"},{"type":"issue/gate"},{"type":"issue/message"},{"type":"issue/milestone"},{"type":"issue/molecule"},{"type":"issue/spike"},{"type":"issue/story"},{"type":"issue/task"}]`, "types")
 	run("stdlib/count", scope, `{"total":1}`, "count")
-	run("stdlib/search", `{"scope":null,"text":"projection"}`, items, "search", "projection")
-	run("stdlib/query", `{"scope":null,"q":"status=open"}`, items, "query", "status=open")
+	run("stdlib/search", `{"limit":50,"scope":null,"text":"projection"}`, items, "search", "projection")
+	run("stdlib/query", `{"limit":50,"scope":null,"q":"status=open"}`, items, "query", "status=open")
 	run("stdlib/children", `{"scope":null,"parent":{"id":"e2e-reflected"}}`, `[]`, "children", id)
 	run("issue/orphans", `{}`, items, "orphans")
-	run("issue/ready", `{}`, items, "ready")
+	run("issue/ready", `{"limit":100,"sort":"priority"}`, items, "ready")
 	run("issue/status", `{}`, `{"byStatus":{"open":1,"closed":0},"blocked":0}`, "status")
 	run("issue/status", `{}`, `{"byStatus":{"open":1,"closed":0},"blocked":0}`, "stats")
-	run("issue/gate/list", `{}`, `[]`, "gate", "list")
+	run("issue/gate/list", `{"limit":50}`, `[]`, "gate", "list")
 	run("ops/ping", `{}`, `{"status":"ok"}`, "ping")
 	run("stdlib/delete", `{"refs":[{"id":"e2e-reflected"}],"dryRun":true}`, `[{"ref":{"id":"e2e-reflected"},"status":"would-delete"}]`, "delete", id, "--dryRun=true")
 	unchanged(before)
@@ -2311,7 +2314,7 @@ func testReflectedDependencies(t *testing.T, store *embeddeddolt.EmbeddedDoltSto
 	ctx := t.Context()
 	const id = "e2e-review"
 	const other = "e2e-other"
-	run("issue/create", `{"scope":null,"requestedId":{"kind":"exact","value":"e2e-review"},"title":"Review","ephemeral":true}`, `{"id":{"id":"e2e-review"},"storageClass":"ephemeral"}`, "create-issue", "Review", "--ephemeral", "--id", `{"kind":"exact","value":"e2e-review"}`)
+	run("issue/create", `{"priority":2,"waitsForGate":"all-children","scope":null,"requestedId":{"kind":"exact","value":"e2e-review"},"title":"Review","ephemeral":true}`, `{"id":{"id":"e2e-review"},"storageClass":"ephemeral"}`, "create-issue", "Review", "--ephemeral", "--id", `{"kind":"exact","value":"e2e-review"}`)
 	run("issue/promote", `{"ref":{"id":"e2e-review"}}`, `{"id":{"id":"e2e-review"},"storageClass":"durable"}`, "promote", id)
 	if row, err := store.GetIssue(ctx, id); err != nil || row.Ephemeral {
 		t.Fatalf("promote: %v %v", row, err)
@@ -2328,7 +2331,7 @@ func testReflectedDependencies(t *testing.T, store *embeddeddolt.EmbeddedDoltSto
 		t.Fatalf("state: %v %v", labels, err)
 	}
 
-	run("issue/create", `{"scope":null,"requestedId":{"kind":"exact","value":"e2e-other"},"title":"Other"}`, `{"id":{"id":"e2e-other"}}`, "create-issue", "Other", "--id", `{"kind":"exact","value":"e2e-other"}`)
+	run("issue/create", `{"priority":2,"waitsForGate":"all-children","scope":null,"requestedId":{"kind":"exact","value":"e2e-other"},"title":"Other"}`, `{"id":{"id":"e2e-other"}}`, "create-issue", "Other", "--id", `{"kind":"exact","value":"e2e-other"}`)
 	// The other issue is in progress and assigned. A filter dropped by
 	// either the projection or the service would return both issues.
 	const openTasks = `{"kind":"all","of":[
@@ -2349,6 +2352,7 @@ func testReflectedDependencies(t *testing.T, store *embeddeddolt.EmbeddedDoltSto
 	if comments, err := store.GetIssueComments(ctx, other); err != nil || len(comments) != 1 || comments[0].Text != "Review now" || comments[0].Author != "worker" {
 		t.Fatalf("comments: %v %v", comments, err)
 	}
+	const typedEdge = `{"type":"blocks","source":{"id":"e2e-other"},"target":{"id":"e2e-review"}}`
 	const edge = `{"source":{"id":"e2e-other"},"target":{"id":"e2e-review"}}`
 	checkEdge := func(count int) {
 		t.Helper()
@@ -2357,15 +2361,15 @@ func testReflectedDependencies(t *testing.T, store *embeddeddolt.EmbeddedDoltSto
 			t.Fatalf("want %d dependencies: %v %v", count, deps, err)
 		}
 	}
-	run("issue/dep/add", edge, `{"type":"issue/Blocks","body":`+edge+`}`, "dep", "add", other, id)
+	run("issue/dep/add", typedEdge, `{"type":"issue/Blocks","body":`+edge+`}`, "dep", "add", other, id)
 	checkEdge(1)
-	run("issue/dep/list", `{"refs":[{"id":"e2e-other"}]}`, `[{"body":{"related":{"id":{"id":"e2e-review"}}}}]`, "dep", "list", other)
-	run("issue/dep/tree", `{"ref":{"id":"e2e-other"}}`, `[{"issue":{"id":{"id":"e2e-other"}},"depth":0},{"issue":{"id":{"id":"e2e-review"}},"depth":1}]`, "dep", "tree", other)
-	run("issue/dep/cycles", `{}`, `[]`, "dep", "cycles")
+	run("issue/dep/list", `{"direction":"down","refs":[{"id":"e2e-other"}]}`, `[{"body":{"related":{"id":{"id":"e2e-review"}}}}]`, "dep", "list", other)
+	run("issue/dep/tree", `{"maxDepth":50,"ref":{"id":"e2e-other"}}`, `[{"issue":{"id":{"id":"e2e-other"}},"depth":0},{"issue":{"id":{"id":"e2e-review"}},"depth":1}]`, "dep", "tree", other)
+	run("issue/dep/cycles", `{"limit":50}`, `[]`, "dep", "cycles")
 	run("issue/blocked", `{}`, `[{"blockedBy":[{"id":"e2e-review"}],"issue":{"id":{"id":"e2e-other"}}}]`, "blocked")
 	run("issue/dep/remove", edge, `{"cascaded":[],"dryRun":false}`, "dep", "remove", other, id)
 	checkEdge(0)
-	run("stdlib/link", edge, edge, "link", other, id)
+	run("stdlib/link", typedEdge, edge, "link", other, id)
 	checkEdge(1)
 	run("issue/dep/remove", edge, `{"cascaded":[],"dryRun":false}`, "dep", "rm", other, id)
 	checkEdge(0)
@@ -2391,7 +2395,7 @@ func testReflectedMolecules(t *testing.T, store *embeddeddolt.EmbeddedDoltStore,
 	if row, err := store.GetIssue(ctx, "e2e-group"); err != nil || row.Status != types.StatusClosed {
 		t.Fatalf("squash: %v %v", row, err)
 	}
-	run("issue/create", `{"scope":null,"title":"Mol","type":"issue/molecule","requestedId":{"kind":"exact","value":"e2e-mol"}}`, `{"type":"issue/molecule","id":{"id":"e2e-mol"}}`, "create-issue", "Mol", "--type", "issue/molecule", "--id", `{"kind":"exact","value":"e2e-mol"}`)
+	run("issue/create", `{"priority":2,"waitsForGate":"all-children","scope":null,"title":"Mol","type":"issue/molecule","requestedId":{"kind":"exact","value":"e2e-mol"}}`, `{"type":"issue/molecule","id":{"id":"e2e-mol"}}`, "create-issue", "Mol", "--type", "issue/molecule", "--id", `{"kind":"exact","value":"e2e-mol"}`)
 	run("issue/mol/burn", `{"refs":[{"id":"e2e-mol"}],"force":true}`, `[{"ref":{"id":"e2e-mol"},"status":"deleted","retired":[{"id":"e2e-mol"}]}]`, "mol", "burn", "e2e-mol", "--force")
 	if _, err := store.GetIssue(ctx, "e2e-mol"); !errors.Is(err, storage.ErrNotFound) {
 		t.Fatalf("burn: %v", err)
@@ -2524,7 +2528,7 @@ func reflectedFrontDoorInputs() map[string]reflectedFrontDoorInput {
 		"list":                      in("stdlib/list", "list", "--limit", "0", "--where", listWhere(defaultStatus)),
 		"list-filtered":             in("stdlib/list", "list", "--limit", "3", "--sort", j(obj{"field": []string{"id", "id"}, "direction": "asc"}), "--where", listWhere(cmp("body.status", "in", []string{"open"}), openTask, missing("body.assignee"))),
 		"list-label-view":           in("stdlib/list", "list", "--limit", "0", "--where", listWhere(defaultStatus, cmp("id.id", "in", []string{"e2e-tclose"}))),
-		"memories":                  in("stdlib/list", "list", "--where", j(eq("type", "memory/memory"))),
+		"memories":                  in("stdlib/list", "list", "--limit", "0", "--where", j(eq("type", "memory/memory"))),
 		"mol-burn":                  in("issue/mol/burn", "mol", "burn", "e2e-tburn", "--force"),
 		"mol-current":               in("stdlib/show", "show", "e2e-fdmol", "--select", subgraph),
 		"mol-distill":               in("stdlib/show", "show", "e2e-fdepic", "--select", subgraph),
@@ -2536,7 +2540,7 @@ func reflectedFrontDoorInputs() map[string]reflectedFrontDoorInput {
 		"ping":                      in("ops/ping", "ping"),
 		"prime":                     prime(),
 		"promote":                   in("issue/promote", "promote", "e2e-tpromote"),
-		"prune-dry-run":             in("stdlib/list", "list", "--where", all(durable, closed, missing("body.wispType"), cond(obj{"kind": "matches", "field": []string{"id", "id"}, "pattern": "*", "using": "glob"}))),
+		"prune-dry-run":             in("stdlib/list", "list", "--limit", "0", "--where", all(durable, closed, missing("body.wispType"), cond(obj{"kind": "matches", "field": []string{"id", "id"}, "pattern": "*", "using": "glob"}))),
 		"purge-dry-run":             in("issue/purge", "purge", "--force=false"),
 		"query":                     in("stdlib/query", "query", "status=open", "--limit", "0"),
 		"ready":                     in("issue/ready", "ready", "--limit", "0", "--sort", "priority"),
@@ -2654,4 +2658,88 @@ func TestE2E_ReflectedProposedFrontDoor(t *testing.T) {
 	t.Setenv("BD_EXPERIMENTAL_PROPOSED", "1")
 	t.Setenv("BD_EXPERIMENTAL_ASDESIRED", "")
 	testCatalogFrontDoorWithInputs(t, proposedNativeCases(), reflectedFrontDoorInputs())
+}
+
+// TestE2E_CoreWrites verifies real public CLI calls and independent storage
+// effects with only the candidate Core package installed.
+func TestE2E_CoreWrites(t *testing.T) {
+	skipUnlessEmbeddedDolt(t)
+	t.Setenv(e2eProtocolEnv, "bdp")
+	t.Setenv("BD_EXPERIMENTAL_CORE_WRITES", "1")
+	t.Setenv("BD_EXPERIMENTAL_PROPOSED", "")
+	t.Setenv("BD_EXPERIMENTAL_ASDESIRED", "")
+	bin := buildBD(t)
+	addr, store, counter := startFrontDoorServer(t)
+	for _, surface := range []string{"native", "reflected", "package"} {
+		t.Run(surface, func(t *testing.T) {
+			ctx := t.Context()
+			side := newFrontDoorSide(t, surface)
+			if err := frontDoorPrepare(ctx, bin, loadConnectFrontDoor(t), side, e2eConnect(addr, "--json"), false, false); err != nil {
+				t.Fatal(err)
+			}
+			id := "e2e-" + surface
+			run := func(verb string, argv ...string) {
+				t.Helper()
+				counter.reset()
+				switch surface {
+				case "reflected":
+					argv = append([]string{"reflected", "--json", verb}, argv...)
+				case "package":
+					argv = append([]string{"package", "--json", "core", verb}, argv...)
+				default:
+					argv = append([]string{verb, "--json"}, argv...)
+				}
+				r, err := frontDoorExec(ctx, bin, side, "", []string{"BD_EXPERIMENTAL_CORE_WRITES=1"}, argv...)
+				counter.mu.Lock()
+				defer counter.mu.Unlock()
+				if err != nil || r.code != 0 || !json.Valid([]byte(r.stdout)) {
+					t.Fatalf("%v: %s %v via %v", argv, r, err, counter.wire)
+				}
+				count := 0
+				for _, req := range counter.wire {
+					switch req {
+					case "POST /v-bdp/sys/packages/core/" + verb + "/-/call":
+						count++
+					case "POST /v-bdp/sys/packages/stdlib/reflect/-/call":
+					default:
+						if !strings.HasPrefix(req, "GET /v-bdp") {
+							t.Fatalf("unexpected request: %s", req)
+						}
+					}
+				}
+				if count != 1 {
+					t.Fatalf("%s: expected one Core call via %v", verb, counter.wire)
+				}
+			}
+			check := func(title string) {
+				t.Helper()
+				row, err := store.GetIssue(ctx, id)
+				if err != nil || row.Title != title {
+					t.Fatalf("%s: want %s, got %+v, %v", id, title, row, err)
+				}
+			}
+			if surface == "native" {
+				run("create", "Initial", "--id", id)
+			} else {
+				run("create", "issue/task", "--requestedId", fmt.Sprintf(`{"kind":"exact","value":%q}`, id), "--body", `{"title":"Initial"}`)
+			}
+			check("Initial")
+			if surface == "native" {
+				run("update", id, "--title", "Edited")
+			} else {
+				run("update", id, "--body", `{"kind":"merge","value":{"title":"Edited"}}`)
+			}
+			check("Edited")
+			run("delete", id)
+			check("Edited")
+			if surface == "native" {
+				run("delete", id, "--force")
+			} else {
+				run("delete", id, "--dryRun=false")
+			}
+			if _, err := store.GetIssue(ctx, id); !errors.Is(err, storage.ErrNotFound) {
+				t.Fatalf("delete %s: %v", id, err)
+			}
+		})
+	}
 }

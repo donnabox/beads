@@ -245,3 +245,35 @@ func TestBDPReflectInstalledPackages(t *testing.T) {
 	}
 	t.Logf("installed %d operations, %d runnable", len(seen), mounted)
 }
+
+func TestBDPCoreWriteDiscovery(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_CORE_WRITES", "1")
+	t.Setenv("BD_EXPERIMENTAL_PROPOSED", "")
+	ts := newTestServer(t, Config{Protocol: ServeProtocolBoth})
+	status, raw := ts.send(t, http.MethodPost, bdpReflectPath, bdpCallBody(t, nil), nil)
+	var reply struct {
+		Outcome struct{ Value []map[string]any }
+	}
+	if status != 200 || json.Unmarshal(raw, &reply) != nil || len(reply.Outcome.Value) != 3 {
+		t.Fatalf("reflect %d: %.500s", status, raw)
+	}
+	seen := map[string]bool{}
+	for _, m := range reply.Outcome.Value {
+		id, _ := m["id"].(map[string]any)
+		path, _ := id["id"].(string)
+		if id["rev"] == nil || m["type"] != "package/Operation" || m["implemented"] != nil || m["body"] == nil || !strings.HasPrefix(path, "sys/packages/core/") {
+			t.Fatalf("unexpected descriptor %.500v", m)
+		}
+		seen[path] = true
+		status, raw = ts.send(t, http.MethodGet, BDPMountPath+"/"+path, "", nil)
+		var got map[string]any
+		if status != 200 || json.Unmarshal(raw, &got) != nil || !reflect.DeepEqual(got, m) {
+			t.Fatalf("GET %s returned %d %.300s", path, status, raw)
+		}
+	}
+	for _, verb := range []string{"create", "update", "delete"} {
+		if !seen["sys/packages/core/"+verb] {
+			t.Fatal(verb)
+		}
+	}
+}

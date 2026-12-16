@@ -209,7 +209,7 @@
 | Flag | Kind | Needs | What it is |
 |---|---|---|---|
 | `--dry-run` | primitive | `delete.dryRun` | delete's own dryRun |
-| `--force` | primitive |  | the confirmation gate, plus Core cascade=true: reap the edges that would otherwise block the delete |
+| `--force` | primitive |  | confirm deletion without granting cascade consent |
 | `--if-revision` | primitive | `delete.ifRevision` | If-Match on the one delete |
 | `--from-file` | client only |  | where the ids come from |
 | `--output-mode` | client only |  | how the answer is printed: text, markdown, json or raw |

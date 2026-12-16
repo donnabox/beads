@@ -110,7 +110,7 @@ func TestLowerUpdateMany(t *testing.T) {
 
 // A delete of several ids lowers to one stdlib/delete. Without --force it
 // is delete's own dry run, as bd delete previews natively; --force is the
-// delete, with cascade where the service's delete takes it.
+// confirmation, independent of cascade support.
 func TestLowerDeleteMany(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -120,7 +120,7 @@ func TestLowerDeleteMany(t *testing.T) {
 	}{
 		{"a preview", batching(t), nil, `{"primitive":"call","dryRun":true,"operation":"stdlib/delete","refs":["a","b"]}`},
 		{"--dry-run", batching(t), map[string][]string{"dry-run": {"true"}}, `{"primitive":"call","dryRun":true,"operation":"stdlib/delete","refs":["a","b"]}`},
-		{"--force", batching(t), map[string][]string{"force": {"true"}}, `{"primitive":"call","cascade":true,"operation":"stdlib/delete","refs":["a","b"]}`},
+		{"--force", batching(t), map[string][]string{"force": {"true"}}, `{"primitive":"call","operation":"stdlib/delete","refs":["a","b"]}`},
 		{"--force without delete.cascade", stage2(t), map[string][]string{"force": {"true"}}, `{"primitive":"call","operation":"stdlib/delete","refs":["a","b"]}`},
 	} {
 		req, err := LowerDeleteMany(Input{Command: "delete", IDs: []string{"a", "b", "a"}, Flags: tc.flags, Now: lowerNow}, tc.pr)

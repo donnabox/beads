@@ -943,7 +943,12 @@ func (s *Server) proposedReady(r *http.Request, c *bdpPkgCall, limit *int) (any,
 		}
 	}
 	if c.has("mol") {
-		if len(c.args) > 1 {
+		// The default display options have no effect on the full molecule graph.
+		var order string
+		if err := c.decode("sort", &order); err != nil {
+			return nil, err
+		}
+		if (limit != nil && *limit != 100) || (c.has("sort") && order != "priority") || c.has("plain") || c.has("includeDeferred") {
 			return nil, bdpInvalid("mol", "molecule steps cannot be paged or filtered")
 		}
 		id, err := c.desiredReadID("mol")
@@ -1130,7 +1135,7 @@ func (s *Server) proposedList(r *http.Request, c *bdpPkgCall, limit *int) (any, 
 	if err != nil {
 		return nil, err
 	}
-	if c.op.Path == "stdlib/list" && limit == nil {
+	if c.op.Path == "stdlib/list" && (limit == nil || *limit == 0) {
 		if pattern := proposedPrunePattern(c.raw("where")); pattern != "" {
 			role, err := s.sweeper(r)
 			if err != nil {

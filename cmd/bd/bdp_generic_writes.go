@@ -215,9 +215,8 @@ func routedSendDeleteMany(ctx context.Context, conn *httpclient.Conn, mode, serv
 	if req.Cascade {
 		args = append(args, wire.CallArgument{Name: "cascade", Value: true})
 	}
-	if req.DryRun {
-		args = append(args, wire.CallArgument{Name: "dryRun", Value: true})
-	}
+	// Some providers preview an omitted dryRun, even on a confirmed delete.
+	args = append(args, wire.CallArgument{Name: "dryRun", Value: req.DryRun})
 	called, err := conn.Call(ctx, deleteOp, args)
 	if err != nil {
 		return bdpLocalError("%v", err)
@@ -314,8 +313,7 @@ func bdpPriority(args []string) (handled bool, err error) {
 	in := bdproute.Input{Command: "update", IDs: []string{args[0]}, Now: time.Now(),
 		Flags: map[string][]string{"priority": {strconv.Itoa(priority)}}}
 	send := func(ctx context.Context, conn *httpclient.Conn, mode, serverURL string, req bdproute.Request) error {
-		raw, _ := json.Marshal(req.Patch)
-		res, err := conn.Patch(ctx, req.ID, raw, wire.WriteGuards{})
+		res, err := routedWrite(ctx, conn, req)
 		if err != nil || res.Problem != nil || mode != "text" {
 			return bdpReportWrite(mode, "patch", serverURL, res, err)
 		}
@@ -358,7 +356,7 @@ func bdpQuick(cmd *cobra.Command, args []string) (handled bool, err error) {
 		planFlags = append(planFlags, "parent")
 	}
 	send := func(ctx context.Context, conn *httpclient.Conn, mode, serverURL string, req bdproute.Request) error {
-		res, err := conn.Create(ctx, routedCreateDoc(req), "")
+		res, err := routedWrite(ctx, conn, req)
 		if err != nil || res.Problem != nil || mode != "text" {
 			return bdpReportWrite(mode, "create", serverURL, res, err)
 		}
@@ -907,7 +905,7 @@ func bdpCreateForm(fv *createFormValues) (handled bool, err error) {
 		planFlags = append(planFlags, f.flag)
 	}
 	send := func(ctx context.Context, conn *httpclient.Conn, mode, serverURL string, req bdproute.Request) error {
-		res, err := conn.Create(ctx, routedCreateDoc(req), "")
+		res, err := routedWrite(ctx, conn, req)
 		if err != nil || res.Problem != nil || mode != "text" {
 			return bdpReportWrite(mode, "create", serverURL, res, err)
 		}

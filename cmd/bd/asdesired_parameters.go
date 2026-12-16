@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"regexp"
 	"sort"
 	"strings"
@@ -258,13 +259,20 @@ func reflectedHelp(top *cobra.Command, inherited func(*cobra.Command, []string))
 // Decode only the service contract. This path has no catalog lookup, native
 // command registry, command-specific binders, or local execution fallback.
 type liveParamHints struct {
+	Default json.RawMessage
+	Source  struct {
+		File  string
+		Stdin bool
+	}
 	Flag, Short string
 	Aliases     []string
 	Hidden      bool
 	Positional  *int
 }
 
+type liveMode struct{ Of, Flag string }
 type liveMember struct {
+	mode       liveMode
 	route      string
 	localScope bool
 	hints      map[string]liveParamHints
@@ -334,7 +342,13 @@ func liveOperationTree(qualified bool) (*cobra.Command, error) {
 				return nil, fmt.Errorf("writes require an actor (set BEADS_ACTOR)")
 			}
 		}
-		return conn.CallAs(rootCtx, wire.PackagesPath+member, args, actor)
+		reply, err := conn.CallAs(rootCtx, wire.PackagesPath+member, args, actor)
+		if err != nil {
+			// No trustworthy outcome. Surface the transport failure without
+			// trying a second writer or translating it to a usage error.
+			return nil, bdpLocalError("%s: %s", member, ui.SanitizeForTerminal(err.Error()))
+		}
+		return reply, nil
 	})
 	if err == nil && qualified {
 		tree.Use = "package"
@@ -486,6 +500,52 @@ func buildLiveTree(members []liveMember, invoke liveInvoke) (*cobra.Command, err
 			return bdpPrint(cmd.OutOrStdout(), format, outcome.Value, false)
 		}
 	}
+	// A file-backed mode selects its own operation, never the parent writer.
+	for _, m := range members {
+		if m.mode.Of == "" || !m.Metadata.Extern.CLI.Implemented {
+			continue
+		}
+		var parent, child *cobra.Command
+		for _, candidate := range members {
+			if candidate.route != m.mode.Of && candidate.route != m.route {
+				continue
+			}
+			leaf, rest, err := top.Find(strings.Split(strings.TrimPrefix(candidate.MemberName, "bd/"), "/"))
+			if err != nil || len(rest) != 0 {
+				continue
+			}
+			if candidate.route == m.route {
+				child = leaf
+			} else if parent == nil {
+				parent = leaf
+			}
+		}
+		if parent == nil || child == nil || parent.RunE == nil || child.RunE == nil {
+			continue
+		}
+		name := m.mode.Flag
+		flag := child.Flags().Lookup(name)
+		if flag == nil || flag.Value.Type() != "path" || parent.Flags().Lookup(name) != nil {
+			return nil, fmt.Errorf("invalid mode flag %q", name)
+		}
+		parent.Flags().AddFlag(flag)
+		run := parent.RunE
+		parent.RunE = func(cmd *cobra.Command, argv []string) error {
+			if !flag.Changed {
+				return run(cmd, argv)
+			}
+			other := false
+			cmd.LocalNonPersistentFlags().VisitAll(func(f *pflag.Flag) {
+				if f != flag && f.Changed {
+					other = true
+				}
+			})
+			if len(argv) != 0 || other {
+				return fmt.Errorf("--%s cannot be combined with other operation inputs", name)
+			}
+			return child.RunE(child, nil)
+		}
+	}
 	if !seen["bd"] || len(seen) < 2 {
 		return nil, fmt.Errorf("service did not advertise a reflected CLI tree")
 	}
@@ -509,7 +569,7 @@ func liveKind(s *liveSchema, defs map[string]*liveSchema) string {
 		if s.Ref == "" {
 			return s.Type
 		}
-		if strings.HasSuffix(s.Ref, ".ref") || strings.HasSuffix(s.Ref, ".ResourceRef") {
+		if s.Ref == "#/$defs/unpinned" || strings.HasSuffix(s.Ref, ".ref") || strings.HasSuffix(s.Ref, ".ResourceRef") {
 			return "ref"
 		}
 		s = defs[strings.TrimPrefix(s.Ref, "#/$defs/")]
@@ -556,10 +616,66 @@ func (f *liveFlag) Type() string       { return f.label }
 func (f *liveFlag) String() string     { return "" }
 func (f *liveFlag) Set(s string) error { f.values = append(f.values, s); return nil }
 
+// A stdin-only reference stream is opt-in. Never drain a terminal,
+// or let a remote default authorize reading local data. Empty input
+// leaves the optional parameter absent.
+func liveReferenceStream(leaf *cobra.Command) ([]string, error) {
+	f := leaf.Flags().Lookup("flags")
+	if f == nil || !f.Changed {
+		return nil, nil
+	}
+	enabled, ok := f.Value.(*liveFlag)
+	if !ok || enabled.label != "boolean" || len(enabled.values) != 1 || enabled.values[0] != "true" {
+		return nil, nil
+	}
+	if file, ok := leaf.InOrStdin().(*os.File); ok {
+		info, err := file.Stat()
+		if err != nil {
+			return nil, err
+		}
+		if info.Mode()&os.ModeCharDevice != 0 {
+			return nil, nil
+		}
+	}
+	data, err := liveFile(leaf, "-", true)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, line := range strings.Split(string(data), "\n") {
+		if id := strings.TrimSpace(line); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
+func liveFile(leaf *cobra.Command, path string, stdin bool) ([]byte, error) {
+	var reader io.Reader
+	if path == "-" && stdin {
+		reader = leaf.InOrStdin()
+	} else {
+		// #nosec G304 -- only an explicitly supplied file flag can reach this read.
+		f, err := os.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		reader = f
+	}
+	const limit = 16 << 20
+	data, err := io.ReadAll(io.LimitReader(reader, limit+1))
+	if len(data) > limit {
+		return nil, fmt.Errorf("file input exceeds %d bytes", limit)
+	}
+	return data, err
+}
+
 func liveParameters(leaf *cobra.Command, m liveMember) (func([]string) ([]wire.CallArgument, error), error) {
 	type input struct {
 		param reflectedParam
 		flag  *liveFlag
+		file  *liveFlag
 		kind  string
 		array bool
 		pos   int
@@ -660,6 +776,17 @@ func liveParameters(leaf *cobra.Command, m liveMember) (func([]string) ([]wire.C
 				f.NoOptDefVal = "true"
 			}
 		}
+		if name := hint.Source.File; name != "" {
+			// Remote metadata must not reinterpret arbitrary string flags as local files.
+			if name != "file" && name != "input" && name != "graph" && !strings.HasSuffix(name, "-file") {
+				return nil, fmt.Errorf("unsupported file input flag %q", name)
+			}
+			if !liveName.MatchString(name) || asbuiltReservedFlags[name] || name == "output-mode" || leaf.Flags().Lookup(name) != nil {
+				return nil, fmt.Errorf("invalid or duplicate file flag %q", name)
+			}
+			i.file = &liveFlag{label: "path"}
+			leaf.Flags().Var(i.file, name, "Read "+flag+" from a file")
+		}
 		inputs = append(inputs, i)
 	}
 	if len(positions) == 0 && m.route == "" {
@@ -673,6 +800,11 @@ func liveParameters(leaf *cobra.Command, m liveMember) (func([]string) ([]wire.C
 	}
 	leaf.Use = strings.TrimSpace(leaf.Name() + " " + strings.Join(positions, " "))
 	leaf.Args = cobra.MaximumNArgs(len(positions))
+	for _, in := range inputs {
+		if in.array && in.pos >= 0 && in.pos == len(positions)-1 {
+			leaf.Args = cobra.ArbitraryArgs
+		}
+	}
 	return func(argv []string) ([]wire.CallArgument, error) {
 		args := []wire.CallArgument{}
 		for _, in := range inputs {
@@ -681,7 +813,38 @@ func liveParameters(leaf *cobra.Command, m liveMember) (func([]string) ([]wire.C
 				if len(values) > 0 {
 					return nil, fmt.Errorf("duplicate argument %s", in.name)
 				}
-				values = []string{argv[in.pos]}
+				values = argv[in.pos : in.pos+1]
+				if in.array && in.pos == len(positions)-1 {
+					values = argv[in.pos:]
+				}
+			}
+			hint := m.hints[in.param.Name]
+			if hint.Source.Stdin && hint.Source.File == "" && in.array && in.kind == "ref" {
+				ids, err := liveReferenceStream(leaf)
+				if err != nil {
+					return nil, err
+				}
+				if len(ids) > 0 {
+					if len(values) > 0 {
+						return nil, fmt.Errorf("duplicate argument %s", in.name)
+					}
+					values = ids
+				}
+			}
+			if in.file != nil && len(in.file.values) > 0 {
+				if len(values) > 0 || len(in.file.values) != 1 {
+					return nil, fmt.Errorf("duplicate argument %s", in.name)
+				}
+				// Never read a filename supplied by a remote default.
+				data, err := liveFile(leaf, in.file.values[0], hint.Source.Stdin)
+				if err != nil {
+					return nil, err
+				}
+				values = []string{string(data)}
+			}
+			if len(values) == 0 && len(hint.Default) > 0 {
+				args = append(args, arg(in.param.Name, hint.Default))
+				continue
 			}
 			if len(values) == 0 {
 				if in.param.Required {
@@ -738,6 +901,7 @@ func operationDeclarations(raw []json.RawMessage, qualified bool) ([]liveMember,
 				Extern struct {
 					CLI struct {
 						Name, Mount string
+						ModeOf      liveMode
 						Aliases     []string
 						Hidden      bool
 					}
@@ -775,7 +939,7 @@ func operationDeclarations(raw []json.RawMessage, qualified bool) ([]liveMember,
 			}
 			continue
 		}
-		if bead.Type != "operation" {
+		if bead.Type != "operation" && bead.Type != "package/Operation" {
 			continue
 		}
 		route, ok := strings.CutPrefix(bead.ID.ID, wire.PackagesPath)
@@ -802,6 +966,9 @@ func operationDeclarations(raw []json.RawMessage, qualified bool) ([]liveMember,
 		}
 		var m liveMember
 		m.route = route
+		if !qualified {
+			m.mode = cli.ModeOf
+		}
 		m.PackageAuthority.ID = httpapi.ReflectedCLIAuthority
 		m.MemberName = "bd/" + strings.ReplaceAll(name, " ", "/")
 		m.Safe = bead.Body.Safe || bead.Body.Pure
@@ -821,7 +988,7 @@ func operationDeclarations(raw []json.RawMessage, qualified bool) ([]liveMember,
 			c.Implemented = false
 		} else {
 			for _, param := range bead.Body.Signature.Parameters {
-				if param.Name == "scope" {
+				if param.Name == "scope" && liveScopeType(param.Type) {
 					m.localScope = true
 					continue
 				}
@@ -899,6 +1066,34 @@ func joinLiveDeclarations(rows, ops []liveMember) ([]liveMember, error) {
 		}
 	}
 	return rows, nil
+}
+
+// A field named scope may also be ordinary application data.
+func liveScopeType(data json.RawMessage) bool {
+	var t struct {
+		Kind, ID   string
+		JSONSchema struct{ Text string }
+		Options    []struct {
+			Kind, Of    string
+			Constraints struct{ Format string }
+		}
+	}
+	if json.Unmarshal(data, &t) != nil {
+		return false
+	}
+	if t.Kind == "union" && t.Options == nil {
+		return true
+	}
+	if t.Kind == "json-type" {
+		var schema liveSchema
+		return t.ID == "/$defs/Scope" || json.Unmarshal([]byte(t.JSONSchema.Text), &schema) == nil && strings.HasSuffix(schema.Ref, "#/$defs/Scope")
+	}
+	for _, o := range t.Options {
+		if o.Kind == "scalar" && o.Of == "string" && o.Constraints.Format == "uri" {
+			return true
+		}
+	}
+	return false
 }
 
 func liveCoreSchema(data json.RawMessage) (json.RawMessage, error) {

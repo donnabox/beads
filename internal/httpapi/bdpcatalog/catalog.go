@@ -15,9 +15,9 @@ import (
 	"sync"
 )
 
-// experimentalFiles holds the vendored asdesired catalog.
+// experimentalFiles holds independent, pinned catalog profiles.
 //
-//go:embed experimental/asdesired proposed
+//go:embed experimental/asdesired proposed core
 var experimentalFiles embed.FS
 
 const experimentalDir = "experimental/asdesired"
@@ -150,9 +150,22 @@ var Proposed = sync.OnceValues(func() (*Catalog, error) {
 	return loadCatalog(sub, "proposed", "urn:beads:proposed:")
 })
 
+// CoreWrites is the isolated Package/Core draft. It has its own Issue body
+// schemas, and no dependency on either historical operation catalog.
+var CoreWrites = sync.OnceValues(func() (*Catalog, error) {
+	sub, err := fs.Sub(experimentalFiles, "core")
+	if err != nil {
+		return nil, err
+	}
+	return loadCatalog(sub, "core", "urn:beads:rc6:")
+})
+
 // Runtime selects one catalog for binding, validation, dispatch and reflection.
 // Never retry a missing proposed operation through the compatibility catalog.
 func Runtime() (*Catalog, error) {
+	if os.Getenv("BD_EXPERIMENTAL_CORE_WRITES") == "1" {
+		return CoreWrites()
+	}
 	if os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {
 		return Proposed()
 	}
@@ -168,7 +181,10 @@ func Load(dir fs.FS) (*Catalog, error) {
 }
 
 func loadCatalog(dir fs.FS, pack, prefix string) (*Catalog, error) {
-	const catalogFile = "asdesired.members.json"
+	catalogFile, typesFile, kind := "asdesired.members.json", "asdesired.types.json", "operation"
+	if pack == "core" {
+		catalogFile, typesFile, kind = "members.json", "types.json", "package/Operation"
+	}
 	schemas := newSchemas()
 	entries, err := fs.ReadDir(dir, ".")
 	if err != nil {
@@ -194,7 +210,7 @@ func loadCatalog(dir fs.FS, pack, prefix string) (*Catalog, error) {
 	if err := json.Unmarshal(raw, &rows); err != nil {
 		return nil, err
 	}
-	data, err := fs.ReadFile(dir, "asdesired.types.json")
+	data, err := fs.ReadFile(dir, typesFile)
 	if err != nil {
 		return nil, err
 	}
@@ -240,7 +256,7 @@ func loadCatalog(dir fs.FS, pack, prefix string) (*Catalog, error) {
 		pkg, ok := strings.CutPrefix(b.PackageAuthority.ID, prefix)
 		name := b.MemberName
 		key := pkg + "/" + name
-		if !ok || member.Type != "operation" || pkg == "" || strings.Contains(pkg, "/") || name == "" || path.Clean(key) != key || b.PackageAuthority.Rev == "" {
+		if !ok || member.Type != kind || pkg == "" || strings.Contains(pkg, "/") || name == "" || path.Clean(key) != key || b.PackageAuthority.Rev == "" {
 			return nil, fmt.Errorf("invalid operation %q", key)
 		}
 		decl, ok := types[key]
@@ -272,6 +288,16 @@ func loadCatalog(dir fs.FS, pack, prefix string) (*Catalog, error) {
 			sch, err := schemas.typeSchema(decl.Parameters[p.Name])
 			if err != nil {
 				return nil, fmt.Errorf("%s: %s parameter %s: %w", catalogFile, key, p.Name, err)
+			}
+			if pack == "core" {
+				// Generic erasure would let Edit<Metadata> accept a non-object
+				// replacement. Use the exact specialized compiler output.
+				args, _ := schemas.bundles["core.schema.json"]["Args_"+name].(map[string]any)
+				props, _ := args["properties"].(map[string]any)
+				if _, ok := props[p.Name]; !ok {
+					return nil, fmt.Errorf("%s: missing argument schema for %s", key, p.Name)
+				}
+				sch = node{bundle: "core.schema.json", schema: props[p.Name]}
 			}
 			param := &Parameter{Name: p.Name, Type: decl.Parameters[p.Name], Required: p.Required, About: p.About, Metadata: p.Metadata, schema: sch}
 			op.Params = append(op.Params, param)

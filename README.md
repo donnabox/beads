@@ -232,6 +232,21 @@ Connect tries v0 first and selects BDP if the service offers BDP instead.
 With `bd serve --protocol both`, pass `--protocol bdp` to `bd connect` to
 choose BDP explicitly.
 
+On a BDP-only connection, `bd delete` previews by default. Use `--force` to
+confirm deletion. It never implies `--cascade`, and an explicit `--dry-run`
+keeps the command in preview mode even with `--force`.
+
+For the experimental Core write profile, start a disposable server with
+`BD_EXPERIMENTAL_CORE_WRITES=1 bd serve --protocol bdp`. Connect a fresh
+workspace to its URL. This profile installs only `core/create`, `core/update`
+and `core/delete` as package operations. It disables the v0 call bridge.
+Use `bd package core --help` or enable the same variable on the client for
+`bd reflected --help`. Both projections honor declared CLI defaults.
+For example, `bd package core delete demo-one` previews the effect and
+`--dryRun=false` commits it. Use only with trusted package definitions.
+The profile targets the draft singleton write contracts on unversioned
+issue stores. It uses the existing BDP handshake and local draft authorities.
+
 Run `bd package --help` to browse the connected service's `sys/packages`.
 The path after `package` names the package and operation, including any nested
 segments. Try `bd package issue dep --help` and `bd package stdlib list --json`.

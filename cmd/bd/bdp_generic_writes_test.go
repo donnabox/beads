@@ -89,16 +89,27 @@ func TestGenericQuick(t *testing.T) {
 	}
 }
 
+func TestRoutedDeleteConfirmation(t *testing.T) {
+	svc := newGenericService(t, `{"delete":{"cascade":true,"dryRun":true}}`, nil)
+	svc.answers(200, outModeDelete)
+	reqs, _, _, code := svc.run(false, routedOn(t, svc, deleteCmd, "delete", "a", "--force", "--dry-run=false", "--cascade=false"))
+	expectOne(t, "confirmed", reqs, code, "DELETE /a", 0)
+
+	svc.answers(200, `{"cascaded":[],"dryRun":true}`)
+	reqs, _, _, code = svc.run(false, routedOn(t, svc, deleteCmd, "delete", "a", "--force=false"))
+	expectOne(t, "unconfirmed", reqs, code, "DELETE /a?dryRun=true", 0)
+}
+
 // Several ids in one bd delete are one deleteMany. Each id has its own
 // outcome; one that was not there does not stop the others, and the exit
 // says so.
 func TestRoutedDeleteMany(t *testing.T) {
-	svc := newGenericService(t, writesCore, writesMembers)
+	svc := newGenericService(t, strings.Replace(writesCore, `"cascade":true`, `"cascade":true,"dryRun":true`, 1), writesMembers)
 	const refs = `[{"id":"a"},{"id":"b"},{"id":"c"}]`
 	svc.answers(200, `{"outcome":{"kind":"success","value":[{"ref":{"id":"a"},"status":"deleted","rev":"r9"},`+
 		`{"ref":{"id":"b"},"status":"not-found"},{"ref":{"id":"c"},"status":"blocked","reason":"has-dependents"}]}}`)
 	reqs, out, errOut, code := svc.run(false, routedOn(t, svc, deleteCmd, "delete", "a", "b", "c", "a", "--force"))
-	expectOne(t, "delete of three", reqs, code, deleteManyCall+`{"arguments":{"cascade":true,"refs":`+refs+`}}`, 1)
+	expectOne(t, "delete of three", reqs, code, deleteManyCall+`{"arguments":{"dryRun":false,"refs":`+refs+`}}`, 1)
 	if !strings.Contains(out, "Deleted 1 issue(s)\n  a\n") {
 		t.Errorf("delete printed %q", out)
 	}
@@ -118,6 +129,11 @@ func TestRoutedDeleteMany(t *testing.T) {
 	expectOne(t, "delete preview", reqs, code, deleteManyCall+`{"arguments":{"dryRun":true,"refs":[{"id":"a"},{"id":"b"}]}}`, 0)
 	if !strings.Contains(out, "Would delete: 2 issues\n  a\n  b\n") || !strings.Contains(out, "nothing was deleted") {
 		t.Errorf("delete preview printed %q", out)
+	}
+
+	for _, flags := range [][]string{{"--force=false"}, {"--dry-run=false"}, {"--force", "--dry-run"}} {
+		reqs, _, _, code = svc.run(false, routedOn(t, svc, deleteCmd, "delete", append([]string{"a", "b"}, flags...)...))
+		expectOne(t, strings.Join(flags, " "), reqs, code, deleteManyCall+`{"arguments":{"dryRun":true,"refs":[{"id":"a"},{"id":"b"}]}}`, 0)
 	}
 
 	// Without deleteMany several ids are refused, naming it.

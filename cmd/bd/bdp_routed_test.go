@@ -514,3 +514,98 @@ func TestRoutedInput(t *testing.T) {
 		t.Errorf("list with an argument: %v", err)
 	}
 }
+
+// Exercise the native router against a service with only installed Core
+// operations. The peer captures writes without performing any mutations.
+func TestRoutedCoreWrites(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", home)
+	writes := make(chan string, 16)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/sys/capabilities":
+			_, _ = io.WriteString(w, `{"body":{"core":{"call":{}}}}`)
+		case "/sys/packages/stdlib/reflect/-/call":
+			_, _ = io.WriteString(w, `{"outcome":{"kind":"success","value":[
+				{"type":"package/Operation","id":{"id":"sys/packages/core/create","rev":"r0"}},
+				{"type":"package/Operation","id":{"id":"sys/packages/core/update","rev":"r0"}},
+				{"type":"package/Operation","id":{"id":"sys/packages/core/delete","rev":"r0"}}
+			]}}`)
+		default:
+			var call struct {
+				Arguments      map[string]any
+				IdempotencyKey string
+			}
+			if err := json.NewDecoder(r.Body).Decode(&call); err != nil || call.IdempotencyKey == "" || r.Method != "POST" {
+				t.Errorf("expected keyed POST, got %s %s: %v", r.Method, r.URL.Path, err)
+			}
+			raw, _ := json.Marshal(call.Arguments)
+			writes <- r.URL.Path + " " + string(raw)
+			if call.Arguments["ifRevision"] == "stale" {
+				_, _ = io.WriteString(w, `{"outcome":{"kind":"fault","problem":{"code":"precondition-failed","status":412}}}`)
+				return
+			}
+			if preview, ok := call.Arguments["dryRun"].(bool); ok {
+				_ = json.NewEncoder(w).Encode(map[string]any{"outcome": map[string]any{"kind": "success", "value": map[string]any{"dryRun": preview, "affected": []map[string]string{{"id": "demo-1"}}, "cascadeRequired": false}}})
+				return
+			}
+			_, _ = io.WriteString(w, `{"outcome":{"kind":"success","value":{"id":{"id":"demo-1"},"type":"issue/task","body":{"title":"demo"}}}}`)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	base, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := httpclient.Target{BaseURL: base, Protocol: "bdp", V0NotOffered: true}
+	for _, tc := range []struct {
+		name, command string
+		argv          []string
+		want          string
+		fail          bool
+	}{
+		{"create", "create", []string{"demo", "--id", "demo-1"}, `{"body":{"priority":2,"status":"open","title":"demo"},"requestedId":{"kind":"exact","value":"demo-1"},"type":"issue/task"}`, false},
+		{"guarded update", "update", []string{"demo-1", "--title", "next", "--if-status", "open"}, `{"body":{"kind":"merge","value":{"title":"next"}},"precondition":[{"field":["body","status"],"kind":"compare","op":"eq","value":"open"}],"target":{"id":"demo-1"}}`, false},
+		{"preview", "delete", []string{"demo-1"}, `{"dryRun":true,"target":{"id":"demo-1"}}`, false},
+		{"confirmed", "delete", []string{"demo-1", "--force"}, `{"dryRun":false,"target":{"id":"demo-1"}}`, false},
+		{"guard refusal", "delete", []string{"demo-1", "--force", "--if-revision", "stale"}, `{"dryRun":false,"ifRevision":"stale","target":{"id":"demo-1"}}`, true},
+		{"pinned", "delete", []string{"demo-1@r0", "--force"}, "", true},
+		{"dry create", "create", []string{"demo", "--dry-run"}, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := &cobra.Command{Use: tc.command}
+			for _, name := range []string{"title", "id", "if-status", "if-revision"} {
+				cmd.Flags().String(name, "", "")
+			}
+			cmd.Flags().Bool("force", false, "")
+			cmd.Flags().Bool("dry-run", false, "")
+			if err := cmd.ParseFlags(tc.argv); err != nil {
+				t.Fatal(err)
+			}
+			var runErr error
+			_ = captureStdout(t, func() error {
+				runErr = routedRun(cmd, tc.command, cmd.Flags().Args(), target)
+				return nil
+			})
+			if (runErr != nil) != tc.fail {
+				t.Fatalf("error = %v, want failure %v", runErr, tc.fail)
+			}
+			if tc.want != "" {
+				want := "/sys/packages/core/" + tc.command + "/-/call " + tc.want
+				select {
+				case got := <-writes:
+					if got != want {
+						t.Errorf("got %s, want %s", got, want)
+					}
+				default:
+					t.Error("no Core call")
+				}
+			}
+			if len(writes) != 0 {
+				t.Fatalf("unexpected request %s", <-writes)
+			}
+		})
+	}
+}

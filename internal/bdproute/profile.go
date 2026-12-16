@@ -67,6 +67,9 @@ type Profile struct {
 	// Memory is the operations of the memory package the service
 	// reflects, sorted.
 	Memory []string `json:"memory,omitempty"`
+	// CoreWrites contains qualified installed operation paths from whole
+	// descriptors. A bare operation name never selects a Core writer.
+	CoreWrites []string `json:"coreWrites,omitempty"`
 	// IssueProjections says the hosted Issue type projects what the
 	// Projection-class flags need (label names, parent, children,
 	// dependents). No published issue package does yet
@@ -247,4 +250,18 @@ func (pr Profile) HasOperation(op string) bool {
 	}
 	i := sort.SearchStrings(set, name)
 	return i < len(set) && set[i] == name
+}
+
+// CoreWrite returns the installed singleton writer for a native command.
+// Plural actions need a separate contract with ordered per-target outcomes.
+func (pr Profile) CoreWrite(command string, count int) string {
+	if !pr.Reflect || count > 1 {
+		return ""
+	}
+	for _, op := range pr.CoreWrites {
+		if op == "core/"+command {
+			return op
+		}
+	}
+	return ""
 }

@@ -127,33 +127,12 @@ func LowerUpdateMany(in Input, pr Profile) (Request, error) {
 	return Batch(items), nil
 }
 
-// LowerDeleteMany is bd delete with several ids: one call of the standard
-// library's delete (Choose's "call stdlib/delete", or an earlier name the
-// caller puts in Operation). As for one id, the
-// command previews unless --force is given, and --force reaps what would
-// block a delete where the service tracks such edges.
-func LowerDeleteMany(in Input, pr Profile) (Request, error) {
+// LowerDeleteMany sends multiple IDs in one standard library call.
+// All supported spellings take an explicit dryRun argument.
+func LowerDeleteMany(in Input, _ Profile) (Request, error) {
 	req := Request{Primitive: "call", Operation: DeleteOperation, Refs: distinct(in.IDs)}
-	force := false
-	for _, f := range flagNames(in) {
-		switch f {
-		case "force":
-			force = true
-		case "dry-run":
-			req.DryRun = true
-		case "if-revision":
-			return Request{}, &RefusalError{fmt.Sprintf("--if-revision names one revision, and %d ids have one each: give the ids one at a time", len(in.IDs))}
-		default:
-			return Request{}, &NotLoweredError{f, "delete sends only the delete and its guards so far"}
-		}
-	}
-	switch {
-	case req.DryRun:
-	case force:
-		req.Cascade = pr.Advertises("delete.cascade")
-	default:
-		// Without --force bd previews, and delete has its own dry run.
-		req.DryRun = true
+	if err := lowerDeleteFlags(in, &req); err != nil {
+		return Request{}, err
 	}
 	return req, nil
 }

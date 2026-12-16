@@ -347,3 +347,32 @@ func TestChooseListAsOperation(t *testing.T) {
 		t.Errorf("--ready went to the list operation: %+v", rt)
 	}
 }
+
+func TestChooseCoreWrite(t *testing.T) {
+	pr := stage2(t)
+	pr.CoreWrites = []string{"core/create", "core/update", "core/delete"}
+	for _, tc := range []struct {
+		command    string
+		ids        int
+		flag, want string
+	}{
+		{"create", 0, "id", "call core/create"},
+		{"update", 1, "if-assignee", "call core/update"},
+		{"delete", 1, "force", "call core/delete"},
+		{"delete", 1, "dry-run", "call core/delete"},
+		{"delete", 1, "cascade", ""},
+		{"create", 0, "dry-run", ""},
+		{"update", 1, "claim", ""},
+	} {
+		p, err := BuildPlan(tc.command, []string{tc.flag}, tc.ids)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rt := Choose(p, pr); rt.Carrier != tc.want || (tc.want == "" && len(rt.Refused) == 0) {
+			t.Errorf("%s --%s: route %+v, want %q", tc.command, tc.flag, rt, tc.want)
+		}
+	}
+	if pr.CoreWrite("delete", 2) != "" {
+		t.Fatal("plural delete used singleton")
+	}
+}

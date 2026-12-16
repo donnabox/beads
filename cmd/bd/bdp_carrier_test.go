@@ -238,9 +238,9 @@ func TestRoutedShowManyName(t *testing.T) {
 // stdlib/delete first.
 func TestRoutedDeleteManyName(t *testing.T) {
 	const (
-		deleteNew  = `POST /sys/packages/stdlib/delete/-/call {"arguments":{"cascade":true,"refs":[{"id":"a"},{"id":"b"}]}}`
-		resources  = `POST /sys/packages/stdlib/deleteResources/-/call {"arguments":{"cascade":true,"resources":[{"id":"a"},{"id":"b"}]}}`
-		deleteMany = `POST /sys/packages/stdlib/deleteMany/-/call {"arguments":{"cascade":true,"refs":[{"id":"a"},{"id":"b"}]}}`
+		deleteNew  = `POST /sys/packages/stdlib/delete/-/call {"arguments":{"dryRun":false,"refs":[{"id":"a"},{"id":"b"}]}}`
+		resources  = `POST /sys/packages/stdlib/deleteResources/-/call {"arguments":{"dryRun":false,"resources":[{"id":"a"},{"id":"b"}]}}`
+		deleteMany = `POST /sys/packages/stdlib/deleteMany/-/call {"arguments":{"dryRun":false,"refs":[{"id":"a"},{"id":"b"}]}}`
 	)
 	runManyNames(t, writesCore, deleteCmd, []string{"delete", "a", "b", "--force"},
 		`{"outcome":{"kind":"success","value":[{"ref":{"id":"a"},"status":"deleted","rev":"r9"},{"ref":{"id":"b"},"status":"deleted","rev":"r9"}]}}`,

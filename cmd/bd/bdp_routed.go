@@ -62,13 +62,15 @@ type routedProfileRecord struct {
 	Core map[string]json.RawMessage `json:"core"`
 	// Reflect says the service answered stdlib reflect; Members is what it
 	// reflected.
-	Reflect bool              `json:"reflect"`
-	Members []bdproute.Member `json:"members,omitempty"`
+	Reflect    bool              `json:"reflect"`
+	Members    []bdproute.Member `json:"members,omitempty"`
+	CoreWrites []string          `json:"coreWrites,omitempty"`
 }
 
 func (r routedProfileRecord) profile() bdproute.Profile {
 	pr := bdproute.NewProfile(r.Service, r.Core, r.Reflect, r.Members)
 	pr.ListAsOperation = routedListAsOperation()
+	pr.CoreWrites = r.CoreWrites
 	return pr
 }
 
@@ -96,6 +98,19 @@ func discoverRoutedProfile(ctx context.Context, conn *httpclient.Conn, serverURL
 	}
 	rec.Reflect = true
 	for _, m := range o.Value {
+		// Only the installed ID locates a writer. A member named "create"
+		// in a different package does not implement core/create.
+		var whole struct {
+			ID   wire.Ref
+			Type string
+		}
+		if json.Unmarshal(m.raw, &whole) == nil && whole.Type == "package/Operation" {
+			op, ok := strings.CutPrefix(whole.ID.ID, wire.PackagesPath)
+			if ok && (op == "core/create" || op == "core/update" || op == "core/delete") {
+				rec.CoreWrites = append(rec.CoreWrites, op)
+			}
+			continue
+		}
 		rec.Members = append(rec.Members, bdproute.Member{Authority: m.PackageAuthority.ID, Name: m.MemberName})
 	}
 	return rec, nil
@@ -306,7 +321,8 @@ func routedRunInput(mode, command string, in bdproute.Input, planFlags []string,
 		// patches.
 		deleteMany := command == "delete" && calls(bdproute.DeleteOperation, bdproute.DeleteResourcesOperation, bdproute.DeleteManyOperation)
 		updateMany := command == "update" && rt.Carrier == "call "+bdproute.BatchOperation
-		if !listOperation && !ownOperation && !listQuery && !showMany && !deleteMany && !updateMany && rt.Carrier != bdproute.Commands[command].Primitive {
+		coreWrite := profile.CoreWrite(command, len(in.IDs))
+		if coreWrite == "" && !listOperation && !ownOperation && !listQuery && !showMany && !deleteMany && !updateMany && rt.Carrier != bdproute.Commands[command].Primitive {
 			return req, false, nil, bdpLocalError("bd %s would be sent as %q, which bd does not send yet", command, rt.Carrier)
 		}
 		switch {
@@ -377,6 +393,10 @@ func routedInput(cmd *cobra.Command, command string, args []string) (in bdproute
 		name := f.Name
 		if of, isAlias := bdproute.Aliases[command][name]; isAlias {
 			name = of
+		}
+		// A disabled delete flag needs no provider capability.
+		if command == "delete" && f.Value.Type() == "bool" && f.Value.String() == "false" {
+			return
 		}
 		planFlags = append(planFlags, name)
 		if bdproute.Rules[command][name].Class == bdproute.ClientOnly {
@@ -472,12 +492,117 @@ func routedCreateDoc(req bdproute.Request) json.RawMessage {
 	return raw
 }
 
-// routedSend sends the one request and prints its answer.
-func routedSend(ctx context.Context, conn *httpclient.Conn, mode, serverURL string, req bdproute.Request) error {
+// routedWrite preserves the installed path chosen by the planner, including
+// for bd q and bd priority. A refused call never becomes a primitive retry.
+func routedWrite(ctx context.Context, conn *httpclient.Conn, req bdproute.Request) (*wire.WriteResult, error) {
+	if req.Primitive == "call" {
+		return routedCoreWrite(ctx, conn, req)
+	}
 	guards := wire.WriteGuards{IfRevision: req.IfRevision}
 	if len(req.Precondition) > 0 {
 		guards.Precondition, _ = json.Marshal(req.Precondition)
 	}
+	switch req.Primitive {
+	case "create":
+		return conn.Create(ctx, routedCreateDoc(req), "")
+	case "patch":
+		raw, _ := json.Marshal(req.Patch)
+		return conn.Patch(ctx, req.ID, raw, guards)
+	case "delete":
+		return conn.Delete(ctx, req.ID, guards, wire.DeleteOptions{Cascade: req.Cascade, DryRun: req.DryRun})
+	}
+	return nil, fmt.Errorf("unknown write %q", req.Primitive)
+}
+
+func routedCoreWrite(ctx context.Context, conn *httpclient.Conn, req bdproute.Request) (*wire.WriteResult, error) {
+	args := []wire.CallArgument{}
+	if req.Operation == "core/create" {
+		args = append(args, arg("type", req.Type), arg("body", req.Body))
+		if req.Metadata != nil {
+			args = append(args, arg("metadata", req.Metadata))
+		}
+		if req.RequestedID != "" {
+			args = append(args, arg("requestedId", map[string]string{"kind": "exact", "value": req.RequestedID}))
+		}
+	} else {
+		target, err := wire.ParseRef(req.ID)
+		if err != nil {
+			return nil, err
+		}
+		if target.Pinned() {
+			return nil, fmt.Errorf("%s requires an unpinned target, use --if-revision for a guard", req.Operation)
+		}
+		args = append(args, arg("target", target))
+		if req.IfRevision != "" {
+			args = append(args, arg("ifRevision", req.IfRevision))
+		}
+		if len(req.Precondition) > 0 {
+			args = append(args, arg("precondition", req.Precondition))
+		}
+		switch req.Operation {
+		case "core/update":
+			if req.Type != "" {
+				args = append(args, arg("type", req.Type))
+			}
+			if req.Body != nil {
+				args = append(args, arg("body", map[string]any{"kind": "merge", "value": req.Body}))
+			}
+			if req.Metadata != nil {
+				args = append(args, arg("metadata", map[string]any{"kind": "merge", "value": req.Metadata}))
+			}
+		case "core/delete":
+			args = append(args, arg("dryRun", req.DryRun))
+			if req.Cascade {
+				args = append(args, arg("cascade", true))
+			}
+		default:
+			return nil, fmt.Errorf("unknown Core write %q", req.Operation)
+		}
+	}
+	call, err := conn.CallAs(ctx, wire.PackagesPath+req.Operation, args, currentActor())
+	if err != nil {
+		return nil, err
+	}
+	if call.Problem != nil {
+		return &wire.WriteResult{Status: call.Status, Problem: call.Problem}, nil
+	}
+	var outcome struct {
+		Value   json.RawMessage
+		Problem json.RawMessage
+	}
+	if err := json.Unmarshal(call.Outcome, &outcome); err != nil {
+		return nil, err
+	}
+	if call.Kind != "success" {
+		var problem struct{ Status int }
+		if json.Unmarshal(outcome.Problem, &problem) == nil && problem.Status >= 400 {
+			return &wire.WriteResult{Status: problem.Status, Problem: outcome.Problem}, nil
+		}
+		return nil, fmt.Errorf("%s did not succeed: %s", req.Operation, call.Kind)
+	}
+	if req.Operation == "core/delete" {
+		var result struct {
+			DryRun          *bool
+			CascadeRequired *bool
+			Affected        []wire.Ref
+		}
+		if json.Unmarshal(outcome.Value, &result) != nil || result.DryRun == nil || *result.DryRun != req.DryRun || result.CascadeRequired == nil || len(result.Affected) == 0 {
+			return nil, fmt.Errorf("core/delete returned an invalid or inconsistent receipt")
+		}
+	} else {
+		var result struct {
+			ID   wire.Ref
+			Type string
+		}
+		if json.Unmarshal(outcome.Value, &result) != nil || result.ID.ID == "" || result.Type == "" || (req.RequestedID != "" && result.ID.ID != req.RequestedID) {
+			return nil, fmt.Errorf("%s returned an invalid resource", req.Operation)
+		}
+	}
+	return &wire.WriteResult{Status: call.Status, Answer: outcome.Value}, nil
+}
+
+// routedSend sends the one request and prints its answer.
+func routedSend(ctx context.Context, conn *httpclient.Conn, mode, serverURL string, req bdproute.Request) error {
 	switch req.Primitive {
 	case "get":
 		ref, err := wire.ParseRef(req.ID)
@@ -519,6 +644,9 @@ func routedSend(ctx context.Context, conn *httpclient.Conn, mode, serverURL stri
 
 	case "call":
 		switch req.Operation {
+		case "core/create", "core/update", "core/delete":
+			res, err := routedWrite(ctx, conn, req)
+			return bdpReportWrite(mode, req.Operation, serverURL, res, err)
 		case bdproute.QueryOperation:
 			return routedSendQuery(ctx, conn, mode, serverURL, req)
 		case bdproute.ShowOperation, bdproute.ShowResourcesOperation, bdproute.ShowManyOperation, bdproute.GetManyOperation:
@@ -551,12 +679,11 @@ func routedSend(ctx context.Context, conn *httpclient.Conn, mode, serverURL stri
 		return routedPrintPage(mode, req, page)
 
 	case "create":
-		res, err := conn.Create(ctx, routedCreateDoc(req), "")
+		res, err := routedWrite(ctx, conn, req)
 		return bdpReportWrite(mode, "create", serverURL, res, err)
 
 	case "patch":
-		raw, _ := json.Marshal(req.Patch)
-		res, err := conn.Patch(ctx, req.ID, raw, guards)
+		res, err := routedWrite(ctx, conn, req)
 		if err == nil && res.Status == 412 && len(req.Guards) > 0 {
 			// The id goes into a command the user may paste, so it is
 			// spelled as one shell argument.
@@ -566,7 +693,7 @@ func routedSend(ctx context.Context, conn *httpclient.Conn, mode, serverURL stri
 		return bdpReportWrite(mode, "patch", serverURL, res, err)
 
 	case "delete":
-		res, err := conn.Delete(ctx, req.ID, guards, wire.DeleteOptions{Cascade: req.Cascade, DryRun: req.DryRun})
+		res, err := routedWrite(ctx, conn, req)
 		if err == nil && res.Problem == nil && req.DryRun && (mode == "text" || mode == "markdown") {
 			fmt.Fprintf(os.Stdout, "Preview only: nothing was deleted. Pass --force to delete %s.\n", req.ID)
 		}

@@ -351,9 +351,13 @@ func bdpReflectArgs(req bdpCallRequest) (memberType string, authority *bdpAuthor
 
 // bdpReflect answers POST /v-bdp/sys/packages/stdlib/reflect/-/call.
 func (s *Server) bdpReflect(w http.ResponseWriter, r *http.Request) {
-	members, err := bdpAsbuiltMembers()
-	if err != nil {
-		panic("httpapi: the embedded v0 document does not reflect: " + err.Error())
+	var members []bdpMember
+	if bdpCatalog().Pack != "core" {
+		legacy, err := bdpAsbuiltMembers()
+		if err != nil {
+			panic("httpapi: the embedded v0 document does not reflect: " + err.Error())
+		}
+		members = append([]bdpMember{bdpReflectSelf()}, legacy...)
 	}
 	req, ok := s.bdpReadCallRequest(w, r, 1<<20)
 	if !ok {
@@ -367,7 +371,7 @@ func (s *Server) bdpReflect(w http.ResponseWriter, r *http.Request) {
 
 	items := []any{}
 	if memberType == "" || memberType == "operation" {
-		for _, m := range append([]bdpMember{bdpReflectSelf()}, members...) {
+		for _, m := range members {
 			if authority != nil && (m.PackageAuthority.ID != authority.ID ||
 				(authority.Rev != "" && m.PackageAuthority.Rev != authority.Rev)) {
 				continue
@@ -385,6 +389,10 @@ func (s *Server) bdpReflect(w http.ResponseWriter, r *http.Request) {
 		ops := s.bdpPackageOps()
 		for _, op := range bdpCatalog().Ops() {
 			if authority != nil && (authority.ID != op.Authority || (authority.Rev != "" && authority.Rev != op.Revision)) {
+				continue
+			}
+			if bdpCatalog().Pack == "core" {
+				items = append(items, op.Member)
 				continue
 			}
 			var entry map[string]json.RawMessage

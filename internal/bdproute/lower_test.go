@@ -193,8 +193,12 @@ func TestLowerRequests(t *testing.T) {
 			`{"primitive":"delete","id":"bd-1","dryRun":true}`},
 		{"delete --force is a plain delete where nothing is tracked", kebab, "delete", []string{"bd-1"}, "", map[string][]string{"force": one("true"), "if-revision": one("r2")},
 			`{"primitive":"delete","id":"bd-1","ifRevision":"r2"}`},
-		{"delete --force reaps the blocking edges where the service can", cascading, "delete", []string{"bd-1"}, "", map[string][]string{"force": one("true")},
-			`{"primitive":"delete","id":"bd-1","cascade":true}`},
+		{"delete --force=false previews", kebab, "delete", []string{"bd-1"}, "", map[string][]string{"force": one("false")},
+			`{"primitive":"delete","id":"bd-1","dryRun":true}`},
+		{"delete --force --dry-run=false confirms", cascading, "delete", []string{"bd-1"}, "", map[string][]string{"force": one("true"), "dry-run": one("false")},
+			`{"primitive":"delete","id":"bd-1"}`},
+		{"delete --force never implies cascade", cascading, "delete", []string{"bd-1"}, "", map[string][]string{"force": one("true")},
+			`{"primitive":"delete","id":"bd-1"}`},
 	} {
 		got, err := lowered(t, tc.pr(t), tc.command, tc.ids, tc.title, tc.flags)
 		if err != nil {

@@ -271,6 +271,9 @@ func Lower(in Input, pr Profile) (Request, error) {
 		return Request{}, fmt.Errorf("no routing for %q", in.Command)
 	}
 	req := Request{Primitive: c.Primitive}
+	if op := pr.CoreWrite(in.Command, len(in.IDs)); op != "" {
+		req.Primitive, req.Operation = "call", op
+	}
 	if c.TakesIDs {
 		if len(in.IDs) != 1 {
 			return Request{}, fmt.Errorf("bd %s over BDP takes one id, not %d", in.Command, len(in.IDs))
@@ -306,7 +309,11 @@ func Lower(in Input, pr Profile) (Request, error) {
 	case "update":
 		err = lowerUpdate(in, pr, &req)
 	case "delete":
-		err = lowerDelete(in, pr, &req)
+		if req.Operation == "core/delete" {
+			err = lowerDeleteFlags(in, &req)
+		} else {
+			err = lowerDelete(in, pr, &req)
+		}
 	}
 	if err != nil {
 		return Request{}, err
@@ -801,15 +808,25 @@ func lowerCreate(in Input, req *Request) error {
 }
 
 func lowerUpdate(in Input, pr Profile, req *Request) error {
-	add := func(path string, value any) {
-		req.Patch = append(req.Patch, PatchOp{"op": "add", "path": path, "value": value})
+	// A Core edit addresses the body and metadata independently. Build
+	// top-level merge values without converting keys to JSON pointers.
+	core := req.Operation == "core/update"
+	add := func(property string, value any) {
+		if core {
+			if req.Body == nil {
+				req.Body = make(map[string]any)
+			}
+			req.Body[property] = value
+			return
+		}
+		req.Patch = append(req.Patch, PatchOp{"op": "add", "path": "/body/" + property, "value": value})
 	}
 	// A guard on a property's current value rides the write as a
 	// precondition, which a service answers 412 when it does not hold.
 	// Without that capability it is a JSON Patch test step, whose failure
 	// is a 400 (gastownhall/bdp#730).
 	guard := func(property string, value any) {
-		if pr.Advertises("patch.precondition") {
+		if core || pr.Advertises("patch.precondition") {
 			req.Precondition = append(req.Precondition, Condition{"kind": "compare", "field": body(property), "op": "eq", "value": value})
 			req.Guards = append(req.Guards, fmt.Sprintf("its %s is %v (--if-%s)", property, value, property))
 			return
@@ -843,27 +860,40 @@ func lowerUpdate(in Input, pr Profile, req *Request) error {
 			if err != nil {
 				return err
 			}
-			path := "/body/" + p.name
-			writes = append(writes, func() { add(path, val) })
+			writes = append(writes, func() { add(p.name, val) })
 			continue
 		}
 		switch f {
 		case "clear-notes":
-			writes = append(writes, func() { add("/body/notes", "") })
+			writes = append(writes, func() { add("notes", "") })
 		case "type":
 			t, err := subtype(v)
 			if err != nil {
 				return err
 			}
-			writes = append(writes, func() { add("/type", t) })
+			writes = append(writes, func() {
+				if core {
+					req.Type = t
+				} else {
+					req.Patch = append(req.Patch, PatchOp{"op": "add", "path": "/type", "value": t})
+				}
+			})
 		case "set-metadata":
 			for _, kv := range in.Flags[f] {
 				k, val, ok := strings.Cut(kv, "=")
 				if !ok || k == "" {
 					return fmt.Errorf("--set-metadata %q: want key=value", kv)
 				}
-				path := "/metadata/" + pointerEscape(k)
-				writes = append(writes, func() { add(path, val) })
+				writes = append(writes, func() {
+					if core {
+						if req.Metadata == nil {
+							req.Metadata = make(map[string]any)
+						}
+						req.Metadata[k] = val
+					} else {
+						req.Patch = append(req.Patch, PatchOp{"op": "add", "path": "/metadata/" + pointerEscape(k), "value": val})
+					}
+				})
 			}
 		default:
 			return &NotLoweredError{f, "update sends only the Issue properties bd has mapped so far"}
@@ -882,14 +912,14 @@ func lowerUpdate(in Input, pr Profile, req *Request) error {
 	// a move to the done status also writes closedAt, and any status
 	// change is refused on an issue that is already closed, where it
 	// would be a reopen. The guard rides the request as a precondition.
-	if status, ok := in.Flags["status"]; ok && pr.Model != ModelIssue {
+	if status, ok := in.Flags["status"]; ok && !core && pr.Model != ModelIssue {
 		if !pr.Advertises("patch.precondition") {
 			return &NeedsError{"--status", "patch.precondition"}
 		}
 		req.Precondition = append(req.Precondition, Condition{"kind": "missing", "field": body("closedAt")})
 		req.Guards = append(req.Guards, "it is not closed (bd adds this to every status change here)")
 		if last(status) == DoneStatus {
-			add("/body/closedAt", in.Now.UTC().Format(time.RFC3339))
+			add("closedAt", in.Now.UTC().Format(time.RFC3339))
 		}
 	}
 	return nil
@@ -901,33 +931,31 @@ func pointerEscape(token string) string {
 }
 
 func lowerDelete(in Input, pr Profile, req *Request) error {
-	force := false
+	if err := lowerDeleteFlags(in, req); err != nil {
+		return err
+	}
+	if req.DryRun && !pr.Advertises("delete.dryRun") {
+		return &NeedsError{"bd delete without --force (a preview)", "delete.dryRun"}
+	}
+	return nil
+}
+
+// Confirmation never grants cascade consent. Cobra supplies normalized
+// booleans even when the user explicitly sets a flag to false.
+func lowerDeleteFlags(in Input, req *Request) error {
 	for _, f := range flagNames(in) {
 		switch f {
-		case "force":
-			force = true
-		case "dry-run":
-			req.DryRun = true
+		case "force", "dry-run":
 		case "if-revision":
+			if len(in.IDs) > 1 {
+				return &RefusalError{fmt.Sprintf("--if-revision names one revision, and %d ids have one each: give the ids one at a time", len(in.IDs))}
+			}
 			req.IfRevision = last(in.Flags[f])
 		default:
 			return &NotLoweredError{f, "delete sends only the delete and its guards so far"}
 		}
 	}
-	switch {
-	case req.DryRun:
-	case force:
-		// Reap the edges that would otherwise block the delete, as bd's
-		// own --force does. A service that does not advertise cascade
-		// tracks no such edges, and refuses the parameter.
-		req.Cascade = pr.Advertises("delete.cascade")
-	default:
-		// Without --force bd previews, and a preview is the service's dry run.
-		if !pr.Advertises("delete.dryRun") {
-			return &NeedsError{"bd delete without --force (a preview)", "delete.dryRun"}
-		}
-		req.DryRun = true
-	}
+	req.DryRun = last(in.Flags["force"]) != "true" || last(in.Flags["dry-run"]) == "true"
 	return nil
 }
 

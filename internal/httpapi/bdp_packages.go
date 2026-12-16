@@ -946,6 +946,9 @@ func (s *Server) bdpPackageOps() map[string]bdpPackageOp {
 	if s.cfg.bdpOps != nil {
 		return s.cfg.bdpOps
 	}
+	if bdpCatalog().Pack == "core" {
+		return map[string]bdpPackageOp{"core/create": (*Server).bdpCoreWrite, "core/update": (*Server).bdpCoreWrite, "core/delete": (*Server).bdpCoreWrite}
+	}
 	if cat := bdpCatalog(); cat.Pack == "proposed" {
 		ops := map[string]bdpPackageOp{
 			"stdlib/createGraph":     (*Server).bdpCreateGraph,
@@ -993,7 +996,7 @@ func bdpCatalog() *bdpcatalog.Catalog {
 // Go implementations. Multiple forms retain their own typed package paths.
 // Never infer a write operation from an ambiguous binding or catalog order.
 func (s *Server) reflectedBindings() []ReflectedCommand {
-	if len(s.cfg.ReflectedCommands) == 0 {
+	if len(s.cfg.ReflectedCommands) == 0 || bdpCatalog().Pack == "core" {
 		return nil
 	}
 	bindings := map[string][]string{}
@@ -1052,6 +1055,16 @@ func (s *Server) bdpPackageMounts() []mount {
 	for _, op := range cat.Ops() {
 		if ops[op.Path] == nil {
 			continue
+		}
+		if cat.Pack == "core" {
+			name := "bdpShow:" + bdpPackagePrefix + op.Path
+			out = append(out, mount{pattern: "GET " + BDPMountPath + "/" + bdpPackagePrefix + op.Path, bdpOp: name, handler: s.bdpRoute(name, func(w http.ResponseWriter, r *http.Request) {
+				if _, err := bdpQuery(r, "show"); err != nil {
+					s.bdpWriteProblem(w, r, err)
+					return
+				}
+				writeJSON(w, op.Member)
+			})})
 		}
 		name := "bdpCall:" + bdpPackagePrefix + op.Path
 		out = append(out, mount{

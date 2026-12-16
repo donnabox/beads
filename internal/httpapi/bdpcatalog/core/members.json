@@ -1,0 +1,331 @@
+[
+  {
+    "id": {
+      "id": "sys/packages/core/create",
+      "rev": "bd9cc8fbb66669b0cf943597a342fcc75f5a490e"
+    },
+    "type": "package/Operation",
+    "storageClass": "intrinsic",
+    "authority": {
+      "scope": "uri",
+      "id": "urn:beads:rc6:package",
+      "rev": "bd9cc8fbb66669b0cf943597a342fcc75f5a490e"
+    },
+    "body": {
+      "memberName": "create",
+      "packageAuthority": {
+        "scope": "uri",
+        "id": "urn:beads:rc6:core",
+        "rev": "bd9cc8fbb66669b0cf943597a342fcc75f5a490e"
+      },
+      "atomic": true,
+      "safe": false,
+      "signature": {
+        "parameters": [
+          {
+            "name": "type",
+            "required": true,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"$ref\":\"#/$defs/PathString\",\"$defs\":{\"PathString\":{\"type\":\"string\"}}}"
+              }
+            }
+          },
+          {
+            "name": "authority",
+            "required": false,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"oneOf\":[{\"$ref\":\"#/$defs/Authority\"},{\"type\":\"null\"}],\"$defs\":{\"Authority\":{\"$ref\":\"#/$defs/ResourceRef\"},\"ResourceRef\":{\"$ref\":\"#/$defs/ResourceId\"},\"ResourceId\":{\"type\":\"object\",\"properties\":{\"scope\":{\"$ref\":\"#/$defs/Scope\"},\"id\":{\"type\":\"string\"},\"rev\":{\"$ref\":\"#/$defs/Rev\"}},\"required\":[\"id\"],\"additionalProperties\":false},\"Scope\":{\"description\":\"The decoder ring for every id — the namespace an `id` resolves in, and so how to read the `id`.\",\"oneOf\":[{\"type\":\"null\"},{\"$ref\":\"#/$defs/BdpScope\"},{\"const\":\"uri\"}]},\"BdpScope\":{\"$ref\":\"#/$defs/AbsoluteUri\"},\"AbsoluteUri\":{\"type\":\"string\",\"format\":\"uri\"},\"Rev\":{\"type\":\"string\"}}}"
+              }
+            }
+          },
+          {
+            "name": "body",
+            "required": false,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{}"
+              }
+            }
+          },
+          {
+            "name": "metadata",
+            "required": false,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"$ref\":\"#/$defs/Metadata\",\"$defs\":{\"Metadata\":{\"type\":\"object\",\"properties\":{},\"additionalProperties\":true}}}"
+              }
+            }
+          },
+          {
+            "name": "requestedId",
+            "required": false,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"$ref\":\"#/$defs/RequestedId\",\"$defs\":{\"RequestedId\":{\"type\":\"object\",\"properties\":{\"kind\":{\"enum\":[\"exact\",\"prefix\"]},\"value\":{\"type\":\"string\"}},\"required\":[\"kind\",\"value\"],\"additionalProperties\":false}}}"
+              }
+            }
+          }
+        ],
+        "success": {
+          "kind": "json-type",
+          "jsonSchema": {
+            "kind": "inline",
+            "text": "{\"$ref\":\"#/$defs/Success_create\",\"$defs\":{\"Success_create\":{\"$ref\":\"#/$defs/rep\"},\"rep\":{\"type\":\"object\",\"properties\":{\"id\":{\"$ref\":\"#/$defs/ResourceId\"},\"authority\":{\"$ref\":\"#/$defs/Authority\"},\"type\":{\"$ref\":\"#/$defs/PathString\"},\"body\":{},\"metadata\":{\"$ref\":\"#/$defs/Metadata\"},\"provenance\":{\"$ref\":\"#/$defs/Provenance\"},\"createdAt\":{\"$ref\":\"#/$defs/Timestamp\"},\"storageClass\":{\"$ref\":\"#/$defs/StorageClass\"},\"retired\":{\"type\":\"boolean\"}},\"required\":[\"id\",\"type\",\"body\"],\"additionalProperties\":false},\"ResourceId\":{\"type\":\"object\",\"properties\":{\"scope\":{\"$ref\":\"#/$defs/Scope\"},\"id\":{\"type\":\"string\"},\"rev\":{\"$ref\":\"#/$defs/Rev\"}},\"required\":[\"id\"],\"additionalProperties\":false},\"Scope\":{\"description\":\"The decoder ring for every id — the namespace an `id` resolves in, and so how to read the `id`.\",\"oneOf\":[{\"type\":\"null\"},{\"$ref\":\"#/$defs/BdpScope\"},{\"const\":\"uri\"}]},\"BdpScope\":{\"$ref\":\"#/$defs/AbsoluteUri\"},\"AbsoluteUri\":{\"type\":\"string\",\"format\":\"uri\"},\"Rev\":{\"type\":\"string\"},\"Authority\":{\"$ref\":\"#/$defs/ResourceRef\"},\"ResourceRef\":{\"$ref\":\"#/$defs/ResourceId\"},\"PathString\":{\"type\":\"string\"},\"Metadata\":{\"type\":\"object\",\"properties\":{},\"additionalProperties\":true},\"Provenance\":{\"type\":\"object\",\"properties\":{\"principals\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/Principal\"}},\"inception\":{\"enum\":[\"create\",\"import\",\"revive\",\"unknown\"]},\"committedAt\":{\"$ref\":\"#/$defs/Timestamp\"},\"previousRevision\":{\"$ref\":\"#/$defs/Rev\"},\"message\":{\"type\":\"string\"},\"metadata\":{\"$ref\":\"#/$defs/Metadata\"}},\"required\":[\"principals\",\"inception\",\"committedAt\"],\"additionalProperties\":false},\"Principal\":{\"type\":\"object\",\"properties\":{\"id\":{\"$ref\":\"#/$defs/AbsoluteUri\"},\"displayName\":{\"type\":\"string\"},\"roles\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"basis\":{\"$ref\":\"#/$defs/IdentityBasis\"},\"authority\":{\"$ref\":\"#/$defs/AbsoluteUri\"}},\"required\":[\"id\",\"basis\"],\"additionalProperties\":false},\"IdentityBasis\":{\"oneOf\":[{\"const\":\"writer-supplied\"},{\"const\":\"channel-authenticated\"},{\"const\":\"unknown\"},{\"type\":\"string\",\"not\":{\"enum\":[\"writer-supplied\",\"channel-authenticated\",\"unknown\"]}}]},\"Timestamp\":{\"type\":\"string\",\"format\":\"date-time\"},\"StorageClass\":{\"enum\":[\"durable\",\"ephemeral\",\"intrinsic\"]}}}"
+          }
+        },
+        "creates": true
+      }
+    },
+    "metadata": {
+      "extern": {
+        "cli": {
+          "name": "create"
+        }
+      }
+    }
+  },
+  {
+    "id": {
+      "id": "sys/packages/core/update",
+      "rev": "bd9cc8fbb66669b0cf943597a342fcc75f5a490e"
+    },
+    "type": "package/Operation",
+    "storageClass": "intrinsic",
+    "authority": {
+      "scope": "uri",
+      "id": "urn:beads:rc6:package",
+      "rev": "bd9cc8fbb66669b0cf943597a342fcc75f5a490e"
+    },
+    "body": {
+      "memberName": "update",
+      "packageAuthority": {
+        "scope": "uri",
+        "id": "urn:beads:rc6:core",
+        "rev": "bd9cc8fbb66669b0cf943597a342fcc75f5a490e"
+      },
+      "atomic": true,
+      "safe": false,
+      "signature": {
+        "parameters": [
+          {
+            "name": "target",
+            "required": true,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"$ref\":\"#/$defs/unpinned\",\"$defs\":{\"unpinned\":{\"type\":\"object\",\"properties\":{\"scope\":{\"$ref\":\"#/$defs/Scope\"},\"id\":{\"type\":\"string\"},\"rev\":{\"allOf\":[{\"$ref\":\"#/$defs/Rev\"},{\"type\":\"null\"}]}},\"required\":[\"id\"],\"additionalProperties\":false},\"Scope\":{\"description\":\"The decoder ring for every id — the namespace an `id` resolves in, and so how to read the `id`.\",\"oneOf\":[{\"type\":\"null\"},{\"$ref\":\"#/$defs/BdpScope\"},{\"const\":\"uri\"}]},\"BdpScope\":{\"$ref\":\"#/$defs/AbsoluteUri\"},\"AbsoluteUri\":{\"type\":\"string\",\"format\":\"uri\"},\"Rev\":{\"type\":\"string\"}}}"
+              }
+            }
+          },
+          {
+            "name": "type",
+            "required": false,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"oneOf\":[{\"$ref\":\"#/$defs/PathString\"},{\"type\":\"null\"}],\"$defs\":{\"PathString\":{\"type\":\"string\"}}}"
+              }
+            }
+          },
+          {
+            "name": "authority",
+            "required": false,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"oneOf\":[{\"$ref\":\"#/$defs/Authority\"},{\"type\":\"null\"}],\"$defs\":{\"Authority\":{\"$ref\":\"#/$defs/ResourceRef\"},\"ResourceRef\":{\"$ref\":\"#/$defs/ResourceId\"},\"ResourceId\":{\"type\":\"object\",\"properties\":{\"scope\":{\"$ref\":\"#/$defs/Scope\"},\"id\":{\"type\":\"string\"},\"rev\":{\"$ref\":\"#/$defs/Rev\"}},\"required\":[\"id\"],\"additionalProperties\":false},\"Scope\":{\"description\":\"The decoder ring for every id — the namespace an `id` resolves in, and so how to read the `id`.\",\"oneOf\":[{\"type\":\"null\"},{\"$ref\":\"#/$defs/BdpScope\"},{\"const\":\"uri\"}]},\"BdpScope\":{\"$ref\":\"#/$defs/AbsoluteUri\"},\"AbsoluteUri\":{\"type\":\"string\",\"format\":\"uri\"},\"Rev\":{\"type\":\"string\"}}}"
+              }
+            }
+          },
+          {
+            "name": "body",
+            "required": false,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"oneOf\":[{\"type\":\"object\",\"properties\":{\"value\":{},\"kind\":{\"const\":\"replace\"}},\"required\":[\"kind\",\"value\"]},{\"type\":\"object\",\"properties\":{\"value\":{\"type\":\"object\",\"properties\":{},\"additionalProperties\":true},\"kind\":{\"const\":\"merge\"}},\"required\":[\"kind\",\"value\"]},{\"type\":\"object\",\"properties\":{\"operations\":{\"$ref\":\"#/$defs/JsonPatch\"},\"kind\":{\"const\":\"jsonpatch\"}},\"required\":[\"kind\",\"operations\"]}],\"discriminator\":{\"propertyName\":\"kind\"},\"$defs\":{\"JsonPatch\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/JsonPatchOp\"}},\"JsonPatchOp\":{\"type\":\"object\",\"properties\":{\"op\":{\"enum\":[\"add\",\"remove\",\"replace\",\"move\",\"copy\",\"test\"]},\"path\":{\"type\":\"string\"},\"value\":{},\"from\":{\"type\":\"string\"}},\"required\":[\"op\",\"path\"],\"additionalProperties\":false}}}"
+              }
+            }
+          },
+          {
+            "name": "metadata",
+            "required": false,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"oneOf\":[{\"type\":\"object\",\"properties\":{\"value\":{\"$ref\":\"#/$defs/Metadata\"},\"kind\":{\"const\":\"replace\"}},\"required\":[\"kind\",\"value\"]},{\"type\":\"object\",\"properties\":{\"value\":{\"type\":\"object\",\"properties\":{},\"additionalProperties\":true},\"kind\":{\"const\":\"merge\"}},\"required\":[\"kind\",\"value\"]},{\"type\":\"object\",\"properties\":{\"operations\":{\"$ref\":\"#/$defs/JsonPatch\"},\"kind\":{\"const\":\"jsonpatch\"}},\"required\":[\"kind\",\"operations\"]}],\"discriminator\":{\"propertyName\":\"kind\"},\"$defs\":{\"Metadata\":{\"type\":\"object\",\"properties\":{},\"additionalProperties\":true},\"JsonPatch\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/JsonPatchOp\"}},\"JsonPatchOp\":{\"type\":\"object\",\"properties\":{\"op\":{\"enum\":[\"add\",\"remove\",\"replace\",\"move\",\"copy\",\"test\"]},\"path\":{\"type\":\"string\"},\"value\":{},\"from\":{\"type\":\"string\"}},\"required\":[\"op\",\"path\"],\"additionalProperties\":false}}}"
+              }
+            }
+          },
+          {
+            "name": "ifRevision",
+            "required": false,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"$ref\":\"#/$defs/Rev\",\"$defs\":{\"Rev\":{\"type\":\"string\"}}}"
+              }
+            }
+          },
+          {
+            "name": "precondition",
+            "required": false,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"$ref\":\"#/$defs/Filter\",\"$defs\":{\"Filter\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/listCondition\"}},\"listCondition\":{\"oneOf\":[{\"type\":\"object\",\"properties\":{\"field\":{\"$ref\":\"#/$defs/FieldPath\"},\"op\":{\"enum\":[\"eq\",\"ne\",\"lt\",\"le\",\"gt\",\"ge\",\"in\"]},\"value\":{},\"kind\":{\"const\":\"compare\"}},\"required\":[\"kind\",\"field\",\"op\",\"value\"],\"additionalProperties\":false},{\"type\":\"object\",\"properties\":{\"field\":{\"$ref\":\"#/$defs/FieldPath\"},\"pattern\":{\"type\":\"string\"},\"using\":{\"enum\":[\"substring\",\"glob\",\"regex\"]},\"kind\":{\"const\":\"matches\"}},\"required\":[\"kind\",\"field\",\"pattern\",\"using\"],\"additionalProperties\":false},{\"type\":\"object\",\"properties\":{\"field\":{\"$ref\":\"#/$defs/FieldPath\"},\"kind\":{\"const\":\"has\"}},\"required\":[\"kind\",\"field\"],\"additionalProperties\":false},{\"type\":\"object\",\"properties\":{\"field\":{\"$ref\":\"#/$defs/FieldPath\"},\"kind\":{\"const\":\"missing\"}},\"required\":[\"kind\",\"field\"],\"additionalProperties\":false},{\"type\":\"object\",\"properties\":{\"field\":{\"$ref\":\"#/$defs/FieldPath\"},\"value\":{},\"kind\":{\"const\":\"contains\"}},\"required\":[\"kind\",\"field\",\"value\"],\"additionalProperties\":false},{\"type\":\"object\",\"properties\":{\"field\":{\"$ref\":\"#/$defs/FieldPath\"},\"values\":{\"type\":\"array\",\"items\":{}},\"kind\":{\"const\":\"contains-any\"}},\"required\":[\"kind\",\"field\",\"values\"],\"additionalProperties\":false},{\"type\":\"object\",\"properties\":{\"field\":{\"$ref\":\"#/$defs/FieldPath\"},\"value\":{},\"kind\":{\"const\":\"excludes\"}},\"required\":[\"kind\",\"field\",\"value\"],\"additionalProperties\":false},{\"type\":\"object\",\"properties\":{\"type\":{\"$ref\":\"#/$defs/TypeRef\"},\"match\":{\"enum\":[\"exact\",\"is-a\"],\"default\":\"is-a\"},\"kind\":{\"const\":\"is-type\"}},\"required\":[\"kind\",\"type\"],\"additionalProperties\":false},{\"type\":\"object\",\"properties\":{\"condition\":{\"$ref\":\"#/$defs/listCondition\"},\"kind\":{\"const\":\"not\"}},\"required\":[\"kind\",\"condition\"],\"additionalProperties\":false}],\"discriminator\":{\"propertyName\":\"kind\"}},\"FieldPath\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"TypeRef\":{\"type\":\"object\",\"properties\":{\"authority\":{\"$ref\":\"#/$defs/Authority\"},\"type\":{\"$ref\":\"#/$defs/PathString\"}},\"required\":[\"type\"],\"additionalProperties\":false},\"Authority\":{\"$ref\":\"#/$defs/ResourceRef\"},\"ResourceRef\":{\"$ref\":\"#/$defs/ResourceId\"},\"ResourceId\":{\"type\":\"object\",\"properties\":{\"scope\":{\"$ref\":\"#/$defs/Scope\"},\"id\":{\"type\":\"string\"},\"rev\":{\"$ref\":\"#/$defs/Rev\"}},\"required\":[\"id\"],\"additionalProperties\":false},\"Scope\":{\"description\":\"The decoder ring for every id — the namespace an `id` resolves in, and so how to read the `id`.\",\"oneOf\":[{\"type\":\"null\"},{\"$ref\":\"#/$defs/BdpScope\"},{\"const\":\"uri\"}]},\"BdpScope\":{\"$ref\":\"#/$defs/AbsoluteUri\"},\"AbsoluteUri\":{\"type\":\"string\",\"format\":\"uri\"},\"Rev\":{\"type\":\"string\"},\"PathString\":{\"type\":\"string\"}}}"
+              }
+            }
+          },
+          {
+            "name": "upsert",
+            "required": false,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"type\":\"boolean\"}"
+              }
+            }
+          }
+        ],
+        "success": {
+          "kind": "json-type",
+          "jsonSchema": {
+            "kind": "inline",
+            "text": "{\"$ref\":\"#/$defs/Success_update\",\"$defs\":{\"Success_update\":{\"$ref\":\"#/$defs/rep\"},\"rep\":{\"type\":\"object\",\"properties\":{\"id\":{\"$ref\":\"#/$defs/ResourceId\"},\"authority\":{\"$ref\":\"#/$defs/Authority\"},\"type\":{\"$ref\":\"#/$defs/PathString\"},\"body\":{},\"metadata\":{\"$ref\":\"#/$defs/Metadata\"},\"provenance\":{\"$ref\":\"#/$defs/Provenance\"},\"createdAt\":{\"$ref\":\"#/$defs/Timestamp\"},\"storageClass\":{\"$ref\":\"#/$defs/StorageClass\"},\"retired\":{\"type\":\"boolean\"}},\"required\":[\"id\",\"type\",\"body\"],\"additionalProperties\":false},\"ResourceId\":{\"type\":\"object\",\"properties\":{\"scope\":{\"$ref\":\"#/$defs/Scope\"},\"id\":{\"type\":\"string\"},\"rev\":{\"$ref\":\"#/$defs/Rev\"}},\"required\":[\"id\"],\"additionalProperties\":false},\"Scope\":{\"description\":\"The decoder ring for every id — the namespace an `id` resolves in, and so how to read the `id`.\",\"oneOf\":[{\"type\":\"null\"},{\"$ref\":\"#/$defs/BdpScope\"},{\"const\":\"uri\"}]},\"BdpScope\":{\"$ref\":\"#/$defs/AbsoluteUri\"},\"AbsoluteUri\":{\"type\":\"string\",\"format\":\"uri\"},\"Rev\":{\"type\":\"string\"},\"Authority\":{\"$ref\":\"#/$defs/ResourceRef\"},\"ResourceRef\":{\"$ref\":\"#/$defs/ResourceId\"},\"PathString\":{\"type\":\"string\"},\"Metadata\":{\"type\":\"object\",\"properties\":{},\"additionalProperties\":true},\"Provenance\":{\"type\":\"object\",\"properties\":{\"principals\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/Principal\"}},\"inception\":{\"enum\":[\"create\",\"import\",\"revive\",\"unknown\"]},\"committedAt\":{\"$ref\":\"#/$defs/Timestamp\"},\"previousRevision\":{\"$ref\":\"#/$defs/Rev\"},\"message\":{\"type\":\"string\"},\"metadata\":{\"$ref\":\"#/$defs/Metadata\"}},\"required\":[\"principals\",\"inception\",\"committedAt\"],\"additionalProperties\":false},\"Principal\":{\"type\":\"object\",\"properties\":{\"id\":{\"$ref\":\"#/$defs/AbsoluteUri\"},\"displayName\":{\"type\":\"string\"},\"roles\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"basis\":{\"$ref\":\"#/$defs/IdentityBasis\"},\"authority\":{\"$ref\":\"#/$defs/AbsoluteUri\"}},\"required\":[\"id\",\"basis\"],\"additionalProperties\":false},\"IdentityBasis\":{\"oneOf\":[{\"const\":\"writer-supplied\"},{\"const\":\"channel-authenticated\"},{\"const\":\"unknown\"},{\"type\":\"string\",\"not\":{\"enum\":[\"writer-supplied\",\"channel-authenticated\",\"unknown\"]}}]},\"Timestamp\":{\"type\":\"string\",\"format\":\"date-time\"},\"StorageClass\":{\"enum\":[\"durable\",\"ephemeral\",\"intrinsic\"]}}}"
+          }
+        }
+      }
+    },
+    "metadata": {
+      "extern": {
+        "cli": {
+          "name": "update"
+        }
+      }
+    }
+  },
+  {
+    "id": {
+      "id": "sys/packages/core/delete",
+      "rev": "bd9cc8fbb66669b0cf943597a342fcc75f5a490e"
+    },
+    "type": "package/Operation",
+    "storageClass": "intrinsic",
+    "authority": {
+      "scope": "uri",
+      "id": "urn:beads:rc6:package",
+      "rev": "bd9cc8fbb66669b0cf943597a342fcc75f5a490e"
+    },
+    "body": {
+      "memberName": "delete",
+      "packageAuthority": {
+        "scope": "uri",
+        "id": "urn:beads:rc6:core",
+        "rev": "bd9cc8fbb66669b0cf943597a342fcc75f5a490e"
+      },
+      "atomic": true,
+      "safe": false,
+      "signature": {
+        "parameters": [
+          {
+            "name": "target",
+            "required": true,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"$ref\":\"#/$defs/unpinned\",\"$defs\":{\"unpinned\":{\"type\":\"object\",\"properties\":{\"scope\":{\"$ref\":\"#/$defs/Scope\"},\"id\":{\"type\":\"string\"},\"rev\":{\"allOf\":[{\"$ref\":\"#/$defs/Rev\"},{\"type\":\"null\"}]}},\"required\":[\"id\"],\"additionalProperties\":false},\"Scope\":{\"description\":\"The decoder ring for every id — the namespace an `id` resolves in, and so how to read the `id`.\",\"oneOf\":[{\"type\":\"null\"},{\"$ref\":\"#/$defs/BdpScope\"},{\"const\":\"uri\"}]},\"BdpScope\":{\"$ref\":\"#/$defs/AbsoluteUri\"},\"AbsoluteUri\":{\"type\":\"string\",\"format\":\"uri\"},\"Rev\":{\"type\":\"string\"}}}"
+              }
+            }
+          },
+          {
+            "name": "ifRevision",
+            "required": false,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"$ref\":\"#/$defs/Rev\",\"$defs\":{\"Rev\":{\"type\":\"string\"}}}"
+              }
+            }
+          },
+          {
+            "name": "precondition",
+            "required": false,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"$ref\":\"#/$defs/Filter\",\"$defs\":{\"Filter\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/listCondition\"}},\"listCondition\":{\"oneOf\":[{\"type\":\"object\",\"properties\":{\"field\":{\"$ref\":\"#/$defs/FieldPath\"},\"op\":{\"enum\":[\"eq\",\"ne\",\"lt\",\"le\",\"gt\",\"ge\",\"in\"]},\"value\":{},\"kind\":{\"const\":\"compare\"}},\"required\":[\"kind\",\"field\",\"op\",\"value\"],\"additionalProperties\":false},{\"type\":\"object\",\"properties\":{\"field\":{\"$ref\":\"#/$defs/FieldPath\"},\"pattern\":{\"type\":\"string\"},\"using\":{\"enum\":[\"substring\",\"glob\",\"regex\"]},\"kind\":{\"const\":\"matches\"}},\"required\":[\"kind\",\"field\",\"pattern\",\"using\"],\"additionalProperties\":false},{\"type\":\"object\",\"properties\":{\"field\":{\"$ref\":\"#/$defs/FieldPath\"},\"kind\":{\"const\":\"has\"}},\"required\":[\"kind\",\"field\"],\"additionalProperties\":false},{\"type\":\"object\",\"properties\":{\"field\":{\"$ref\":\"#/$defs/FieldPath\"},\"kind\":{\"const\":\"missing\"}},\"required\":[\"kind\",\"field\"],\"additionalProperties\":false},{\"type\":\"object\",\"properties\":{\"field\":{\"$ref\":\"#/$defs/FieldPath\"},\"value\":{},\"kind\":{\"const\":\"contains\"}},\"required\":[\"kind\",\"field\",\"value\"],\"additionalProperties\":false},{\"type\":\"object\",\"properties\":{\"field\":{\"$ref\":\"#/$defs/FieldPath\"},\"values\":{\"type\":\"array\",\"items\":{}},\"kind\":{\"const\":\"contains-any\"}},\"required\":[\"kind\",\"field\",\"values\"],\"additionalProperties\":false},{\"type\":\"object\",\"properties\":{\"field\":{\"$ref\":\"#/$defs/FieldPath\"},\"value\":{},\"kind\":{\"const\":\"excludes\"}},\"required\":[\"kind\",\"field\",\"value\"],\"additionalProperties\":false},{\"type\":\"object\",\"properties\":{\"type\":{\"$ref\":\"#/$defs/TypeRef\"},\"match\":{\"enum\":[\"exact\",\"is-a\"],\"default\":\"is-a\"},\"kind\":{\"const\":\"is-type\"}},\"required\":[\"kind\",\"type\"],\"additionalProperties\":false},{\"type\":\"object\",\"properties\":{\"condition\":{\"$ref\":\"#/$defs/listCondition\"},\"kind\":{\"const\":\"not\"}},\"required\":[\"kind\",\"condition\"],\"additionalProperties\":false}],\"discriminator\":{\"propertyName\":\"kind\"}},\"FieldPath\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"TypeRef\":{\"type\":\"object\",\"properties\":{\"authority\":{\"$ref\":\"#/$defs/Authority\"},\"type\":{\"$ref\":\"#/$defs/PathString\"}},\"required\":[\"type\"],\"additionalProperties\":false},\"Authority\":{\"$ref\":\"#/$defs/ResourceRef\"},\"ResourceRef\":{\"$ref\":\"#/$defs/ResourceId\"},\"ResourceId\":{\"type\":\"object\",\"properties\":{\"scope\":{\"$ref\":\"#/$defs/Scope\"},\"id\":{\"type\":\"string\"},\"rev\":{\"$ref\":\"#/$defs/Rev\"}},\"required\":[\"id\"],\"additionalProperties\":false},\"Scope\":{\"description\":\"The decoder ring for every id — the namespace an `id` resolves in, and so how to read the `id`.\",\"oneOf\":[{\"type\":\"null\"},{\"$ref\":\"#/$defs/BdpScope\"},{\"const\":\"uri\"}]},\"BdpScope\":{\"$ref\":\"#/$defs/AbsoluteUri\"},\"AbsoluteUri\":{\"type\":\"string\",\"format\":\"uri\"},\"Rev\":{\"type\":\"string\"},\"PathString\":{\"type\":\"string\"}}}"
+              }
+            }
+          },
+          {
+            "name": "cascade",
+            "required": false,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"type\":\"boolean\"}"
+              }
+            }
+          },
+          {
+            "name": "dryRun",
+            "required": false,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"type\":\"boolean\"}"
+              }
+            },
+            "metadata": {
+              "extern": {
+                "cli": {
+                  "default": true
+                }
+              }
+            }
+          }
+        ],
+        "success": {
+          "kind": "json-type",
+          "jsonSchema": {
+            "kind": "inline",
+            "text": "{\"$ref\":\"#/$defs/Success_delete\",\"$defs\":{\"Success_delete\":{\"$ref\":\"#/$defs/DeleteResult\"},\"DeleteResult\":{\"type\":\"object\",\"properties\":{\"affected\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/ResourceRef\"}},\"cascadeRequired\":{\"type\":\"boolean\"},\"dryRun\":{\"type\":\"boolean\"}},\"required\":[\"affected\",\"cascadeRequired\",\"dryRun\"],\"additionalProperties\":false},\"ResourceRef\":{\"$ref\":\"#/$defs/ResourceId\"},\"ResourceId\":{\"type\":\"object\",\"properties\":{\"scope\":{\"$ref\":\"#/$defs/Scope\"},\"id\":{\"type\":\"string\"},\"rev\":{\"$ref\":\"#/$defs/Rev\"}},\"required\":[\"id\"],\"additionalProperties\":false},\"Scope\":{\"description\":\"The decoder ring for every id — the namespace an `id` resolves in, and so how to read the `id`.\",\"oneOf\":[{\"type\":\"null\"},{\"$ref\":\"#/$defs/BdpScope\"},{\"const\":\"uri\"}]},\"BdpScope\":{\"$ref\":\"#/$defs/AbsoluteUri\"},\"AbsoluteUri\":{\"type\":\"string\",\"format\":\"uri\"},\"Rev\":{\"type\":\"string\"}}}"
+          }
+        }
+      }
+    },
+    "metadata": {
+      "extern": {
+        "cli": {
+          "name": "delete"
+        }
+      }
+    }
+  }
+]
