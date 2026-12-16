@@ -2018,6 +2018,25 @@ func TestE2E_ReflectedProposedCRUD(t *testing.T) {
 	const suffix = "/-/call"
 	const reflectRequest = "POST " + prefix + "stdlib/reflect" + suffix
 	calls := newFrontDoorCalls()
+	// Inspect the joined public command inventory. Raw reflection includes
+	// unmounted declarations and doesn't expand aliases into CLI paths.
+	inventory, err := frontDoorExec(ctx, bin, side, "", []string{"BD_EXPERIMENTAL_PROPOSED=1"}, "reflect", "--commands")
+	if err != nil || inventory.code != 0 {
+		t.Fatalf("enumerate reflected commands: %v, %s", err, inventory)
+	}
+	advertised := map[string]string{}
+	for line := range strings.SplitSeq(inventory.stdout, "\n") {
+		if !strings.HasPrefix(line, "projected ") {
+			continue
+		}
+		path, op, ok := strings.Cut(strings.TrimPrefix(line, "projected "), " -> ")
+		path = strings.TrimSpace(path)
+		if !ok || op == "" || advertised[path] != "" {
+			t.Fatalf("invalid or duplicate command binding: %q", line)
+		}
+		advertised[path] = op
+	}
+	executed := map[string]bool{}
 	verified := map[string]bool{}
 	invoke := func(op, expected, result string, exit, status int, argv ...string) string {
 		t.Helper()
@@ -2060,7 +2079,7 @@ func TestE2E_ReflectedProposedCRUD(t *testing.T) {
 		// carries the user in the envelope, including a rejected write.
 		provenance := calls.byCase[key].envelope["provenance"]
 		switch op {
-		case "ops/config/get", "ops/config/list", "ops/ping", "memory/prime", "memory/recall",
+		case "ops/config/get", "ops/config/list", "ops/ping", "memory/prime", "memory/recall", "memory/memories",
 			"stdlib/show", "stdlib/list", "stdlib/query", "stdlib/count", "stdlib/search", "stdlib/types",
 			"stdlib/comments", "stdlib/children", "stdlib/export", "stdlib/label/list", "stdlib/label/listAll",
 			"issue/blocked", "issue/status", "issue/state", "issue/dep/list", "issue/dep/tree", "issue/dep/cycles",
@@ -2103,6 +2122,18 @@ func TestE2E_ReflectedProposedCRUD(t *testing.T) {
 			t.Fatalf("%s: wanted %s in %s", op, result, r.stdout)
 		}
 		if exit == 0 {
+			// Match the longest command prefix so "comments add" cannot
+			// accidentally qualify its independently runnable parent.
+			path := ""
+			for i := 1; i <= len(argv); i++ {
+				if candidate := "bd " + strings.Join(argv[:i], " "); advertised[candidate] != "" {
+					path = candidate
+				}
+			}
+			if advertised[path] != op {
+				t.Fatalf("argv %q called %s, advertised binding %q", argv, op, advertised[path])
+			}
+			executed[path] = true
 			verified[op] = true
 			t.Logf("live reflected verified %s %s", counter.proposedSHA256, op)
 		} else {
@@ -2153,6 +2184,9 @@ func TestE2E_ReflectedProposedCRUD(t *testing.T) {
 		t.Fatal("config unset left a value")
 	}
 	run("memory/remember", `{"text":"Review guide","key":"guide"}`, `{"id":{"id":"guide"},"body":{"body":"Review guide"},"metadata":{"replaced":false}}`, "remember", "Review guide", "--key", "guide")
+	run("memory/memories", `{}`, `[{"ref":{"id":"guide"}}]`, "memories")
+	run("memory/memories", `{"search":"guide"}`, `[{"ref":{"id":"guide"}}]`, "memories", "guide")
+	run("memory/memories", `{"search":"absent"}`, `[]`, "memories", "absent")
 	const memory = `{"key":{"id":"guide"}}`
 	run("memory/recall", memory, `{"body":"Review guide"}`, "recall", "guide")
 	run("memory/forget", memory, `{"cascaded":[],"dryRun":false}`, "forget", "guide")
@@ -2169,6 +2203,7 @@ func TestE2E_ReflectedProposedCRUD(t *testing.T) {
 	const scope = `{"scope":null}`
 	const items = "[" + item + "]"
 	run("stdlib/show", `{"scope":null,"refs":[{"id":"e2e-reflected"}]}`, `{"found":[{"resource":`+item+`}]}`, "show", id)
+	run("stdlib/show", `{"scope":null,"refs":[{"id":"e2e-reflected"}]}`, `{"found":[{"resource":`+item+`}]}`, "view", id)
 	run("stdlib/list", `{"scope":null,"limit":10}`, items, "list", "--limit", "10")
 	run("stdlib/export", scope, `[{"kind":"export-begin"},`+item+`,{"kind":"export-end"}]`, "export")
 	run("stdlib/types", scope, `[{"type":"issue/issue"},{"type":"issue/bug"},{"type":"issue/chore"},{"type":"issue/decision"},{"type":"issue/epic"},{"type":"issue/event"},{"type":"issue/feature"},{"type":"issue/gate"},{"type":"issue/message"},{"type":"issue/milestone"},{"type":"issue/molecule"},{"type":"issue/spike"},{"type":"issue/story"},{"type":"issue/task"}]`, "types")
@@ -2179,6 +2214,7 @@ func TestE2E_ReflectedProposedCRUD(t *testing.T) {
 	run("issue/orphans", `{}`, items, "orphans")
 	run("issue/ready", `{}`, items, "ready")
 	run("issue/status", `{}`, `{"byStatus":{"open":1,"closed":0},"blocked":0}`, "status")
+	run("issue/status", `{}`, `{"byStatus":{"open":1,"closed":0},"blocked":0}`, "stats")
 	run("issue/gate/list", `{}`, `[]`, "gate", "list")
 	run("ops/ping", `{}`, `{"status":"ok"}`, "ping")
 	run("stdlib/delete", `{"refs":[{"id":"e2e-reflected"}],"dryRun":true}`, `[{"ref":{"id":"e2e-reflected"},"status":"would-delete"}]`, "delete", id, "--dryRun=true")
@@ -2259,6 +2295,12 @@ func TestE2E_ReflectedProposedCRUD(t *testing.T) {
 			t.Errorf("missing live reflected call to native operation %s", op)
 		}
 	}
+	for path, op := range advertised {
+		if !executed[path] {
+			t.Errorf("no successful live invocation of %s (%s)", path, op)
+		}
+	}
+	t.Logf("live reflected commands %s %d verified", proposedSourceSHA256, len(executed))
 	t.Logf("live reflected coverage %s %d native operations, %d total operations", proposedSourceSHA256, len(native), len(verified))
 }
 
@@ -2276,6 +2318,7 @@ func testReflectedDependencies(t *testing.T, store *embeddeddolt.EmbeddedDoltSto
 	}
 	run("issue/update", `{"refs":[{"id":"e2e-review"}],"claim":true}`, `[{"status":"updated","resource":{"body":{"assignee":"worker","status":"in_progress"}}}]`, "update-issue", id, "--claim")
 	run("issue/heartbeat", `{"ref":{"id":"e2e-review"}}`, `{"id":{"id":"e2e-review"},"body":{"status":"in_progress","assignee":"worker"}}`, "heartbeat", id)
+	run("issue/heartbeat", `{"ref":{"id":"e2e-review"}}`, `{"id":{"id":"e2e-review"},"body":{"status":"in_progress","assignee":"worker"}}`, "hb", id)
 	if row, err := store.GetIssue(ctx, id); err != nil || row.HeartbeatAt == nil || row.LeaseExpiresAt == nil || !row.LeaseExpiresAt.After(*row.HeartbeatAt) {
 		t.Fatalf("heartbeat: %v %v", row, err)
 	}
@@ -2324,6 +2367,14 @@ func testReflectedDependencies(t *testing.T, store *embeddeddolt.EmbeddedDoltSto
 	checkEdge(0)
 	run("stdlib/link", edge, edge, "link", other, id)
 	checkEdge(1)
+	run("issue/dep/remove", edge, `{"cascaded":[],"dryRun":false}`, "dep", "rm", other, id)
+	checkEdge(0)
+	run("stdlib/comment", `{"target":{"id":"e2e-other"},"body":"Follow up"}`,
+		`{"type":"stdlib/comment","body":{"target":{"id":"e2e-other"},"body":"Follow up","author":"worker"}}`,
+		"comments", "add", other, "Follow up")
+	if comments, err := store.GetIssueComments(ctx, other); err != nil || len(comments) != 2 {
+		t.Fatalf("comments add: %v %v", comments, err)
+	}
 }
 
 func testReflectedMolecules(t *testing.T, store *embeddeddolt.EmbeddedDoltStore, run reflectedRun) {
@@ -2335,7 +2386,7 @@ func testReflectedMolecules(t *testing.T, store *embeddeddolt.EmbeddedDoltStore,
 		t.Fatalf("graph: %v %v", deps, err)
 	}
 	run("issue/mol/progress", `{"ref":{"id":"e2e-group"}}`, `{"molecule":{"id":"e2e-group"},"total":1,"completed":0,"title":"Group"}`, "mol", "progress", "e2e-group")
-	run("issue/close", `{"refs":[{"id":"e2e-group.1"}]}`, `[{"body":{"status":"closed"}}]`, "close", "e2e-group.1")
+	run("issue/close", `{"refs":[{"id":"e2e-group.1"}]}`, `[{"body":{"status":"closed"}}]`, "done", "e2e-group.1")
 	run("issue/mol/squash", `{"ref":{"id":"e2e-group"}}`, `{"id":{"id":"e2e-group"},"body":{"status":"closed"}}`, "mol", "squash", "e2e-group")
 	if row, err := store.GetIssue(ctx, "e2e-group"); err != nil || row.Status != types.StatusClosed {
 		t.Fatalf("squash: %v %v", row, err)

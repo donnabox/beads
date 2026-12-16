@@ -97,16 +97,17 @@ bazel test //backend/http:http_test --config=ci ${BAZEL_SOLE_RUN:+"$BAZEL_SOLE_R
 if grep -q -- '--- SKIP: TestE2E_ReflectedProposedCRUD' "$log"; then exit 1; fi
 grep -q -- '--- PASS: TestE2E_ReflectedProposedCRUD (' "$log"
 digest=$(sha256sum third_party/bdp/spec/specs/src/packages/proposed/proposed.lumen.md | cut -d' ' -f1)
-for op in issue/create stdlib/show stdlib/list issue/update stdlib/delete stdlib/label/listAll; do
+for op in issue/create stdlib/show stdlib/list issue/update stdlib/delete stdlib/label/listAll memory/memories; do
   grep -Fq "live reflected verified $digest $op" "$log"
 done
 for op in ops/config/set memory/recall; do
   grep -Fq "live reflected refused $digest $op" "$log"
 done
-grep -Fq "live reflected coverage $digest 52 native operations, 53 total operations" "$log"
+grep -Fq "live reflected commands $digest 60 verified" "$log"
+grep -Fq "live reflected coverage $digest 52 native operations, 54 total operations" "$log"
 actual=$(sed -nE "s/.*live reflected verified $digest ([^ ]+).*/\1/p" "$log" | sort -u | wc -l)
-[[ "$actual" -eq 53 ]]
-echo "Live bd reflected verified all 52 native data operations plus label list-all and two refusals on proposed SHA-256 $digest. Counts are distinct operations, not CLI case totals." >> "$GITHUB_STEP_SUMMARY"`,
+[[ "$actual" -eq 54 ]]
+echo "Live bd reflected verified 60 command paths across all 52 native data operations plus label and memory enumeration, with two separate refusals on proposed SHA-256 $digest. Counts are distinct operations, not CLI case totals." >> "$GITHUB_STEP_SUMMARY"`,
 		"Check native bd calls against the pinned proposed package": `set -euo pipefail
 log="$RUNNER_TEMP/proposed.log"
 bazel test //backend/http:http_test --config=ci ${BAZEL_SOLE_RUN:+"$BAZEL_SOLE_RUN"} ${BAZEL_FRESH:+"$BAZEL_FRESH"} \

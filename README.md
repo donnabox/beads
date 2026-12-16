@@ -272,7 +272,8 @@ same fixture. It compares the full named request and caller provenance for
 80 remote cases and six variants across 52 operations. Each invocation must
 use a fresh key. The projected CLI must discover the operation, print its
 returned value and produce the expected stored effects. A separate live
-suite checks refusals and label enumeration. The native suite also covers
+suite checks refusals, label and memory enumeration, and verifies that every
+advertised command binding has a successful live call. The native suite also covers
 18 client-only cases that have no corresponding service call.
 
 For proposed writes, including config changes and memory removal, set
