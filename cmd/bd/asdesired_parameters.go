@@ -221,7 +221,7 @@ func reflectedHelp(top *cobra.Command, inherited func(*cobra.Command, []string))
 		} else {
 			fmt.Fprintln(out, "Commands projected from the local BDP catalog snapshot. Use bd reflected --help for the connected service.")
 		}
-		fmt.Fprintf(out, "\nUsage:\n  bd %s <command> [flags]\n", top.Name())
+		fmt.Fprintf(out, "\nUsage:\n  %s <command> [flags]\n", top.CommandPath())
 		rows := reflectedInventory(top)
 		if top.Annotations["bd:live"] == "true" {
 			for i := range rows {
@@ -244,7 +244,7 @@ func reflectedHelp(top *cobra.Command, inherited func(*cobra.Command, []string))
 				}
 			}
 		}
-		fmt.Fprintln(out, "\nUse bd reflected <command> --help for flags. Global flags include --json and --readonly.")
+		fmt.Fprintf(out, "\nUse %s <command> --help for flags. Global flags include --json and --readonly.\n", top.CommandPath())
 	}
 }
 
@@ -279,6 +279,10 @@ func liveOperationTree(qualified bool) (*cobra.Command, error) {
 	if !ok {
 		return nil, fmt.Errorf("connect a workspace with bd connect --protocol bdp first")
 	}
+	return liveOperationTreeFor(t, qualified)
+}
+
+func liveOperationTreeFor(t httpclient.Target, qualified bool) (*cobra.Command, error) {
 	conn, err := httpclient.Dial(t, httpclient.DialOptions{UserAgent: "bd/" + Version + " " + httpclient.WireUserAgentSuffix})
 	if err != nil {
 		return nil, err

@@ -1444,6 +1444,12 @@ var rootCmd = &cobra.Command{
 			return HandleError("%v", err)
 		}
 
+		if err := selectPersonalRemote(cmd); err != nil {
+			return err
+		}
+		if path := commandRegistryPath(cmd); path == "remote" || strings.HasPrefix(path, "remote ") || path == "connect" && cmd.Flags().Changed("name") {
+			return nil
+		}
 		loadSelectionEnvironment()
 
 		// Apply viper configuration if flags weren't explicitly set

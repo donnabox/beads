@@ -90,6 +90,37 @@ that a duration is unsigned and counts back from now (`updated>7d` means
 updated in the last 7 days). Any other input that starts with a dashed date
 (`2025-1-15`, `01-15-2025`, `2025-01-15 10:00 PM`) is rejected.
 
+## Named services (experimental)
+
+Use a personal name for a service without running `bd init`. Names and the
+default live in your user-level bd config. Registering a name leaves your
+workspace, Dolt remotes and federation peers alone.
+
+```sh
+bd remote add east https://east.example.com/v-bdp
+bd connect https://west.example.com/v-bdp --name west --default
+bd remote list
+bd remote show east
+bd -R east bdp scope
+bd remote east --help
+bd remote east show id1    # if east projects a show command
+bd remote default east
+bd remote remove west
+bd remote default --clear
+```
+
+`remote add` is offline. First use verifies the endpoint and remembers the
+protocol. Supply `--protocol bdp` or `--protocol v0` to choose one explicitly.
+`connect URL --name NAME` verifies before saving a new name. Add `--default`
+to use it where no workspace is selected. Plain `connect URL` still attaches
+the current workspace.
+
+`-R NAME` (or `--remote NAME`) runs one built-in service command against
+that name. `bd remote NAME COMMAND` uses the BDP service's own command tree.
+Relative IDs there belong to NAME, even when another service is the default.
+Use `bd remote default` to inspect the fallback. Clear or change it before
+removing that name. Existing clone and sync flags retain their own meanings.
+
 ## 🔗 Hierarchy & Workflow
 
 Beads supports hierarchical IDs for epics:
