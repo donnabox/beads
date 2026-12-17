@@ -22,6 +22,13 @@ func TestBDPRevisionsAgainstAService(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		uris = append(uris, r.Method+" "+r.URL.RequestURI())
 		w.Header().Set("Content-Type", "application/json")
+		if strings.HasPrefix(r.URL.Path, "/window/") {
+			if r.URL.Query().Get("after") == "" {
+				w.Header().Set("Link", `<?after=q1.opaque&limit=1>; rel="next"`)
+			}
+			_, _ = io.WriteString(w, `[{"id":{"id":"window","rev":"r1"},"type":"note","body":{}}]`)
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/gone/") {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			_, _ = io.WriteString(w, `{"code":"capability-not-supported","status":405}`)
@@ -49,6 +56,18 @@ func TestBDPRevisionsAgainstAService(t *testing.T) {
 		}
 		return out, code
 	}
+	t.Run("protocol window", func(t *testing.T) {
+		bdpRevisionsLimit = 1
+		out, code := run(t, "raw", "window")
+		if code != 0 || !strings.Contains(out, "rev1.q1.opaque") {
+			t.Fatalf("exit %d: %s", code, out)
+		}
+		bdpRevisionsCursor = "rev1.q1.opaque"
+		out, code = run(t, "raw", "window")
+		if code != 0 || len(uris) != 1 || uris[0] != "GET /window/-/revisions?after=q1.opaque&limit=1" || strings.Contains(out, "cursor") {
+			t.Fatalf("exit %d %v: %s", code, uris, out)
+		}
+	})
 
 	t.Run("raw", func(t *testing.T) {
 		bdpRevisionsLimit, bdpRevisionsCursor = 2, "c1"

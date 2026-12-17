@@ -609,3 +609,40 @@ func TestRoutedCoreWrites(t *testing.T) {
 		})
 	}
 }
+
+func TestRoutedHistoryWindows(t *testing.T) {
+	for _, expire := range []bool{false, true} {
+		var requests []string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requests = append(requests, r.Method+" "+r.URL.RequestURI())
+			w.Header().Set("Content-Type", "application/json")
+			if r.URL.Query().Get("after") == "" {
+				w.Header().Set("Link", `<?after=second&limit=1>; rel="next"`)
+				_, _ = io.WriteString(w, `[{"id":{"id":"bd-1","rev":"first"},"type":"issue/task","body":{}}]`)
+				return
+			}
+			if expire {
+				w.WriteHeader(410)
+				_, _ = io.WriteString(w, `{"status":410,"code":"cursor-expired"}`)
+				return
+			}
+			_, _ = io.WriteString(w, `[{"id":{"id":"bd-1","rev":"latest"},"type":"issue/task","body":{}}]`)
+		}))
+		conn, serverURL, err := dialBDPScope(srv.URL)
+		if err != nil {
+			srv.Close()
+			t.Fatal(err)
+		}
+		out := captureStdout(t, func() error {
+			err = routedSend(t.Context(), conn, "json", serverURL, bdproute.Request{Primitive: "revisions", ID: "bd-1", Limit: 1, Keep: 1})
+			return nil
+		})
+		srv.Close()
+		if strings.Join(requests, " ") != "GET /bd-1/-/revisions?limit=1 GET /bd-1/-/revisions?after=second&limit=1" {
+			t.Fatal(requests)
+		}
+		if strings.Contains(out, "first") || (!expire && (err != nil || !strings.Contains(out, "latest"))) || (expire && err == nil) {
+			t.Fatalf("expired %v: %s, %v", expire, out, err)
+		}
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -722,10 +723,11 @@ func bdpVersions(ctx context.Context, issueID string) (handled bool, err error) 
 	if !ws.profile.Offers("revisions") {
 		return true, HandleErrorRespectJSON("the BDP service at %s keeps no revisions, so it has no versions to list.", ws.serverURL)
 	}
-	missing := false
+	missing, ordered := false, false
 	revisions, err := ws.readPages(ctx, "revisions",
 		func() (*wire.ListResult, error) {
-			res, err := ws.conn.Revisions(ctx, issueID, wire.RevisionsParams{})
+			res, err := ws.conn.RevisionHistory(ctx, issueID, 0)
+			ordered = res != nil && res.RevisionWindow
 			if err == nil && res.Page == nil && res.Status == 404 && ws.out == "" {
 				// An empty page ends the read; the miss is reported below.
 				missing = true
@@ -748,7 +750,12 @@ func bdpVersions(ctx context.Context, issueID string) (handled bool, err error) 
 		v.ChangeAt, _ = time.Parse(time.RFC3339, r.Provenance.CommittedAt)
 		versions = append(versions, v)
 	}
-	sort.SliceStable(versions, func(i, j int) bool { return versions[i].ChangeAt.After(versions[j].ChangeAt) })
+	if ordered {
+		// Commit order survives missing or equal timestamps.
+		slices.Reverse(versions)
+	} else {
+		sort.SliceStable(versions, func(i, j int) bool { return versions[i].ChangeAt.After(versions[j].ChangeAt) })
+	}
 	for i := range versions {
 		versions[i].Revision = int64(len(versions) - i)
 	}
