@@ -412,6 +412,17 @@ func clearRemoteSelection() {
 	}
 }
 
+// Explicit local selectors take precedence over both BD_REMOTE and the
+// personal fallback. Help must use the same rule without probing a service.
+func hasLocalSelector(cmd *cobra.Command) bool {
+	flags := cmd.Root().PersistentFlags()
+	return flags.Changed("db") || flags.Changed("database") || flags.Changed("global") || changeDir != "" || cmd.Flags().Changed("scope")
+}
+
+func hasWorkspaceSelection() bool {
+	return os.Getenv("BEADS_DIR") != "" || os.Getenv("BEADS_DB") != "" || os.Getenv("BD_DB") != "" || beads.FindBeadsDir() != ""
+}
+
 func selectPersonalRemote(cmd *cobra.Command) error {
 	flags := cmd.Root().PersistentFlags()
 	explicit := flags.Changed("remote")
@@ -423,13 +434,15 @@ func selectPersonalRemote(cmd *cobra.Command) error {
 		}
 		return nil
 	}
-	if flags.Changed("db") || flags.Changed("database") || flags.Changed("global") || changeDir != "" || cmd.Flags().Changed("scope") {
+	if hasLocalSelector(cmd) {
 		if explicit {
 			return HandleErrorRespectJSON("choose one of -R, -C, --db, --database, --global or --scope")
 		}
 		return nil
 	}
-	if !explicit && (os.Getenv("BEADS_DIR") != "" || os.Getenv("BEADS_DB") != "" || os.Getenv("BD_DB") != "" || beads.FindBeadsDir() != "") {
+	// A checkout's .beads/.env must never select a personal destination.
+	envName := config.PrivateGetenv("BD_REMOTE")
+	if !explicit && envName == "" && hasWorkspaceSelection() {
 		return nil
 	}
 	r, err := config.LoadPersonalRemotes()
@@ -439,6 +452,11 @@ func selectPersonalRemote(cmd *cobra.Command) error {
 	name := r.Default
 	if explicit {
 		name, _ = flags.GetString("remote")
+	} else if envName != "" {
+		name = envName
+		if _, ok := r.Remotes[name]; !ok {
+			return HandleErrorRespectJSON("BD_REMOTE selects unknown remote %q, run bd remote list or unset BD_REMOTE", name)
+		}
 	} else if name == "" {
 		return nil
 	}
@@ -584,9 +602,13 @@ func restrictServiceHelp(cmd *cobra.Command) (restore func(), bdp bool) {
 		if row, ok := bdpClassOf(path); path != "" && (!ok || row.Class == bdpClassClient || row.Class == bdpClassBackend || row.Class == bdpClassIntegration) {
 			return func() {}, false
 		}
-		if _, ok := packageTarget(); ok {
+		if name := config.PrivateGetenv("BD_REMOTE"); name != "" && !hasLocalSelector(cmd) {
+			if r, err := config.LoadPersonalRemotes(); err == nil {
+				service = r.Remotes[name].Protocol == string(wire.ProtocolBDP)
+			}
+		} else if _, ok := packageTarget(); ok {
 			service = true
-		} else if beads.FindBeadsDir() == "" && changeDir == "" && !cmd.Root().PersistentFlags().Changed("db") && os.Getenv("BEADS_DB") == "" && os.Getenv("BD_DB") == "" {
+		} else if !hasLocalSelector(cmd) && !hasWorkspaceSelection() {
 			if r, err := config.LoadPersonalRemotes(); err == nil && r.Default != "" {
 				service = r.Remotes[r.Default].Protocol == string(wire.ProtocolBDP)
 			}

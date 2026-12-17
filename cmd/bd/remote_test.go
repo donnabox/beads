@@ -23,7 +23,7 @@ func TestNamedRemoteCLI(t *testing.T) {
 	isolateBeadsDirForTest(t)
 	bin := buildBDUnderTest(t)
 	dir, home := t.TempDir(), t.TempDir()
-	env := []string{"HOME=" + home, "XDG_CONFIG_HOME=" + filepath.Join(home, ".config"), "BD_DB=", "BEADS_DIR=", "BEADS_DB=", "BD_QUIET=1", "BD_NO_UPDATE=1"}
+	env := []string{"HOME=" + home, "XDG_CONFIG_HOME=" + filepath.Join(home, ".config"), "BD_REMOTE=", "BD_DB=", "BEADS_DIR=", "BEADS_DB=", "BD_QUIET=1", "BD_NO_UPDATE=1"}
 	run := func(want string, args ...string) {
 		t.Helper()
 		out := runBDCommand(t, bin, dir, env, args...)
@@ -218,10 +218,28 @@ func TestNamedRemoteCLI(t *testing.T) {
 		t.Fatalf("lost user config: %s (%v)", data, err)
 	}
 	run("east", "remote", "default", "east")
+	run("west", "remote", "add", "west", west)
+	env = append(env, "BD_REMOTE=west")
+	run("west-service", "bdp", "scope", "--output-mode", "json")
+	env = env[:len(env)-1]
 	run("", "connect", west, "--bdp")
 	run("west-service", "bdp", "scope", "--output-mode", "json")
 	run("east-service", "--remote", "east", "show", "id1")
 	run("west-service", "bdp", "scope", "--output-mode", "json")
+	// The personal fallback is east and the workspace points to west.
+	// An exported name overrides both, without changing either.
+	baseEnv := env
+	env = append(baseEnv, "BD_REMOTE=east", "BEADS_DIR="+filepath.Join(dir, ".beads"))
+	run("east-service", "bdp", "scope", "--output-mode", "json")
+	run("west-service", "-C", dir, "bdp", "scope", "--output-mode", "json")
+	env = append(baseEnv, "BD_REMOTE=missing")
+	refuse("unset BD_REMOTE", "bdp", "scope")
+	run("east", "remote", "default")
+	run("west-service", "show", "//west/id1")
+	run("east-service", "-R", "east", "show", "id1")
+	env = baseEnv
+	run("west-service", "bdp", "scope", "--output-mode", "json")
+
 }
 
 func TestNamedRemoteDirectSQL(t *testing.T) {

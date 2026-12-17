@@ -137,6 +137,14 @@ On a BDP service without issue typing that advertises a safe `stdlib/list`,
 plain `bd list` shows the service's resource page. Explicit filters still
 require service support.
 
+Set `BD_REMOTE` to a saved name to route built-in commands for a script or
+shell session. For example, `BD_REMOTE=west bd list` uses west for one command
+without changing the directory connection or user default. A qualified
+`//NAME/ID` selects that read. Explicit selectors such as `-R` or `-C` take
+precedence over `BD_REMOTE`, which in turn wins over workspace environment
+settings, directory discovery and the user fallback. An unknown name stops
+the command. Use `unset BD_REMOTE` to resume normal discovery.
+
 For BDP, `bd -R NAME …` and `bd --remote NAME …` are shortcuts for
 `bd remote NAME …`, including projected help. For v0, `-R` selects the
 endpoint for a built-in command. Relative IDs belong to the selected service.
