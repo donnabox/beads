@@ -90,6 +90,104 @@ that a duration is unsigned and counts back from now (`updated>7d` means
 updated in the last 7 days). Any other input that starts with a dashed date
 (`2025-1-15`, `01-15-2025`, `2025-01-15 10:00 PM`) is rejected.
 
+## Named services (experimental)
+
+Use a personal name for a service without running `bd init`. Names and the
+default live in your user-level bd config. Registering a name leaves your
+workspace, Dolt remotes and federation peers alone.
+
+```sh
+bd remote add east https://east.example.com/v-bdp
+bd connect https://west.example.com/v-bdp --name west --default
+bd remote list
+bd remote show east
+bd -R east --help
+bd show //east/id1@r7
+bd -R east show id1 --output-mode json
+bd remote east show id1    # if east projects a show command
+bd remote default east
+bd remote remove west
+bd remote default --clear
+```
+
+`remote add` is offline. Use `bd remote add NAME URL --default` to register
+a name and set the fallback together. First use verifies the endpoint and remembers the
+protocol. Supply `--protocol bdp` or `--protocol v0` to choose one explicitly.
+`connect URL --name NAME` verifies before saving a new name. Add `--default`
+to use it where no workspace is selected. Plain `connect URL` still attaches
+the current workspace.
+
+To use built-in commands against an existing workspace or live Dolt database,
+register a direct address. Use an absolute workspace path and an explicit SQL
+port. Keep passwords out of URLs.
+
+```sh
+bd remote add work workspace:///Users/me/project
+bd remote add sql dolt://127.0.0.1:13307/tasks
+bd -R work list
+bd remote sql show tasks-123
+bd show //work/local-456
+```
+
+These names select live data. Writes affect that workspace or database.
+Direct addresses stay local to the client and cannot be passed as BDP scope
+URLs. Dolt sync destinations such as `file://` remain under `bd dolt remote`.
+
+### Use two accounts on one HTTP service
+
+Register two names for the same base URL. Enter each bearer at the hidden
+prompt to save it in the OS keyring. Choose different account labels to
+keep the credentials separate.
+
+```sh
+bd remote add work https://example.org/tasks
+bd remote add personal https://example.org/tasks
+bd login work --account office
+bd login personal --account home
+bd auth status work
+bd show //work/42 //personal/42 --output-mode json
+```
+
+Use `bd login https://example.org/tasks --account office` to select an
+account for that URL wherever a name has no account of its own. For CI,
+`bd login work --account ci --token-env BD_TOKEN_WORK` saves only the
+variable name. Supply the variable at login and on each subsequent command.
+
+`bd auth switch work --account home` selects an existing login.
+`bd logout work` removes that URL and account's local credential for **all**
+names using it. Those names must sign in again or switch accounts.
+[Remote authentication design](engdocs/design/remote-auth.md) covers the
+lookup rules and limitations.
+
+### Select a service
+
+On a BDP service without issue typing that advertises a safe `stdlib/list`,
+plain `bd list` shows the service's resource page. Explicit filters still
+require service support.
+
+Set `BD_REMOTE` to a saved name to route built-in commands for a script or
+shell session. For example, `BD_REMOTE=west bd list` uses west for one command
+without changing the directory connection or user default. A qualified
+`//NAME/ID` selects that read. Explicit selectors such as `-R` or `-C` take
+precedence over `BD_REMOTE`, which in turn wins over workspace environment
+settings, directory discovery and the user fallback. An unknown name stops
+the command. Use `unset BD_REMOTE` to resume normal discovery.
+
+For BDP, `bd -R NAME …` and `bd --remote NAME …` are shortcuts for
+`bd remote NAME …`, including projected help. For v0, `-R` selects the
+endpoint for a built-in command. Relative IDs belong to the selected service.
+In `bd show //east/id1 //west/id2@r7` each prefix selects just that read.
+In other projected reference arguments, `//NAME/ID` supplies a scope URL
+without changing where the operation runs. Projected commands support
+`--output-mode text|json|raw|markdown`. For multiple qualified reads,
+JSON and raw output are arrays in operand order. The client handles its
+global flags locally. For example, if the service declares an operation
+parameter named `actor`, use `--param-actor` for that parameter and
+`--actor` for the client actor.
+Use `bd remote default` to inspect the fallback. Use `bd remote remove NAME --force`
+to remove the current default and clear the fallback in one step. Removing a
+name leaves the service and its data intact. Existing clone and sync flags retain their own meanings.
+
 ## 🔗 Hierarchy & Workflow
 
 Beads supports hierarchical IDs for epics:
@@ -397,8 +495,10 @@ Three CLI-level differences are worth knowing up front:
 `bd connect` writes two things on success: `.beads/metadata.json` gets
 `"backend": "http"`, and a per-user, never-git-tracked sidecar
 (`.beads/http_target.json`) records the server URL and pinned project id. It
-never writes a credential to disk. A bearer credential, if the server
-requires one, comes from `BEADS_HTTP_TOKEN=host[:port]=<token>`, then
+never writes a credential to disk. If you selected an account for this
+exact URL with `bd login`, the connection uses only that account. A missing
+credential stops the request. Without a selected account, bd checks
+`BEADS_HTTP_TOKEN=host[:port]=<token>`, then
 `BEADS_HTTP_TOKEN_COMMAND=host[:port]=<command>` (a helper that prints a
 token), then the credentials file, then no credential at all. Both variables
 must name the server they are for (a pattern without a port matches that

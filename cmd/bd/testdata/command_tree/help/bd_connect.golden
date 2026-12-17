@@ -44,7 +44,11 @@ not offered", and bd's issue commands refuse against it. Changing the
 protocol on the same url keeps the project pin. --bdp and --v0 are short for
 --protocol bdp and --protocol v0.
 
+With --name, save a personal remote instead of attaching this workspace.
+Add --default to use it outside existing workspaces.
+
 Examples:
+  bd connect https://bd.example.com --name work --default
   bd connect http://127.0.0.1:8080                         # loopback, no TLS needed
   bd connect https://bd.example.com --expect-project-id p1 # pin workspace identity
   bd connect https://bd.example.com --ca-file ./ca.pem     # trust only this CA
@@ -62,9 +66,11 @@ Flags:
       --bdp                        same as --protocol bdp
       --ca-file string             trust ONLY this PEM file for this server (resolved and recorded as an absolute path)
       --clear                      remove this workspace's http activation sidecar and restore its previous backend selection in metadata.json
+      --default                    Make the new --name remote the user default
       --expect-project-id string   pin the workspace identity the server must present at every handshake
       --force                      allow switching a workspace that already selects a different backend
   -h, --help                       help for connect
+      --name string                Verify and save a new personal remote without changing the workspace
       --protocol string            the wire to speak: v0 (the bd serve HTTP routes) or bdp (every operation as a BDP call); default: detected
       --v0                         same as --protocol v0
 
@@ -82,5 +88,6 @@ Global Flags:
       --no-color                  Disable color output (also: NO_COLOR=1 or CLICOLOR=0)
   -q, --quiet                     Suppress non-essential output (errors only)
       --readonly                  Read-only mode: block write operations (for worker sandboxes)
+  -R, --remote string             Use a named service for this command
       --sandbox                   Sandbox mode: disables Dolt auto-push
   -v, --verbose                   Enable verbose/debug output
