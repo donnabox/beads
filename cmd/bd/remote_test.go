@@ -15,8 +15,12 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/spf13/cobra"
+	"github.com/zalando/go-keyring"
+
 	"github.com/steveyegge/beads/internal/config"
 	"github.com/steveyegge/beads/internal/configfile"
+	"github.com/steveyegge/beads/internal/httpclient"
 )
 
 func TestNamedRemoteCLI(t *testing.T) {
@@ -261,5 +265,154 @@ func TestNamedRemoteDirectSQL(t *testing.T) {
 		env["BEADS_DOLT_SERVER_PORT"] != "3307" || env["BEADS_DOLT_SERVER_DATABASE"] != "demo" ||
 		env["BEADS_DOLT_AUTO_START"] != "0" {
 		t.Fatal("attachment must select the specified external database without auto-starting a server")
+	}
+}
+
+// One URL, two independent logins. The mock service reports the caller,
+// never the submitted bearer. Use only disposable process credentials.
+func TestNamedRemoteAccounts(t *testing.T) {
+	isolateBeadsDirForTest(t)
+	bin := buildBDUnderTest(t)
+	dir, home := t.TempDir(), t.TempDir()
+	var leaks atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if !strings.HasPrefix(r.URL.Path, "/team/") {
+			if r.Header.Get("Authorization") != "" {
+				leaks.Add(1)
+			}
+			http.Error(w, "wrong scope", 401)
+			return
+		}
+		name := ""
+		switch r.Header.Get("Authorization") {
+		case "Bearer test-work-bearer":
+			name = "office"
+		case "Bearer test-home-bearer":
+			name = "home"
+		default:
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(401)
+			fmt.Fprint(w, `{"status":401,"code":"unauthenticated"}`)
+			return
+		}
+		switch strings.TrimPrefix(r.URL.Path, "/team") {
+		case "/":
+			fmt.Fprint(w, `{"version":"0.2.3","revision":"demo"}`)
+		case "/sys/capabilities":
+			fmt.Fprintf(w, `{"id":{"id":"sys/capabilities"},"type":"core/capabilities","body":{"core":{"show":{},"call":{}},"scope":{"name":"%s"}}}`, name)
+		case "/sys/packages/stdlib/reflect/-/call":
+			fmt.Fprint(w, `{"outcome":{"kind":"success","value":[{"id":{"id":"sys/packages/example/show"},"type":"operation","body":{"safe":true,"signature":{"parameters":[{"name":"ref","required":true,"type":{"kind":"ref"}}]}}}]}}`)
+		case "/sys/packages/example/show/-/call":
+			fmt.Fprintf(w, `{"outcome":{"kind":"success","value":{"answer":"%s"}}}`, name)
+		default:
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(404)
+			fmt.Fprint(w, `{"status":404,"code":"resource-not-found"}`)
+		}
+	}))
+	defer srv.Close()
+	base := srv.URL + "/team"
+	env := []string{"HOME=" + home, "XDG_CONFIG_HOME=" + filepath.Join(home, ".config"), "BD_NO_UPDATE=1", "BD_REMOTE=", "BEADS_DIR=", "BEADS_DB=", "BD_DB=", "BEADS_HTTP_TOKEN=", "BEADS_HTTP_TOKEN_COMMAND=", "BD_TOKEN_WORK=test-work-bearer", "BD_TOKEN_HOME=test-home-bearer", "BD_TOKEN_BAD=test-bad-bearer"}
+	check := func(success bool, want string, args ...string) {
+		t.Helper()
+		c := exec.CommandContext(t.Context(), bin, args...)
+		c.Dir = dir
+		c.Env = append(os.Environ(), env...)
+		out, err := c.CombinedOutput()
+		if strings.Contains(string(out), "-bearer") {
+			t.Fatal("credential appeared in command output")
+		}
+		if (err == nil) != success || !strings.Contains(string(out), want) {
+			t.Fatalf("%q: %v %s", args, err, out)
+		}
+	}
+	for _, n := range []string{"work", "personal"} {
+		check(true, n, "remote", "add", n, base, "--protocol", "bdp")
+	}
+	check(true, "office", "login", "work", "--account", "office", "--token-env", "BD_TOKEN_WORK")
+	check(true, "home", "login", "personal", "--account", "home", "--token-env", "BD_TOKEN_HOME")
+	check(true, `[{"answer":"office"},{"answer":"home"},{"answer":"office"}]`, "show", "//work/a", "//personal/b", "//work/c", "--json")
+	check(false, "login check failed", "login", "work", "--account", "office", "--token-env", "BD_TOKEN_BAD")
+	check(true, "office", "-R", "work", "show", "a")
+	check(true, "home", "auth", "switch", "work", "--account", "home")
+	check(true, "home", "-R", "work", "show", "a")
+	check(true, "office", "auth", "switch", "work", "--account", "office")
+	check(true, "office", "login", base+"/", "--account", "office", "--token-env", "BD_TOKEN_WORK")
+	check(true, "office", "auth", "status", base, "--json")
+	check(true, "home", "-R", "personal", "show", "b")
+	check(true, "no account selected", "auth", "status", srv.URL+"/other")
+	check(true, "home", "logout", "personal")
+	check(false, "no login for account", "-R", "personal", "show", "b")
+	check(true, "office", "-R", "work", "show", "a")
+	check(true, "other", "remote", "add", "other", srv.URL+"/other", "--protocol", "bdp")
+	check(false, "", "-R", "other", "show", "d")
+	if leaks.Load() != 0 {
+		t.Fatal("credential crossed scope")
+	}
+	env = append(env, "BD_TOKEN_WORK=", "BEADS_HTTP_TOKEN="+strings.TrimPrefix(srv.URL, "http://")+"=test-home-bearer")
+	check(false, "BD_TOKEN_WORK", "-R", "work", "show", "a")
+	for _, file := range []string{"config.yaml", "auth.json"} {
+		b, err := os.ReadFile(filepath.Join(home, ".config", "bd", file))
+		if err != nil || strings.Contains(string(b), "-bearer") {
+			t.Fatalf("%s must exist without bearer material: %v", file, err)
+		}
+	}
+}
+
+// Isolate the process-wide mock provider from every other test.
+func TestNamedRemoteKeyring(t *testing.T) {
+	if os.Getenv("BD_TEST_LOGIN_CHILD") != "1" {
+		home := t.TempDir()
+		c := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestNamedRemoteKeyring$")
+		c.Dir = home
+		c.Env = append(os.Environ(), "BD_TEST_LOGIN_CHILD=1", "HOME="+home, "XDG_CONFIG_HOME="+filepath.Join(home, ".config"))
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("mock keyring: %v %s", err, out)
+		}
+		return
+	}
+	keyring.MockInit()
+	httpclient.RegisterPersonalBearer(personalBearer)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer sample-token" {
+			t.Error("missing candidate bearer")
+			w.WriteHeader(401)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"api_version":"v0","wire_revision":2,"project_id":"project-one"}`)
+	}))
+	defer srv.Close()
+	cmd := &cobra.Command{Use: "login"}
+	cmd.Flags().String("account", "office", "")
+	cmd.Flags().Bool("with-token", true, "")
+	cmd.SetIn(strings.NewReader("sample-token\n"))
+	if err := runRemoteAuth(cmd, srv.URL); err != nil {
+		t.Fatal(err)
+	}
+	target, err := remoteEndpoint(config.NamedRemote{URL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := personalBearer(target.BaseURL)
+	if read == nil {
+		t.Fatal("missing URL login")
+	}
+	if value, err := read(); err != nil || value != "sample-token" {
+		t.Fatal("keyring round trip failed")
+	}
+	if err := runRemoteAuth(&cobra.Command{Use: "logout"}, srv.URL); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := read(); err == nil {
+		t.Fatal("keyring entry survived logout")
+	}
+	after := personalBearer(target.BaseURL)
+	if after == nil {
+		t.Fatal("logout fell back to host credentials")
+	}
+	if _, err := after(); err == nil {
+		t.Fatal("logged out credential available")
 	}
 }

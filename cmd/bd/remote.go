@@ -314,12 +314,20 @@ func resolveNamedRemote(r *config.PersonalRemotes, name string) (httpclient.Targ
 	if err != nil {
 		return t, HandleErrorRespectJSON("%v", err)
 	}
+	selectedLogin.Store(nil)
+	if entry.Account != "" {
+		scope, err := loginScope(t.BaseURL)
+		if err != nil {
+			return t, err
+		}
+		selectedLogin.Store(&loginSelection{scope: scope, account: entry.Account})
+	}
 	if entry.Verified {
 		return t, nil
 	}
 	probe := remoteProbe{target: t}
 	if err := probe.verify(entry.Protocol, entry.Protocol != "", ""); err != nil {
-		return t, err
+		return t, HandleErrorRespectJSON("%v", err)
 	}
 	t = probe.target
 	entry.Protocol = string(probe.report.protocol)
@@ -406,6 +414,7 @@ func runRemoteProjection(cmd *cobra.Command, args []string) error {
 var remoteCleanup func()
 
 func clearRemoteSelection() {
+	selectedLogin.Store(nil)
 	if remoteCleanup != nil {
 		remoteCleanup()
 		remoteCleanup = nil

@@ -14,6 +14,7 @@ import (
 // NamedRemote is a personal endpoint. Never read these settings from the
 // merged project config: a checkout must not redefine a user's destination.
 type NamedRemote struct {
+	Account   string `yaml:"account,omitempty" json:"account,omitempty"`
 	Verified  bool   `yaml:"verified,omitempty" json:"verified"`
 	URL       string `yaml:"url" json:"url"`
 	Protocol  string `yaml:"protocol,omitempty" json:"protocol,omitempty"`

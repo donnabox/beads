@@ -44,6 +44,9 @@ import (
 // routedProfilePath is the record's file for serverURL, or "" when there
 // is no user cache directory.
 func routedProfilePath(serverURL string) string {
+	if usesPersonalLogin(serverURL) {
+		return ""
+	}
 	dir, err := os.UserCacheDir()
 	if err != nil || dir == "" {
 		return ""

@@ -133,6 +133,34 @@ These names select live data. Writes affect that workspace or database.
 Direct addresses stay local to the client and cannot be passed as BDP scope
 URLs. Dolt sync destinations such as `file://` remain under `bd dolt remote`.
 
+### Use two accounts on one HTTP service
+
+Register two names for the same base URL. Enter each bearer at the hidden
+prompt to save it in the OS keyring. Choose different account labels to
+keep the credentials separate.
+
+```sh
+bd remote add work https://example.org/tasks
+bd remote add personal https://example.org/tasks
+bd login work --account office
+bd login personal --account home
+bd auth status work
+bd show //work/42 //personal/42 --output-mode json
+```
+
+Use `bd login https://example.org/tasks --account office` to select an
+account for that URL wherever a name has no account of its own. For CI,
+`bd login work --account ci --token-env BD_TOKEN_WORK` saves only the
+variable name. Supply the variable at login and on each subsequent command.
+
+`bd auth switch work --account home` selects an existing login.
+`bd logout work` removes that URL and account's local credential for **all**
+names using it. Those names must sign in again or switch accounts.
+[Remote authentication design](engdocs/design/remote-auth.md) covers the
+lookup rules and limitations.
+
+### Select a service
+
 On a BDP service without issue typing that advertises a safe `stdlib/list`,
 plain `bd list` shows the service's resource page. Explicit filters still
 require service support.
@@ -467,8 +495,10 @@ Three CLI-level differences are worth knowing up front:
 `bd connect` writes two things on success: `.beads/metadata.json` gets
 `"backend": "http"`, and a per-user, never-git-tracked sidecar
 (`.beads/http_target.json`) records the server URL and pinned project id. It
-never writes a credential to disk. A bearer credential, if the server
-requires one, comes from `BEADS_HTTP_TOKEN=host[:port]=<token>`, then
+never writes a credential to disk. If you selected an account for this
+exact URL with `bd login`, the connection uses only that account. A missing
+credential stops the request. Without a selected account, bd checks
+`BEADS_HTTP_TOKEN=host[:port]=<token>`, then
 `BEADS_HTTP_TOKEN_COMMAND=host[:port]=<command>` (a helper that prints a
 token), then the credentials file, then no credential at all. Both variables
 must name the server they are for (a pattern without a port matches that

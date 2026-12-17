@@ -457,3 +457,17 @@ func v0Context(projectID string) apigen.ContextResponse {
 		Capabilities: []string{"issues.list", "ready.list"},
 	}
 }
+
+func TestPersonalBearerScope(t *testing.T) {
+	base := mustParseURL(t, "https://example.org/team")
+	for _, s := range []string{"https://example.org/team", "https://example.org/team/", "https://example.org/team/sys/capabilities"} {
+		if !withinBearerScope(base, mustParseURL(t, s)) {
+			t.Errorf("denied %s", s)
+		}
+	}
+	for _, s := range []string{"https://example.org/team2", "https://example.org/other", "https://example.org/team/%2e%2e/other", "https://example.org/team/%252e%252e/other", "http://example.org/team", "https://other.org/team", "https://example.org:9999/team"} {
+		if withinBearerScope(base, mustParseURL(t, s)) {
+			t.Errorf("allowed %s", s)
+		}
+	}
+}

@@ -70,6 +70,7 @@ Sync & Data:
   vc                Version control operations
 
 Setup & Configuration:
+  auth              Inspect and switch HTTP accounts
   bootstrap         Non-destructive database setup for fresh clones and recovery
   config            Manage configuration settings
   connect           Attach this workspace to a remote bd serve over HTTP
@@ -81,6 +82,8 @@ Setup & Configuration:
   info              Show database information
   init              Initialize bd in the current directory
   kv                Key-value store commands
+  login             Save a bearer login for a remote or HTTP(S) base URL
+  logout            Remove a local login for this URL and account
   memories          List or search persistent memories
   migrate-personal  Move personal planning issues from the project database to your planning repo
   onboard           Display minimal snippet for agent instructions file

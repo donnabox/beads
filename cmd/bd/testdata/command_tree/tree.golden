@@ -389,6 +389,28 @@ bd audit record
   flag --stdin type=bool default="false" usage="Read a JSON object from stdin (must match audit.Entry schema)"
   flag --tool-name type=string default="" usage="Tool name (tool_call)"
 
+bd auth
+  use: "auth"
+  short: "Inspect and switch HTTP accounts"
+  group: "setup"
+  hidden: false
+  runnable: false
+
+bd auth status
+  use: "status NAME_OR_URL"
+  short: "Show local account selection without reading secrets"
+  hidden: false
+  runnable: true
+  annotations: {bd:skip_store="1"}
+
+bd auth switch
+  use: "switch NAME_OR_URL"
+  short: "Select a saved account for a remote or URL"
+  hidden: false
+  runnable: true
+  annotations: {bd:skip_store="1"}
+  flag --account type=string default="" usage="Local account label (required)"
+
 bd backup
   use: "backup"
   short: "Back up your beads database"
@@ -5160,6 +5182,27 @@ bd list
   flag --watch -w type=bool default="false" usage="Watch for changes and auto-update display (implies --pretty)"
   flag --where type=stringArray default="[]" usage="Keep the issues that pass this test on one property, written FIELD OP VALUE (repeatable; all must hold). BDP services only, for now. OP is one of = != < <= > >= in matches contains excludes; \"has FIELD\" and \"missing FIELD\" test whether a property is there. FIELD is a property of the issue (priority, assignee), or a path from the resource's root when it starts with / (/type, /createdAt, /metadata/team). VALUE is a number, true, false or null when it reads as one, and text otherwise; quote it to keep it text (title='\"42\"'). Examples: --where 'priority<=1' --where 'status in open,blocked' --where 'missing assignee' --where 'title matches importer'. A test on status or closedAt shows closed issues too. != does not match an issue that lacks the property"
   flag --wisp-type type=string default="" usage="Filter by wisp type: heartbeat, ping, patrol, gc_report, recovery, error, escalation"
+
+bd login
+  use: "login NAME_OR_URL"
+  short: "Save a bearer login for a remote or HTTP(S) base URL"
+  group: "setup"
+  hidden: false
+  runnable: true
+  annotations: {bd:skip_store="1"}
+  long:
+    | Save a login for an existing HTTP remote or a base URL. Use --account LABEL and enter the bearer at the hidden prompt, or select a token source below. Reusing a URL and label updates all callers of that account.
+  flag --account type=string default="" usage="Local account label (required)"
+  flag --token-env type=string default="" annotations={cobra_annotation_mutually_exclusive=["with-token token-env"]} usage="Read the bearer at use time from a BD_TOKEN_ variable"
+  flag --with-token type=bool default="false" annotations={cobra_annotation_mutually_exclusive=["with-token token-env"]} usage="Read one bearer from stdin and store in the OS keyring"
+
+bd logout
+  use: "logout NAME_OR_URL"
+  short: "Remove a local login for this URL and account"
+  group: "setup"
+  hidden: false
+  runnable: true
+  annotations: {bd:skip_store="1"}
 
 bd mail
   use: "mail [subcommand] [args...]"

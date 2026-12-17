@@ -284,6 +284,12 @@ commands:
         env: [BD_AUDIT_ENABLED=1]
         args: [audit, record, '--kind', tool_call, '--tool-name', fd-front-door, '--exit-code', '0']
         compare: exit
+  - command: bd auth status
+    class: local-only
+    reason: 'inspects local account metadata and never opens the workspace issue store'
+  - command: bd auth switch
+    class: local-only
+    reason: 'checks the specified endpoint and selects a personal account and never opens the workspace issue store'
   - command: bd backup init
     cases:
       - id: backup-init
@@ -1439,6 +1445,12 @@ commands:
         exit: 1
         words: a raw SearchIssues call matching neither expressible shape refuses
         skip_embedded: true
+  - command: bd login
+    class: local-only
+    reason: 'checks the specified endpoint and saves a personal login and never opens the workspace issue store'
+  - command: bd logout
+    class: local-only
+    reason: 'removes a personal login and never opens the workspace issue store'
   - command: bd mail
     class: local-only
     reason: 'opens the store (the context handshake), then runs the external mail program mail.delegate names; no issue-store state'

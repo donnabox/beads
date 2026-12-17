@@ -296,7 +296,7 @@ Examples:
 
 		checked := remoteProbe{target: httpclient.Target{BaseURL: parsed, ExpectProjectID: effectiveExpectedProjectID, CAFile: connectCAFile, AllowInsecureCredential: connectAllowPlaintext}}
 		if err := checked.verify(protocolChoice, protocolGiven, pinnedBy); err != nil {
-			return err
+			return HandleError("%v", err)
 		}
 		target, report, snapshot := checked.target, checked.report, checked.handshake.Context
 		caFile := target.CAFile
@@ -623,7 +623,7 @@ func (result *remoteProbe) verify(protocolChoice string, protocolGiven bool, pin
 	if caFile != "" {
 		abs, err := filepath.Abs(caFile)
 		if err != nil {
-			return HandleError("resolving --ca-file %q: %v", caFile, err)
+			return fmt.Errorf("resolving --ca-file %q: %v", caFile, err)
 		}
 		caFile = abs
 		// Verify against EXACTLY this file, bypassing BEADS_HTTP_CA_FILE
@@ -632,7 +632,7 @@ func (result *remoteProbe) verify(protocolChoice string, protocolGiven bool, pin
 		// unverified one to the sidecar (see DialOptionsForFile's doc).
 		dialOpts, err = httpclient.DialOptionsForFile(caFile, dialOpts)
 		if err != nil {
-			return HandleError("--ca-file %q: %v", caFile, err)
+			return fmt.Errorf("--ca-file %q: %v", caFile, err)
 		}
 	}
 
@@ -641,7 +641,7 @@ func (result *remoteProbe) verify(protocolChoice string, protocolGiven bool, pin
 	protocol := wire.ProtocolV0
 	if protocolGiven {
 		if protocol, err = wire.ParseProtocol(protocolChoice); err != nil {
-			return HandleError("--protocol: %v", err)
+			return fmt.Errorf("--protocol: %v", err)
 		}
 	}
 	target := result.target
@@ -662,12 +662,12 @@ func (result *remoteProbe) verify(protocolChoice string, protocolGiven bool, pin
 		target.Protocol = string(wire.ProtocolBDP)
 		hs, err = httpclient.BDPHandshake(ctx, target, dialOpts)
 		if err != nil {
-			return HandleError("connecting to %s: %v", redactedURL, err)
+			return fmt.Errorf("connecting to %s: %v", redactedURL, err)
 		}
 		report.bdpVersion, report.bdpRevision, report.v0NotOffered = hs.BDPVersion, hs.BDPRevision, hs.V0NotOffered
 		if hs.Context == nil {
 			if target.ExpectProjectID != "" {
-				return HandleError("%s", connectUnconfirmedPinMessage(redactedURL, target.ExpectProjectID, pinnedBy))
+				return fmt.Errorf("%s", connectUnconfirmedPinMessage(redactedURL, target.ExpectProjectID, pinnedBy))
 			}
 			target.V0NotOffered = true
 		}
@@ -691,7 +691,7 @@ func (result *remoteProbe) verify(protocolChoice string, protocolGiven bool, pin
 			if protocolGiven && errors.As(err, &problem) && problem.Status == http.StatusNotFound {
 				hint = "\nIf this is a BDP service, connect with --protocol bdp"
 			}
-			return HandleError("connecting to %s: %v%s", redactedURL, err, hint)
+			return fmt.Errorf("connecting to %s: %v%s", redactedURL, err, hint)
 		}
 	}
 	snapshot := hs.Context
@@ -704,7 +704,7 @@ func (result *remoteProbe) verify(protocolChoice string, protocolGiven bool, pin
 		// this workspace is tied to THIS project from here on.
 		target.ExpectProjectID = snapshot.ProjectId
 	case target.ExpectProjectID != snapshot.ProjectId:
-		return HandleError("server at %s owns project %q, not the pinned %q", redactedURL, snapshot.ProjectId, target.ExpectProjectID)
+		return fmt.Errorf("server at %s owns project %q, not the pinned %q", redactedURL, snapshot.ProjectId, target.ExpectProjectID)
 	}
 
 	result.target, result.report, result.handshake = target, report, hs
