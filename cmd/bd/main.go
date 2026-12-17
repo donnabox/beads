@@ -3149,6 +3149,20 @@ func main() {
 	// bd's own error printers (HandleError), since an error can repeat a value
 	// a cloned repository sets.
 	rootCmd.SetErr(remedy.TextWriter(os.Stderr))
+	calls, err := remoteInvocation(os.Args[1:])
+	if err != nil {
+		if !isReportedExit(err) {
+			fmt.Fprintln(rootCmd.ErrOrStderr(), "Error:", err)
+		}
+		os.Exit(1)
+	}
+	if len(calls) > 1 {
+		if err := runScopedReads(calls); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
+	rootCmd.SetArgs(calls[0])
 	executedCmd, err := rootCmd.ExecuteC()
 
 	// Let this command's fire-and-forget hooks finish, for the same

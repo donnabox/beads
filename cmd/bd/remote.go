@@ -1,15 +1,20 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	bdhttp "github.com/steveyegge/beads/backend/http"
 	"github.com/steveyegge/beads/internal/beads"
 	"github.com/steveyegge/beads/internal/config"
@@ -75,8 +80,12 @@ func remoteEndpoint(r config.NamedRemote) (httpclient.Target, error) {
 	return httpclient.Target{BaseURL: u, Protocol: r.Protocol, ExpectProjectID: r.Project, V0NotOffered: r.Native, CAFile: r.CAFile, AllowInsecureCredential: r.Plaintext}, nil
 }
 
+func isRemoteName(name string) bool {
+	return personalName.MatchString(name) && !slices.Contains([]string{"add", "list", "show", "remove", "default", "help"}, name)
+}
+
 func checkNewRemote(r *config.PersonalRemotes, name string) error {
-	if !personalName.MatchString(name) || slices.Contains([]string{"add", "list", "show", "remove", "default", "help"}, name) {
+	if !isRemoteName(name) {
 		return fmt.Errorf("invalid or reserved remote name %q (use lowercase letters, digits, '-' or '_', starting with a letter or digit)", name)
 	}
 	if _, exists := r.Remotes[name]; exists {
@@ -377,6 +386,295 @@ func selectPersonalRemote(cmd *cobra.Command) error {
 		if err != nil {
 			return HandleErrorRespectJSON("%v", err)
 		}
+	}
+	return nil
+}
+
+// splitScopedRef is only for reference operands. Never interpret ordinary
+// strings, filesystem paths or an explicit show --id as remote selectors.
+func splitScopedRef(value string) (string, wire.Ref, error) {
+	name, id, ok := strings.Cut(strings.TrimPrefix(value, "//"), "/")
+	if !ok || !isRemoteName(name) || id == "" || strings.HasPrefix(id, "/") || strings.HasPrefix(strings.TrimSpace(id), "{") || strings.HasPrefix(strings.TrimSpace(id), "[") {
+		return "", wire.Ref{}, fmt.Errorf("expected //NAME/ID or //NAME/ID@REV, got %q", value)
+	}
+	ref, err := wire.ParseRef(id)
+	return name, ref, err
+}
+
+// As data a qualified ref travels with the endpoint URI. The receiving
+// service has no access to the caller's personal names.
+func portableRemoteRef(value string) (any, error) {
+	name, ref, err := splitScopedRef(value)
+	if err != nil {
+		return nil, err
+	}
+	r, err := config.LoadPersonalRemotes()
+	if err != nil {
+		return nil, err
+	}
+	entry, ok := r.Remotes[name]
+	if !ok {
+		return nil, fmt.Errorf("unknown remote %q, run bd remote list", name)
+	}
+	if _, err := remoteEndpoint(entry); err != nil {
+		return nil, err
+	}
+	return struct {
+		wire.Ref
+		Scope string `json:"scope"`
+	}{ref, entry.URL}, nil
+}
+
+// projectionFlagSize recognizes only flags that the live tree consumes.
+func projectionFlagSize(args []string) int {
+	if len(args) == 0 {
+		return 0
+	}
+	switch args[0] {
+	case "--json", "--readonly":
+		return 1
+	case "--output-mode":
+		if len(args) > 1 {
+			return 2
+		}
+	}
+	if strings.HasPrefix(args[0], "--output-mode=") {
+		return 1
+	}
+	return 0
+}
+
+// Cobra renders inherited flags from the root. Limit the change to one
+// help render, leaving registration and subsequent local help untouched.
+func restrictServiceHelp(cmd *cobra.Command) (restore func(), bdp bool) {
+	path := commandRegistryPath(cmd)
+	management := path == "remote" || strings.HasPrefix(path, "remote ")
+	service := path == "bdp" || strings.HasPrefix(path, "bdp ")
+	if !management && !service {
+		if row, ok := bdpClassOf(path); path != "" && (!ok || row.Class == bdpClassClient || row.Class == bdpClassBackend || row.Class == bdpClassIntegration) {
+			return func() {}, false
+		}
+		if _, ok := packageTarget(); ok {
+			service = true
+		} else if beads.FindBeadsDir() == "" && changeDir == "" && !cmd.Root().PersistentFlags().Changed("db") && os.Getenv("BEADS_DB") == "" && os.Getenv("BD_DB") == "" {
+			if r, err := config.LoadPersonalRemotes(); err == nil && r.Default != "" {
+				service = r.Remotes[r.Default].Protocol == string(wire.ProtocolBDP)
+			}
+		}
+	}
+	if !management && !service {
+		return func() {}, false
+	}
+	var hidden []*pflag.Flag
+	cmd.Root().PersistentFlags().VisitAll(func(f *pflag.Flag) {
+		if f.Hidden || f.Name == "json" || (!management && f.Name != "actor" && !slices.Contains(bdpLocalBackendFlags, f.Name)) {
+			return
+		}
+		f.Hidden = true
+		hidden = append(hidden, f)
+	})
+	return func() {
+		for _, f := range hidden {
+			f.Hidden = false
+		}
+	}, service
+}
+
+// A leading selector must dispatch before Cobra resolves command names or
+// short-circuits --help. Keep local --remote options (e.g. sync) local.
+func remoteInvocation(argv []string) ([][]string, error) {
+	original := [][]string{argv}
+	// Forward global output and safety flags to the projected command.
+	var flags []string
+	for size := projectionFlagSize(argv); size > 0; size = projectionFlagSize(argv) {
+		flags = append(flags, argv[:size]...)
+		argv = argv[size:]
+	}
+	if len(argv) == 0 {
+		return original, nil
+	}
+	// Built-in BDP commands register output-mode locally. Let their own
+	// parser validate its value even when it precedes the command.
+	if slices.ContainsFunc(flags, func(s string) bool { return s == "--output-mode" || strings.HasPrefix(s, "--output-mode=") }) && !strings.HasPrefix(argv[0], "-") && argv[0] != "remote" {
+		original = [][]string{append(append([]string{argv[0]}, slices.Clone(flags)...), argv[1:]...)}
+	}
+	var name string
+	args := argv
+	switch {
+	case argv[0] == "-R" || argv[0] == "--remote":
+		if len(argv) < 2 {
+			return original, nil
+		}
+		name, args = argv[1], argv[2:]
+	case strings.HasPrefix(argv[0], "--remote="):
+		name, args = strings.TrimPrefix(argv[0], "--remote="), argv[1:]
+	case strings.HasPrefix(argv[0], "-R"):
+		name, args = strings.TrimPrefix(argv[0][2:], "="), argv[1:]
+	case argv[0] == "remote" && len(argv) > 1 && isRemoteName(argv[1]):
+		name, args = argv[1], argv[2:]
+	case argv[0] == "show":
+	default:
+		return original, nil
+	}
+	if argv[0] != "show" && !isRemoteName(name) {
+		return nil, fmt.Errorf("invalid or reserved remote name %q", name)
+	}
+	for size := projectionFlagSize(args); size > 0; size = projectionFlagSize(args) {
+		flags = append(flags, args[:size]...)
+		args = args[size:]
+	}
+	if len(args) > 0 && args[0] == "show" {
+		if calls, err := scopedShow(name, append(slices.Clone(args[1:]), flags...)); calls != nil || err != nil {
+			return calls, err
+		}
+	}
+	if name == "" || (argv[0] == "remote" && len(flags) == 0) {
+		return original, nil
+	}
+	if argv[0] != "remote" {
+		bdp, err := usesProjection(name)
+		if err != nil {
+			return nil, err
+		}
+		if !bdp {
+			return original, nil
+		}
+	}
+	call := append([]string{"remote", name}, flags...)
+	return [][]string{append(call, args...)}, nil
+}
+
+func usesProjection(name string) (bool, error) {
+	if err := checkBlockedEnvVars(); err != nil {
+		return false, err
+	}
+	r, err := config.LoadPersonalRemotes()
+	if err != nil {
+		return false, err
+	}
+	target, err := resolveNamedRemote(r, name)
+	if err != nil {
+		return false, err
+	}
+	return target.Protocol == string(wire.ProtocolBDP), nil
+}
+
+// Dispatch qualified reads separately in operand order. A bare operand
+// retains its own implicit workspace or the original explicit selection.
+func scopedShow(selected string, args []string) ([][]string, error) {
+	if !slices.ContainsFunc(args, func(s string) bool { return strings.HasPrefix(s, "//") }) {
+		return nil, nil
+	}
+	var flags, ids []string
+	for len(args) > 0 {
+		if size := projectionFlagSize(args); size > 0 {
+			flags = append(flags, args[:size]...)
+			args = args[size:]
+			continue
+		}
+		s := args[0]
+		args = args[1:]
+		switch s {
+		case "--help", "-h":
+			return nil, nil
+		default:
+			if strings.HasPrefix(s, "-") {
+				if s == "--id" || strings.HasPrefix(s, "--id=") {
+					return nil, nil
+				}
+				return nil, fmt.Errorf("unsupported option %q with //NAME/ID", s)
+			}
+			ids = append(ids, s)
+		}
+	}
+	var calls [][]string
+	for _, id := range ids {
+		name := selected
+		if strings.HasPrefix(id, "//") {
+			n, ref, err := splitScopedRef(id)
+			if err != nil {
+				return nil, err
+			}
+			name, id = n, ref.String()
+		}
+		if strings.HasPrefix(id, "-") {
+			return nil, fmt.Errorf("invalid scoped ID %q", id)
+		}
+		call := []string{"show", id}
+		if name != "" {
+			if !isRemoteName(name) {
+				return nil, fmt.Errorf("invalid or reserved remote name %q", name)
+			}
+			bdp, err := usesProjection(name)
+			if err != nil {
+				return nil, err
+			}
+			selector := "remote"
+			if !bdp {
+				ref, err := wire.ParseRef(id)
+				if err != nil {
+					return nil, err
+				}
+				if ref.Pinned() {
+					return nil, fmt.Errorf("remote %q uses v0 and cannot read a pinned BDP revision", name)
+				}
+				selector = "-R"
+				call[1] = ref.ID
+			}
+			call = append([]string{selector, name}, call...)
+		}
+		calls = append(calls, append(call, flags...))
+	}
+	return calls, nil
+}
+
+// Each read gets a fresh Cobra tree and workspace lifecycle. Reusing the
+// process would carry flags and the previous command's store into the next.
+func runScopedReads(calls [][]string) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return HandleError("%v", err)
+	}
+	var results []json.RawMessage
+	jsonMode := slices.Contains(calls[0], "--json")
+	mode := ""
+	for i, arg := range calls[0] {
+		if arg == "--output-mode" && i+1 < len(calls[0]) {
+			mode = calls[0][i+1]
+		}
+		if value, ok := strings.CutPrefix(arg, "--output-mode="); ok {
+			mode = value
+		}
+	}
+	jsonMode = jsonMode || mode == "json" || mode == "raw"
+	for _, argv := range calls {
+		// scopedShow builds only show ID or remote NAME show ID, validates
+		// the name and rejects option-like IDs. No shell interprets argv.
+		child := exec.CommandContext(context.Background(), exe, argv...) //nolint:gosec // G702: re-exec this binary with validated show operands
+		child.Stdout, child.Stderr = os.Stdout, os.Stderr
+		var buf bytes.Buffer
+		if jsonMode {
+			child.Stdout = &buf
+		}
+		if err := child.Run(); err != nil {
+			if buf.Len() > 0 {
+				fmt.Fprint(os.Stdout, buf.String())
+			}
+			return err
+		}
+		if jsonMode {
+			if !json.Valid(buf.Bytes()) {
+				return HandleError("invalid JSON from scoped show")
+			}
+			results = append(results, buf.Bytes())
+		}
+	}
+	if len(results) > 0 {
+		enc := json.NewEncoder(os.Stdout)
+		if mode == "json" {
+			enc.SetIndent("", "  ")
+		}
+		return enc.Encode(results)
 	}
 	return nil
 }

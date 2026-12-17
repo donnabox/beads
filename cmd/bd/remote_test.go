@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -58,6 +59,9 @@ func TestNamedRemoteCLI(t *testing.T) {
 			case "/sys/packages/example/show/-/call":
 				calls.Add(1)
 				body, _ := io.ReadAll(r.Body)
+				if strings.Contains(string(body), "issues/id1") && !strings.Contains(string(body), `"rev":"r7"`) {
+					t.Errorf("lost revision: %s", body)
+				}
 				if !strings.Contains(string(body), "id1") || strings.Contains(string(body), "scope") {
 					t.Errorf("expected relative id: %s", body)
 				}
@@ -75,15 +79,35 @@ func TestNamedRemoteCLI(t *testing.T) {
 	run("east", "remote", "add", "east", east)
 	run("west", "connect", west, "--name", "west", "--default", "--bdp")
 	run("west", "remote", "default")
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	v, err := liveValue("ref", "//east/issues/id1@r7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(v)
+	if err != nil || string(encoded) != `{"id":"issues/id1","rev":"r7","scope":"`+east+`"}` {
+		t.Fatalf("portable ref = %s, %v", encoded, err)
+	}
+	if v, err := liveValue("string", "//east/id1"); err != nil || v != "//east/id1" {
+		t.Fatal("string argument interpreted as a reference")
+	}
 	run(east, "remote", "list", "--json")
 	run(west, "remote", "show", "west")
-	refuse("choose one", "-R", "east", "bdp", "scope", "--scope", west)
-	refuse("does not apply", "-R", "east", "remote", "list")
+	refuse("expected //NAME/ID", "show", "//east/")
+	refuse("unknown remote", "show", "//missing/id1")
 	refuse("already exists", "remote", "add", "east", west)
 	refuse("reserved", "remote", "add", "list", west)
 	refuse("unknown remote", "-R", "missing", "bdp", "scope")
 	run("west-service", "bdp", "scope", "--output-mode", "json")
-	run("east-service", "-R", "east", "bdp", "scope", "--output-mode", "json")
+	run("bd remote east", "-R", "east", "--help")
+	for _, argv := range [][]string{{"-R", "east", "--help"}, {"remote", "east", "show", "--help"}, {"bdp", "scope", "--help"}, {"show", "--help"}} {
+		help := string(runBDCommand(t, bin, dir, env, argv...))
+		if !strings.Contains(help, "--output-mode") || strings.Contains(help, "--dolt-auto-commit") || strings.Contains(help, "--database ") {
+			t.Fatalf("inapplicable flags or missing output-mode for %v: %s", argv, help)
+		}
+	}
+	run("Read a demo object", "--remote=east", "show", "--help")
 	run("west-service", "bdp", "scope", "--output-mode", "json")
 	run("bd remote east", "remote", "east", "--help")
 	run("Read a demo object", "remote", "east", "show", "--help")
@@ -94,6 +118,17 @@ func TestNamedRemoteCLI(t *testing.T) {
 	if calls.Load() != 1 {
 		t.Fatal("show did not run exactly once")
 	}
+	run("east-service", "-R", "east", "show", "id1")
+	run(`"answer":"east-service"`, "-R", "east", "--output-mode", "raw", "show", "id1")
+	run(`"answer":"east-service"`, "show", "//east/id1", "--output-mode=raw")
+	run("east-service", "--output-mode", "json", "-R", "east", "show", "id1")
+	run("east-service", "--json", "show", "//east/id1")
+	run("east-service", "show", "//east/issues/id1@r7")
+	run("west-service", "-R", "east", "show", "//west/id1")
+	for _, flag := range []string{"--json", "--output-mode=raw"} {
+		run(`[{"answer":"east-service"},{"answer":"west-service"},{"answer":"east-service"}]`, "-R", "east", "show", "id1", "//west/id1", "id1", flag)
+	}
+	refuse("empty revision", "show", "//east/id1@")
 	v0 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `{"api_version":"v0","wire_revision":2,"project_id":"project-one"}`)
@@ -101,6 +136,7 @@ func TestNamedRemoteCLI(t *testing.T) {
 	defer v0.Close()
 	run("project-one", "connect", v0.URL, "--name", "classic", "--v0", "--json")
 	run("project-one", "-R", "classic", "context", "--json")
+	refuse("pinned BDP revision", "show", "//classic/id1@r7")
 	refuse("projection requires", "remote", "classic", "--help")
 	refuse("project", "connect", v0.URL, "--name", "wrong", "--expect-project-id", "other", "--default")
 	refuse("unknown remote", "remote", "show", "wrong")
@@ -110,6 +146,7 @@ func TestNamedRemoteCLI(t *testing.T) {
 	run("west", "remote", "remove", "west")
 	run("No default", "remote", "default", "--clear")
 	refuse("unknown remote", "remote", "show", "west")
+	run("east-service", "show", "//east/id1")
 	if _, err := os.Stat(filepath.Join(dir, ".beads")); !os.IsNotExist(err) {
 		t.Fatalf("workspace was modified: %v", err)
 	}
@@ -121,6 +158,6 @@ func TestNamedRemoteCLI(t *testing.T) {
 	run("east", "remote", "default", "east")
 	run("", "connect", west, "--bdp")
 	run("west-service", "bdp", "scope", "--output-mode", "json")
-	run("east-service", "--remote", "east", "bdp", "scope", "--output-mode", "json")
+	run("east-service", "--remote", "east", "show", "id1")
 	run("west-service", "bdp", "scope", "--output-mode", "json")
 }

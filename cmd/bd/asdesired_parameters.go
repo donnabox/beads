@@ -244,7 +244,10 @@ func reflectedHelp(top *cobra.Command, inherited func(*cobra.Command, []string))
 				}
 			}
 		}
-		fmt.Fprintf(out, "\nUse %s <command> --help for flags. Global flags include --json and --readonly.\n", top.CommandPath())
+		fmt.Fprintf(out, "\nUse %s <command> --help for flags.\n", top.CommandPath())
+		if top.Annotations["bd:live"] == "true" {
+			fmt.Fprint(out, "\nGlobal Flags:\n", top.PersistentFlags().FlagUsages())
+		}
 	}
 }
 
@@ -513,6 +516,9 @@ func liveValue(kind, value string) (any, error) {
 		return value, nil
 	case "ref":
 		if !strings.HasPrefix(strings.TrimSpace(value), "{") {
+			if strings.HasPrefix(value, "//") {
+				return portableRemoteRef(value)
+			}
 			return wire.ParseRef(value)
 		}
 	case "integer", "number", "boolean":

@@ -25,7 +25,12 @@ func colorizedHelpFunc(cmd *cobra.Command, args []string) {
 	}
 
 	// Add the usage string which contains commands, flags, etc.
+	restore, bdp := restrictServiceHelp(cmd)
 	output.WriteString(cmd.UsageString())
+	restore()
+	if bdp && cmd == cmd.Root() {
+		output.WriteString("\nBDP output modes for supported commands (use --output-mode)\n  text, json, raw, markdown\n")
+	}
 
 	// Apply semantic coloring
 	result := colorizeHelpOutput(output.String())

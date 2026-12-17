@@ -101,8 +101,9 @@ bd remote add east https://east.example.com/v-bdp
 bd connect https://west.example.com/v-bdp --name west --default
 bd remote list
 bd remote show east
-bd -R east bdp scope
-bd remote east --help
+bd -R east --help
+bd show //east/id1@r7
+bd -R east show id1 --output-mode json
 bd remote east show id1    # if east projects a show command
 bd remote default east
 bd remote remove west
@@ -115,9 +116,14 @@ protocol. Supply `--protocol bdp` or `--protocol v0` to choose one explicitly.
 to use it where no workspace is selected. Plain `connect URL` still attaches
 the current workspace.
 
-`-R NAME` (or `--remote NAME`) runs one built-in service command against
-that name. `bd remote NAME COMMAND` uses the BDP service's own command tree.
-Relative IDs there belong to NAME, even when another service is the default.
+For BDP, `bd -R NAME …` and `bd --remote NAME …` are shortcuts for
+`bd remote NAME …`, including projected help. For v0, `-R` selects the
+endpoint for a built-in command. Relative IDs belong to the selected service.
+In `bd show //east/id1 //west/id2@r7` each prefix selects just that read.
+In other projected reference arguments, `//NAME/ID` supplies a scope URL
+without changing where the operation runs. Projected commands support
+`--output-mode text|json|raw|markdown`. For multiple qualified reads,
+JSON and raw output are arrays in operand order.
 Use `bd remote default` to inspect the fallback. Clear or change it before
 removing that name. Existing clone and sync flags retain their own meanings.
 
