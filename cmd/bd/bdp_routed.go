@@ -62,8 +62,9 @@ type routedProfileRecord struct {
 	Core map[string]json.RawMessage `json:"core"`
 	// Reflect says the service answered stdlib reflect; Members is what it
 	// reflected.
-	Reflect bool              `json:"reflect"`
-	Members []bdproute.Member `json:"members,omitempty"`
+	Reflect   bool              `json:"reflect"`
+	Members   []bdproute.Member `json:"members,omitempty"`
+	PlainList bool              `json:"plain_list,omitempty"`
 }
 
 func (r routedProfileRecord) profile() bdproute.Profile {
@@ -96,6 +97,20 @@ func discoverRoutedProfile(ctx context.Context, conn *httpclient.Conn, serverURL
 	}
 	rec.Reflect = true
 	for _, m := range o.Value {
+		// Current services reflect whole operation resources. A plain list
+		// may use stdlib/list only when explicitly declared safe.
+		var resource struct {
+			ID   wire.Ref
+			Type string
+			Body struct {
+				Safe             bool
+				PackageAuthority wire.Ref
+				MemberName       string
+			}
+		}
+		if json.Unmarshal(m.raw, &resource) == nil && resource.Type == "operation" && resource.ID.ID == routedListOp && resource.Body.MemberName == "stdlib/list" && resource.Body.PackageAuthority.ID == bdproute.AuthorityStdlib && resource.Body.Safe {
+			rec.PlainList = true
+		}
 		rec.Members = append(rec.Members, bdproute.Member{Authority: m.PackageAuthority.ID, Name: m.MemberName})
 	}
 	return rec, nil
@@ -341,13 +356,30 @@ func routedRunInput(mode, command string, in bdproute.Input, planFlags []string,
 		// The record may predate something the service has since gained:
 		// before refusing, read an old record again, once.
 		if fresh, ok := routedReread(ctx, conn, serverURL, rec); ok {
-			req, listOperation, reasons, err = decide(fresh.profile())
+			rec = fresh
+			req, listOperation, reasons, err = decide(rec.profile())
 		}
 	}
 	if err != nil {
 		return err
 	}
 	if len(reasons) > 0 {
+		// A service without issue typing may have its own resource list.
+		// Never drop an explicit predicate or retry a dispatched request.
+		if command == "list" && rec.PlainList && len(in.Flags) == 0 && len(in.IDs) == 0 && !rec.profile().Advertises("list.conditions.is-type") && !rec.profile().Advertises("list.conditions.isType") {
+			called, callErr := conn.Call(ctx, routedListOp, []wire.CallArgument{{Name: "scope", Value: nil}})
+			if callErr != nil {
+				return bdpLocalError("%v", callErr)
+			}
+			if called.Kind != "success" {
+				return reportCallResult("stdlib/list", serverURL, called, mode)
+			}
+			var out struct{ Value json.RawMessage }
+			if json.Unmarshal(called.Outcome, &out) != nil || len(out.Value) == 0 {
+				return bdpLocalError("stdlib/list returned no page")
+			}
+			return bdpPrint(os.Stdout, mode, out.Value, true)
+		}
 		return refuse(reasons...)
 	}
 	if listOperation {

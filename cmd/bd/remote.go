@@ -150,7 +150,7 @@ func reportNames(r *config.PersonalRemotes, names []string, list bool) error {
 		if !ok {
 			return HandleErrorRespectJSON("unknown remote %q, run bd remote list", name)
 		}
-		if _, err := remoteEndpoint(entry); err != nil {
+		if _, err := validateNamedEndpoint(entry); err != nil {
 			return HandleErrorRespectJSON("remote %q: %v", name, err)
 		}
 		rows = append(rows, remoteView{name, entry, name == r.Default})
@@ -209,9 +209,11 @@ func runRemoteManagement(cmd *cobra.Command, args []string) error {
 		}
 		protocol, _ := cmd.Flags().GetString("protocol")
 		entry := config.NamedRemote{URL: args[1], Protocol: protocol}
-		if _, err := remoteEndpoint(entry); err != nil {
+		kind, err := validateNamedEndpoint(entry)
+		if err != nil {
 			return HandleErrorRespectJSON("%v", err)
 		}
+		entry.Protocol = kind
 		r.Remotes[name] = entry
 		if makeDefault, _ := cmd.Flags().GetBool("default"); makeDefault {
 			r.Default = name
@@ -399,9 +401,8 @@ func runRemoteProjection(cmd *cobra.Command, args []string) error {
 	return err
 }
 
-// Existing commands consume an HTTP workspace. Give them an isolated
-// attachment for this invocation only, including commands that read a
-// sidecar directly. Never rewrite the caller's selected database.
+// Existing commands consume a workspace. Select an existing one or make
+// a temporary attachment, restoring the caller's environment on exit.
 var remoteCleanup func()
 
 func clearRemoteSelection() {
@@ -441,29 +442,64 @@ func selectPersonalRemote(cmd *cobra.Command) error {
 	} else if name == "" {
 		return nil
 	}
-	t, err := resolveNamedRemote(r, name)
-	if err != nil {
-		return err
+	entry, ok := r.Remotes[name]
+	if !ok {
+		return HandleErrorRespectJSON("unknown remote %q, run bd remote list", name)
 	}
-	dir, err := os.MkdirTemp("", "bd-remote-")
+	direct, err := directEndpoint(entry)
 	if err != nil {
 		return HandleErrorRespectJSON("%v", err)
 	}
 	var restore []func()
+	var temp string
 	remoteCleanup = func() {
 		for _, f := range restore {
 			f()
 		}
-		_ = os.RemoveAll(dir)
+		if temp != "" {
+			_ = os.RemoveAll(temp)
+		}
 	}
-	workspace := filepath.Join(dir, ".beads")
-	if err := os.Mkdir(workspace, 0o700); err != nil {
-		return HandleErrorRespectJSON("%v", err)
+	env := map[string]string{"BEADS_DB": "", "BD_DB": ""}
+	if direct != nil {
+		// An inherited database override can silently open a different store
+		// even when BEADS_DIR points at the requested workspace.
+		for _, key := range []string{"BEADS_DOLT_SERVER_HOST", "BEADS_DOLT_SERVER_PORT", "BEADS_DOLT_PORT",
+			"BEADS_DOLT_SERVER_DATABASE", "BEADS_DOLT_SERVER_SOCKET", "BEADS_DOLT_SERVER_MODE",
+			"BEADS_DOLT_DATA_DIR", "BEADS_DOLT_SHARED_SERVER"} {
+			env[key] = ""
+		}
 	}
-	if err := bdhttp.Attach(workspace, t); err != nil {
-		return HandleErrorRespectJSON("%v", err)
+	var workspace string
+	if direct != nil && direct.Scheme == "workspace" {
+		workspace, err = directWorkspace(direct)
+		if err != nil {
+			return HandleErrorRespectJSON("remote %q: %v", name, err)
+		}
+	} else {
+		temp, err = os.MkdirTemp("", "bd-remote-")
+		if err != nil {
+			return HandleErrorRespectJSON("%v", err)
+		}
+		workspace = filepath.Join(temp, ".beads")
+		if err := os.Mkdir(workspace, 0700); err != nil {
+			return HandleErrorRespectJSON("%v", err)
+		}
+		if direct != nil {
+			err = prepareDirectSQL(workspace, direct, env)
+		} else {
+			t, resolveErr := resolveNamedRemote(r, name)
+			if resolveErr != nil {
+				return resolveErr
+			}
+			err = bdhttp.Attach(workspace, t)
+		}
+		if err != nil {
+			return HandleErrorRespectJSON("%v", err)
+		}
 	}
-	for _, key := range []string{"BEADS_DB", "BD_DB", "BEADS_DIR"} {
+	env["BEADS_DIR"] = workspace
+	for key, value := range env {
 		prev, present := os.LookupEnv(key)
 		restore = append(restore, func() {
 			if present {
@@ -472,8 +508,8 @@ func selectPersonalRemote(cmd *cobra.Command) error {
 				_ = os.Unsetenv(key)
 			}
 		})
-		if key == "BEADS_DIR" {
-			err = os.Setenv(key, workspace)
+		if value != "" {
+			err = os.Setenv(key, value)
 		} else {
 			err = os.Unsetenv(key)
 		}
@@ -625,6 +661,20 @@ func remoteInvocation(argv []string) ([][]string, error) {
 			return calls, err
 		}
 	}
+	if name != "" && argv[0] == "remote" {
+		r, err := config.LoadPersonalRemotes()
+		if err != nil {
+			return nil, err
+		}
+		if u, err := directEndpoint(r.Remotes[name]); err != nil {
+			return nil, err
+		} else if u != nil {
+			if len(args) == 0 {
+				args = []string{"--help"}
+			}
+			return [][]string{append(append([]string{"-R", name}, flags...), args...)}, nil
+		}
+	}
 	if name == "" || (argv[0] == "remote" && len(flags) == 0) {
 		return original, nil
 	}
@@ -647,6 +697,9 @@ func usesProjection(name string) (bool, error) {
 	}
 	r, err := config.LoadPersonalRemotes()
 	if err != nil {
+		return false, err
+	}
+	if u, err := directEndpoint(r.Remotes[name]); u != nil || err != nil {
 		return false, err
 	}
 	target, err := resolveNamedRemote(r, name)
@@ -713,7 +766,7 @@ func scopedShow(selected string, args []string) ([][]string, error) {
 					return nil, err
 				}
 				if ref.Pinned() {
-					return nil, fmt.Errorf("remote %q uses v0 and cannot read a pinned BDP revision", name)
+					return nil, fmt.Errorf("remote %q cannot read a pinned BDP revision", name)
 				}
 				selector = "-R"
 				call[1] = ref.ID

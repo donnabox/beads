@@ -117,6 +117,26 @@ protocol. Supply `--protocol bdp` or `--protocol v0` to choose one explicitly.
 to use it where no workspace is selected. Plain `connect URL` still attaches
 the current workspace.
 
+To use built-in commands against an existing workspace or live Dolt database,
+register a direct address. Use an absolute workspace path and an explicit SQL
+port. Keep passwords out of URLs.
+
+```sh
+bd remote add work workspace:///Users/me/project
+bd remote add sql dolt://127.0.0.1:13307/tasks
+bd -R work list
+bd remote sql show tasks-123
+bd show //work/local-456
+```
+
+These names select live data. Writes affect that workspace or database.
+Direct addresses stay local to the client and cannot be passed as BDP scope
+URLs. Dolt sync destinations such as `file://` remain under `bd dolt remote`.
+
+On a BDP service without issue typing that advertises a safe `stdlib/list`,
+plain `bd list` shows the service's resource page. Explicit filters still
+require service support.
+
 For BDP, `bd -R NAME …` and `bd --remote NAME …` are shortcuts for
 `bd remote NAME …`, including projected help. For v0, `-R` selects the
 endpoint for a built-in command. Relative IDs belong to the selected service.

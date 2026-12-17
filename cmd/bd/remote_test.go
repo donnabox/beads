@@ -14,6 +14,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/steveyegge/beads/internal/config"
+	"github.com/steveyegge/beads/internal/configfile"
 )
 
 func TestNamedRemoteCLI(t *testing.T) {
@@ -54,7 +57,17 @@ func TestNamedRemoteCLI(t *testing.T) {
 				fmt.Fprintf(w, `{"version":"0.2.3","revision":"%s"}`, name)
 			case "/sys/capabilities":
 				fmt.Fprintf(w, `{"id":{"id":"sys/capabilities"},"type":"core/capabilities","body":{"core":{"show":{},"call":{}},"scope":{"name":"%s"}}}`, name)
+			case "/sys/packages/stdlib/list/-/call":
+				body, _ := io.ReadAll(r.Body)
+				if strings.Contains(string(body), "where") || !strings.Contains(string(body), "scope") {
+					t.Errorf("unexpected enumeration: %s", body)
+				}
+				fmt.Fprint(w, `{"outcome":{"kind":"success","value":{"items":[{"id":{"id":"956"},"type":"github/issue","body":{"title":"Tracker issue"}}]}}}`)
 			case "/sys/packages/stdlib/reflect/-/call":
+				if name == "tracker" {
+					fmt.Fprint(w, `{"outcome":{"kind":"success","value":[{"id":{"id":"sys/packages/stdlib/list"},"type":"operation","body":{"safe":true,"packageAuthority":{"id":"https://github.com/gastownhall/bdp/blob/main/specs/src/packs/stdlib/stdlib.lumen"},"memberName":"stdlib/list"}}]}}`)
+					return
+				}
 				fmt.Fprint(w, `{"outcome":{"kind":"success","value":[{"id":{"id":"sys/packages/example/show"},"type":"operation","body":{"safe":true,"about":"Read a demo object","signature":{"parameters":[{"name":"ref","required":true,"type":{"kind":"ref"}},{"name":"actor","type":{"kind":"scalar","of":"string"}}]}}}]}}`)
 			case "/sys/packages/example/show/-/call":
 				calls.Add(1)
@@ -86,6 +99,21 @@ func TestNamedRemoteCLI(t *testing.T) {
 	refuse("bd remote default --clear", "remote", "default", "east", "west")
 	refuse("bd show //NAME/ID", "remote", "show", "east", "id1")
 	refuse("requires a remote name", "-R")
+	run("tracker", "remote", "add", "tracker", service("tracker"), "--default")
+	run("956", "list")
+	run("956", "list", "--output-mode", "json")
+	refuse("list", "list", "--status", "open")
+	run("tracker", "remote", "remove", "tracker", "--force")
+	for _, address := range []string{"workspace://host/tmp", "workspace:relative", "dolt://host/db", "dolt://host:0/db", "dolt://host:1234/a/b", "dolt://user:pw@host:42/db", "dolt://host:42/db?secret=x"} {
+		refuse("expected", "remote", "add", "bad", address)
+	}
+	run("sql", "remote", "add", "sql", "dolt://localhost:13307/demo")
+	run("dolt://localhost:13307/demo", "remote", "show", "sql")
+	run("work", "remote", "add", "work", "workspace://"+filepath.ToSlash(dir))
+	refuse("no initialized", "remote", "work", "list")
+	refuse("no initialized", "show", "//work/id1")
+	run("work", "remote", "remove", "work")
+	run("sql", "remote", "remove", "sql")
 	east, west := service("east-service"), service("west-service")
 	run("(default)", "remote", "add", "east", east, "--default")
 	run("east", "remote", "default")
@@ -194,4 +222,26 @@ func TestNamedRemoteCLI(t *testing.T) {
 	run("west-service", "bdp", "scope", "--output-mode", "json")
 	run("east-service", "--remote", "east", "show", "id1")
 	run("west-service", "bdp", "scope", "--output-mode", "json")
+}
+
+func TestNamedRemoteDirectSQL(t *testing.T) {
+	dir := t.TempDir()
+	u, err := directEndpoint(config.NamedRemote{URL: "dolt://db.example.org:3307/demo"})
+	if err != nil || u == nil {
+		t.Fatalf("direct address: %v, %v", u, err)
+	}
+	env := map[string]string{}
+	if err := prepareDirectSQL(dir, u, env); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := configfile.Load(dir)
+	if err != nil || cfg == nil {
+		t.Fatalf("opening attachment: %v", err)
+	}
+	if cfg.Backend != configfile.BackendDolt || cfg.DoltMode != configfile.DoltModeServer ||
+		cfg.DoltDatabase != "demo" || cfg.DoltServerHost != "db.example.org" ||
+		env["BEADS_DOLT_SERVER_PORT"] != "3307" || env["BEADS_DOLT_SERVER_DATABASE"] != "demo" ||
+		env["BEADS_DOLT_AUTO_START"] != "0" {
+		t.Fatal("attachment must select the specified external database without auto-starting a server")
+	}
 }
