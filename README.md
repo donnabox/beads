@@ -253,7 +253,7 @@ is invalid. Lexical search ranks matches in string values and returns
 references. Native display fetches those resources with GET. Traversal,
 grouped counts, inline search expansion and semantic search are unavailable.
 
-To enable relationship creation, also set `BD_EXPERIMENTAL_STDLIB_LINKS=1`
+To enable relationship creation and reads, also set `BD_EXPERIMENTAL_STDLIB_LINKS=1`
 on the server. Native `bd link demo-one demo-two` defaults to `blocks`.
 The projected forms use `bd reflected link create demo-one demo-two --type issue/Blocks`
 or `bd package stdlib relationship create demo-one demo-two --type issue/Blocks`.
@@ -261,6 +261,17 @@ These are alternatives for the same directed edge. Use exact unpinned local
 IDs. This provider supports blocks, related, tracks, parent-child and
 discovered-from. It refuses custom types, nonempty extra fields, explicit
 authorities, metadata and requested edge IDs before mutation.
+
+With the same opt-ins, `bd graph demo-one` requests the connected component
+in both directions and reads its nodes with GET. `bd graph --all` joins
+the issue query with the relationship list so isolated open issues survive.
+The projected `bd reflected link graph demo-one` defaults to one outgoing
+hop. Use `--direction both --depth 2` to explore two hops in either direction.
+The qualified forms are `bd package stdlib relationship graph demo-one` and
+`bd package stdlib relationship list`. These experimental reads scan the
+scope's issue and dependency inventory. They refuse unsupported edge types,
+external endpoints and inline node expansion. Reads across requests have
+no shared snapshot.
 
 - `bd show demo-one` and `bd package core show demo-one` use HTTP GET.
   Native multi-ID reads preserve input order and duplicates without promising

@@ -229,7 +229,8 @@
             "metadata": {
               "extern": {
                 "cli": {
-                  "flag": "mode"
+                  "flag": "mode",
+                  "default": "lexical"
                 }
               }
             },
@@ -428,6 +429,220 @@
       "extern": {
         "cli": {
           "name": "link create"
+        }
+      }
+    }
+  },
+  {
+    "id": {
+      "id": "sys/packages/stdlib/relationship/list",
+      "rev": "348c1fa72b58878b9cb8e8d3ced91c73f0db790b"
+    },
+    "type": "package/Operation",
+    "storageClass": "intrinsic",
+    "authority": {
+      "scope": "uri",
+      "id": "urn:beads:rc6:package",
+      "rev": "348c1fa72b58878b9cb8e8d3ced91c73f0db790b"
+    },
+    "body": {
+      "memberName": "relationship/list",
+      "packageAuthority": {
+        "scope": "uri",
+        "id": "https://pkg.gastownhall.dev/stdlib",
+        "rev": "348c1fa72b58878b9cb8e8d3ced91c73f0db790b"
+      },
+      "safe": true,
+      "responseFormat": [
+        "json"
+      ],
+      "signature": {
+        "parameters": [
+          {
+            "name": "where",
+            "required": false,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"$ref\":\"#/$defs/core.Filter\",\"$defs\":{\"core.Filter\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/core.listCondition\"}},\"core.listCondition\":{\"oneOf\":[{\"type\":\"object\",\"properties\":{\"field\":{\"$ref\":\"#/$defs/core.FieldPath\"},\"op\":{\"anyOf\":[{\"const\":\"eq\"},{\"const\":\"ne\"},{\"const\":\"lt\"},{\"const\":\"le\"},{\"const\":\"gt\"},{\"const\":\"ge\"},{\"const\":\"in\"}]},\"value\":{},\"kind\":{\"const\":\"compare\"}},\"additionalProperties\":false,\"required\":[\"field\",\"op\",\"value\",\"kind\"]},{\"type\":\"object\",\"properties\":{\"field\":{\"$ref\":\"#/$defs/core.FieldPath\"},\"pattern\":{\"type\":\"string\"},\"using\":{\"anyOf\":[{\"const\":\"substring\"},{\"const\":\"glob\"},{\"const\":\"regex\"}]},\"kind\":{\"const\":\"matches\"}},\"additionalProperties\":false,\"required\":[\"field\",\"pattern\",\"using\",\"kind\"]},{\"type\":\"object\",\"properties\":{\"field\":{\"$ref\":\"#/$defs/core.FieldPath\"},\"kind\":{\"const\":\"has\"}},\"additionalProperties\":false,\"required\":[\"field\",\"kind\"]},{\"type\":\"object\",\"properties\":{\"field\":{\"$ref\":\"#/$defs/core.FieldPath\"},\"kind\":{\"const\":\"missing\"}},\"additionalProperties\":false,\"required\":[\"field\",\"kind\"]},{\"type\":\"object\",\"properties\":{\"field\":{\"$ref\":\"#/$defs/core.FieldPath\"},\"value\":{},\"kind\":{\"const\":\"contains\"}},\"additionalProperties\":false,\"required\":[\"field\",\"value\",\"kind\"]},{\"type\":\"object\",\"properties\":{\"field\":{\"$ref\":\"#/$defs/core.FieldPath\"},\"values\":{\"type\":\"array\",\"items\":{}},\"kind\":{\"const\":\"contains-any\"}},\"additionalProperties\":false,\"required\":[\"field\",\"values\",\"kind\"]},{\"type\":\"object\",\"properties\":{\"field\":{\"$ref\":\"#/$defs/core.FieldPath\"},\"value\":{},\"kind\":{\"const\":\"excludes\"}},\"additionalProperties\":false,\"required\":[\"field\",\"value\",\"kind\"]},{\"type\":\"object\",\"properties\":{\"type\":{\"$ref\":\"#/$defs/model.TypeRef\"},\"match\":{\"anyOf\":[{\"const\":\"exact\"},{\"const\":\"is-a\"}],\"default\":\"is-a\"},\"kind\":{\"const\":\"is-type\"}},\"additionalProperties\":false,\"required\":[\"type\",\"kind\"]},{\"type\":\"object\",\"properties\":{\"condition\":{\"$ref\":\"#/$defs/core.listCondition\"},\"kind\":{\"const\":\"not\"}},\"additionalProperties\":false,\"required\":[\"condition\",\"kind\"]}]},\"core.FieldPath\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"model.TypeRef\":{\"type\":\"object\",\"properties\":{\"authority\":{\"$ref\":\"#/$defs/model.Authority\"},\"type\":{\"$ref\":\"#/$defs/model.PathString\"}},\"additionalProperties\":false,\"required\":[\"type\"]},\"model.Authority\":{\"$ref\":\"#/$defs/model.ResourceRef\"},\"model.ResourceRef\":{\"$ref\":\"#/$defs/model.ResourceId\"},\"model.ResourceId\":{\"type\":\"object\",\"properties\":{\"scope\":{\"$ref\":\"#/$defs/model.Scope\"},\"id\":{\"type\":\"string\"},\"rev\":{\"$ref\":\"#/$defs/model.Rev\"}},\"additionalProperties\":false,\"required\":[\"id\"]},\"model.Scope\":{\"anyOf\":[{\"type\":\"null\"},{\"$ref\":\"#/$defs/model.BdpScope\"},{\"const\":\"uri\"}]},\"model.BdpScope\":{\"$ref\":\"#/$defs/model.AbsoluteUri\"},\"model.AbsoluteUri\":{\"type\":\"string\",\"format\":\"uri\",\"pattern\":\"^[A-Za-z][A-Za-z0-9+.-]*:\"},\"model.Rev\":{\"type\":\"string\"},\"model.PathString\":{\"type\":\"string\"}}}"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "required": false,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/core.SortKey\"},\"$defs\":{\"core.SortKey\":{\"type\":\"object\",\"properties\":{\"field\":{\"$ref\":\"#/$defs/core.FieldPath\"},\"direction\":{\"anyOf\":[{\"const\":\"asc\"},{\"const\":\"desc\"}]}},\"additionalProperties\":false,\"required\":[\"field\"]},\"core.FieldPath\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}}}"
+              }
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"$ref\":\"#/$defs/model.integer\",\"$defs\":{\"model.integer\":{\"type\":\"integer\",\"multipleOf\":1}}}"
+              }
+            }
+          },
+          {
+            "name": "select",
+            "required": false,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"$ref\":\"#/$defs/core.selector\",\"$defs\":{\"core.selector\":{\"type\":\"object\",\"properties\":{\"include\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/core.JsonPointer\"}},\"omit\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/core.JsonPointer\"}},\"expand\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/model.LocalName\"}}},\"additionalProperties\":false},\"core.JsonPointer\":{\"type\":\"string\"},\"model.LocalName\":{\"type\":\"string\",\"pattern\":\"^[A-Za-z][A-Za-z0-9_-]*$\"}}}"
+              }
+            }
+          }
+        ],
+        "success": {
+          "kind": "json-type",
+          "jsonSchema": {
+            "kind": "inline",
+            "text": "{\"$ref\":\"#/$defs/stdlib.relationship.list.success\",\"$defs\":{\"stdlib.relationship.list.success\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/core.ProjectedResource\"}},\"core.ProjectedResource\":{\"type\":\"object\",\"properties\":{\"id\":{\"$ref\":\"#/$defs/model.ResourceId\"},\"authority\":{\"$ref\":\"#/$defs/model.Authority\"},\"type\":{\"$ref\":\"#/$defs/model.PathString\"},\"body\":{},\"metadata\":{\"$ref\":\"#/$defs/model.Metadata\"},\"provenance\":{\"$ref\":\"#/$defs/core.Provenance\"},\"createdAt\":{\"$ref\":\"#/$defs/core.Timestamp\"},\"storageClass\":{\"$ref\":\"#/$defs/core.StorageClass\"},\"retired\":{\"type\":\"boolean\"}},\"additionalProperties\":false,\"required\":[\"id\",\"type\"]},\"model.ResourceId\":{\"type\":\"object\",\"properties\":{\"scope\":{\"$ref\":\"#/$defs/model.Scope\"},\"id\":{\"type\":\"string\"},\"rev\":{\"$ref\":\"#/$defs/model.Rev\"}},\"additionalProperties\":false,\"required\":[\"id\"]},\"model.Scope\":{\"anyOf\":[{\"type\":\"null\"},{\"$ref\":\"#/$defs/model.BdpScope\"},{\"const\":\"uri\"}]},\"model.BdpScope\":{\"$ref\":\"#/$defs/model.AbsoluteUri\"},\"model.AbsoluteUri\":{\"type\":\"string\",\"format\":\"uri\",\"pattern\":\"^[A-Za-z][A-Za-z0-9+.-]*:\"},\"model.Rev\":{\"type\":\"string\"},\"model.Authority\":{\"$ref\":\"#/$defs/model.ResourceRef\"},\"model.ResourceRef\":{\"$ref\":\"#/$defs/model.ResourceId\"},\"model.PathString\":{\"type\":\"string\"},\"model.Metadata\":{\"type\":\"object\",\"properties\":{},\"additionalProperties\":{}},\"core.Provenance\":{\"type\":\"object\",\"properties\":{\"principals\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/core.Principal\"}},\"inception\":{\"anyOf\":[{\"const\":\"create\"},{\"const\":\"import\"},{\"const\":\"revive\"},{\"const\":\"unknown\"}]},\"committedAt\":{\"$ref\":\"#/$defs/core.Timestamp\"},\"previousRevision\":{\"$ref\":\"#/$defs/model.Rev\"},\"message\":{\"type\":\"string\"},\"metadata\":{\"$ref\":\"#/$defs/model.Metadata\"}},\"additionalProperties\":false,\"required\":[\"principals\",\"inception\",\"committedAt\"]},\"core.Principal\":{\"type\":\"object\",\"properties\":{\"id\":{\"$ref\":\"#/$defs/model.AbsoluteUri\"},\"displayName\":{\"type\":\"string\"},\"roles\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"basis\":{\"$ref\":\"#/$defs/core.IdentityBasis\"},\"authority\":{\"$ref\":\"#/$defs/model.AbsoluteUri\"}},\"additionalProperties\":false,\"required\":[\"id\",\"basis\"]},\"core.IdentityBasis\":{\"anyOf\":[{\"const\":\"writer-supplied\"},{\"const\":\"channel-authenticated\"},{\"const\":\"unknown\"}]},\"core.Timestamp\":{\"type\":\"string\",\"format\":\"date-time\"},\"core.StorageClass\":{\"anyOf\":[{\"const\":\"durable\"},{\"const\":\"ephemeral\"},{\"const\":\"intrinsic\"}]}}}"
+          }
+        }
+      }
+    },
+    "metadata": {
+      "extern": {
+        "cli": {
+          "name": "link list"
+        }
+      }
+    }
+  },
+  {
+    "id": {
+      "id": "sys/packages/stdlib/relationship/graph",
+      "rev": "348c1fa72b58878b9cb8e8d3ced91c73f0db790b"
+    },
+    "type": "package/Operation",
+    "storageClass": "intrinsic",
+    "authority": {
+      "scope": "uri",
+      "id": "urn:beads:rc6:package",
+      "rev": "348c1fa72b58878b9cb8e8d3ced91c73f0db790b"
+    },
+    "body": {
+      "memberName": "relationship/graph",
+      "packageAuthority": {
+        "scope": "uri",
+        "id": "https://pkg.gastownhall.dev/stdlib",
+        "rev": "348c1fa72b58878b9cb8e8d3ced91c73f0db790b"
+      },
+      "safe": true,
+      "responseFormat": [
+        "json"
+      ],
+      "signature": {
+        "parameters": [
+          {
+            "name": "roots",
+            "required": true,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/core.ref__core.Resource\"},\"$defs\":{\"core.ref__core.Resource\":{\"$ref\":\"#/$defs/model.ResourceRef\"},\"model.ResourceRef\":{\"$ref\":\"#/$defs/model.ResourceId\"},\"model.ResourceId\":{\"type\":\"object\",\"properties\":{\"scope\":{\"$ref\":\"#/$defs/model.Scope\"},\"id\":{\"type\":\"string\"},\"rev\":{\"$ref\":\"#/$defs/model.Rev\"}},\"additionalProperties\":false,\"required\":[\"id\"]},\"model.Scope\":{\"anyOf\":[{\"type\":\"null\"},{\"$ref\":\"#/$defs/model.BdpScope\"},{\"const\":\"uri\"}]},\"model.BdpScope\":{\"$ref\":\"#/$defs/model.AbsoluteUri\"},\"model.AbsoluteUri\":{\"type\":\"string\",\"format\":\"uri\",\"pattern\":\"^[A-Za-z][A-Za-z0-9+.-]*:\"},\"model.Rev\":{\"type\":\"string\"}}}"
+              }
+            },
+            "metadata": {
+              "extern": {
+                "cli": {
+                  "positional": 0
+                }
+              }
+            }
+          },
+          {
+            "name": "edgeTypes",
+            "required": false,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/model.PathString\"},\"$defs\":{\"model.PathString\":{\"type\":\"string\"}}}"
+              }
+            },
+            "metadata": {
+              "extern": {
+                "cli": {
+                  "flag": "edge-types"
+                }
+              }
+            }
+          },
+          {
+            "name": "direction",
+            "required": false,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"anyOf\":[{\"const\":\"out\"},{\"const\":\"in\"},{\"const\":\"both\"}],\"default\":\"out\"}"
+              }
+            },
+            "metadata": {
+              "extern": {
+                "cli": {
+                  "default": "out"
+                }
+              }
+            }
+          },
+          {
+            "name": "depth",
+            "required": false,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"$ref\":\"#/$defs/model.integer\",\"default\":1.0,\"$defs\":{\"model.integer\":{\"type\":\"integer\",\"multipleOf\":1}}}"
+              }
+            },
+            "metadata": {
+              "extern": {
+                "cli": {
+                  "short": "d",
+                  "default": 1
+                }
+              }
+            }
+          },
+          {
+            "name": "select",
+            "required": false,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"$ref\":\"#/$defs/core.selector\",\"$defs\":{\"core.selector\":{\"type\":\"object\",\"properties\":{\"include\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/core.JsonPointer\"}},\"omit\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/core.JsonPointer\"}},\"expand\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/model.LocalName\"}}},\"additionalProperties\":false},\"core.JsonPointer\":{\"type\":\"string\"},\"model.LocalName\":{\"type\":\"string\",\"pattern\":\"^[A-Za-z][A-Za-z0-9_-]*$\"}}}"
+              }
+            }
+          }
+        ],
+        "success": {
+          "kind": "json-type",
+          "jsonSchema": {
+            "kind": "inline",
+            "text": "{\"$ref\":\"#/$defs/stdlib.relationship.graph.success\",\"$defs\":{\"stdlib.relationship.graph.success\":{\"$ref\":\"#/$defs/stdlib.Subgraph\"},\"stdlib.Subgraph\":{\"type\":\"object\",\"properties\":{\"nodes\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/stdlib.GraphNode\"}},\"edges\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/stdlib.GraphEdge\"}}},\"additionalProperties\":false,\"required\":[\"nodes\",\"edges\"]},\"stdlib.GraphNode\":{\"type\":\"object\",\"properties\":{\"resource\":{\"$ref\":\"#/$defs/core.ref__core.Resource\"},\"depth\":{\"$ref\":\"#/$defs/model.integer\"}},\"additionalProperties\":false,\"required\":[\"resource\",\"depth\"]},\"core.ref__core.Resource\":{\"$ref\":\"#/$defs/model.ResourceRef\"},\"model.ResourceRef\":{\"$ref\":\"#/$defs/model.ResourceId\"},\"model.ResourceId\":{\"type\":\"object\",\"properties\":{\"scope\":{\"$ref\":\"#/$defs/model.Scope\"},\"id\":{\"type\":\"string\"},\"rev\":{\"$ref\":\"#/$defs/model.Rev\"}},\"additionalProperties\":false,\"required\":[\"id\"]},\"model.Scope\":{\"anyOf\":[{\"type\":\"null\"},{\"$ref\":\"#/$defs/model.BdpScope\"},{\"const\":\"uri\"}]},\"model.BdpScope\":{\"$ref\":\"#/$defs/model.AbsoluteUri\"},\"model.AbsoluteUri\":{\"type\":\"string\",\"format\":\"uri\",\"pattern\":\"^[A-Za-z][A-Za-z0-9+.-]*:\"},\"model.Rev\":{\"type\":\"string\"},\"model.integer\":{\"type\":\"integer\",\"multipleOf\":1},\"stdlib.GraphEdge\":{\"type\":\"object\",\"properties\":{\"edge\":{\"$ref\":\"#/$defs/core.ref__core.rel__any__any\"},\"type\":{\"$ref\":\"#/$defs/model.PathString\"},\"source\":{\"$ref\":\"#/$defs/core.ref__core.Resource\"},\"target\":{\"$ref\":\"#/$defs/core.ref__core.Resource\"}},\"additionalProperties\":false,\"required\":[\"edge\",\"type\",\"source\",\"target\"]},\"core.ref__core.rel__any__any\":{\"$ref\":\"#/$defs/model.ResourceRef\"},\"model.PathString\":{\"type\":\"string\"}}}"
+          }
+        }
+      }
+    },
+    "metadata": {
+      "extern": {
+        "cli": {
+          "name": "link graph"
         }
       }
     }

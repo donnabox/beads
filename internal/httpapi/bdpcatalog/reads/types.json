@@ -35,5 +35,24 @@
       "requestedId": "relationship_create_requestedId"
     },
     "returns": "relationship_create_success"
+  },
+  "stdlib/relationship/list": {
+    "parameters": {
+      "where": "relationship_list_where",
+      "sort": "relationship_list_sort",
+      "limit": "relationship_list_limit",
+      "select": "relationship_list_select"
+    },
+    "returns": "relationship_list_success"
+  },
+  "stdlib/relationship/graph": {
+    "parameters": {
+      "roots": "relationship_graph_roots",
+      "edgeTypes": "relationship_graph_edgeTypes",
+      "direction": "relationship_graph_direction",
+      "depth": "relationship_graph_depth",
+      "select": "relationship_graph_select"
+    },
+    "returns": "relationship_graph_success"
   }
 }

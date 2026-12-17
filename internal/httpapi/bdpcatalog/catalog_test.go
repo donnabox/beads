@@ -454,7 +454,7 @@ func TestStdlibLinkInstallation(t *testing.T) {
 		t.Fatal(err)
 	}
 	op := cat.Op("stdlib/relationship/create")
-	if len(cat.Ops()) != 9 || op == nil || op.Safe || op.CLI != "link create" || op.Param("scope") != nil || !op.Param("type").Required {
+	if len(cat.Ops()) != 11 || op == nil || op.Safe || op.CLI != "link create" || op.Param("scope") != nil || !op.Param("type").Required {
 		t.Fatalf("unexpected link %v", op)
 	}
 	reads, err := StdlibReads()

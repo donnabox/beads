@@ -272,3 +272,51 @@ func TestBDPStdlibReads(t *testing.T) {
 		}
 	}
 }
+
+func TestBDPRelationshipTraversal(t *testing.T) {
+	edge := func(a, b, typ string) bdpLinkEdge {
+		return bdpLinkEdge{Edge: bdpRepID{ID: a + b}, Type: typ, Source: bdpRepID{ID: a}, Target: bdpRepID{ID: b}}
+	}
+	edges := []bdpLinkEdge{edge("a", "b", "issue/Blocks"), edge("b", "c", "issue/Related"), edge("c", "a", "issue/Related"), edge("x", "y", "issue/Related")}
+	for _, tc := range []struct {
+		name, direction string
+		depth           int
+		roots, prefixes []string
+		nodes           map[string]int
+		ids             []string
+	}{
+		{"zero", "both", 0, []string{"b"}, nil, map[string]int{"b": 0}, []string{}},
+		{"incoming", "in", 1, []string{"a"}, nil, map[string]int{"a": 0, "c": 1}, []string{"ca"}},
+		{"cycle", "out", 4, []string{"a"}, nil, map[string]int{"a": 0, "b": 1, "c": 2}, []string{"ab", "bc", "ca"}},
+		{"two-roots", "both", 3, []string{"a", "c", "a"}, []string{"issue"}, map[string]int{"a": 0, "c": 0, "b": 1}, []string{"ab", "ca", "bc"}},
+		{"filtered", "both", 2, []string{"b"}, []string{"issue/Blocks"}, map[string]int{"a": 1, "b": 0}, []string{"ab"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			encoded, err := json.Marshal(bdpTraverseLinks(tc.roots, edges, tc.direction, tc.depth, tc.prefixes))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var graph struct {
+				Nodes []struct {
+					Resource bdpRepID
+					Depth    int
+				}
+				Edges []bdpLinkEdge
+			}
+			if err := json.Unmarshal(encoded, &graph); err != nil {
+				t.Fatal(err)
+			}
+			nodes := map[string]int{}
+			for _, node := range graph.Nodes {
+				nodes[node.Resource.ID] = node.Depth
+			}
+			ids := []string{}
+			for _, e := range graph.Edges {
+				ids = append(ids, e.Edge.ID)
+			}
+			if len(graph.Nodes) != len(tc.nodes) || graph.Edges == nil || !reflect.DeepEqual(tc.nodes, nodes) || !reflect.DeepEqual(ids, tc.ids) {
+				t.Fatalf("graph %s", encoded)
+			}
+		})
+	}
+}

@@ -984,6 +984,8 @@ func (s *Server) bdpPackageOps() map[string]bdpPackageOp {
 		}
 		if cat.Op("stdlib/relationship/create") != nil {
 			ops["stdlib/relationship/create"] = (*Server).bdpRelationshipCreate
+			ops["stdlib/relationship/list"] = (*Server).bdpCoreList
+			ops["stdlib/relationship/graph"] = (*Server).bdpRelationshipGraph
 		}
 		for _, path := range []string{"stdlib/query", "stdlib/count", "stdlib/search"} {
 			if cat.Op(path) != nil {
@@ -1250,6 +1252,12 @@ func bdpBind(op *bdpcatalog.Operation, req bdpCallRequest, base string) (*bdpPkg
 			var limit int
 			if json.Unmarshal(value, &limit) != nil || limit < 1 {
 				return nil, "limit must be positive"
+			}
+		}
+		if op.Path == "stdlib/relationship/list" && name == "limit" || op.Path == "stdlib/relationship/graph" && name == "depth" {
+			var bound int
+			if json.Unmarshal(value, &bound) != nil || bound < 0 {
+				return nil, name + ": expected a nonnegative integer"
 			}
 		}
 		if op.Path == "core/list" && name == "limit" {
@@ -2084,4 +2092,172 @@ func (s *Server) bdpRemovePrefix(r *http.Request, c *bdpPkgCall) (any, error) {
 		changed = res.Changed
 	}
 	return map[string]any{"id": details.ID, "labels": labels, "changed": changed}, nil
+}
+
+// A relationship is identified by the same endpoint key as a native link.
+// Read raw stored edges so a missing opposite issue cannot hide an edge.
+type bdpLinkEdge struct {
+	Edge   bdpRepID `json:"edge"`
+	Type   string   `json:"type"`
+	Source bdpRepID `json:"source"`
+	Target bdpRepID `json:"target"`
+}
+
+func (s *Server) bdpLinkIndex(r *http.Request) (map[string]bool, []bdpLinkEdge, error) {
+	var ids []string
+	known := map[string]bool{}
+	if err := s.bdpVisitResources(r, func(id string, value any) error {
+		if _, ok := value.(bdpIssueRep); ok {
+			ids = append(ids, id)
+			known[id] = true
+		}
+		return nil
+	}); err != nil {
+		return nil, nil, err
+	}
+	reader, err := s.edgeReader(r)
+	if err != nil {
+		return nil, nil, err
+	}
+	rows, err := reader.ReadEdges(r.Context(), issueops.EdgeReadRequest{IDs: ids})
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(rows.Anchors) != len(ids) {
+		return nil, nil, bdpFail("temporarily-unavailable", "incomplete edge inventory")
+	}
+	edges := []bdpLinkEdge{}
+	for i, row := range rows.Anchors {
+		if row.Missing || row.ID != ids[i] {
+			return nil, nil, bdpFail("temporarily-unavailable", "relationship inventory changed")
+		}
+		for _, edge := range row.Edges {
+			if edge == nil || edge.IssueID != row.ID {
+				return nil, nil, bdpFail("temporarily-unavailable", "invalid edge inventory")
+			}
+			typ, ok := bdpcatalog.DependencyType(string(edge.Type))
+			if !ok || !known[edge.DependsOnID] {
+				return nil, nil, bdpFail("capability-not-supported", "cannot represent a foreign or untyped relationship")
+			}
+			edges = append(edges, bdpLinkEdge{Edge: bdpRepID{ID: depid.New(row.ID, edge.DependsOnID)}, Type: typ, Source: bdpRepID{ID: row.ID}, Target: bdpRepID{ID: edge.DependsOnID}})
+		}
+	}
+	return known, edges, nil
+}
+
+func (s *Server) bdpVisitEdges(r *http.Request, add func(string, any) error) error {
+	_, edges, err := s.bdpLinkIndex(r)
+	if err != nil {
+		return err
+	}
+	for _, edge := range edges {
+		rep := map[string]any{"id": edge.Edge, "type": edge.Type, "body": map[string]any{"source": edge.Source, "target": edge.Target}}
+		if err := add(edge.Edge.ID, rep); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Server) bdpRelationshipGraph(r *http.Request, c *bdpPkgCall) (any, error) {
+	direction, depth := "out", 1
+	var roots []bdpRef
+	var prefixes []string
+	if err := c.decode("roots", &roots); err != nil {
+		return nil, err
+	}
+	if err := c.decode("edgeTypes", &prefixes); err != nil {
+		return nil, err
+	}
+	if err := c.decode("direction", &direction); err != nil {
+		return nil, err
+	}
+	if err := c.decode("depth", &depth); err != nil {
+		return nil, err
+	}
+	if len(roots) == 0 {
+		return nil, bdpInvalid("roots", "supply at least one root")
+	}
+	if depth < 0 {
+		return nil, bdpInvalid("depth", "expected nonnegative depth")
+	}
+	if c.has("select") {
+		return nil, bdpFail("capability-not-supported", "inline graph expansion is unavailable")
+	}
+	for _, root := range roots {
+		if !root.local(c.base) || root.Rev != "" || root.ID == "" {
+			return nil, bdpInvalid("roots", "expected local unpinned roots")
+		}
+	}
+	known, edges, err := s.bdpLinkIndex(r)
+	if err != nil {
+		return nil, err
+	}
+	starts := make([]string, len(roots))
+	for i, root := range roots {
+		if !known[root.ID] {
+			return nil, bdpFail("resource-not-found", "graph root not found")
+		}
+		starts[i] = root.ID
+	}
+	return bdpTraverseLinks(starts, edges, direction, depth, prefixes), nil
+}
+
+// Multi-source BFS fixes each node's minimum distance. Edge identity is
+// tracked independently so back edges and edges joining two roots survive.
+func bdpTraverseLinks(starts []string, edges []bdpLinkEdge, direction string, depth int, prefixes []string) any {
+	type hop struct {
+		next string
+		edge bdpLinkEdge
+	}
+	adj := map[string][]hop{}
+	for _, edge := range edges {
+		include := prefixes == nil
+		for _, prefix := range prefixes {
+			if edge.Type == prefix || strings.HasPrefix(edge.Type, prefix+"/") {
+				include = true
+				break
+			}
+		}
+		if !include {
+			continue
+		}
+		a, b := edge.Source.ID, edge.Target.ID
+		if direction != "in" {
+			adj[a] = append(adj[a], hop{b, edge})
+		}
+		if direction != "out" {
+			adj[b] = append(adj[b], hop{a, edge})
+		}
+	}
+	type node struct {
+		Resource bdpRepID `json:"resource"`
+		Depth    int      `json:"depth"`
+	}
+	nodes := []node{}
+	result := []bdpLinkEdge{}
+	seen, used := map[string]bool{}, map[string]bool{}
+	enqueue := func(id string, d int) {
+		if !seen[id] {
+			seen[id] = true
+			nodes = append(nodes, node{bdpRepID{ID: id}, d})
+		}
+	}
+	for _, start := range starts {
+		enqueue(start, 0)
+	}
+	for i := 0; i < len(nodes); i++ {
+		here := nodes[i]
+		if here.Depth >= depth {
+			continue
+		}
+		for _, h := range adj[here.Resource.ID] {
+			if !used[h.edge.Edge.ID] {
+				used[h.edge.Edge.ID] = true
+				result = append(result, h.edge)
+			}
+			enqueue(h.next, here.Depth+1)
+		}
+	}
+	return map[string]any{"nodes": nodes, "edges": result}
 }

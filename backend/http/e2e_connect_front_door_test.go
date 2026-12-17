@@ -3055,6 +3055,127 @@ func checkStdlibLinks(t *testing.T) {
 					}
 				})
 			}
+			isolated := "e2e-" + surface + "-isolated"
+			single, err := frontDoorExec(ctx, bin, side, "", env, "create", isolated, "--id", isolated, "--json")
+			if err != nil || single.code != 0 {
+				t.Fatalf("isolated issue %v %v", single, err)
+			}
+			for _, verb := range []string{"list", "graph"} {
+				t.Run(verb, func(t *testing.T) {
+					source := "e2e-" + surface + "-blocks"
+					target := source + "-target"
+					route := "/v-bdp/sys/packages/stdlib/relationship/" + verb + "/-/call"
+					var argv []string
+					switch surface {
+					case "native":
+						argv = []string{"graph", "--json"}
+						if verb == "list" {
+							argv = append(argv, "--all")
+						} else {
+							argv = append(argv, source)
+						}
+					case "reflected":
+						argv = []string{"reflected", "--json", "link", verb}
+					case "package":
+						argv = []string{"package", "--json", "stdlib", "relationship", verb}
+					}
+					if surface != "native" && verb == "graph" {
+						argv = append(argv, source)
+						if surface == "package" {
+							argv = append(argv, "--direction", "both", "--depth", "2")
+						}
+					}
+					counter.reset()
+					counter.mu.Lock()
+					counter.capturePath = route
+					counter.mu.Unlock()
+					res, err := frontDoorExec(ctx, bin, side, "", env, argv...)
+					counter.mu.Lock()
+					defer counter.mu.Unlock()
+					var envelope struct{ Arguments map[string]json.RawMessage }
+					if err != nil || res.code != 0 || res.timedOut || counter.proposedSHA256 != "" || counter.callStatus != 200 || json.Unmarshal(counter.callBody, &envelope) != nil || envelope.Arguments == nil || envelope.Arguments["scope"] != nil {
+						t.Fatalf("%v: %s %v via %v HTTP %d %.300s", argv, res, err, counter.wire, counter.callStatus, counter.callBody)
+					}
+					count := 0
+					for _, r := range counter.wire {
+						switch r {
+						case "POST " + route:
+							count++
+						case "GET /v-bdp/", "GET /v-bdp", "GET /v-bdp/sys/capabilities", "POST /v-bdp/sys/packages/stdlib/reflect/-/call":
+						case "POST /v-bdp/sys/packages/stdlib/query/-/call":
+							if surface != "native" || verb != "list" {
+								t.Fatal(r)
+							}
+						case "GET /v-bdp/" + source, "GET /v-bdp/" + target:
+							if surface != "native" || verb != "graph" {
+								t.Fatal(r)
+							}
+						default:
+							t.Fatalf("unexpected route %s", r)
+						}
+					}
+					if count != 1 || !json.Valid([]byte(res.stdout)) || !strings.Contains(res.stdout, source) || !strings.Contains(res.stdout, target) {
+						t.Fatalf("missing link in %s via %v", res.stdout, counter.wire)
+					}
+					if verb == "list" {
+						if strings.Contains(res.stdout, isolated) != (surface == "native") {
+							t.Fatalf("wrong isolated issue membership %s", res.stdout)
+						}
+						if surface != "native" {
+							var rows []struct {
+								Type string
+								Body struct{ Source, Target struct{ ID string } }
+							}
+							if json.Unmarshal([]byte(res.stdout), &rows) != nil {
+								t.Fatal(res.stdout)
+							}
+							found := false
+							for _, row := range rows {
+								if row.Body.Source.ID == "" || row.Body.Target.ID == "" {
+									t.Fatal("non-edge in list")
+								}
+								if row.Type == "issue/Blocks" && row.Body.Source.ID == source && row.Body.Target.ID == target {
+									found = true
+								}
+							}
+							if !found {
+								t.Fatal("missing source-to-target edge")
+							}
+						}
+					}
+					if verb == "graph" {
+						direction, depth := "both", "2147483647"
+						if surface == "package" {
+							depth = "2"
+						}
+						if surface == "reflected" {
+							direction, depth = "out", "1"
+						}
+						if string(envelope.Arguments["direction"]) != fmt.Sprintf("%q", direction) || string(envelope.Arguments["depth"]) != depth || len(envelope.Arguments) != 3 {
+							t.Fatalf("graph arguments %s", counter.callBody)
+						}
+						if surface != "native" {
+							var g struct {
+								Nodes []struct {
+									Resource struct{ ID string }
+									Depth    int
+								}
+								Edges []struct{ Source, Target struct{ ID string } }
+							}
+							if json.Unmarshal([]byte(res.stdout), &g) != nil || len(g.Nodes) != 2 || g.Nodes[0].Resource.ID != source || g.Nodes[0].Depth != 0 || g.Nodes[1].Resource.ID != target || g.Nodes[1].Depth != 1 || len(g.Edges) != 1 || g.Edges[0].Source.ID != source || g.Edges[0].Target.ID != target {
+								t.Fatal(res.stdout)
+							}
+						}
+						var roots []struct{ ID string }
+						if json.Unmarshal(envelope.Arguments["roots"], &roots) != nil || len(roots) != 1 || roots[0].ID != source {
+							t.Fatalf("roots %s", counter.callBody)
+						}
+						if strings.Contains(res.stdout, "e2e-"+surface+"-related") {
+							t.Fatal("included disconnected edge")
+						}
+					}
+				})
+			}
 		})
 	}
 }

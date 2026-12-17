@@ -601,6 +601,7 @@ func buildLiveTree(members []liveMember, invoke liveInvoke) (*cobra.Command, err
 // Resolve scalars, references and arrays from the inline JSON Schema.
 // Structured parameters accept JSON. The server enforces the full schema.
 type liveSchema struct {
+	AnyOf []struct{ Const json.RawMessage } `json:"anyOf"`
 	Type  string
 	Ref   string                 `json:"$ref"`
 	Defs  map[string]*liveSchema `json:"$defs"`
@@ -613,6 +614,14 @@ func liveKind(s *liveSchema, defs map[string]*liveSchema) string {
 			return "ref"
 		}
 		if s.Ref == "" {
+			if s.Type == "" && len(s.AnyOf) > 0 {
+				for _, option := range s.AnyOf {
+					if len(option.Const) == 0 || option.Const[0] != '"' {
+						return ""
+					}
+				}
+				return "choice"
+			}
 			return s.Type
 		}
 		if s.Ref == "#/$defs/ResourceRef" || s.Ref == "#/$defs/unpinned" || strings.HasSuffix(s.Ref, ".ref") || strings.HasSuffix(s.Ref, ".ResourceRef") {

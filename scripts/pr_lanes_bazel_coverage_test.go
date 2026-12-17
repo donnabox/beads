@@ -99,7 +99,7 @@ grep -Fq -- "--- PASS: TestE2E_CoreWrites (" "$log"
 grep -Fq -- "--- PASS: TestE2E_CoreWrites/stdlib (" "$log"
 for surface in native reflected package; do
   grep -Fq -- "--- PASS: TestE2E_CoreWrites/stdlib/$surface (" "$log"
-  for kind in blocks related tracks parent-child discovered-from; do
+  for kind in blocks related tracks parent-child discovered-from graph list; do
     grep -Fq -- "--- PASS: TestE2E_CoreWrites/links/$surface/$kind (" "$log"
   done
   for proof in query count search; do

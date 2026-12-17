@@ -353,7 +353,11 @@ func (s *Server) bdpOrderedResources(r *http.Request, c *bdpPkgCall, match bdpRe
 	}
 
 	rows := make([]map[string]any, 0)
-	err := s.bdpVisitResources(r, func(_ string, resource any) error {
+	visit := s.bdpVisitResources
+	if c.op.Path == "stdlib/relationship/list" {
+		visit = s.bdpVisitEdges
+	}
+	err := visit(r, func(_ string, resource any) error {
 		rep, err := bdpGeneric(resource)
 		if err != nil {
 			return err

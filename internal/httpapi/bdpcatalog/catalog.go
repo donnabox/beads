@@ -194,7 +194,7 @@ func loadStdlib(links bool) (*Catalog, error) {
 	combined.order = nil
 	for _, source := range []*Catalog{core, reads} {
 		for _, op := range source.Ops() {
-			if !links && op.Path == "stdlib/relationship/create" {
+			if !links && strings.HasPrefix(op.Path, "stdlib/relationship/") {
 				continue
 			}
 			if combined.ops[op.Path] != nil {

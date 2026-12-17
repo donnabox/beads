@@ -103,6 +103,23 @@ in total before any individual status trips it.`,
 		}
 
 		out := cmd.OutOrStdout()
+		if target, ok := bdpNativeTarget(); ok {
+			maxRows, source, err := resolveMaxRows(cmd)
+			if err != nil {
+				return err
+			}
+			subgraph, err := stdlibGraph(rootCtx, target, args)
+			if err != nil {
+				return HandleErrorRespectJSON("loading graph: %v", err)
+			}
+			if maxRows > 0 && len(subgraph.Issues) > maxRows {
+				return handleMaxRowsError(&issueops.ErrTooManyRows{Found: len(subgraph.Issues), Cap: maxRows, Source: source})
+			}
+			if graphAll {
+				return renderGraphAllSubgraphs(out, assembleAllSubgraphs(subgraph.Issues, subgraph.IssueMap, subgraph.Dependencies))
+			}
+			return renderGraphSingleSubgraph(out, subgraph)
+		}
 		if usesProxiedServer() {
 			if err := rejectMaxRowsUnderProxiedServer(cmd); err != nil {
 				return err

@@ -64,7 +64,7 @@ def shape(schema):
 
 members = []
 types = {}
-for name in ("count", "query", "search", "relationship/create"):
+for name in ("count", "query", "search", "relationship/create", "relationship/list", "relationship/graph"):
     path = "stdlib/" + name
     op = ops[path]
     decl = stdlib
@@ -85,6 +85,11 @@ for name in ("count", "query", "search", "relationship/create"):
     for key, schema in args["properties"].items():
         hint = decl["parameters"][key].get("$metadata", {})
         param = {"name": key, "required": key in args.get("required", []), "type": shape(schema)}
+        if "default" in decl["parameters"][key]:
+            default = decl["parameters"][key]["default"]
+            if isinstance(default, float) and default.is_integer():
+                default = int(default)
+            hint.setdefault("extern.cli", {})["default"] = default
         if "extern.cli" in hint:
             param["metadata"] = {"extern": {"cli": hint["extern.cli"]}}
         if "description" in hint:

@@ -16,6 +16,7 @@ import (
 	"github.com/steveyegge/beads/internal/httpapi/bdpcatalog"
 	"github.com/steveyegge/beads/internal/httpclient"
 	"github.com/steveyegge/beads/internal/httpclient/wire"
+	"github.com/steveyegge/beads/internal/types"
 )
 
 type coreListLimits struct {
@@ -62,13 +63,17 @@ func installedCatalogOperation(raw json.RawMessage, stdlib bool) (*coreRead, err
 	load := bdpcatalog.CoreWrites
 	link := stdlib && b.MemberName == "relationship/create"
 	if stdlib {
-		if b.PackageAuthority.ID != "https://pkg.gastownhall.dev/stdlib" || (!link && b.MemberName != "query" && b.MemberName != "count" && b.MemberName != "search") {
+		if b.PackageAuthority.ID != "https://pkg.gastownhall.dev/stdlib" {
 			return nil, nil
 		}
 		prefix = "stdlib/"
-		load = bdpcatalog.StdlibReads
-		if link {
+		switch b.MemberName {
+		case "query", "count", "search":
+			load = bdpcatalog.StdlibReads
+		case "relationship/create", "relationship/list", "relationship/graph":
 			load = bdpcatalog.StdlibLinks
+		default:
+			return nil, nil
 		}
 	} else if b.PackageAuthority.ID != bdpcatalog.CoreAuthorityID || (b.MemberName != "show" && b.MemberName != "list") {
 		return nil, nil
@@ -501,4 +506,146 @@ func runStdlibLink(ctx context.Context, target httpclient.Target, ids []string, 
 	}
 	fmt.Printf("✓ Linked: %s depends on %s (%s)\n", refs[0].ID, refs[1].ID, kind)
 	return nil
+}
+
+// A single native graph is the whole connected component. A graph of all
+// open issues additionally includes isolated issues, so use query and the
+// edge inventory for that case. Neither read should consult a local store.
+func stdlibGraph(ctx context.Context, target httpclient.Target, ids []string) (*TemplateSubgraph, error) {
+	conn, err := httpclient.Dial(target, httpclient.DialOptions{UserAgent: "bd/" + Version + " " + httpclient.WireUserAgentSuffix})
+	if err != nil {
+		return nil, err
+	}
+	rec, err := discoverRoutedProfile(ctx, conn, target.String())
+	if err != nil {
+		return nil, err
+	}
+	call := func(name string, args []wire.CallArgument, out any) error {
+		path := rec.stdlibReads[name]
+		if path == "" {
+			return fmt.Errorf("missing installed Stdlib %s", name)
+		}
+		res, err := conn.Call(ctx, path, args)
+		if err != nil {
+			return err
+		}
+		if res.Kind != "success" {
+			return fmt.Errorf("%s returned HTTP %d: %s", name, res.Status, res.Outcome)
+		}
+		var value struct{ Value json.RawMessage }
+		if err := json.Unmarshal(res.Outcome, &value); err != nil {
+			return err
+		}
+		if string(value.Value) == "null" {
+			return fmt.Errorf("empty Stdlib %s result", name)
+		}
+		return json.Unmarshal(value.Value, out)
+	}
+	graph := &TemplateSubgraph{IssueMap: map[string]*types.Issue{}}
+	addIssue := func(rep proposedIssueResource) error {
+		var issue types.Issue
+		if err := rep.decode(&issue); err != nil {
+			return err
+		}
+		if graph.IssueMap[issue.ID] != nil {
+			return fmt.Errorf("duplicate graph member %q", issue.ID)
+		}
+		if len(ids) == 0 && !isOpenStatus(issue.Status) {
+			return nil
+		}
+		graph.Issues = append(graph.Issues, &issue)
+		graph.IssueMap[issue.ID] = &issue
+		return nil
+	}
+	type graphRef struct {
+		wire.Ref
+		Scope json.RawMessage
+	}
+	type endpoints struct{ Source, Target graphRef }
+	type edge struct {
+		endpoints
+		Edge wire.Ref
+		Type string
+	}
+	var edges []edge
+	if len(ids) == 0 {
+		where := bdproute.Node{"kind": "cond", "condition": bdproute.Condition{"kind": "is-type", "type": map[string]any{"type": "issue/issue"}}}
+		var rows []proposedIssueResource
+		if err := call("query", []wire.CallArgument{arg("where", where)}, &rows); err != nil {
+			return nil, err
+		}
+		for _, rep := range rows {
+			if err := addIssue(rep); err != nil {
+				return nil, err
+			}
+		}
+		var links []struct {
+			ID   wire.Ref
+			Type string
+			Body endpoints
+		}
+		if err := call("relationship/list", nil, &links); err != nil {
+			return nil, err
+		}
+		for _, link := range links {
+			edges = append(edges, edge{link.Body, link.ID, link.Type})
+		}
+	} else {
+		root, err := wire.ParseRef(ids[0])
+		if err != nil || root.Pinned() {
+			return nil, fmt.Errorf("expected an unpinned issue ID")
+		}
+		var result struct {
+			Nodes []struct{ Resource graphRef }
+			Edges []edge
+		}
+		// The provider walks a visited set. A large finite bound covers
+		// the native component without dropping far-side dependencies.
+		args := []wire.CallArgument{arg("roots", []wire.Ref{root}), arg("direction", "both"), arg("depth", 2147483647)}
+		if err := call("relationship/graph", args, &result); err != nil {
+			return nil, err
+		}
+		if result.Edges == nil {
+			return nil, fmt.Errorf("graph omitted edges")
+		}
+		for _, n := range result.Nodes {
+			if len(n.Resource.Scope) > 0 {
+				return nil, fmt.Errorf("scoped graph node requires cross-service resolution")
+			}
+			ref := n.Resource.Ref
+			if _, err := wire.ParsePathID(ref.ID); err != nil {
+				return nil, err
+			}
+			response, err := conn.GetRef(ctx, ref)
+			if err != nil {
+				return nil, err
+			}
+			var rep proposedIssueResource
+			if response.Status != 200 || json.Unmarshal(response.Representation, &rep) != nil || rep.ID.ID != ref.ID || ref.Pinned() && rep.ID.Rev != ref.Rev {
+				return nil, fmt.Errorf("invalid graph node %s (HTTP %d)", ref.ID, response.Status)
+			}
+			if err := addIssue(rep); err != nil {
+				return nil, err
+			}
+		}
+		graph.Root = graph.IssueMap[root.ID]
+		if graph.Root == nil {
+			return nil, fmt.Errorf("graph omitted root %q", root.ID)
+		}
+		edges = result.Edges
+	}
+	for _, e := range edges {
+		kind, ok := bdpcatalog.DependencyKind(e.Type)
+		if !ok || len(e.Source.Scope) > 0 || len(e.Target.Scope) > 0 || e.Edge.ID == "" || e.Source.ID == "" || e.Target.ID == "" || e.Source.Pinned() || e.Target.Pinned() {
+			return nil, fmt.Errorf("unrepresentable dependency %s", e.Edge.ID)
+		}
+		if graph.IssueMap[e.Source.ID] == nil || graph.IssueMap[e.Target.ID] == nil {
+			if len(ids) == 0 {
+				continue
+			}
+			return nil, fmt.Errorf("missing endpoint of %s", e.Edge.ID)
+		}
+		graph.Dependencies = append(graph.Dependencies, &types.Dependency{IssueID: e.Source.ID, DependsOnID: e.Target.ID, Type: types.DependencyType(kind)})
+	}
+	return graph, nil
 }

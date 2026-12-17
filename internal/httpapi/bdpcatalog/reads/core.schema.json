@@ -888,6 +888,203 @@
         "source",
         "target"
       ]
+    },
+    "Args_relationship/list": {
+      "type": "object",
+      "properties": {
+        "where": {
+          "$ref": "#/$defs/core.Filter"
+        },
+        "sort": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/core.SortKey"
+          }
+        },
+        "limit": {
+          "$ref": "#/$defs/model.integer"
+        },
+        "select": {
+          "$ref": "#/$defs/core.selector"
+        }
+      },
+      "additionalProperties": false
+    },
+    "core.Filter": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/core.listCondition"
+      }
+    },
+    "relationship_list_where": {
+      "$ref": "#/$defs/core.Filter"
+    },
+    "relationship_list_sort": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/core.SortKey"
+      }
+    },
+    "relationship_list_limit": {
+      "$ref": "#/$defs/model.integer"
+    },
+    "relationship_list_select": {
+      "$ref": "#/$defs/core.selector"
+    },
+    "relationship_list_success": {
+      "$ref": "#/$defs/stdlib.relationship.list.success"
+    },
+    "stdlib.relationship.list.success": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/core.ProjectedResource"
+      }
+    },
+    "Args_relationship/graph": {
+      "type": "object",
+      "properties": {
+        "roots": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/core.ref__core.Resource"
+          }
+        },
+        "edgeTypes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/model.PathString"
+          }
+        },
+        "direction": {
+          "anyOf": [
+            {
+              "const": "out"
+            },
+            {
+              "const": "in"
+            },
+            {
+              "const": "both"
+            }
+          ],
+          "default": "out"
+        },
+        "depth": {
+          "$ref": "#/$defs/model.integer",
+          "default": 1.0
+        },
+        "select": {
+          "$ref": "#/$defs/core.selector"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "roots"
+      ]
+    },
+    "relationship_graph_roots": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/core.ref__core.Resource"
+      }
+    },
+    "relationship_graph_edgeTypes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/model.PathString"
+      }
+    },
+    "relationship_graph_direction": {
+      "anyOf": [
+        {
+          "const": "out"
+        },
+        {
+          "const": "in"
+        },
+        {
+          "const": "both"
+        }
+      ],
+      "default": "out"
+    },
+    "relationship_graph_depth": {
+      "$ref": "#/$defs/model.integer",
+      "default": 1.0
+    },
+    "relationship_graph_select": {
+      "$ref": "#/$defs/core.selector"
+    },
+    "relationship_graph_success": {
+      "$ref": "#/$defs/stdlib.relationship.graph.success"
+    },
+    "stdlib.relationship.graph.success": {
+      "$ref": "#/$defs/stdlib.Subgraph"
+    },
+    "stdlib.Subgraph": {
+      "type": "object",
+      "properties": {
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/stdlib.GraphNode"
+          }
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/stdlib.GraphEdge"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "nodes",
+        "edges"
+      ]
+    },
+    "stdlib.GraphNode": {
+      "type": "object",
+      "properties": {
+        "resource": {
+          "$ref": "#/$defs/core.ref__core.Resource"
+        },
+        "depth": {
+          "$ref": "#/$defs/model.integer"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "resource",
+        "depth"
+      ]
+    },
+    "stdlib.GraphEdge": {
+      "type": "object",
+      "properties": {
+        "edge": {
+          "$ref": "#/$defs/core.ref__core.rel__any__any"
+        },
+        "type": {
+          "$ref": "#/$defs/model.PathString"
+        },
+        "source": {
+          "$ref": "#/$defs/core.ref__core.Resource"
+        },
+        "target": {
+          "$ref": "#/$defs/core.ref__core.Resource"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "edge",
+        "type",
+        "source",
+        "target"
+      ]
+    },
+    "core.ref__core.rel__any__any": {
+      "$ref": "#/$defs/model.ResourceRef"
     }
   }
 }
