@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -246,7 +247,7 @@ func reflectedHelp(top *cobra.Command, inherited func(*cobra.Command, []string))
 		}
 		fmt.Fprintf(out, "\nUse %s <command> --help for flags.\n", top.CommandPath())
 		if top.Annotations["bd:live"] == "true" {
-			fmt.Fprint(out, "\nGlobal Flags:\n", top.PersistentFlags().FlagUsages())
+			fmt.Fprint(out, "\nGlobal Flags:\n", top.Flags().FlagUsages())
 		}
 	}
 }
@@ -559,6 +560,9 @@ func liveParameters(leaf *cobra.Command, m liveMember) (func([]string) ([]wire.C
 			flag = p.Name
 		}
 
+		if slices.Contains(serviceGlobals, flag) && !asbuiltReservedFlags[flag] && flag != "output-mode" {
+			flag = "param-" + flag
+		}
 		if ui.SanitizeForTerminal(p.Name) != p.Name || !liveName.MatchString(flag) || asbuiltReservedFlags[flag] || flag == "output-mode" || leaf.Flags().Lookup(flag) != nil {
 			return nil, fmt.Errorf("invalid or duplicate parameter %q", p.Name)
 		}

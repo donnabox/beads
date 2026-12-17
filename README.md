@@ -123,9 +123,13 @@ In `bd show //east/id1 //west/id2@r7` each prefix selects just that read.
 In other projected reference arguments, `//NAME/ID` supplies a scope URL
 without changing where the operation runs. Projected commands support
 `--output-mode text|json|raw|markdown`. For multiple qualified reads,
-JSON and raw output are arrays in operand order.
-Use `bd remote default` to inspect the fallback. Clear or change it before
-removing that name. Existing clone and sync flags retain their own meanings.
+JSON and raw output are arrays in operand order. The client handles its
+global flags locally. For example, if the service declares an operation
+parameter named `actor`, use `--param-actor` for that parameter and
+`--actor` for the client actor.
+Use `bd remote default` to inspect the fallback. Use `bd remote remove NAME --force`
+to remove the current default and clear the fallback in one step. Removing a
+name leaves the service and its data intact. Existing clone and sync flags retain their own meanings.
 
 ## 🔗 Hierarchy & Workflow
 

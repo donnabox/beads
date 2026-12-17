@@ -7097,6 +7097,7 @@ bd remote remove
   short: "Forget a personal service"
   hidden: false
   runnable: true
+  flag --force type=bool default="false" usage="Also clear the user default if it names this remote"
 
 bd remote show
   use: "show NAME"

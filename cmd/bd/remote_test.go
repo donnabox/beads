@@ -55,10 +55,13 @@ func TestNamedRemoteCLI(t *testing.T) {
 			case "/sys/capabilities":
 				fmt.Fprintf(w, `{"id":{"id":"sys/capabilities"},"type":"core/capabilities","body":{"core":{"show":{},"call":{}},"scope":{"name":"%s"}}}`, name)
 			case "/sys/packages/stdlib/reflect/-/call":
-				fmt.Fprint(w, `{"outcome":{"kind":"success","value":[{"id":{"id":"sys/packages/example/show"},"type":"operation","body":{"safe":true,"about":"Read a demo object","signature":{"parameters":[{"name":"ref","required":true,"type":{"kind":"ref"}}]}}}]}}`)
+				fmt.Fprint(w, `{"outcome":{"kind":"success","value":[{"id":{"id":"sys/packages/example/show"},"type":"operation","body":{"safe":true,"about":"Read a demo object","signature":{"parameters":[{"name":"ref","required":true,"type":{"kind":"ref"}},{"name":"actor","type":{"kind":"scalar","of":"string"}}]}}}]}}`)
 			case "/sys/packages/example/show/-/call":
 				calls.Add(1)
 				body, _ := io.ReadAll(r.Body)
+				if strings.Contains(string(body), `"name":"actor"`) {
+					t.Errorf("client flag forwarded as operation data: %s", body)
+				}
 				if strings.Contains(string(body), "issues/id1") && !strings.Contains(string(body), `"rev":"r7"`) {
 					t.Errorf("lost revision: %s", body)
 				}
@@ -75,6 +78,14 @@ func TestNamedRemoteCLI(t *testing.T) {
 		t.Cleanup(srv.Close)
 		return srv.URL
 	}
+	refuse("bd remote show requires a remote name", "remote", "show")
+	refuse("Usage: bd remote show NAME", "remote", "show", "--json")
+	refuse("bd remote list", "remote", "remove")
+	refuse("service URL after", "remote", "add", "east")
+	refuse("takes no arguments", "remote", "list", "east")
+	refuse("bd remote default --clear", "remote", "default", "east", "west")
+	refuse("bd show //NAME/ID", "remote", "show", "east", "id1")
+	refuse("requires a remote name", "-R")
 	east, west := service("east-service"), service("west-service")
 	run("east", "remote", "add", "east", east)
 	run("west", "connect", west, "--name", "west", "--default", "--bdp")
@@ -101,13 +112,23 @@ func TestNamedRemoteCLI(t *testing.T) {
 	refuse("unknown remote", "-R", "missing", "bdp", "scope")
 	run("west-service", "bdp", "scope", "--output-mode", "json")
 	run("bd remote east", "-R", "east", "--help")
+	run("bd version", "-R", "east", "-V")
+	projected := string(runBDCommand(t, bin, dir, env, "-R", "east", "--help"))
+	for _, key := range serviceGlobals {
+		if !strings.Contains(projected, "--"+key) {
+			t.Errorf("missing --%s in %s", key, projected)
+		}
+	}
+	if strings.Contains(projected, "--cpu-profile") || strings.Contains(projected, "--mem-profile") {
+		t.Errorf("local profile flags in %s", projected)
+	}
 	for _, argv := range [][]string{{"-R", "east", "--help"}, {"remote", "east", "show", "--help"}, {"bdp", "scope", "--help"}, {"show", "--help"}} {
 		help := string(runBDCommand(t, bin, dir, env, argv...))
 		if !strings.Contains(help, "--output-mode") || strings.Contains(help, "--dolt-auto-commit") || strings.Contains(help, "--database ") {
 			t.Fatalf("inapplicable flags or missing output-mode for %v: %s", argv, help)
 		}
 	}
-	run("Read a demo object", "--remote=east", "show", "--help")
+	run("--param-actor", "--remote=east", "show", "--help")
 	run("west-service", "bdp", "scope", "--output-mode", "json")
 	run("bd remote east", "remote", "east", "--help")
 	run("Read a demo object", "remote", "east", "show", "--help")
@@ -118,7 +139,8 @@ func TestNamedRemoteCLI(t *testing.T) {
 	if calls.Load() != 1 {
 		t.Fatal("show did not run exactly once")
 	}
-	run("east-service", "-R", "east", "show", "id1")
+	run("east-service", "--actor", "demo", "-R", "east", "show", "id1", "--no-color", "-q")
+	refuse("conflicting remotes", "-R", "east", "show", "id1", "--remote", "west")
 	run(`"answer":"east-service"`, "-R", "east", "--output-mode", "raw", "show", "id1")
 	run(`"answer":"east-service"`, "show", "//east/id1", "--output-mode=raw")
 	run("east-service", "--output-mode", "json", "-R", "east", "show", "id1")
@@ -141,7 +163,14 @@ func TestNamedRemoteCLI(t *testing.T) {
 	refuse("project", "connect", v0.URL, "--name", "wrong", "--expect-project-id", "other", "--default")
 	refuse("unknown remote", "remote", "show", "wrong")
 	run("west", "remote", "default")
-	refuse("default", "remote", "remove", "west")
+	refuse("bd remote remove west --force", "remote", "remove", "west")
+	run("west", "remote", "default")
+	run("classic", "remote", "remove", "classic", "--force")
+	run("west", "remote", "default")
+	run("cleared the user default", "remote", "remove", "west", "--force")
+	run("No default", "remote", "default")
+	refuse("unknown remote", "remote", "show", "west")
+	run("west", "remote", "add", "west", west)
 	run("east", "remote", "default", "east")
 	run("west", "remote", "remove", "west")
 	run("No default", "remote", "default", "--clear")

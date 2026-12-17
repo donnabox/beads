@@ -18,6 +18,7 @@ import (
 	bdhttp "github.com/steveyegge/beads/backend/http"
 	"github.com/steveyegge/beads/internal/beads"
 	"github.com/steveyegge/beads/internal/config"
+	"github.com/steveyegge/beads/internal/debug"
 	"github.com/steveyegge/beads/internal/httpclient"
 	"github.com/steveyegge/beads/internal/httpclient/wire"
 )
@@ -41,24 +42,65 @@ func newRemoteCommand() *cobra.Command {
 	}
 	for _, op := range []struct {
 		use, short string
-		args       cobra.PositionalArgs
+		min, max   int
 	}{
-		{"add NAME URL", "Register a personal service without contacting it", cobra.ExactArgs(2)},
-		{"list", "List personal services", cobra.NoArgs},
-		{"show NAME", "Inspect a personal service", cobra.ExactArgs(1)},
-		{"remove NAME", "Forget a personal service", cobra.ExactArgs(1)},
-		{"default [NAME]", "Show or set the fallback outside Beads workspaces", cobra.MaximumNArgs(1)},
+		{"add NAME URL", "Register a personal service without contacting it", 2, 2},
+		{"list", "List personal services", 0, 0},
+		{"show NAME", "Inspect a personal service", 1, 1},
+		{"remove NAME", "Forget a personal service", 1, 1},
+		{"default [NAME]", "Show or set the fallback outside Beads workspaces", 0, 1},
 	} {
-		c := &cobra.Command{Use: op.use, Short: op.short, Args: op.args, SilenceUsage: true, SilenceErrors: true, RunE: runRemoteManagement}
+		c := &cobra.Command{Use: op.use, Short: op.short, Args: remoteArgs(op.min, op.max), SilenceUsage: true, SilenceErrors: true, RunE: runRemoteManagement}
 		switch c.Name() {
 		case "add":
 			c.Flags().String("protocol", "", "Force v0 or bdp instead of detecting on first use")
+		case "remove":
+			c.Flags().Bool("force", false, "Also clear the user default if it names this remote")
 		case "default":
 			c.Flags().Bool("clear", false, "Clear the user default")
 		}
 		root.AddCommand(c)
 	}
 	return root
+}
+
+// Explain the missing operand in terms of the task, before loading config
+// or opening a connection. Do not echo extra arguments that may contain secrets.
+func remoteArgs(minimum, maximum int) cobra.PositionalArgs {
+	return func(cmd *cobra.Command, args []string) error {
+		if len(args) >= minimum && len(args) <= maximum {
+			return nil
+		}
+		problem := "takes only one remote name"
+		hint := "Run 'bd remote list' to see saved names."
+		switch cmd.Name() {
+		case "add":
+			problem = "requires a name followed by a service URL"
+			if len(args) == 1 && isRemoteName(args[0]) {
+				problem = "requires a service URL after the remote name"
+			}
+			hint = "Example: bd remote add work https://example.com/bdp"
+		case "list":
+			problem = "takes no arguments"
+			hint = "Run 'bd remote show NAME' to inspect one remote."
+		case "default":
+			problem = "takes at most one remote name"
+			hint = "Omit NAME to see the default, or use 'bd remote default --clear' to clear it."
+		default:
+			if len(args) == 0 {
+				problem = "requires a remote name"
+			} else if cmd.Name() == "show" {
+				hint = "To show a resource, use 'bd remote NAME show ID' or 'bd show //NAME/ID'."
+			}
+		}
+		message := fmt.Sprintf("%s %s.", cmd.CommandPath(), problem)
+		recovery := fmt.Sprintf("Usage: %s %s\n%s", cmd.Parent().CommandPath(), cmd.Use, hint)
+		if jsonOutput {
+			jsonStdoutError(message, recovery)
+			return &exitError{Code: 1}
+		}
+		return HandleError("%s\n%s", message, recovery)
+	}
 }
 
 func remoteEndpoint(r config.NamedRemote) (httpclient.Target, error) {
@@ -134,6 +176,8 @@ func reportNames(r *config.PersonalRemotes, names []string, list bool) error {
 	}
 	if !list && len(rows) == 0 {
 		fmt.Println("No default remote")
+	} else if list && len(rows) == 0 {
+		fmt.Println("No saved remotes. Use 'bd remote add NAME URL' to register a service.")
 	}
 	return nil
 }
@@ -144,6 +188,7 @@ func runRemoteManagement(cmd *cobra.Command, args []string) error {
 		return HandleErrorRespectJSON("%v", err)
 	}
 	var name string
+	clearedDefault := false
 	if len(args) > 0 {
 		name = args[0]
 	}
@@ -172,13 +217,18 @@ func runRemoteManagement(cmd *cobra.Command, args []string) error {
 			return HandleErrorRespectJSON("unknown remote %q, run bd remote list", name)
 		}
 		if r.Default == name {
-			return HandleErrorRespectJSON("remote %q is the default, run bd remote default --clear first", name)
+			force, _ := cmd.Flags().GetBool("force")
+			if !force {
+				return HandleErrorRespectJSON("remote %q is the default. To remove it and clear the default, run 'bd remote remove %s --force'.", name, name)
+			}
+			r.Default = ""
+			clearedDefault = true
 		}
 		delete(r.Remotes, name)
 	case "default":
 		clear, _ := cmd.Flags().GetBool("clear")
 		if clear && len(args) > 0 {
-			return HandleErrorRespectJSON("--clear takes no name")
+			return HandleErrorRespectJSON("choose either 'bd remote default NAME' to set the default or 'bd remote default --clear' to clear it")
 		}
 		if !clear && len(args) == 0 {
 			if r.Default == "" {
@@ -198,9 +248,13 @@ func runRemoteManagement(cmd *cobra.Command, args []string) error {
 	}
 	if cmd.Name() == "remove" {
 		if jsonOutput {
-			return outputJSON(map[string]string{"removed": name})
+			return outputJSON(map[string]any{"removed": name, "cleared_default": clearedDefault})
 		}
-		fmt.Println("Removed remote", name)
+		if clearedDefault {
+			fmt.Printf("Removed remote %s and cleared the user default\n", name)
+		} else {
+			fmt.Println("Removed remote", name)
+		}
 		return nil
 	}
 	if name == "" {
@@ -273,6 +327,41 @@ func resolveNamedRemote(r *config.PersonalRemotes, name string) (httpclient.Targ
 	return t, nil
 }
 
+// These flags belong to bd. A projected parameter cannot appropriate
+// one of these names or turn a client setting into a service argument.
+var serviceGlobals = []string{
+	"actor", "directory", "help", "json", "no-color", "quiet", "readonly",
+	"remote", "verbose", "version", "output-mode",
+}
+
+func installServiceGlobals(tree, client *cobra.Command, name string) {
+	for _, key := range serviceGlobals {
+		if key == "help" || tree.PersistentFlags().Lookup(key) != nil {
+			continue
+		}
+		if f := client.Flag(key); f != nil {
+			copyFlag := *f
+			tree.PersistentFlags().AddFlag(&copyFlag)
+		}
+	}
+	tree.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
+		if v, _ := cmd.Flags().GetBool("version"); v {
+			fmt.Fprintf(cmd.OutOrStdout(), "bd version %s (%s)\n", Version, Build)
+			return &exitError{Code: 0}
+		}
+		if f := cmd.Flag("remote"); f != nil && f.Changed && f.Value.String() != name {
+			return fmt.Errorf("conflicting remotes %q and %q", name, f.Value.String())
+		}
+		applyNoColorFlag()
+		debug.SetVerbose(verboseFlag)
+		debug.SetQuiet(quietFlag)
+		if changeDir != "" {
+			return applyChangeDirSelection()
+		}
+		return nil
+	}
+}
+
 func runRemoteProjection(cmd *cobra.Command, args []string) error {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
 		return cmd.Help()
@@ -293,6 +382,7 @@ func runRemoteProjection(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return HandleErrorRespectJSON("remote %q: %v", name, err)
 	}
+	installServiceGlobals(tree, cmd.Root(), name)
 	tree.Use = name
 	tree.Annotations[cobra.CommandDisplayNameAnnotation] = "bd remote " + name
 	tree.SetOut(cmd.OutOrStdout())
@@ -300,7 +390,7 @@ func runRemoteProjection(cmd *cobra.Command, args []string) error {
 	tree.SetArgs(args[1:])
 	err = tree.Execute()
 	if err != nil && !isReportedExit(err) {
-		return HandleErrorRespectJSON("%v", err)
+		return HandleErrorRespectJSON("bd remote %s: %v\nRun 'bd remote %s --help' to see available commands.", name, err, name)
 	}
 	return err
 }
@@ -431,14 +521,14 @@ func projectionFlagSize(args []string) int {
 		return 0
 	}
 	switch args[0] {
-	case "--json", "--readonly":
+	case "--json", "--readonly", "--no-color", "--quiet", "-q", "--verbose", "-v":
 		return 1
-	case "--output-mode":
+	case "--output-mode", "--actor", "--directory", "-C":
 		if len(args) > 1 {
 			return 2
 		}
 	}
-	if strings.HasPrefix(args[0], "--output-mode=") {
+	if strings.HasPrefix(args[0], "--output-mode=") || strings.HasPrefix(args[0], "--actor=") || strings.HasPrefix(args[0], "--directory=") || strings.HasPrefix(args[0], "-C") && len(args[0]) > 2 {
 		return 1
 	}
 	return 0
@@ -467,7 +557,7 @@ func restrictServiceHelp(cmd *cobra.Command) (restore func(), bdp bool) {
 	}
 	var hidden []*pflag.Flag
 	cmd.Root().PersistentFlags().VisitAll(func(f *pflag.Flag) {
-		if f.Hidden || f.Name == "json" || (!management && f.Name != "actor" && !slices.Contains(bdpLocalBackendFlags, f.Name)) {
+		if f.Hidden || f.Name == "json" || (!management && slices.Contains(serviceGlobals, f.Name)) {
 			return
 		}
 		f.Hidden = true
@@ -502,8 +592,8 @@ func remoteInvocation(argv []string) ([][]string, error) {
 	args := argv
 	switch {
 	case argv[0] == "-R" || argv[0] == "--remote":
-		if len(argv) < 2 {
-			return original, nil
+		if len(argv) < 2 || strings.HasPrefix(argv[1], "-") {
+			return nil, fmt.Errorf("%s requires a remote name. Run 'bd remote list' to see saved names, then try 'bd -R NAME --help'.", argv[0])
 		}
 		name, args = argv[1], argv[2:]
 	case strings.HasPrefix(argv[0], "--remote="):
@@ -522,6 +612,9 @@ func remoteInvocation(argv []string) ([][]string, error) {
 	for size := projectionFlagSize(args); size > 0; size = projectionFlagSize(args) {
 		flags = append(flags, args[:size]...)
 		args = args[size:]
+	}
+	if name != "" && len(args) == 1 && (args[0] == "-V" || args[0] == "--version") {
+		return [][]string{{"--version"}}, nil
 	}
 	if len(args) > 0 && args[0] == "show" {
 		if calls, err := scopedShow(name, append(slices.Clone(args[1:]), flags...)); calls != nil || err != nil {
