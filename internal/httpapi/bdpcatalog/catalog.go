@@ -150,6 +150,14 @@ var Proposed = sync.OnceValues(func() (*Catalog, error) {
 	return loadCatalog(sub, "proposed", "urn:beads:proposed:")
 })
 
+// The isolated Core fixture has a pinned identity independent of the local
+// installation path and the commit that generated the members.
+const (
+	CoreAuthorityID       = "https://pkg.gastownhall.dev/core"
+	CoreAuthorityRevision = "71e0cc743517af5233f83bbafad309e82c92ad11"
+	CoreListMaxLimit      = 1000
+)
+
 // CoreWrites is the isolated Package/Core draft. It has its own Issue body
 // schemas, and no dependency on either historical operation catalog.
 var CoreWrites = sync.OnceValues(func() (*Catalog, error) {
@@ -157,7 +165,7 @@ var CoreWrites = sync.OnceValues(func() (*Catalog, error) {
 	if err != nil {
 		return nil, err
 	}
-	return loadCatalog(sub, "core", "urn:beads:rc6:")
+	return loadCatalog(sub, "core", "https://pkg.gastownhall.dev/")
 })
 
 // Runtime selects one catalog for binding, validation, dispatch and reflection.

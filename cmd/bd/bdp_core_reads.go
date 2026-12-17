@@ -1,0 +1,374 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/steveyegge/beads/internal/bdproute"
+	"github.com/steveyegge/beads/internal/httpapi/bdpcatalog"
+	"github.com/steveyegge/beads/internal/httpclient"
+	"github.com/steveyegge/beads/internal/httpclient/wire"
+)
+
+type coreListLimits struct {
+	Conditions []string `json:"conditions"`
+	Sort       *bool    `json:"sort"`
+	Selector   *bool    `json:"selector"`
+	MaxLimit   *int     `json:"maxLimit"`
+}
+
+var coreConditionKinds = []string{"compare", "matches", "has", "missing", "contains", "contains-any", "excludes", "is-type", "not"}
+
+type coreRead struct {
+	Name, Path string
+	Limits     *coreListLimits
+}
+
+// An installation path is a locator, never evidence of Core identity.
+// Compare the complete signature with the offline definition before using
+// the installation's restrictions. Never fetch a remote authority URL.
+func installedCoreRead(raw json.RawMessage) (*coreRead, error) {
+	type authority struct{ Scope, ID, Rev string }
+	type descriptor struct {
+		ID   wire.Ref
+		Type string
+		Body struct {
+			PackageAuthority authority
+			MemberName       string
+			Signature        json.RawMessage
+			Safe, Pure       bool
+			LimitsFor        string
+			Limits           json.RawMessage
+		}
+	}
+	var m descriptor
+	if json.Unmarshal(raw, &m) != nil || m.Type != "package/Operation" {
+		return nil, nil
+	}
+	b := m.Body
+	if b.PackageAuthority.ID != bdpcatalog.CoreAuthorityID || (b.MemberName != "show" && b.MemberName != "list") {
+		return nil, nil
+	}
+	if !strings.HasPrefix(m.ID.ID, wire.PackagesPath) || (!b.Safe && !b.Pure) {
+		return nil, fmt.Errorf("invalid Core %s installation", b.MemberName)
+	}
+	if _, err := wire.ParsePathID(m.ID.ID); err != nil {
+		return nil, err
+	}
+	catalog, err := bdpcatalog.CoreWrites()
+	if err != nil {
+		return nil, err
+	}
+	op := catalog.Op("core/" + b.MemberName)
+	var known descriptor
+	if op == nil || json.Unmarshal(op.Member, &known) != nil || known.Body.PackageAuthority != b.PackageAuthority {
+		return nil, fmt.Errorf("unverified Core %s authority", b.MemberName)
+	}
+	var want, got any
+	if json.Unmarshal(known.Body.Signature, &want) != nil || json.Unmarshal(b.Signature, &got) != nil || !reflect.DeepEqual(want, got) {
+		return nil, fmt.Errorf("inconsistent Core %s signature", b.MemberName)
+	}
+	read := &coreRead{Name: b.MemberName, Path: m.ID.ID}
+	if b.MemberName == "list" {
+		if b.LimitsFor == "" && (len(b.Limits) == 0 || string(b.Limits) == "null") {
+			return read, nil
+		}
+		if b.LimitsFor != "0.2.3" || m.ID.Rev == "" {
+			return nil, fmt.Errorf("unverified Core list limits")
+		}
+		read.Limits, err = parseCoreLimits(b.Limits)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return read, nil
+}
+
+func parseCoreLimits(raw json.RawMessage) (*coreListLimits, error) {
+	limits := &coreListLimits{}
+	if len(raw) == 0 || string(raw) == "null" {
+		return limits, nil
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, err
+	}
+	for k, v := range fields {
+		if string(v) == "null" {
+			return nil, fmt.Errorf("null Core list limit %s", k)
+		}
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(limits); err != nil {
+		return nil, err
+	}
+	if limits.MaxLimit != nil && *limits.MaxLimit < 0 {
+		return nil, fmt.Errorf("invalid Core list maxLimit")
+	}
+	for i, kind := range limits.Conditions {
+		if !slices.Contains(coreConditionKinds, kind) || slices.Contains(limits.Conditions[:i], kind) {
+			return nil, fmt.Errorf("invalid Core list condition %q", kind)
+		}
+	}
+	return limits, nil
+}
+
+func (l *coreListLimits) check(args []wire.CallArgument) error {
+	if l == nil {
+		return nil
+	}
+	for _, a := range args {
+		raw, err := json.Marshal(a.Value)
+		if err != nil {
+			return err
+		}
+		switch a.Name {
+		case "limit":
+			var n int
+			if json.Unmarshal(raw, &n) != nil || n < 0 || string(raw) == "null" {
+				return fmt.Errorf("core/list requires a nonnegative integer limit")
+			}
+			if l.MaxLimit != nil && n > *l.MaxLimit {
+				return fmt.Errorf("core/list limit %d exceeds maxLimit %d", n, *l.MaxLimit)
+			}
+		case "sort":
+			if l.Sort != nil && !*l.Sort {
+				return fmt.Errorf("core/list does not support sort")
+			}
+		case "select":
+			if l.Selector != nil && !*l.Selector {
+				return fmt.Errorf("core/list does not support select")
+			}
+		case "where":
+			var tests []json.RawMessage
+			if err := json.Unmarshal(raw, &tests); err != nil {
+				return err
+			}
+			for _, test := range tests {
+				for {
+					var node struct {
+						Kind      string
+						Condition json.RawMessage
+					}
+					if err := json.Unmarshal(test, &node); err != nil {
+						return err
+					}
+					if !slices.Contains(coreConditionKinds, node.Kind) || (l.Conditions != nil && !slices.Contains(l.Conditions, node.Kind)) {
+						return fmt.Errorf("core/list does not support condition %q", node.Kind)
+					}
+					if node.Kind != "not" {
+						break
+					}
+					test = node.Condition
+				}
+			}
+		default:
+			return fmt.Errorf("unknown Core list argument %q", a.Name)
+		}
+	}
+	return nil
+}
+
+func coreShowTarget(args []wire.CallArgument) (wire.Ref, json.RawMessage, error) {
+	var ref wire.Ref
+	var sel json.RawMessage
+	for _, a := range args {
+		raw, err := json.Marshal(a.Value)
+		if err != nil {
+			return ref, nil, err
+		}
+		switch a.Name {
+		case "target":
+			dec := json.NewDecoder(bytes.NewReader(raw))
+			dec.DisallowUnknownFields()
+			if err := dec.Decode(&ref); err != nil {
+				return ref, nil, fmt.Errorf("expected a local target: %w", err)
+			}
+		case "select":
+			sel = raw
+		default:
+			return ref, nil, fmt.Errorf("unknown Core show argument %q", a.Name)
+		}
+	}
+	if _, err := wire.ParsePathID(ref.ID); err != nil {
+		return ref, nil, err
+	}
+	return ref, sel, nil
+}
+
+// Validate every operand before issuing the first GET. A miss is an
+// individual result in a plural read. Never retry a pin at current.
+func coreShow(ctx context.Context, conn *httpclient.Conn, out io.Writer, mode, service string, refs []wire.Ref, sel json.RawMessage) error {
+	for _, ref := range refs {
+		if _, err := wire.ParsePathID(ref.ID); err != nil {
+			return err
+		}
+	}
+	var rows []json.RawMessage
+	for _, ref := range refs {
+		res, err := conn.GetSelect(ctx, ref, sel)
+		if err != nil {
+			return bdpLocalError("%v", err)
+		}
+		if res.Representation == nil {
+			if len(refs) == 1 || (res.Status != 404 && res.Status != 410) {
+				return bdpReportProblem(out, mode, "get", service, res.Status, res.Problem)
+			}
+			miss, err := json.Marshal(map[string]any{"ref": ref, "status": res.Status, "problem": res.Problem})
+			if err != nil {
+				return err
+			}
+			rows = append(rows, miss)
+			continue
+		}
+		if !bdpIsResource(res.Representation) {
+			return bdpLocalError("core/show returned an invalid resource")
+		}
+		if len(refs) == 1 {
+			return bdpPrint(out, mode, res.Representation, false)
+		}
+		rows = append(rows, res.Representation)
+	}
+	data, err := json.Marshal(rows)
+	if err != nil {
+		return err
+	}
+	return bdpPrint(out, mode, data, false)
+}
+
+// Construct the native filter using only the installed operation's limits.
+// An untyped inventory can satisfy a plain list, never an issue predicate.
+func (l *coreListLimits) nativeArgs(in bdproute.Input) ([]wire.CallArgument, error) {
+	if l == nil {
+		return nil, fmt.Errorf("Core list restrictions are unknown")
+	}
+	if _, ok := in.Flags["cursor"]; ok {
+		return nil, fmt.Errorf("core/list does not support --cursor")
+	}
+	conditions := l.Conditions
+	if conditions == nil {
+		conditions = coreConditionKinds
+	}
+	if !slices.Contains(conditions, "is-type") {
+		var args []wire.CallArgument
+		for k, v := range in.Flags {
+			if k != "limit" || len(v) != 1 {
+				return nil, fmt.Errorf("core/list lacks is-type for --%s", k)
+			}
+			n, err := strconv.Atoi(v[0])
+			if err != nil {
+				return nil, err
+			}
+			args = append(args, arg("limit", n))
+		}
+		return args, l.check(args)
+	}
+	caps, err := json.Marshal(map[string]any{"conditions": conditions, "sort": l.Sort == nil || *l.Sort, "selector": true})
+	if err != nil {
+		return nil, err
+	}
+	profile := bdproute.NewProfile("", map[string]json.RawMessage{"list": caps}, false, nil)
+	req, err := bdproute.Lower(in, profile)
+	if err != nil {
+		return nil, err
+	}
+	// The legacy list primitive names the Issue root "issue". The
+	// installed Issue package declares it at issue/issue.
+	for _, condition := range req.Where {
+		if typ, ok := condition["type"].(map[string]any); ok && condition["kind"] == "is-type" && typ["type"] == bdproute.IssueType {
+			typ["type"] = "issue/issue"
+		}
+	}
+	args := []wire.CallArgument{arg("where", req.Where)}
+	if len(req.Sort) > 0 {
+		args = append(args, arg("sort", req.Sort))
+	}
+	if selectArgs := routedListSelector(req); len(selectArgs) > 0 {
+		args = append(args, arg("select", selectArgs))
+	}
+	// The older primitive maps zero to a page size. Core list is a single
+	// complete array; --all and explicit zero must request all matches.
+	if values, ok := in.Flags["limit"]; ok {
+		n, err := strconv.Atoi(values[len(values)-1])
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, arg("limit", n))
+	} else if _, all := in.Flags["all"]; !all {
+		args = append(args, arg("limit", req.Limit))
+	}
+	return args, l.check(args)
+}
+
+func coreListResult(raw json.RawMessage) error {
+	var rows []json.RawMessage
+	if json.Unmarshal(raw, &rows) != nil || rows == nil {
+		return fmt.Errorf("core/list returned a non-array result")
+	}
+	for _, row := range rows {
+		if !bdpIsResource(row) {
+			return fmt.Errorf("core/list returned an invalid resource")
+		}
+	}
+	return nil
+}
+
+func (read *coreRead) run(ctx context.Context, conn *httpclient.Conn, mode, service string, in bdproute.Input) error {
+	if read.Name == "show" {
+		var refs []wire.Ref
+		for _, id := range in.IDs {
+			ref, err := wire.ParseRef(id)
+			if err != nil {
+				return bdpLocalError("%v", err)
+			}
+			refs = append(refs, ref)
+		}
+		for name := range in.Flags {
+			if name == "include-dependents" {
+				return fmt.Errorf("core/show does not support --%s", name)
+			}
+		}
+		one := in
+		one.IDs = in.IDs[:1]
+		req, err := bdproute.Lower(one, bdproute.Profile{})
+		if err != nil {
+			return err
+		}
+		return coreShow(ctx, conn, os.Stdout, mode, service, refs, routedShowSelector(req))
+	}
+	args, err := read.Limits.nativeArgs(in)
+	if err != nil {
+		return bdpLocalError("%v", err)
+	}
+	res, err := conn.Call(ctx, read.Path, args)
+	if err != nil {
+		return bdpLocalError("%v", err)
+	}
+	if res.Kind != "success" {
+		return reportCallResult(read.Path, service, res, mode)
+	}
+	var outcome struct{ Value json.RawMessage }
+	if err := json.Unmarshal(res.Outcome, &outcome); err != nil {
+		return err
+	}
+	if err := coreListResult(outcome.Value); err != nil {
+		return err
+	}
+	if mode == "text" || mode == "markdown" {
+		page, err := json.Marshal(map[string]any{"items": outcome.Value})
+		if err != nil {
+			return err
+		}
+		return bdpPrint(os.Stdout, mode, page, true)
+	}
+	return bdpPrint(os.Stdout, mode, outcome.Value, false)
+}

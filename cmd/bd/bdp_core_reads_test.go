@@ -1,0 +1,126 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/steveyegge/beads/internal/bdproute"
+	"github.com/steveyegge/beads/internal/httpapi/bdpcatalog"
+	"github.com/steveyegge/beads/internal/httpclient"
+	"github.com/steveyegge/beads/internal/httpclient/wire"
+)
+
+func TestCoreReadGET(t *testing.T) {
+	const selectJSON = `{"omit":["/body/x y"]}`
+	seen := make(chan string, 8)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- r.Method + " " + r.URL.Path + "@" + r.URL.Query().Get("revision")
+		if r.URL.Query().Get("select") != selectJSON {
+			t.Errorf("selector: %s", r.URL.RawQuery)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/gone" || r.URL.Query().Get("revision") == "missing" {
+			status := 404
+			if r.URL.Path == "/gone" {
+				status = 410
+			}
+			w.WriteHeader(status)
+			_, _ = fmt.Fprintf(w, `{"status":%d,"code":"resource-not-found"}`, status)
+			return
+		}
+		_, _ = fmt.Fprint(w, `{"id":{"id":"issues/a","rev":"r1"},"type":"issue/task","body":{}}`)
+	}))
+	defer server.Close()
+	base, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := httpclient.Dial(httpclient.Target{BaseURL: base, Protocol: "bdp", V0NotOffered: true}, httpclient.DialOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hit := wire.Ref{ID: "issues/a", Rev: "r1"}
+	var out bytes.Buffer
+	refs := []wire.Ref{hit, {ID: "issues/b", Rev: "missing"}, hit, {ID: "gone"}}
+	if err := coreShow(t.Context(), conn, &out, "json", server.URL, refs, json.RawMessage(selectJSON)); err != nil {
+		t.Fatal(err)
+	}
+	var got []struct {
+		ID, Ref wire.Ref
+		Status  int
+	}
+	if json.Unmarshal(out.Bytes(), &got) != nil || len(got) != 4 || got[0].ID != hit || got[1].Ref != refs[1] || got[1].Status != 404 || got[2].ID != hit || got[3].Status != 410 {
+		t.Fatal(out.String())
+	}
+	if len(seen) != 4 {
+		t.Fatalf("got %d requests", len(seen))
+	}
+	for _, ref := range refs {
+		if v := <-seen; v != "GET /"+ref.ID+"@"+ref.Rev {
+			t.Fatal(v)
+		}
+	}
+}
+
+func TestCoreReadBinding(t *testing.T) {
+	cat, err := bdpcatalog.CoreWrites()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"show", "list"} {
+		op := cat.Op("core/" + name)
+		if op == nil {
+			t.Fatal(name)
+		}
+		data := bytes.Replace(op.Member, []byte("sys/packages/core/"), []byte("sys/packages/rebound/"), 1)
+		read, err := installedCoreRead(data)
+		if err != nil || read == nil || read.Path != "sys/packages/rebound/"+name {
+			t.Fatalf("%s %v %v", name, read, err)
+		}
+		if name == "list" && (read.Limits == nil || read.Limits.MaxLimit == nil || *read.Limits.MaxLimit != 1000) {
+			t.Fatal("missing maxLimit")
+		}
+		other := bytes.Replace(data, []byte(bdpcatalog.CoreAuthorityID), []byte("https://example.org/elsewhere"), 1)
+		if r, err := installedCoreRead(other); err != nil || r != nil {
+			t.Fatalf("unrelated %s classified as Core", name)
+		}
+	}
+}
+
+func TestCoreReadLimits(t *testing.T) {
+	for _, bad := range []string{`{"sort":null}`, `{"conditions":["other"]}`, `{"maxLimit":-1}`, `{"sort":0}`, `{"unknown":true}`} {
+		if _, err := parseCoreLimits(json.RawMessage(bad)); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+	l, err := parseCoreLimits(json.RawMessage(`{"conditions":["not","missing"],"sort":false,"selector":false,"maxLimit":0}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []wire.CallArgument{arg("limit", 1), arg("sort", []any{}), arg("select", map[string]any{}), arg("where", json.RawMessage(`[{"kind":"not","condition":{"kind":"compare"}}]`))} {
+		if err := l.check([]wire.CallArgument{a}); err == nil {
+			t.Errorf("accepted %+v", a)
+		}
+	}
+	if err := l.check([]wire.CallArgument{arg("limit", 0), arg("where", json.RawMessage(`[{"kind":"not","condition":{"kind":"missing","field":["id"]}}]`))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.nativeArgs(bdproute.Input{Command: "list", Flags: map[string][]string{"status": {"open"}}}); err == nil {
+		t.Fatal("lost explicit status")
+	}
+	full := coreListLimits{}
+	args, err := full.nativeArgs(bdproute.Input{Command: "list", Flags: map[string][]string{"limit": {"0"}, "status": {"open"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(args)
+	if !strings.Contains(string(raw), `"type":"issue/issue"`) || !strings.Contains(string(raw), `"name":"limit","value":0`) || !strings.Contains(string(raw), `"value":"open"`) {
+		t.Fatal(string(raw))
+	}
+}

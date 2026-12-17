@@ -31,5 +31,21 @@
       "dryRun": "bool"
     },
     "returns": "DeleteResult"
+  },
+  "core/show": {
+    "parameters": {
+      "target": "ref<any>",
+      "select": "selector"
+    },
+    "returns": "ProjectedResource"
+  },
+  "core/list": {
+    "parameters": {
+      "where": "Filter",
+      "sort": "[SortKey]",
+      "limit": "integer",
+      "select": "selector"
+    },
+    "returns": "[ProjectedResource]"
   }
 }

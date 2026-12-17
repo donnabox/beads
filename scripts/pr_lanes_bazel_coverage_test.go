@@ -88,15 +88,19 @@ var bazelPRLaneRCLines = map[string][]string{
 // skips or re-runs tests.
 var bazelPRLaneSteps = map[string]map[string]string{
 	bazelJobName: {
-		"Verify native and projected Core writes without proposed": `set -euo pipefail
+		"Verify native and projected Core writes, GET show and list without proposed": `set -euo pipefail
 log="$RUNNER_TEMP/core-writes.log"
 bazel test //backend/http:http_test --config=ci ${BAZEL_SOLE_RUN:+"$BAZEL_SOLE_RUN"} ${BAZEL_FRESH:+"$BAZEL_FRESH"} \
   --test_env=BEADS_TEST_SKIP= --test_env=BEADS_TEST_EMBEDDED_DOLT=1 \
   --test_env=BEADS_HTTP_TEST_REQUIRED=1 \
   --test_filter='^TestE2E_CoreWrites$' --test_output=all 2>&1 | tee "$log"
 if grep -q -- '--- SKIP: TestE2E_CoreWrites' "$log"; then exit 1; fi
+grep -Fq -- "--- PASS: TestE2E_CoreWrites (" "$log"
 for surface in native reflected package; do
   grep -Fq -- "--- PASS: TestE2E_CoreWrites/$surface (" "$log"
+  for proof in create update show list over-limit preview delete; do
+    grep -Fq -- "--- PASS: TestE2E_CoreWrites/$surface/$proof (" "$log"
+  done
 done`,
 		"Check live reflected operations against the pinned proposed package": `set -euo pipefail
 log="$RUNNER_TEMP/reflected.log"
@@ -692,7 +696,7 @@ func TestBazelPRLanesArePinned(t *testing.T) {
 		for name, want := range steps {
 			step := job.step(t, name)
 			switch name {
-			case "Verify native and projected Core writes without proposed",
+			case "Verify native and projected Core writes, GET show and list without proposed",
 				"Check live reflected operations against the pinned proposed package",
 				"Compare live reflected and native requests on independent stores",
 				"Check native bd calls against the pinned proposed package",

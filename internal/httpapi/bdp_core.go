@@ -312,6 +312,10 @@ func (s *Server) bdpShow(w http.ResponseWriter, r *http.Request) {
 		s.bdpUnrouted(w, r)
 		return
 	}
+	if bdpCatalog().Pack == "core" {
+		s.bdpCoreShow(w, r, nil)
+		return
+	}
 	if _, err := bdpQuery(r, "show"); err != nil {
 		s.bdpWriteProblem(w, r, err)
 		return

@@ -65,6 +65,9 @@ type routedProfileRecord struct {
 	Reflect    bool              `json:"reflect"`
 	Members    []bdproute.Member `json:"members,omitempty"`
 	CoreWrites []string          `json:"coreWrites,omitempty"`
+	// Cache only a discovery hint. Effective limits must be current.
+	HasCoreReads bool `json:"hasCoreReads,omitempty"`
+	reads        map[string]*coreRead
 }
 
 func (r routedProfileRecord) profile() bdproute.Profile {
@@ -98,6 +101,20 @@ func discoverRoutedProfile(ctx context.Context, conn *httpclient.Conn, serverURL
 	}
 	rec.Reflect = true
 	for _, m := range o.Value {
+		read, err := installedCoreRead(m.raw)
+		if err != nil {
+			return rec, err
+		}
+		if read != nil {
+			if rec.reads == nil {
+				rec.reads = make(map[string]*coreRead)
+			}
+			if rec.reads[read.Name] != nil {
+				return rec, fmt.Errorf("ambiguous Core %s installation", read.Name)
+			}
+			rec.reads[read.Name] = read
+			rec.HasCoreReads = true
+		}
 		// Only the installed ID locates a writer. A member named "create"
 		// in a different package does not implement core/create.
 		var whole struct {
@@ -272,6 +289,11 @@ func routedRunInput(mode, command string, in bdproute.Input, planFlags []string,
 	}
 	ctx := context.Background()
 	rec, ok := loadRoutedProfile(serverURL)
+	reading := command == "show" || command == "list"
+	refreshReads := reading && ok && rec.HasCoreReads
+	if refreshReads {
+		ok = false
+	}
 	readNow := !ok
 	if !ok {
 		// A workspace connected before bd recorded this: read the service
@@ -279,9 +301,18 @@ func routedRunInput(mode, command string, in bdproute.Input, planFlags []string,
 		if rec, err = discoverRoutedProfile(ctx, conn, serverURL); err != nil {
 			return bdpLocalError("reading what %s offers: %v", serverURL, err)
 		}
+		if refreshReads && !rec.HasCoreReads {
+			return bdpLocalError("missing Core %s operation after rediscovery", command)
+		}
 		saveRoutedProfile(rec)
 	}
 
+	if reading && rec.HasCoreReads {
+		if op := rec.reads[command]; op != nil {
+			return op.run(ctx, conn, mode, serverURL, in)
+		}
+		return bdpLocalError("missing Core %s operation", command)
+	}
 	refuse := func(reasons ...string) error {
 		fmt.Fprintf(os.Stderr, "Error: bd %s cannot be sent to the BDP service at %s as one request:\n", command, serverURL)
 		for _, r := range reasons {

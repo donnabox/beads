@@ -293,6 +293,8 @@ type liveParamHints struct {
 
 type liveMode struct{ Of, Flag string }
 type liveMember struct {
+	read       *coreRead
+	conn       *httpclient.Conn
 	mode       liveMode
 	route      string
 	localScope bool
@@ -344,6 +346,9 @@ func liveOperationTree(qualified bool) (*cobra.Command, error) {
 	members, err := operationDeclarations(outcome.Value, qualified)
 	if err != nil {
 		return nil, err
+	}
+	for i := range members {
+		members[i].conn = conn
 	}
 	tree, err := buildLiveTree(members, func(member string, args []wire.CallArgument, safe bool) (*wire.CallResult, error) {
 		actor := ""
@@ -475,6 +480,21 @@ func buildLiveTree(members []liveMember, invoke liveInvoke) (*cobra.Command, err
 			if m.localScope {
 				args = append([]wire.CallArgument{arg("scope", nil)}, args...)
 			}
+			if m.read != nil {
+				if m.read.Name == "show" {
+					ref, sel, err := coreShowTarget(args)
+					if err != nil {
+						return err
+					}
+					if m.conn == nil {
+						return fmt.Errorf("core/show requires a GET transport")
+					}
+					return coreShow(cmd.Context(), m.conn, cmd.OutOrStdout(), format, "connected service", []wire.Ref{ref}, sel)
+				}
+				if err := m.read.Limits.check(args); err != nil {
+					return err
+				}
+			}
 			res, err := invoke(route, args, m.Safe)
 			if err != nil {
 				return err
@@ -485,6 +505,11 @@ func buildLiveTree(members []liveMember, invoke liveInvoke) (*cobra.Command, err
 			var outcome struct{ Value json.RawMessage }
 			if err := json.Unmarshal(res.Outcome, &outcome); err != nil {
 				return err
+			}
+			if m.read != nil && m.read.Name == "list" {
+				if err := coreListResult(outcome.Value); err != nil {
+					return err
+				}
 			}
 			if len(outcome.Value) == 0 {
 				return fmt.Errorf("%s returned no value", m.MemberName)
@@ -590,7 +615,7 @@ func liveKind(s *liveSchema, defs map[string]*liveSchema) string {
 		if s.Ref == "" {
 			return s.Type
 		}
-		if s.Ref == "#/$defs/unpinned" || strings.HasSuffix(s.Ref, ".ref") || strings.HasSuffix(s.Ref, ".ResourceRef") {
+		if s.Ref == "#/$defs/ResourceRef" || s.Ref == "#/$defs/unpinned" || strings.HasSuffix(s.Ref, ".ref") || strings.HasSuffix(s.Ref, ".ResourceRef") {
 			return "ref"
 		}
 		s = defs[strings.TrimPrefix(s.Ref, "#/$defs/")]
@@ -987,6 +1012,11 @@ func operationDeclarations(raw []json.RawMessage, qualified bool) ([]liveMember,
 		}
 		var m liveMember
 		m.route = route
+		read, err := installedCoreRead(data)
+		if err != nil {
+			return nil, err
+		}
+		m.read = read
 		if !qualified {
 			m.mode = cli.ModeOf
 		}

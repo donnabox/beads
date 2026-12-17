@@ -2660,8 +2660,9 @@ func TestE2E_ReflectedProposedFrontDoor(t *testing.T) {
 	testCatalogFrontDoorWithInputs(t, proposedNativeCases(), reflectedFrontDoorInputs())
 }
 
-// TestE2E_CoreWrites verifies real public CLI calls and independent storage
-// effects with only the candidate Core package installed.
+// TestE2E_CoreWrites checks that all three CLI surfaces can read their writes
+// against a Core-only store. A correct title alone could mask a fallback, so
+// assert both the actual transport and the independently persisted state.
 func TestE2E_CoreWrites(t *testing.T) {
 	skipUnlessEmbeddedDolt(t)
 	t.Setenv(e2eProtocolEnv, "bdp")
@@ -2670,45 +2671,87 @@ func TestE2E_CoreWrites(t *testing.T) {
 	t.Setenv("BD_EXPERIMENTAL_ASDESIRED", "")
 	bin := buildBD(t)
 	addr, store, counter := startFrontDoorServer(t)
+	const reflectPath = "/v-bdp/sys/packages/stdlib/reflect/-/call"
+	capture := func(path string) {
+		counter.reset()
+		counter.mu.Lock()
+		counter.capturePath = path
+		counter.mu.Unlock()
+	}
 	for _, surface := range []string{"native", "reflected", "package"} {
 		t.Run(surface, func(t *testing.T) {
 			ctx := t.Context()
 			side := newFrontDoorSide(t, surface)
+			capture(reflectPath)
 			if err := frontDoorPrepare(ctx, bin, loadConnectFrontDoor(t), side, e2eConnect(addr, "--json"), false, false); err != nil {
 				t.Fatal(err)
 			}
+			counter.mu.Lock()
+			catalog := counter.callReply
+			counter.mu.Unlock()
+			checkCoreOnlyCatalog(t, catalog)
+
 			id := "e2e-" + surface
-			run := func(verb string, argv ...string) {
+			run := func(name, verb string, args ...string) {
 				t.Helper()
-				counter.reset()
-				switch surface {
-				case "reflected":
-					argv = append([]string{"reflected", "--json", verb}, argv...)
-				case "package":
-					argv = append([]string{"package", "--json", "core", verb}, argv...)
-				default:
-					argv = append([]string{verb, "--json"}, argv...)
-				}
-				r, err := frontDoorExec(ctx, bin, side, "", []string{"BD_EXPERIMENTAL_CORE_WRITES=1"}, argv...)
-				counter.mu.Lock()
-				defer counter.mu.Unlock()
-				if err != nil || r.code != 0 || !json.Valid([]byte(r.stdout)) {
-					t.Fatalf("%v: %s %v via %v", argv, r, err, counter.wire)
-				}
-				count := 0
-				for _, req := range counter.wire {
-					switch req {
-					case "POST /v-bdp/sys/packages/core/" + verb + "/-/call":
-						count++
-					case "POST /v-bdp/sys/packages/stdlib/reflect/-/call":
-					default:
-						if !strings.HasPrefix(req, "GET /v-bdp") {
-							t.Fatalf("unexpected request: %s", req)
-						}
+				if !t.Run(name, func(t *testing.T) {
+					path := "/v-bdp/sys/packages/core/" + verb + "/-/call"
+					capture(path)
+					prefix := []string{verb, "--json"}
+					switch surface {
+					case "reflected":
+						prefix = []string{"reflected", "--json", verb}
+					case "package":
+						prefix = []string{"package", "--json", "core", verb}
 					}
-				}
-				if count != 1 {
-					t.Fatalf("%s: expected one Core call via %v", verb, counter.wire)
+					argv := append(prefix, args...)
+					r, err := frontDoorExec(ctx, bin, side, "", []string{"BD_EXPERIMENTAL_CORE_WRITES=1"}, argv...)
+					counter.mu.Lock()
+					defer counter.mu.Unlock()
+					if err != nil || r.timedOut || counter.proposedSHA256 != "" {
+						t.Fatalf("%v: %s %v via %v, proposed digest %q", argv, r, err, counter.wire, counter.proposedSHA256)
+					}
+					want := "POST " + path
+					if verb == "show" {
+						want = "GET /v-bdp/" + id
+					}
+					var data []string
+					for _, req := range counter.wire {
+						switch req {
+						case "POST " + reflectPath, "GET /v-bdp", "GET /v-bdp/", "GET /v-bdp/sys/capabilities",
+							"GET /v-bdp/sys/packages/core/show", "GET /v-bdp/sys/packages/core/list":
+							continue
+						}
+						data = append(data, req)
+					}
+					if name == "over-limit" {
+						// Discovery is permitted, but a known invalid request must
+						// never reach list or be silently clamped and retried.
+						if r.code == 0 || !strings.Contains(r.stdout+r.stderr, "1000") || len(data) != 0 {
+							t.Fatalf("expected local refusal at advertised limit 1000: %s via %v", r, counter.wire)
+						}
+						return
+					}
+					if r.code != 0 || !json.Valid([]byte(r.stdout)) || len(data) != 1 || data[0] != want {
+						t.Fatalf("%v: want exactly %s, got %s via %v", argv, want, r, counter.wire)
+					}
+					if verb == "show" {
+						checkCoreRead(t, id, []json.RawMessage{json.RawMessage(r.stdout)})
+						return
+					}
+					var call struct{ Arguments map[string]json.RawMessage }
+					if counter.callStatus != 200 || json.Unmarshal(counter.callBody, &call) != nil || call.Arguments == nil || call.Arguments["scope"] != nil {
+						t.Fatalf("expected Core Call with addressed scope: HTTP %d, %s", counter.callStatus, counter.callBody)
+					}
+					if verb == "list" {
+						var rows []json.RawMessage
+						if string(call.Arguments["limit"]) != "100" || json.Unmarshal([]byte(r.stdout), &rows) != nil {
+							t.Fatalf("want list array for limit 100, got %s on %s", r, counter.callBody)
+						}
+						checkCoreRead(t, id, rows)
+					}
+				}) {
+					t.FailNow()
 				}
 			}
 			check := func(title string) {
@@ -2719,27 +2762,86 @@ func TestE2E_CoreWrites(t *testing.T) {
 				}
 			}
 			if surface == "native" {
-				run("create", "Initial", "--id", id)
+				run("create", "create", "Initial", "--id", id)
 			} else {
-				run("create", "issue/task", "--requestedId", fmt.Sprintf(`{"kind":"exact","value":%q}`, id), "--body", `{"title":"Initial"}`)
+				run("create", "create", "issue/task", "--requestedId", fmt.Sprintf(`{"kind":"exact","value":%q}`, id), "--body", `{"title":"Initial"}`)
 			}
 			check("Initial")
 			if surface == "native" {
-				run("update", id, "--title", "Edited")
+				run("update", "update", id, "--title", "Edited")
 			} else {
-				run("update", id, "--body", `{"kind":"merge","value":{"title":"Edited"}}`)
+				run("update", "update", id, "--body", `{"kind":"merge","value":{"title":"Edited"}}`)
 			}
 			check("Edited")
-			run("delete", id)
+			run("show", "show", id)
+			run("list", "list", "--limit", "100")
+			run("over-limit", "list", "--limit", "1001")
+			run("preview", "delete", id)
 			check("Edited")
 			if surface == "native" {
-				run("delete", id, "--force")
+				run("delete", "delete", id, "--force")
 			} else {
-				run("delete", id, "--dryRun=false")
+				run("delete", "delete", id, "--dryRun=false")
 			}
 			if _, err := store.GetIssue(ctx, id); !errors.Is(err, storage.ErrNotFound) {
 				t.Fatalf("delete %s: %v", id, err)
 			}
 		})
+	}
+}
+
+func checkCoreOnlyCatalog(t *testing.T, reply []byte) {
+	t.Helper()
+	var catalog struct {
+		Outcome struct {
+			Value []struct {
+				ID   struct{ ID string }
+				Body struct {
+					LimitsFor string
+					Limits    struct{ MaxLimit int }
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(reply, &catalog); err != nil {
+		t.Fatalf("missing Core inventory on connect: %v", err)
+	}
+	var members []string
+	for _, member := range catalog.Outcome.Value {
+		name, ok := strings.CutPrefix(member.ID.ID, "sys/packages/core/")
+		if !ok {
+			t.Fatalf("unexpected installed operation %q", member.ID.ID)
+		}
+		if name == "list" && (member.Body.LimitsFor != "0.2.3" || member.Body.Limits.MaxLimit != 1000) {
+			t.Fatalf("unexpected list limits: %+v", member.Body)
+		}
+		members = append(members, name)
+	}
+	sort.Strings(members)
+	if !reflect.DeepEqual(members, []string{"create", "delete", "list", "show", "update"}) {
+		t.Fatalf("expected the five Core operations, got %v", members)
+	}
+}
+
+func checkCoreRead(t *testing.T, id string, rows []json.RawMessage) {
+	t.Helper()
+	hits := 0
+	for _, raw := range rows {
+		var row struct {
+			ID   struct{ ID string }
+			Body struct{ Title string }
+		}
+		if err := json.Unmarshal(raw, &row); err != nil {
+			t.Fatal(err)
+		}
+		if row.ID.ID == id {
+			hits++
+			if row.Body.Title != "Edited" {
+				t.Fatalf("expected edited issue %s, got %s", id, raw)
+			}
+		}
+	}
+	if hits != 1 {
+		t.Fatalf("expected one edited issue %s, got %d in %d rows", id, hits, len(rows))
 	}
 }

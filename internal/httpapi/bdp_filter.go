@@ -50,7 +50,7 @@ type bdpCondition struct {
 	using   string
 	re      *regexp.Regexp
 	typ     string
-	typAuth bool
+	typAuth any
 	exact   bool
 	negated *bdpCondition
 }
@@ -209,7 +209,9 @@ func bdpParseCondition(raw json.RawMessage) (*bdpCondition, error) {
 			return nil, fmt.Errorf("type.type: a type path")
 		}
 		if a, ok := tr["authority"]; ok && string(bytes.TrimSpace(a)) != "null" {
-			c.typAuth = true
+			if err := bdpDecodeNumbers(a, &c.typAuth); err != nil {
+				return nil, err
+			}
 		}
 		match := "is-a"
 		if raw, ok := m["match"]; ok {
@@ -281,9 +283,7 @@ func (c *bdpCondition) match(rep map[string]any, supertypes func(string) []strin
 	case "not":
 		return !c.negated.match(rep, supertypes)
 	case "is-type":
-		if rep == nil || c.typAuth {
-			// This scope's types carry no authority, so a TypeRef that names
-			// one names a type no resource here has.
+		if rep == nil || (c.typAuth != nil && !bdpValueEqual(c.typAuth, rep["authority"])) {
 			return false
 		}
 		typ, _ := rep["type"].(string)
@@ -456,7 +456,7 @@ func bdpPushdown(f bdpFilter, req *issueops.ListRequest) (all bool) {
 			if s, ok := c.value.(string); ok && s != "" && !strings.Contains(s, ",") && req.IDFilter == "" {
 				req.IDFilter, pushed = s, true
 			}
-		case c.kind == "is-type" && c.exact && !c.typAuth:
+		case c.kind == "is-type" && c.exact && c.typAuth == nil:
 			if it, err := bdpIssueTypeFromPath(c.typ); err == nil && it.IsBuiltIn() && req.IssueType == "" {
 				req.IssueType, pushed = string(it), true
 			}

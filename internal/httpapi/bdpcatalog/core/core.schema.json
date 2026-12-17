@@ -4,7 +4,8 @@
   "$defs": {
     "AbsoluteUri": {
       "type": "string",
-      "format": "uri"
+      "format": "uri",
+      "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:"
     },
     "BdpScope": {
       "$ref": "#/$defs/AbsoluteUri"
@@ -69,7 +70,7 @@
       "type": "string",
       "format": "duration"
     },
-    "OutputFormat": {
+    "TransferFormat": {
       "enum": [
         "json",
         "jsonl",
@@ -698,14 +699,29 @@
         "signature": {
           "$ref": "#/$defs/Signature"
         },
-        "produces": {
+        "responseFormat": {
           "description": "Success encodings in preference order. Defaults to JSON.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/OutputFormat"
+            "$ref": "#/$defs/TransferFormat"
           },
           "minItems": 1,
           "uniqueItems": true
+        },
+        "limitsFor": {
+          "$ref": "#/$defs/SemVer"
+        },
+        "limits": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "pure": {
           "type": "boolean"
@@ -2364,57 +2380,40 @@
       ],
       "additionalProperties": false
     },
-    "ShowHit": {
-      "type": "object",
-      "properties": {
-        "ref": {
-          "$ref": "#/$defs/ResourceRef"
-        },
-        "resource": {
-          "$ref": "#/$defs/ProjectedResource"
-        }
-      },
-      "required": [
-        "ref",
-        "resource"
-      ],
-      "additionalProperties": false
+    "ConditionKind": {
+      "enum": [
+        "compare",
+        "matches",
+        "has",
+        "missing",
+        "contains",
+        "contains-any",
+        "excludes",
+        "is-type",
+        "not"
+      ]
     },
-    "MissingRef": {
+    "ListLimits": {
       "type": "object",
       "properties": {
-        "ref": {
-          "$ref": "#/$defs/ResourceRef"
+        "conditions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ConditionKind"
+          },
+          "uniqueItems": true
         },
-        "retired": {
+        "sort": {
           "type": "boolean"
-        }
-      },
-      "required": [
-        "ref"
-      ],
-      "additionalProperties": false
-    },
-    "ShowResult": {
-      "type": "object",
-      "properties": {
-        "found": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/ShowHit"
-          }
         },
-        "missing": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/MissingRef"
-          }
+        "selector": {
+          "type": "boolean"
+        },
+        "maxLimit": {
+          "type": "integer",
+          "minimum": 0
         }
       },
-      "required": [
-        "found",
-        "missing"
-      ],
       "additionalProperties": false
     },
     "RequestedId": {
@@ -2532,26 +2531,20 @@
     "Args_show": {
       "type": "object",
       "properties": {
-        "refs": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/ResourceRef"
-          }
-        },
-        "current": {
-          "type": "boolean"
-        },
-        "asOf": {
-          "$ref": "#/$defs/Rev"
+        "target": {
+          "$ref": "#/$defs/ResourceRef"
         },
         "select": {
           "$ref": "#/$defs/selector"
         }
       },
+      "required": [
+        "target"
+      ],
       "additionalProperties": false
     },
     "Success_show": {
-      "$ref": "#/$defs/ShowResult"
+      "$ref": "#/$defs/ProjectedResource"
     },
     "Args_list": {
       "type": "object",

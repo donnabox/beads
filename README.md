@@ -236,16 +236,25 @@ On a BDP-only connection, `bd delete` previews by default. Use `--force` to
 confirm deletion. It never implies `--cascade`, and an explicit `--dry-run`
 keeps the command in preview mode even with `--force`.
 
-For the experimental Core write profile, start a disposable server with
-`BD_EXPERIMENTAL_CORE_WRITES=1 bd serve --protocol bdp`. Connect a fresh
-workspace to its URL. This profile installs only `core/create`, `core/update`
-and `core/delete` as package operations. It disables the v0 call bridge.
-Use `bd package core --help` or enable the same variable on the client for
-`bd reflected --help`. Both projections honor declared CLI defaults.
-For example, `bd package core delete demo-one` previews the effect and
-`--dryRun=false` commits it. Use only with trusted package definitions.
-The profile targets the draft singleton write contracts on unversioned
-issue stores. It uses the existing BDP handshake and local draft authorities.
+The experimental Core profile installs only create, update, delete, show
+and list. It disables the v0 call bridge and requires no proposed catalog.
+Start an initialized disposable issue store with
+`BD_EXPERIMENTAL_CORE_WRITES=1 bd serve --protocol bdp --addr 127.0.0.1:12345`.
+In a fresh client directory, run `bd connect http://127.0.0.1:12345`.
+Use native commands, `bd package core`, or set
+`BD_EXPERIMENTAL_CORE_WRITES=1` on the client to use `bd reflected`.
+
+- `bd show demo-one` and `bd package core show demo-one` use HTTP GET.
+  Native multi-ID reads preserve input order and duplicates without promising
+  a common snapshot. The disposable provider is unversioned.
+- `bd list --status open` uses the native issue filters. For the generic
+  inventory, use `bd package core list --limit 0`. Core list returns a single
+  array. Zero or an omitted wire limit asks for every match. This provider
+  refuses results above 1,000 rather than truncating them.
+- `bd package core delete demo-one` previews the effect. Add
+  `--dryRun=false` to commit. Use only with trusted package definitions.
+
+This profile uses the existing BDP handshake and draft package identities.
 
 Run `bd package --help` to browse the connected service's `sys/packages`.
 The path after `package` names the package and operation, including any nested

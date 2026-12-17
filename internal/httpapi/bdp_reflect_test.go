@@ -254,7 +254,7 @@ func TestBDPCoreWriteDiscovery(t *testing.T) {
 	var reply struct {
 		Outcome struct{ Value []map[string]any }
 	}
-	if status != 200 || json.Unmarshal(raw, &reply) != nil || len(reply.Outcome.Value) != 3 {
+	if status != 200 || json.Unmarshal(raw, &reply) != nil || len(reply.Outcome.Value) != 5 {
 		t.Fatalf("reflect %d: %.500s", status, raw)
 	}
 	seen := map[string]bool{}
@@ -271,7 +271,7 @@ func TestBDPCoreWriteDiscovery(t *testing.T) {
 			t.Fatalf("GET %s returned %d %.300s", path, status, raw)
 		}
 	}
-	for _, verb := range []string{"create", "update", "delete"} {
+	for _, verb := range []string{"create", "update", "delete", "show", "list"} {
 		if !seen["sys/packages/core/"+verb] {
 			t.Fatal(verb)
 		}

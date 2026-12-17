@@ -340,7 +340,7 @@ func TestCoreWritesCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Pack != "core" || c.Commit != "bd9cc8fbb66669b0cf943597a342fcc75f5a490e" || len(c.Ops()) != 3 {
+	if c.Pack != "core" || c.Commit != "0f52b3a482fbf9c87f0ef95a4354c559725b0f12" || len(c.Ops()) != 5 {
 		t.Fatalf("unexpected profile %s %s %d", c.Pack, c.Commit, len(c.Ops()))
 	}
 	for _, typ := range []string{"Task", "Issue", "Duration", "CallerProvenance"} {
@@ -348,9 +348,10 @@ func TestCoreWritesCatalog(t *testing.T) {
 			t.Fatalf("missing %s", typ)
 		}
 	}
-	for _, verb := range []string{"create", "update", "delete"} {
+	for _, verb := range []string{"create", "update", "delete", "show", "list"} {
 		op := c.Op("core/" + verb)
-		if op == nil || op.Param("scope") != nil || op.Safe {
+		safe := verb == "show" || verb == "list"
+		if op == nil || op.Param("scope") != nil || op.Safe != safe {
 			t.Fatalf("invalid %s operation: %+v", verb, op)
 		}
 		if err := c.ValidateType("Resource", op.Member); err != nil {
@@ -370,11 +371,46 @@ func TestCoreWritesCatalog(t *testing.T) {
 		if err := c.ValidateType("Operation", member.Body); err != nil {
 			t.Fatalf("%s operation: %v", verb, err)
 		}
+		var body struct {
+			PackageAuthority struct{ Scope string }
+			ResponseFormat   []string
+			LimitsFor        string
+			Limits           json.RawMessage
+		}
+		if err := json.Unmarshal(member.Body, &body); err != nil {
+			t.Fatal(err)
+		}
+		if body.PackageAuthority.Scope != "uri" || op.Authority != CoreAuthorityID || op.Revision != CoreAuthorityRevision {
+			t.Fatalf("wrong %s authority: %s %s", verb, op.Authority, op.Revision)
+		}
+		if len(body.ResponseFormat) != 1 || body.ResponseFormat[0] != "json" {
+			t.Fatalf("unexpected %s formats: %v", verb, body.ResponseFormat)
+		}
+		if verb == "list" {
+			if err := c.ValidateType("ListLimits", body.Limits); err != nil {
+				t.Fatal(err)
+			}
+			var limits map[string]int
+			if err := json.Unmarshal(body.Limits, &limits); err != nil || body.LimitsFor != "0.2.3" || len(limits) != 1 || limits["maxLimit"] != CoreListMaxLimit {
+				t.Fatalf("list limits %s: %s", body.LimitsFor, body.Limits)
+			}
+		} else if body.LimitsFor != "" || body.Limits != nil {
+			t.Fatalf("unexpected limits on %s", verb)
+		}
 	}
 	for _, test := range []struct {
 		name, arg, value string
 		valid            bool
 	}{
+		{"show", "target", `{"id":"one","rev":"r7"}`, true},
+		{"show", "target", `[{"id":"one"}]`, false},
+		{"show", "select", `{"include":["/body/title"]}`, true},
+		{"list", "where", `[{"kind":"not","condition":{"kind":"missing","field":["body","title"]}}]`, true},
+		{"list", "where", `{"kind":"all","of":[]}`, false},
+		{"list", "sort", `[{"field":["id"],"direction":"desc"}]`, true},
+		{"list", "sort", `[{"field":["id"],"direction":"down"}]`, false},
+		{"list", "limit", "0", true},
+		{"list", "limit", "3.5", false},
 		{"update", "target", `{"id":"one","rev":"now"}`, false},
 		{"delete", "target", `{"id":"one"}`, true},
 		{"delete", "dryRun", "false", true},

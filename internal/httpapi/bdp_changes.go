@@ -109,6 +109,10 @@ func (s *Server) bdpChangesDescriptor(w http.ResponseWriter, r *http.Request) {
 		s.failBDP(w, r, "resource-not-found", strings.TrimPrefix(bdpChangesPath, "/")+": this workspace's events journal is off, so it has no changefeed")
 		return
 	}
+	if bdpCatalog().Pack == "core" {
+		s.bdpCoreShow(w, r, s.bdpChangesResource())
+		return
+	}
 	for name := range r.URL.Query() {
 		switch name {
 		case "select", "include", "omit", "expand":
@@ -122,6 +126,10 @@ func (s *Server) bdpChangesDescriptor(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	writeJSON(w, s.bdpChangesResource())
+}
+
+func (s *Server) bdpChangesResource() bdpChannelRep {
 	var rep bdpChannelRep
 	rep.ID.ID = strings.TrimPrefix(bdpChangesPath, "/")
 	rep.Type = "channel"
@@ -134,7 +142,7 @@ func (s *Server) bdpChangesDescriptor(w http.ResponseWriter, r *http.Request) {
 	rep.Body.Direction = "source"
 	rep.Body.Retention = bdpRetention{Kind: "window", By: "count", Amount: max(s.cfg.EventsJournalRetainRows, 0)}
 	rep.Body.Cardinality = "broadcast"
-	writeJSON(w, rep)
+	return rep
 }
 
 // bdpIssueType is the subjectType and representation type of a journal

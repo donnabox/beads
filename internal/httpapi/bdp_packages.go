@@ -947,7 +947,12 @@ func (s *Server) bdpPackageOps() map[string]bdpPackageOp {
 		return s.cfg.bdpOps
 	}
 	if bdpCatalog().Pack == "core" {
-		return map[string]bdpPackageOp{"core/create": (*Server).bdpCoreWrite, "core/update": (*Server).bdpCoreWrite, "core/delete": (*Server).bdpCoreWrite}
+		return map[string]bdpPackageOp{
+			"core/create": (*Server).bdpCoreWrite,
+			"core/update": (*Server).bdpCoreWrite,
+			"core/delete": (*Server).bdpCoreWrite,
+			"core/list":   (*Server).bdpCoreList,
+		}
 	}
 	if cat := bdpCatalog(); cat.Pack == "proposed" {
 		ops := map[string]bdpPackageOp{
@@ -1053,18 +1058,20 @@ func (s *Server) bdpPackageMounts() []mount {
 	ops := s.bdpPackageOps()
 	var out []mount
 	for _, op := range cat.Ops() {
-		if ops[op.Path] == nil {
-			continue
-		}
 		if cat.Pack == "core" {
 			name := "bdpShow:" + bdpPackagePrefix + op.Path
 			out = append(out, mount{pattern: "GET " + BDPMountPath + "/" + bdpPackagePrefix + op.Path, bdpOp: name, handler: s.bdpRoute(name, func(w http.ResponseWriter, r *http.Request) {
-				if _, err := bdpQuery(r, "show"); err != nil {
-					s.bdpWriteProblem(w, r, err)
-					return
-				}
-				writeJSON(w, op.Member)
+				s.bdpCoreShow(w, r, op.Member)
 			})})
+			// Core show is reflected, but its sole binding is the target GET.
+			if op.Path == "core/show" {
+				name := "bdpCall:" + bdpPackagePrefix + op.Path
+				out = append(out, mount{pattern: "POST " + BDPMountPath + "/" + bdpPackagePrefix + op.Path + "/-/call", bdpOp: name, handler: s.bdpRoute(name, s.bdpNotOffered("core/show requires GET"))})
+				continue
+			}
+		}
+		if ops[op.Path] == nil {
+			continue
 		}
 		name := "bdpCall:" + bdpPackagePrefix + op.Path
 		out = append(out, mount{

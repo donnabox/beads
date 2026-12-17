@@ -260,7 +260,9 @@ func (s *Server) bdpDiscovery(w http.ResponseWriter, r *http.Request) {
 // bdpCapabilitiesRep is the representation of /sys/capabilities: a
 // core.lumen#rep of core.lumen#Capabilities.
 type bdpCapabilitiesRep struct {
-	ID struct {
+	Authority    *bdpRef `json:"authority,omitempty"`
+	StorageClass string  `json:"storageClass,omitempty"`
+	ID           struct {
 		ID string `json:"id"`
 	} `json:"id"`
 	Type string `json:"type"`
@@ -339,12 +341,27 @@ type bdpCoreCaps struct {
 // The scope hosts bd's issues: `durable` ones and `ephemeral` wisps, with
 // no revisions and reusable ids (a plain `bd delete` erases the row).
 func (s *Server) bdpCapabilities(w http.ResponseWriter, r *http.Request) {
+	rep := s.bdpCapabilitiesResource()
+	if bdpCatalog().Pack == "core" {
+		s.bdpCoreShow(w, r, rep)
+		return
+	}
+	writeJSON(w, rep)
+}
+
+func (s *Server) bdpCapabilitiesResource() bdpCapabilitiesRep {
 	var rep bdpCapabilitiesRep
 	rep.ID.ID = "sys/capabilities"
 	rep.Type = "core/capabilities"
 	core := &rep.Body.Core
 	if bdpCatalog().Pack != "core" {
 		core.Call.Async = new(bool)
+	} else {
+		op := bdpCatalog().Op("core/create")
+		rep.Type = "capabilities"
+		rep.StorageClass = "intrinsic"
+		rep.Authority = &bdpRef{Scope: json.RawMessage(`"uri"`), ID: op.Authority, Rev: op.Revision}
+		core.Show.Selector = true
 	}
 	core.Enumerate.Conditions = bdpConditionKinds
 	core.Enumerate.MatchModes = bdpMatchModes
@@ -365,7 +382,7 @@ func (s *Server) bdpCapabilities(w http.ResponseWriter, r *http.Request) {
 	rep.Body.Scope.StorageClasses = []string{"durable", "ephemeral"}
 	rep.Body.Scope.RevisionModel = "unversioned"
 	rep.Body.Scope.IDModel = "reusable"
-	writeJSON(w, rep)
+	return rep
 }
 
 // bdpNoSpill answers POST /-/enumerate: the selection spilled into a body,
