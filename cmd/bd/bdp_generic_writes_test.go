@@ -611,3 +611,31 @@ func TestGenericWritesAreWired(t *testing.T) {
 		t.Errorf("bd label add a b x: exit %d, requests %q", code, reqs)
 	}
 }
+
+func TestGenericImportReport(t *testing.T) {
+	svc := newGenericService(t, writesCore, writesMembers)
+	run := func(reply string) (string, string, int) {
+		svc.answers(200, reply)
+		reqs, out, diag, code := svc.run(true, func() (bool, error) {
+			return bdpImport(ctxGeneric, strings.NewReader(formatFixtureBDP), "input", false, false, true)
+		})
+		if len(reqs) != 1 || reqs[0] != "POST /-/import?dryRun=true "+formatFixtureBDP {
+			t.Fatal(reqs)
+		}
+		return out, diag, code
+	}
+	out, _, code := run(`{"imported":2,"skipped":1,"conflicts":[]}`)
+	var got bdpImportResultJSON
+	if code != 0 || json.Unmarshal([]byte(out), &got) != nil || !got.DryRun || got.Imported != 2 || got.Skipped != 1 {
+		t.Fatal(out, code)
+	}
+	_, diag, code := run(`{"imported":1,"skipped":0,"conflicts":[{"ordinal":2,"reason":"collision"}]}`)
+	if code != bdpExitClientError || !strings.Contains(diag, "Rejected record 2") {
+		t.Fatal(diag, code)
+	}
+	for _, raw := range []string{`{}`, `{"skipped":0,"conflicts":[]}`, `{"imported":0,"skipped":0,"conflicts":null}`, `{"imported":1,"skipped":0,"conflicts":[],"complete":false}`, `{"imported":1,"skipped":0,"conflicts":[],"tallies":{}}`} {
+		if _, err := decodeImportAck(json.RawMessage(raw)); err == nil {
+			t.Errorf("accepted %s", raw)
+		}
+	}
+}

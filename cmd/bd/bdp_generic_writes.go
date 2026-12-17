@@ -589,16 +589,53 @@ func bdpBatch(ctx context.Context, ops []batchOp, messageGiven bool) (handled bo
 // bdpImportAck is what import answers (core.lumen#ImportAck), as far as bd
 // reads it.
 type bdpImportAck struct {
-	Complete bool `json:"complete"`
-	Tallies  struct {
-		Imported  int `json:"imported"`
-		Skipped   int `json:"skipped"`
-		Conflicts []struct {
-			Ordinal int             `json:"ordinal"`
-			ID      json.RawMessage `json:"id"`
-			Reason  string          `json:"reason"`
-		} `json:"conflicts"`
-	} `json:"tallies"`
+	Complete bool            `json:"complete"`
+	Tallies  bdpImportReport `json:"tallies"`
+}
+
+type bdpImportReport struct {
+	Imported  int `json:"imported"`
+	Skipped   int `json:"skipped"`
+	Conflicts []struct {
+		Ordinal int             `json:"ordinal"`
+		ID      json.RawMessage `json:"id"`
+		Reason  string          `json:"reason"`
+	} `json:"conflicts"`
+}
+
+// New providers return the report directly. Never interpret a missing
+// legacy completion marker as a successful upload.
+func decodeImportAck(raw json.RawMessage) (bdpImportAck, error) {
+	var ack bdpImportAck
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return ack, err
+	}
+	if fields["tallies"] != nil {
+		if fields["imported"] != nil || fields["skipped"] != nil || fields["conflicts"] != nil {
+			return ack, fmt.Errorf("mixed import acknowledgement and report")
+		}
+		err := json.Unmarshal(raw, &ack)
+		return ack, err
+	}
+	var report bdpImportReport
+	if err := json.Unmarshal(raw, &report); err != nil {
+		return ack, err
+	}
+	for _, key := range []string{"imported", "skipped", "conflicts"} {
+		if fields[key] == nil || string(fields[key]) == "null" {
+			return ack, fmt.Errorf("missing %s", key)
+		}
+	}
+	if fields["complete"] != nil || report.Imported < 0 || report.Skipped < 0 {
+		return ack, fmt.Errorf("invalid import report")
+	}
+	for _, c := range report.Conflicts {
+		if c.Ordinal < 1 || c.Reason == "" {
+			return ack, fmt.Errorf("invalid import conflict")
+		}
+	}
+	return bdpImportAck{Complete: true, Tallies: report}, nil
 }
 
 // bdpImportStream checks that r opens as a BDP export stream, the one bd
@@ -675,8 +712,8 @@ func bdpImport(ctx context.Context, r io.Reader, source string, dedup, allowStal
 	if err := ws.wrote("import", res, err); err != nil {
 		return true, err
 	}
-	var ack bdpImportAck
-	if err := json.Unmarshal(res.Answer, &ack); err != nil {
+	ack, err := decodeImportAck(res.Answer)
+	if err != nil {
 		return true, bdpLocalError("import at %s did not answer with an acknowledgement: %s", ws.serverURL, bytes.TrimSpace(res.Answer))
 	}
 	result := bdpImportResultJSON{Source: source, Imported: ack.Tallies.Imported, Skipped: ack.Tallies.Skipped + len(ack.Tallies.Conflicts), DryRun: dryRun}
@@ -696,14 +733,15 @@ func bdpImport(ctx context.Context, r io.Reader, source string, dedup, allowStal
 		if dryRun {
 			verb = "Would import"
 		}
-		fmt.Fprintf(os.Stderr, "%s %d resources from %s", verb, ack.Tallies.Imported, source)
+		summary := fmt.Sprintf("%s %d resources from %s", verb, ack.Tallies.Imported, source)
 		if ack.Tallies.Skipped > 0 {
-			fmt.Fprintf(os.Stderr, " (%d already present, skipped)", ack.Tallies.Skipped)
+			summary += fmt.Sprintf(" (%d already present, skipped)", ack.Tallies.Skipped)
 		}
-		fmt.Fprintln(os.Stderr)
+		_, _ = io.WriteString(os.Stderr, ui.SanitizeForTerminal(summary)+"\n") //nolint:gosec // G705: sanitized terminal output on stderr, never HTML.
 	}
 	for _, c := range ack.Tallies.Conflicts {
-		fmt.Fprintf(os.Stderr, "Rejected record %d%s: %s\n", c.Ordinal, bdpConflictID(c.ID), c.Reason)
+		line := fmt.Sprintf("Rejected record %d%s: %s", c.Ordinal, bdpConflictID(c.ID), c.Reason)
+		_, _ = io.WriteString(os.Stderr, ui.SanitizeForTerminal(line)+"\n") //nolint:gosec // G705: sanitized terminal output on stderr, never HTML.
 	}
 	switch {
 	case len(ack.Tallies.Conflicts) > 0:

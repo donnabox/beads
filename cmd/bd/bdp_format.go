@@ -470,15 +470,20 @@ func bdpToNative(r io.Reader) (native []byte, notes []string, err error) {
 	comments := map[string][]comment{}
 	memories := map[string]string{}
 	kv, orphanLabels, orphanComments := 0, 0, 0
-	line, begun := 0, false
+	line, count := 0, 0
+	begun, ended := false, false
 	for scanner.Scan() {
 		line++
 		text := bytes.TrimSpace(scanner.Bytes())
 		if len(text) == 0 {
 			continue
 		}
+		if ended {
+			return nil, nil, &bdpRecordError{line, "record after export-end"}
+		}
 		var frame struct {
-			Kind string `json:"kind"`
+			Count *int   `json:"count"`
+			Kind  string `json:"kind"`
 		}
 		if err := json.Unmarshal(text, &frame); err != nil {
 			return nil, nil, &bdpRecordError{line, fmt.Sprintf("not a JSON object: %v", err)}
@@ -490,9 +495,17 @@ func bdpToNative(r io.Reader) (native []byte, notes []string, err error) {
 			begun = true
 			continue
 		}
-		if frame.Kind == "export-end" {
-			break
+		switch frame.Kind {
+		case "export-begin":
+			return nil, nil, &bdpRecordError{line, "duplicate export-begin"}
+		case "export-end":
+			if frame.Count == nil || *frame.Count != count {
+				return nil, nil, &bdpRecordError{line, fmt.Sprintf("export-end must count exactly %d resource records", count)}
+			}
+			ended = true
+			continue // Read to EOF to catch trailing records and transport failures.
 		}
+		count++
 		var res bdpStreamResource
 		if err := json.Unmarshal(text, &res); err != nil || res.ID.ID == "" {
 			return nil, nil, &bdpRecordError{line, "not a resource with an id"}
@@ -542,6 +555,9 @@ func bdpToNative(r io.Reader) (native []byte, notes []string, err error) {
 	}
 	if !begun {
 		return nil, nil, fmt.Errorf("the input is empty: a BDP stream starts with an export-begin record")
+	}
+	if !ended {
+		return nil, nil, fmt.Errorf("incomplete BDP stream: missing export-end")
 	}
 	for target, names := range labels {
 		rec, ok := byID[target]
@@ -607,6 +623,12 @@ func bdpIssueToNative(res bdpStreamResource, typ string) (map[string]any, error)
 			continue
 		}
 		switch {
+		case member == "updatedAt":
+			// Unversioned Beads exports carry the timestamp on the body.
+			// A commit timestamp, when supplied, takes precedence below.
+			if !jsonZero(raw) {
+				rec["updated_at"] = raw
+			}
 		case member == "isBlocked":
 			if !jsonZero(raw) {
 				rec["is_blocked"] = raw

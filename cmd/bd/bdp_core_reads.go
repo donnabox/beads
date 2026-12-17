@@ -281,13 +281,7 @@ func (l *coreListLimits) nativeArgs(in bdproute.Input) ([]wire.CallArgument, err
 	if err != nil {
 		return nil, err
 	}
-	// The legacy list primitive names the Issue root "issue". The
-	// installed Issue package declares it at issue/issue.
-	for _, condition := range req.Where {
-		if typ, ok := condition["type"].(map[string]any); ok && condition["kind"] == "is-type" && typ["type"] == bdproute.IssueType {
-			typ["type"] = "issue/issue"
-		}
-	}
+	coreIssueFilter(in, req.Where)
 	args := []wire.CallArgument{arg("where", req.Where)}
 	if len(req.Sort) > 0 {
 		args = append(args, arg("sort", req.Sort))
@@ -371,4 +365,20 @@ func (read *coreRead) run(ctx context.Context, conn *httpclient.Conn, mode, serv
 		return bdpPrint(os.Stdout, mode, page, true)
 	}
 	return bdpPrint(os.Stdout, mode, outcome.Value, false)
+}
+
+// Native list and default export prepend an Issue root filter. Only that
+// generated term uses the older bare package name. Keep user predicates
+// verbatim, including an explicit --where on export --all.
+func coreIssueFilter(in bdproute.Input, where []bdproute.Condition) {
+	if len(where) == 0 {
+		return
+	}
+	if _, all := in.Flags["all"]; in.Command == "export" && all {
+		return
+	}
+	first := where[0]
+	if typ, ok := first["type"].(map[string]any); ok && first["kind"] == "is-type" && typ["type"] == bdproute.IssueType {
+		typ["type"] = "issue/issue"
+	}
 }

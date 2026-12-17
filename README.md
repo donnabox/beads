@@ -262,6 +262,11 @@ responses, `bd history ID` and `bd versions ID` follow the next links on
 the same resource before printing newest first. An expired cursor fails
 the read. Start again to read a fresh snapshot.
 
+When converting BDP backups to native JSONL, bd checks the closing
+record and its count before returning any rows. A truncated stream or
+a record after the closing line fails conversion. BDP imports accept
+both a direct import report and the older acknowledgement with tallies.
+
 Run `bd package --help` to browse the connected service's `sys/packages`.
 The path after `package` names the package and operation, including any nested
 segments. Try `bd package issue dep --help` and `bd package stdlib list --json`.

@@ -203,3 +203,36 @@ func TestExportFlagReadersTakeNoCommand(t *testing.T) {
 		t.Errorf("routedOnlyFlags(nil) = %v; want no flag given", err)
 	}
 }
+
+func TestFormatBackupFraming(t *testing.T) {
+	const begin = `{"kind":"export-begin","scope":"/","cursor":"c"}` + "\n"
+	const end = `{"kind":"export-end","count":0}` + "\n"
+	for name, stream := range map[string]string{
+		"missing":      begin,
+		"double begin": begin + begin + end,
+		"double end":   begin + end + end,
+		"trailing":     begin + end + "{}\n",
+		"count":        begin + `{"kind":"export-end","count":1}`,
+		"absent count": begin + `{"kind":"export-end"}`,
+		"null count":   begin + `{"kind":"export-end","count":null}`,
+	} {
+		if out, _, err := bdpToNative(strings.NewReader(stream)); err == nil || len(out) != 0 {
+			t.Errorf("%s: returned %s, %v", name, out, err)
+		}
+	}
+	if _, _, err := bdpToNative(strings.NewReader(begin + end)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFormatDoltBackup(t *testing.T) {
+	const data = `{"kind":"export-begin","scope":"http://example.test/","cursor":"0","filtered":true}
+{"id":{"id":"e2e-backup"},"type":"issue/task","body":{"createdBy":"worker","priority":2,"status":"open","title":"Backup proof","updatedAt":"2026-12-17T09:34:06Z"},"createdAt":"2026-12-17T09:34:06Z","storageClass":"durable"}
+{"kind":"export-end","count":1}
+`
+	out, _, err := bdpToNative(strings.NewReader(data))
+	var row map[string]any
+	if err != nil || json.Unmarshal(out, &row) != nil || row["updated_at"] != "2026-12-17T09:34:06Z" || row["created_by"] != "worker" || row["title"] != "Backup proof" {
+		t.Fatal(string(out), err)
+	}
+}
