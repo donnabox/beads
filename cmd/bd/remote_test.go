@@ -87,7 +87,10 @@ func TestNamedRemoteCLI(t *testing.T) {
 	refuse("bd show //NAME/ID", "remote", "show", "east", "id1")
 	refuse("requires a remote name", "-R")
 	east, west := service("east-service"), service("west-service")
-	run("east", "remote", "add", "east", east)
+	run("(default)", "remote", "add", "east", east, "--default")
+	run("east", "remote", "default")
+	refuse("service URL", "remote", "add", "broken", "invalid", "--default")
+	run("east", "remote", "default")
 	run("west", "connect", west, "--name", "west", "--default", "--bdp")
 	run("west", "remote", "default")
 	t.Setenv("HOME", home)
@@ -107,7 +110,8 @@ func TestNamedRemoteCLI(t *testing.T) {
 	run(west, "remote", "show", "west")
 	refuse("expected //NAME/ID", "show", "//east/")
 	refuse("unknown remote", "show", "//missing/id1")
-	refuse("already exists", "remote", "add", "east", west)
+	refuse("already exists", "remote", "add", "east", west, "--default")
+	run("west", "remote", "default")
 	refuse("reserved", "remote", "add", "list", west)
 	refuse("unknown remote", "-R", "missing", "bdp", "scope")
 	run("west-service", "bdp", "scope", "--output-mode", "json")
@@ -122,9 +126,10 @@ func TestNamedRemoteCLI(t *testing.T) {
 	if strings.Contains(projected, "--cpu-profile") || strings.Contains(projected, "--mem-profile") {
 		t.Errorf("local profile flags in %s", projected)
 	}
-	for _, argv := range [][]string{{"-R", "east", "--help"}, {"remote", "east", "show", "--help"}, {"bdp", "scope", "--help"}, {"show", "--help"}} {
+	for _, argv := range [][]string{{"-R", "east", "--help"}, {"remote", "east", "show", "--help"}, {"bdp", "scope", "--help"}, {"show", "--help"}, {"--help"}} {
 		help := string(runBDCommand(t, bin, dir, env, argv...))
-		if !strings.Contains(help, "--output-mode") || strings.Contains(help, "--dolt-auto-commit") || strings.Contains(help, "--database ") {
+		_, globals, _ := strings.Cut(help, "Global Flags:")
+		if !strings.Contains(globals, "--output-mode") || strings.Contains(help, "--dolt-auto-commit") || strings.Contains(help, "--database ") {
 			t.Fatalf("inapplicable flags or missing output-mode for %v: %s", argv, help)
 		}
 	}

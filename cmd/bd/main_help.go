@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"github.com/steveyegge/beads/internal/ui"
 )
 
@@ -26,15 +27,41 @@ func colorizedHelpFunc(cmd *cobra.Command, args []string) {
 
 	// Add the usage string which contains commands, flags, etc.
 	restore, bdp := restrictServiceHelp(cmd)
-	output.WriteString(cmd.UsageString())
-	restore()
-	if bdp && cmd == cmd.Root() {
-		output.WriteString("\nBDP output modes for supported commands (use --output-mode)\n  text, json, raw, markdown\n")
+	if bdp {
+		output.WriteString(serviceUsage(cmd))
+	} else {
+		output.WriteString(cmd.UsageString())
 	}
+	restore()
 
 	// Apply semantic coloring
 	result := colorizeHelpOutput(output.String())
 	fmt.Print(result)
+}
+
+// Built-ins register output-mode locally because their supported modes
+// differ. Present it beside the other client controls without changing
+// command parsing or advertising it on commands that cannot consume it.
+func serviceUsage(cmd *cobra.Command) string {
+	globals := pflag.NewFlagSet("bdp", pflag.ContinueOnError)
+	group := cmd.InheritedFlags()
+	heading := "Global Flags:"
+	if cmd == cmd.Root() {
+		group = cmd.LocalFlags()
+		heading = "Flags:"
+		globals.String("output-mode", "", "BDP output format: text, json, raw or markdown")
+	} else if mode := cmd.LocalFlags().Lookup("output-mode"); mode != nil && !mode.Hidden {
+		copyMode := *mode
+		globals.AddFlag(&copyMode)
+		mode.Hidden = true
+		defer func() { mode.Hidden = false }()
+	} else {
+		return cmd.UsageString()
+	}
+	globals.AddFlagSet(group)
+	old := heading + "\n" + strings.TrimRight(group.FlagUsages(), " \n\t")
+	newGroup := "Global Flags:\n" + strings.TrimRight(globals.FlagUsages(), " \n\t")
+	return strings.Replace(cmd.UsageString(), old, newGroup, 1)
 }
 
 // colorizeHelpOutput applies semantic colors to help text

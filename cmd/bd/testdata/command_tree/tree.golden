@@ -7077,6 +7077,7 @@ bd remote add
   short: "Register a personal service without contacting it"
   hidden: false
   runnable: true
+  flag --default type=bool default="false" usage="Make this remote the user default"
   flag --protocol type=string default="" usage="Force v0 or bdp instead of detecting on first use"
 
 bd remote default

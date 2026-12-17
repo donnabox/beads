@@ -54,6 +54,7 @@ func newRemoteCommand() *cobra.Command {
 		switch c.Name() {
 		case "add":
 			c.Flags().String("protocol", "", "Force v0 or bdp instead of detecting on first use")
+			c.Flags().Bool("default", false, "Make this remote the user default")
 		case "remove":
 			c.Flags().Bool("force", false, "Also clear the user default if it names this remote")
 		case "default":
@@ -212,6 +213,9 @@ func runRemoteManagement(cmd *cobra.Command, args []string) error {
 			return HandleErrorRespectJSON("%v", err)
 		}
 		r.Remotes[name] = entry
+		if makeDefault, _ := cmd.Flags().GetBool("default"); makeDefault {
+			r.Default = name
+		}
 	case "remove":
 		if _, ok := r.Remotes[name]; !ok {
 			return HandleErrorRespectJSON("unknown remote %q, run bd remote list", name)

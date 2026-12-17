@@ -110,7 +110,8 @@ bd remote remove west
 bd remote default --clear
 ```
 
-`remote add` is offline. First use verifies the endpoint and remembers the
+`remote add` is offline. Use `bd remote add NAME URL --default` to register
+a name and set the fallback together. First use verifies the endpoint and remembers the
 protocol. Supply `--protocol bdp` or `--protocol v0` to choose one explicitly.
 `connect URL --name NAME` verifies before saving a new name. Add `--default`
 to use it where no workspace is selected. Plain `connect URL` still attaches
