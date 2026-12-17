@@ -2788,6 +2788,7 @@ func TestE2E_CoreWrites(t *testing.T) {
 			}
 		})
 	}
+	t.Run("stdlib", checkStdlibReads)
 }
 
 func checkCoreOnlyCatalog(t *testing.T, reply []byte) {
@@ -2848,13 +2849,8 @@ func checkCoreRead(t *testing.T, id string, rows []json.RawMessage) {
 
 // Exercise the real binary, live discovery and a disposable Dolt store. A
 // successful exit alone would also accept an empty or locally computed read.
-func TestE2E_StdlibReads(t *testing.T) {
-	skipUnlessEmbeddedDolt(t)
-	t.Setenv(e2eProtocolEnv, "bdp")
-	t.Setenv("BD_EXPERIMENTAL_CORE_WRITES", "1")
+func checkStdlibReads(t *testing.T) {
 	t.Setenv("BD_EXPERIMENTAL_STDLIB_READS", "1")
-	t.Setenv("BD_EXPERIMENTAL_PROPOSED", "")
-	t.Setenv("BD_EXPERIMENTAL_ASDESIRED", "")
 	bin := buildBD(t)
 	addr, store, counter := startFrontDoorServer(t)
 	ctx := t.Context()
