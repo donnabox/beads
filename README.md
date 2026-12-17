@@ -263,6 +263,12 @@ Use native commands, `bd package core`, or set
 
 This profile uses the existing BDP handshake and draft package identities.
 
+On a versioned provider, `bd bdp revisions ID` reads one window. Pass its
+cursor with `--cursor` and the same limit to continue. For Protocol array
+responses, `bd history ID` and `bd versions ID` follow the next links on
+the same resource before printing newest first. An expired cursor fails
+the read. Start again to read a fresh snapshot.
+
 Run `bd package --help` to browse the connected service's `sys/packages`.
 The path after `package` names the package and operation, including any nested
 segments. Try `bd package issue dep --help` and `bd package stdlib list --json`.

@@ -757,3 +757,13 @@ func TestGenericCommandsAreWired(t *testing.T) {
 		}
 	}
 }
+
+func TestGenericVersionsCommitOrder(t *testing.T) {
+	svc := newGenericService(t, `{"get":{},"revisions":{}}`, nil)
+	svc.answers(200, `[{"id":{"id":"bd-1","rev":"z"},"type":"issue/task","body":{},"provenance":{"message":"first"}},{"id":{"id":"bd-1","rev":"a"},"type":"issue/task","body":{},"provenance":{"message":"last"}}]`)
+	reqs, out, _, code := svc.run(true, func() (bool, error) { return bdpVersions(ctxGeneric, "bd-1") })
+	var got versionsOutcome
+	if code != 0 || len(reqs) != 1 || reqs[0] != "GET /bd-1/-/revisions" || json.Unmarshal([]byte(out), &got) != nil || len(got.Versions) != 2 || got.Versions[0].ChangeMessage != "last" || got.Versions[1].ChangeMessage != "first" {
+		t.Fatalf("exit %d requests %v output %s", code, reqs, out)
+	}
+}

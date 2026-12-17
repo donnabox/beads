@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -15,6 +16,8 @@ import (
 // bd bdp revisions: BDP revisions (core.lumen#revisions),
 // GET /{id}/-/revisions, one resource's history a page at a time
 // (bdp-cli.md §3).
+
+const revisionCursorPrefix = "rev1."
 
 var (
 	bdpRevisionsLimit   int
@@ -30,11 +33,10 @@ var bdpRevisionsCmd = &cobra.Command{
 	Short: "revisions: one resource's history, one page at a time",
 	Long: `revisions: one resource's history (BDP revisions,
 GET /{id}/-/revisions), by its path id, one page at a time. The answer is a
-page, {items, cursor, channel}, as list answers: items are the revisions, a
-deleted resource's last one a tombstone (retired, no body), and when more
-remain, channel holds them all and cursor is where this page stops. bd
-prints a cursor that holds both, and --cursor with it is one pull of the
-channel for the next page. The id names the resource, not a revision, so
+page with items and an optional cursor. A deleted resource can have a
+tombstone as its final revision. Pass the printed cursor to --cursor with
+the same ID and limit for the next window. Older providers may use a
+channel. The id names the resource, so
 ID@REV is refused; read one revision with bd bdp get ID@REV.
 
 Only a scope that keeps revisions (revisionModel versioned) offers
@@ -100,7 +102,7 @@ Examples:
 		}
 
 		res, pulled, err := bdpFirstOrPull(ctx, conn, bdpRevisionsCursor, bdpRevisionsLimit, func(after string) (*wire.ListResult, error) {
-			params.After = after
+			params.After, _ = strings.CutPrefix(after, revisionCursorPrefix)
 			return conn.Revisions(ctx, ref.ID, params)
 		})
 		if err != nil {
@@ -108,6 +110,22 @@ Examples:
 		}
 		if res.Page == nil {
 			return bdpReportProblem(os.Stdout, mode, bdpPagePrimitive(pulled, false, "revisions"), serverURL, res.Status, res.Problem)
+		}
+		// Keep opaque Protocol cursors out of the legacy channel token namespace.
+		if res.RevisionWindow {
+			var window struct {
+				Cursor string `json:"cursor"`
+			}
+			if err := json.Unmarshal(res.Page, &window); err != nil {
+				return bdpLocalError("%v", err)
+			}
+			if window.Cursor != "" {
+				token, _ := json.Marshal(revisionCursorPrefix + window.Cursor)
+				res.Page, err = bdpSetMembers(res.Page, map[string]json.RawMessage{"cursor": token})
+				if err != nil {
+					return bdpLocalError("%v", err)
+				}
+			}
 		}
 		page, err := bdpResumable(res.Page, pulled)
 		if err != nil {

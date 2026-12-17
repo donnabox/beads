@@ -51,9 +51,11 @@ type ListParams struct {
 // ListResult is the service's answer to `enumerate` or `list`: the page on a 2xx,
 // otherwise the Problem it answered with.
 type ListResult struct {
-	Status  int
-	Page    json.RawMessage
-	Problem json.RawMessage
+	// RevisionWindow distinguishes oldest-first Protocol arrays from legacy pages.
+	RevisionWindow bool `json:"-"`
+	Status         int
+	Page           json.RawMessage
+	Problem        json.RawMessage
 }
 
 // List reads one page with BDP `enumerate`, or `list` on a service from
@@ -126,6 +128,19 @@ func (c *Client) readPage(ctx context.Context, op, path string, query url.Values
 	out := &ListResult{Status: res.status}
 	body := bytes.TrimSpace(res.body)
 	if res.status >= 200 && res.status < 300 {
+		if op == "revisions" && bytes.HasPrefix(body, []byte("[")) && json.Valid(body) {
+			cursor, err := revisionCursor(u, res.header.Values("Link"))
+			if err != nil {
+				return nil, err
+			}
+			page := map[string]any{"items": json.RawMessage(body)}
+			if cursor != "" {
+				page["cursor"] = cursor
+			}
+			out.RevisionWindow = true
+			out.Page, err = json.Marshal(page)
+			return out, err
+		}
 		if op == "pull" && bytes.HasPrefix(body, []byte("[")) && json.Valid(body) {
 			// Some services answer a pull with the items alone, and name
 			// where the next page starts in the BDP-Cursor header, as an

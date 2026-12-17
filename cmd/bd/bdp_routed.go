@@ -657,7 +657,7 @@ func routedSend(ctx context.Context, conn *httpclient.Conn, mode, serverURL stri
 		if err != nil {
 			return bdpLocalError("%v", err)
 		}
-		res, err := conn.Revisions(ctx, ref.ID, wire.RevisionsParams{Limit: req.Limit})
+		res, err := conn.RevisionHistory(ctx, ref.ID, req.Limit)
 		if err != nil {
 			return bdpLocalError("%v", err)
 		}
