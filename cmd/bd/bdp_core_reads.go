@@ -36,6 +36,10 @@ type coreRead struct {
 // Compare the complete signature with the offline definition before using
 // the installation's restrictions. Never fetch a remote authority URL.
 func installedCoreRead(raw json.RawMessage) (*coreRead, error) {
+	return installedRead(raw, false)
+}
+
+func installedRead(raw json.RawMessage, stdlib bool) (*coreRead, error) {
 	type authority struct{ Scope, ID, Rev string }
 	type descriptor struct {
 		ID   wire.Ref
@@ -54,27 +58,35 @@ func installedCoreRead(raw json.RawMessage) (*coreRead, error) {
 		return nil, nil
 	}
 	b := m.Body
-	if b.PackageAuthority.ID != bdpcatalog.CoreAuthorityID || (b.MemberName != "show" && b.MemberName != "list") {
+	prefix := "core/"
+	load := bdpcatalog.CoreWrites
+	if stdlib {
+		if b.PackageAuthority.ID != "https://pkg.gastownhall.dev/stdlib" || (b.MemberName != "query" && b.MemberName != "count" && b.MemberName != "search") {
+			return nil, nil
+		}
+		prefix = "stdlib/"
+		load = bdpcatalog.StdlibReads
+	} else if b.PackageAuthority.ID != bdpcatalog.CoreAuthorityID || (b.MemberName != "show" && b.MemberName != "list") {
 		return nil, nil
 	}
 	if !strings.HasPrefix(m.ID.ID, wire.PackagesPath) || (!b.Safe && !b.Pure) {
-		return nil, fmt.Errorf("invalid Core %s installation", b.MemberName)
+		return nil, fmt.Errorf("invalid %s installation", prefix+b.MemberName)
 	}
 	if _, err := wire.ParsePathID(m.ID.ID); err != nil {
 		return nil, err
 	}
-	catalog, err := bdpcatalog.CoreWrites()
+	catalog, err := load()
 	if err != nil {
 		return nil, err
 	}
-	op := catalog.Op("core/" + b.MemberName)
+	op := catalog.Op(prefix + b.MemberName)
 	var known descriptor
 	if op == nil || json.Unmarshal(op.Member, &known) != nil || known.Body.PackageAuthority != b.PackageAuthority {
-		return nil, fmt.Errorf("unverified Core %s authority", b.MemberName)
+		return nil, fmt.Errorf("unverified %s authority", prefix+b.MemberName)
 	}
 	var want, got any
 	if json.Unmarshal(known.Body.Signature, &want) != nil || json.Unmarshal(b.Signature, &got) != nil || !reflect.DeepEqual(want, got) {
-		return nil, fmt.Errorf("inconsistent Core %s signature", b.MemberName)
+		return nil, fmt.Errorf("inconsistent %s signature", prefix+b.MemberName)
 	}
 	read := &coreRead{Name: b.MemberName, Path: m.ID.ID}
 	if b.MemberName == "list" {
@@ -381,4 +393,54 @@ func coreIssueFilter(in bdproute.Input, where []bdproute.Condition) {
 	if typ, ok := first["type"].(map[string]any); ok && first["kind"] == "is-type" && typ["type"] == bdproute.IssueType {
 		typ["type"] = "issue/issue"
 	}
+}
+
+// The pinned Stdlib predicate contract supplies its own condition vocabulary.
+// Legacy enumeration capabilities do not limit a Call.
+func stdlibReadProfile() bdproute.Profile {
+	caps, _ := json.Marshal(map[string]any{"conditions": coreConditionKinds, "sort": true})
+	return bdproute.NewProfile("", map[string]json.RawMessage{"list": caps}, false, nil)
+}
+
+func stdlibIssueFrame(req *bdproute.Request) {
+	// Both lowering paths generate this first term before user expressions.
+	terms, _ := req.Query["of"].([]bdproute.Node)
+	if len(terms) > 0 {
+		if cond, ok := terms[0]["condition"].(bdproute.Condition); ok {
+			coreIssueFilter(bdproute.Input{}, []bdproute.Condition{cond})
+		}
+	}
+}
+
+func runStdlibQuery(ctx context.Context, conn *httpclient.Conn, mode, service, path string, in bdproute.Input) error {
+	if _, ok := in.Flags["cursor"]; ok {
+		return bdpLocalError("Stdlib query returns a complete array and has no cursor")
+	}
+	req, err := bdproute.Lower(in, stdlibReadProfile())
+	if err != nil {
+		return bdpLocalError("%v", err)
+	}
+	stdlibIssueFrame(&req)
+	args := []wire.CallArgument{arg("where", req.Query), arg("sort", sortArgument(req.Sort))}
+	if req.Limit > 0 {
+		args = append(args, arg("limit", req.Limit))
+	}
+	result, err := conn.Call(ctx, path, args)
+	if err != nil {
+		return bdpLocalError("%v", err)
+	}
+	if result.Kind != "success" {
+		return reportCallResult(path, service, result, mode)
+	}
+	var out struct{ Value json.RawMessage }
+	if err := json.Unmarshal(result.Outcome, &out); err != nil {
+		return err
+	}
+	if err := coreListResult(out.Value); err != nil {
+		return err
+	}
+	if mode == "text" || mode == "markdown" {
+		return routedPrintQueryPage(mode, req, out.Value, "")
+	}
+	return bdpPrint(os.Stdout, mode, out.Value, false)
 }

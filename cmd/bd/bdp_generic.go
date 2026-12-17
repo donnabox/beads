@@ -182,7 +182,8 @@ func openBDPWorkspaceAt(command string, target httpclient.Target) (*bdpWorkspace
 	}
 	ws := &bdpWorkspace{command: command, conn: conn, serverURL: serverURL, out: out}
 	rec, ok := loadRoutedProfile(serverURL)
-	if !ok {
+	refreshRead := ok && (command == "count" || command == "search") && (rec.HasCoreReads || rec.HasStdlibReads)
+	if !ok || refreshRead {
 		if rec, err = discoverRoutedProfile(context.Background(), conn, serverURL); err != nil {
 			return nil, bdpLocalError("reading what %s offers: %v", serverURL, err)
 		}
@@ -190,6 +191,12 @@ func openBDPWorkspaceAt(command string, target httpclient.Target) (*bdpWorkspace
 		ws.reread = true
 	}
 	ws.rec, ws.profile = rec, rec.profile()
+	if (command == "count" || command == "search") && (refreshRead || rec.HasStdlibReads) {
+		if rec.stdlibReads[command] == "" {
+			return nil, ws.refuse("missing installed Stdlib " + command)
+		}
+		ws.profile = stdlibReadProfile()
+	}
 	return ws, nil
 }
 

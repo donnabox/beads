@@ -461,10 +461,10 @@ type proposedDependencyNode struct {
 // Dependency bodies are open. Expand the opposite endpoint as related
 // alongside the two canonical references so bd can render the same snapshot.
 func proposedDependencyRows(c *bdpPkgCall, req issueops.RelatedRequest, rows []*issueops.RelatedIssue) ([]bdpIssueRep, error) {
-	var predicate proposedPredicate
+	var predicate bdpResourcePredicate
 	if c.has("where") {
 		var err error
-		predicate, err = parseProposedPredicate(c.raw("where"), 0)
+		predicate, err = parseResourcePredicate(c.raw("where"), 0)
 		if err != nil {
 			return nil, err
 		}
@@ -555,10 +555,10 @@ func (s *Server) proposedExport(r *http.Request, c *bdpPkgCall, limit *int, read
 	if revisions || scrub {
 		return nil, bdpInvalid("export", "revision export and server-side scrubbing are unavailable")
 	}
-	var predicate proposedPredicate
+	var predicate bdpResourcePredicate
 	if c.has("where") {
 		var err error
-		predicate, err = parseProposedPredicate(c.raw("where"), 0)
+		predicate, err = parseResourcePredicate(c.raw("where"), 0)
 		if err != nil {
 			return nil, err
 		}
@@ -1084,10 +1084,10 @@ func (s *Server) proposedList(r *http.Request, c *bdpPkgCall, limit *int) (any, 
 		req.SortBy = "id"
 		req.Reverse = order[0].Direction == "desc"
 	}
-	var predicate proposedPredicate
+	var predicate bdpResourcePredicate
 	if c.has("where") {
 		var err error
-		predicate, err = parseProposedPredicate(c.raw("where"), 0)
+		predicate, err = parseResourcePredicate(c.raw("where"), 0)
 		if err != nil {
 			return nil, err
 		}
@@ -1193,7 +1193,7 @@ func proposedPrunePattern(raw json.RawMessage) string {
 	return pattern
 }
 
-func proposedRows(rows issueops.IssuePage, predicate proposedPredicate, limit *int) ([]bdpIssueRep, error) {
+func proposedRows(rows issueops.IssuePage, predicate bdpResourcePredicate, limit *int) ([]bdpIssueRep, error) {
 	result := make([]bdpIssueRep, 0, len(rows.Items))
 	for _, row := range rows.Items {
 		rep := proposedIssueRep(row.Issue)
@@ -1225,9 +1225,9 @@ func proposedRows(rows issueops.IssuePage, predicate proposedPredicate, limit *i
 	return result, nil
 }
 
-type proposedPredicate func(map[string]any) bool
+type bdpResourcePredicate func(map[string]any) bool
 
-func parseProposedPredicate(raw json.RawMessage, depth int) (proposedPredicate, error) {
+func parseResourcePredicate(raw json.RawMessage, depth int) (bdpResourcePredicate, error) {
 	if depth > 64 {
 		return nil, bdpInvalid("where", "query expression is too deep")
 	}
@@ -1248,15 +1248,15 @@ func parseProposedPredicate(raw json.RawMessage, depth int) (proposedPredicate, 
 		}
 		return func(rep map[string]any) bool { return condition.match(rep, bdpSupertypes) }, nil
 	case "not":
-		child, err := parseProposedPredicate(node.Expr, depth+1)
+		child, err := parseResourcePredicate(node.Expr, depth+1)
 		if err != nil {
 			return nil, err
 		}
 		return func(rep map[string]any) bool { return !child(rep) }, nil
 	case "all", "any":
-		children := make([]proposedPredicate, 0, len(node.Of))
+		children := make([]bdpResourcePredicate, 0, len(node.Of))
 		for _, v := range node.Of {
-			p, err := parseProposedPredicate(v, depth+1)
+			p, err := parseResourcePredicate(v, depth+1)
 			if err != nil {
 				return nil, err
 			}

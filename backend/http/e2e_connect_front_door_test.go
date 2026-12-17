@@ -2845,3 +2845,126 @@ func checkCoreRead(t *testing.T, id string, rows []json.RawMessage) {
 		t.Fatalf("expected one edited issue %s, got %d in %d rows", id, hits, len(rows))
 	}
 }
+
+// Exercise the real binary, live discovery and a disposable Dolt store. A
+// successful exit alone would also accept an empty or locally computed read.
+func TestE2E_StdlibReads(t *testing.T) {
+	skipUnlessEmbeddedDolt(t)
+	t.Setenv(e2eProtocolEnv, "bdp")
+	t.Setenv("BD_EXPERIMENTAL_CORE_WRITES", "1")
+	t.Setenv("BD_EXPERIMENTAL_STDLIB_READS", "1")
+	t.Setenv("BD_EXPERIMENTAL_PROPOSED", "")
+	t.Setenv("BD_EXPERIMENTAL_ASDESIRED", "")
+	bin := buildBD(t)
+	addr, store, counter := startFrontDoorServer(t)
+	ctx := t.Context()
+	env := []string{"BD_EXPERIMENTAL_CORE_WRITES=1", "BD_EXPERIMENTAL_STDLIB_READS=1"}
+	const id, title = "e2e-reads", "NeedleTest"
+	setup := newFrontDoorSide(t, "seed")
+	if err := frontDoorPrepare(ctx, bin, loadConnectFrontDoor(t), setup, e2eConnect(addr, "--json"), false, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []struct{ id, title, status string }{{id, title, "open"}, {"e2e-decoy", "Unrelated", "in_progress"}} {
+		seed, err := frontDoorExec(ctx, bin, setup, "", env, "create", item.title, "--id", item.id, "--json")
+		if err != nil || seed.code != 0 {
+			t.Fatalf("seed %v %v", seed, err)
+		}
+		if item.status != "open" {
+			changed, err := frontDoorExec(ctx, bin, setup, "", env, "update", item.id, "--status", item.status, "--json")
+			if err != nil || changed.code != 0 {
+				t.Fatalf("decoy %v %v", changed, err)
+			}
+		}
+		if issue, err := store.GetIssue(ctx, item.id); err != nil || issue.Title != item.title || string(issue.Status) != item.status {
+			t.Fatalf("missing fixture %v %v", issue, err)
+		}
+	}
+	for _, surface := range []string{"native", "reflected", "package"} {
+		t.Run(surface, func(t *testing.T) {
+			side := newFrontDoorSide(t, surface)
+			if err := frontDoorPrepare(ctx, bin, loadConnectFrontDoor(t), side, e2eConnect(addr, "--json"), false, false); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{"query", "count", "search"} {
+				t.Run(name, func(t *testing.T) {
+					path := "/v-bdp/sys/packages/stdlib/" + name + "/-/call"
+					counter.reset()
+					counter.mu.Lock()
+					counter.capturePath = path
+					counter.mu.Unlock()
+					args := []string{name, "--json"}
+					if surface == "native" {
+						switch name {
+						case "query":
+							args = append(args, "status=open")
+						case "count":
+							args = append(args, "--status", "open")
+						case "search":
+							args = append(args, title)
+						}
+					} else {
+						args = []string{surface, "--json"}
+						if surface == "package" {
+							args = append(args, "stdlib")
+						}
+						args = append(args, name)
+						if name == "search" {
+							args = append(args, title)
+						} else {
+							args = append(args, "--where", `{"kind":"cond","condition":{"kind":"compare","field":["body","status"],"op":"eq","value":"open"}}`)
+						}
+					}
+					res, err := frontDoorExec(ctx, bin, side, "", env, args...)
+					counter.mu.Lock()
+					defer counter.mu.Unlock()
+					var call struct{ Arguments map[string]json.RawMessage }
+					if err != nil || res.timedOut || res.code != 0 || !json.Valid([]byte(res.stdout)) || counter.callStatus != 200 || counter.proposedSHA256 != "" || json.Unmarshal(counter.callBody, &call) != nil || call.Arguments == nil || call.Arguments["scope"] != nil {
+						t.Fatalf("%v: %s %v via %v HTTP %d body %.350s", args, res, err, counter.wire, counter.callStatus, counter.callBody)
+					}
+					if name == "search" {
+						if string(call.Arguments["text"]) != fmt.Sprintf("%q", title) {
+							t.Fatalf("missing text: %s", counter.callBody)
+						}
+					} else if !strings.Contains(string(call.Arguments["where"]), "status") || !strings.Contains(string(call.Arguments["where"]), "open") {
+						t.Fatalf("missing status predicate: %s", counter.callBody)
+					}
+					calls := 0
+					for _, r := range counter.wire {
+						switch r {
+						case "POST " + path:
+							calls++
+						case "POST /v-bdp/sys/packages/stdlib/reflect/-/call", "GET /v-bdp", "GET /v-bdp/", "GET /v-bdp/sys/capabilities":
+						case "GET /v-bdp/" + id:
+							if surface != "native" || name != "search" {
+								t.Fatalf("unexpected GET %s", r)
+							}
+						default:
+							t.Fatalf("unexpected route %s", r)
+						}
+					}
+					if calls != 1 {
+						t.Fatalf("expected one %s call, got %v", name, counter.wire)
+					}
+					if name == "count" {
+						want := 1
+						var n int
+						if surface == "native" {
+							var v struct{ Count int }
+							if err := json.Unmarshal([]byte(res.stdout), &v); err != nil {
+								t.Fatal(err)
+							}
+							n = v.Count
+						} else if err := json.Unmarshal([]byte(res.stdout), &n); err != nil {
+							t.Fatal(err)
+						}
+						if n != want {
+							t.Fatalf("count %d want %d", n, want)
+						}
+					} else if !strings.Contains(res.stdout, id) || strings.Contains(res.stdout, "e2e-decoy") {
+						t.Fatalf("expected %s in %.320s", id, res.stdout)
+					}
+				})
+			}
+		})
+	}
+}

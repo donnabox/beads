@@ -1,0 +1,27 @@
+{
+  "stdlib/count": {
+    "parameters": {
+      "where": "count_where"
+    },
+    "returns": "count_success"
+  },
+  "stdlib/query": {
+    "parameters": {
+      "where": "query_where",
+      "sort": "query_sort",
+      "select": "query_select",
+      "limit": "query_limit"
+    },
+    "returns": "query_success"
+  },
+  "stdlib/search": {
+    "parameters": {
+      "text": "search_text",
+      "where": "search_where",
+      "mode": "search_mode",
+      "select": "search_select",
+      "limit": "search_limit"
+    },
+    "returns": "search_success"
+  }
+}

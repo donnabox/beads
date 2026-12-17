@@ -66,8 +66,10 @@ type routedProfileRecord struct {
 	Members    []bdproute.Member `json:"members,omitempty"`
 	CoreWrites []string          `json:"coreWrites,omitempty"`
 	// Cache only a discovery hint. Effective limits must be current.
-	HasCoreReads bool `json:"hasCoreReads,omitempty"`
-	reads        map[string]*coreRead
+	HasCoreReads   bool `json:"hasCoreReads,omitempty"`
+	reads          map[string]*coreRead
+	stdlibReads    map[string]string
+	HasStdlibReads bool `json:"hasStdlibReads,omitempty"`
 }
 
 func (r routedProfileRecord) profile() bdproute.Profile {
@@ -101,6 +103,21 @@ func discoverRoutedProfile(ctx context.Context, conn *httpclient.Conn, serverURL
 	}
 	rec.Reflect = true
 	for _, m := range o.Value {
+		installed, err := installedRead(m.raw, true)
+		if err != nil {
+			return rec, err
+		}
+		if installed != nil {
+			if rec.stdlibReads == nil {
+				rec.stdlibReads = map[string]string{}
+			}
+			if rec.stdlibReads[installed.Name] != "" {
+				return rec, fmt.Errorf("ambiguous Stdlib %s installation", installed.Name)
+			}
+			rec.stdlibReads[installed.Name] = installed.Path
+			rec.HasStdlibReads = true
+			continue
+		}
 		read, err := installedCoreRead(m.raw)
 		if err != nil {
 			return rec, err
@@ -290,8 +307,9 @@ func routedRunInput(mode, command string, in bdproute.Input, planFlags []string,
 	ctx := context.Background()
 	rec, ok := loadRoutedProfile(serverURL)
 	reading := command == "show" || command == "list"
+	refreshStdlib := command == "query" && ok && (rec.HasStdlibReads || rec.HasCoreReads)
 	refreshReads := reading && ok && rec.HasCoreReads
-	if refreshReads {
+	if refreshReads || refreshStdlib {
 		ok = false
 	}
 	readNow := !ok
@@ -307,6 +325,13 @@ func routedRunInput(mode, command string, in bdproute.Input, planFlags []string,
 		saveRoutedProfile(rec)
 	}
 
+	if command == "query" && (refreshStdlib || rec.HasStdlibReads) {
+		path := rec.stdlibReads["query"]
+		if path == "" {
+			return bdpLocalError("missing installed Stdlib query")
+		}
+		return runStdlibQuery(ctx, conn, mode, serverURL, path, in)
+	}
 	if reading && rec.HasCoreReads {
 		if op := rec.reads[command]; op != nil {
 			return op.run(ctx, conn, mode, serverURL, in)

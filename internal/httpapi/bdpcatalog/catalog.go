@@ -17,7 +17,7 @@ import (
 
 // experimentalFiles holds independent, pinned catalog profiles.
 //
-//go:embed experimental/asdesired proposed core
+//go:embed experimental/asdesired proposed core reads
 var experimentalFiles embed.FS
 
 const experimentalDir = "experimental/asdesired"
@@ -168,10 +168,43 @@ var CoreWrites = sync.OnceValues(func() (*Catalog, error) {
 	return loadCatalog(sub, "core", "https://pkg.gastownhall.dev/")
 })
 
+// StdlibReads adds the three installed Set 1 reads without changing the
+// independent Core catalog or loading a legacy binding.
+var StdlibReads = sync.OnceValues(func() (*Catalog, error) {
+	core, err := CoreWrites()
+	if err != nil {
+		return nil, err
+	}
+	sub, err := fs.Sub(experimentalFiles, "reads")
+	if err != nil {
+		return nil, err
+	}
+	reads, err := loadCatalog(sub, "core", "https://pkg.gastownhall.dev/")
+	if err != nil {
+		return nil, err
+	}
+	combined := *core
+	combined.ops = make(map[string]*Operation)
+	combined.order = nil
+	for _, source := range []*Catalog{core, reads} {
+		for _, op := range source.Ops() {
+			if combined.ops[op.Path] != nil {
+				return nil, fmt.Errorf("duplicate installation %s", op.Path)
+			}
+			combined.ops[op.Path] = op
+			combined.order = append(combined.order, op.Path)
+		}
+	}
+	return &combined, nil
+})
+
 // Runtime selects one catalog for binding, validation, dispatch and reflection.
 // Never retry a missing proposed operation through the compatibility catalog.
 func Runtime() (*Catalog, error) {
 	if os.Getenv("BD_EXPERIMENTAL_CORE_WRITES") == "1" {
+		if os.Getenv("BD_EXPERIMENTAL_STDLIB_READS") == "1" {
+			return StdlibReads()
+		}
 		return CoreWrites()
 	}
 	if os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {

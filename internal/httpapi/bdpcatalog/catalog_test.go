@@ -428,3 +428,22 @@ func TestCoreWritesCatalog(t *testing.T) {
 		}
 	}
 }
+
+func TestStdlibReadsCatalog(t *testing.T) {
+	checkCatalogPin(t, "reads")
+	t.Setenv("BD_EXPERIMENTAL_CORE_WRITES", "1")
+	t.Setenv("BD_EXPERIMENTAL_STDLIB_READS", "1")
+	c, err := Runtime()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Ops()) != 8 || c.Op("stdlib/show") != nil {
+		t.Fatalf("unexpected catalog: %v", c.order)
+	}
+	for _, path := range []string{"stdlib/query", "stdlib/count", "stdlib/search"} {
+		op := c.Op(path)
+		if op == nil || !op.Safe || op.Param("scope") != nil || op.Revision != "348c1fa72b58878b9cb8e8d3ced91c73f0db790b" {
+			t.Fatalf("unexpected %s", path)
+		}
+	}
+}

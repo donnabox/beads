@@ -142,3 +142,22 @@ func TestCoreReadExportFilter(t *testing.T) {
 		t.Fatal(where)
 	}
 }
+
+func TestStdlibReadBinding(t *testing.T) {
+	cat, err := bdpcatalog.StdlibReads()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"query", "count", "search"} {
+		op := cat.Op("stdlib/" + name)
+		raw := bytes.Replace(op.Member, []byte("sys/packages/stdlib/"+name), []byte("sys/packages/alternate/another"), 1)
+		read, err := installedRead(raw, true)
+		if err != nil || read == nil || read.Path != "sys/packages/alternate/another" {
+			t.Fatalf("%s %v %v", name, read, err)
+		}
+		bad := bytes.ReplaceAll(raw, []byte(op.Revision), []byte("other"))
+		if _, err := installedRead(bad, true); err == nil {
+			t.Errorf("accepted unverified %s revision", name)
+		}
+	}
+}

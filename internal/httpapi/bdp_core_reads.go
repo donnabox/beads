@@ -225,6 +225,115 @@ type bdpCoreSortKey struct {
 // A Call returns a single complete array. In particular, an omitted or
 // zero limit does not request the first page of Protocol List.
 func (s *Server) bdpCoreList(r *http.Request, c *bdpPkgCall) (any, error) {
+	var filter bdpFilter
+	if c.has("where") {
+		var err error
+		filter, err = bdpParseFilter("where", c.raw("where"))
+		if err != nil {
+			return nil, err
+		}
+	}
+	return s.bdpOrderedResources(r, c, func(rep map[string]any) bool { return filter.match(rep, bdpSupertypes) })
+}
+
+// Query, count and search evaluate the same predicate on whole resources,
+// including system resources. Never apply a storage limit before filtering.
+func (s *Server) bdpStdlibRead(r *http.Request, c *bdpPkgCall) (any, error) {
+	match := bdpResourcePredicate(func(map[string]any) bool { return true })
+	if c.has("where") {
+		var err error
+		match, err = parseResourcePredicate(c.raw("where"), 0)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if c.op.Path == "stdlib/query" {
+		return s.bdpOrderedResources(r, c, match)
+	}
+	search := c.op.Path == "stdlib/search"
+	var text, mode string
+	var limit int
+	if search {
+		if err := c.decode("text", &text); err != nil {
+			return nil, err
+		}
+		if err := c.decode("mode", &mode); err != nil {
+			return nil, err
+		}
+		if mode != "" && mode != "lexical" {
+			return nil, bdpFail("search-mode-unsupported", "only lexical search is available")
+		}
+		if c.has("select") {
+			return nil, bdpFail("capability-not-supported", "inline search hits are unavailable")
+		}
+		if err := c.decode("limit", &limit); err != nil {
+			return nil, err
+		}
+		text = strings.ToLower(strings.TrimSpace(text))
+		if text == "" {
+			return nil, bdpInvalid("text", "expected nonempty search text")
+		}
+	}
+	type hit struct {
+		Resource any `json:"resource"`
+		Score    int `json:"score"`
+		id       string
+	}
+	hits := make([]hit, 0)
+	count := 0
+	err := s.bdpVisitResources(r, func(id string, resource any) error {
+		rep, err := bdpGeneric(resource)
+		if err != nil {
+			return err
+		}
+		if !match(rep) {
+			return nil
+		}
+		count++
+		if search {
+			if score := bdpTextScore(rep["body"], text); score > 0 {
+				hits = append(hits, hit{Resource: rep["id"], Score: score, id: id})
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !search {
+		return count, nil
+	}
+	slices.SortFunc(hits, func(a, b hit) int {
+		if a.Score != b.Score {
+			return b.Score - a.Score
+		}
+		return strings.Compare(a.id, b.id)
+	})
+	if limit > 0 && limit < len(hits) {
+		hits = hits[:limit]
+	}
+	return hits, nil
+}
+
+// Count case-insensitive occurrences in string values, excluding field names.
+func bdpTextScore(value any, text string) int {
+	n := 0
+	switch v := value.(type) {
+	case string:
+		return strings.Count(strings.ToLower(v), text)
+	case []any:
+		for _, item := range v {
+			n += bdpTextScore(item, text)
+		}
+	case map[string]any:
+		for _, item := range v {
+			n += bdpTextScore(item, text)
+		}
+	}
+	return n
+}
+
+func (s *Server) bdpOrderedResources(r *http.Request, c *bdpPkgCall, match bdpResourcePredicate) (any, error) {
 	var limit int
 	if err := c.decode("limit", &limit); err != nil {
 		return nil, err
@@ -238,14 +347,6 @@ func (s *Server) bdpCoreList(r *http.Request, c *bdpPkgCall) (any, error) {
 			return nil, bdpInvalid("sort", "expected an envelope field path")
 		}
 	}
-	var filter bdpFilter
-	if c.has("where") {
-		var err error
-		filter, err = bdpParseFilter("where", c.raw("where"))
-		if err != nil {
-			return nil, err
-		}
-	}
 	var sel bdpCoreSelector
 	if err := sel.parse(c.raw("select")); err != nil {
 		return nil, err
@@ -257,9 +358,9 @@ func (s *Server) bdpCoreList(r *http.Request, c *bdpPkgCall) (any, error) {
 		if err != nil {
 			return err
 		}
-		if filter.match(rep, bdpSupertypes) {
+		if match(rep) {
 			rows = append(rows, rep)
-			if limit == 0 && len(rows) > bdpcatalog.CoreListMaxLimit {
+			if c.op.Path == "core/list" && limit == 0 && len(rows) > bdpcatalog.CoreListMaxLimit {
 				return bdpFail("limit-exceeded", "more than %d matching resources", bdpcatalog.CoreListMaxLimit)
 			}
 		}

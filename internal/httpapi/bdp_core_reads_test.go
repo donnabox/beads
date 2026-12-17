@@ -232,3 +232,43 @@ func TestBDPProtocolLegacyProfile(t *testing.T) {
 		t.Fatalf("legacy enumerate %d %s", status, raw)
 	}
 }
+
+func TestBDPStdlibReads(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_CORE_WRITES", "1")
+	t.Setenv("BD_EXPERIMENTAL_STDLIB_READS", "1")
+	t.Setenv("BD_EXPERIMENTAL_PROPOSED", "")
+	ts := bdpCoreServer(t, newBDPMemStore(bdpSampleIssues()...))
+	const where = `{"kind":"all","of":[{"kind":"cond","condition":{"kind":"has","field":["body","priority"]}},{"kind":"not","expr":{"kind":"cond","condition":{"kind":"has","field":["body","closedAt"]}}}]}`
+	status, reply := ts.bdpPkgCall(t, "stdlib/count", "where", where)
+	if got := fmt.Sprint(bdpSuccessValue(t, status, reply)); got != "4" {
+		t.Fatalf("count %s", got)
+	}
+	status, reply = ts.bdpPkgCall(t, "stdlib/query", "where", where, "sort", `[{"field":["body","priority"],"direction":"desc"}]`, "limit", "2", "select", `{"include":["/body/title"]}`)
+	rows := bdpSuccessValue(t, status, reply).([]any)
+	if len(rows) != 2 {
+		t.Fatalf("query %v", rows)
+	}
+	for i, title := range []string{"four", "two"} {
+		body := rows[i].(map[string]any)["body"]
+		if !reflect.DeepEqual(body, map[string]any{"title": title}) {
+			t.Fatalf("row %d %v", i, body)
+		}
+	}
+	status, reply = ts.bdpPkgCall(t, "stdlib/search", "where", where, "text", `"TWO"`)
+	hits := bdpSuccessValue(t, status, reply).([]any)
+	if len(hits) != 1 || hits[0].(map[string]any)["resource"].(map[string]any)["id"] != "bd-2" {
+		t.Fatalf("search %v", hits)
+	}
+	for _, op := range []string{"query", "count", "search"} {
+		for _, scope := range []string{"null", `"https://scope.example/"`} {
+			args := []string{"where", where, "scope", scope}
+			if op == "search" {
+				args = append(args, "text", `"two"`)
+			}
+			status, p := ts.bdpPkgCall(t, "stdlib/"+op, args...)
+			if status != 400 || p["code"] != "invalid-parameter" || p["outcome"] != nil || p["callId"] != nil {
+				t.Errorf("%s explicit scope: %d %v", op, status, p)
+			}
+		}
+	}
+}

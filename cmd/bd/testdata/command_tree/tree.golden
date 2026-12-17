@@ -873,11 +873,10 @@ bd bdp revisions
   long:
     | revisions: one resource's history (BDP revisions,
     | GET /{id}/-/revisions), by its path id, one page at a time. The answer is a
-    | page, {items, cursor, channel}, as list answers: items are the revisions, a
-    | deleted resource's last one a tombstone (retired, no body), and when more
-    | remain, channel holds them all and cursor is where this page stops. bd
-    | prints a cursor that holds both, and --cursor with it is one pull of the
-    | channel for the next page. The id names the resource, not a revision, so
+    | page with items and an optional cursor. A deleted resource can have a
+    | tombstone as its final revision. Pass the printed cursor to --cursor with
+    | the same ID and limit for the next window. Older providers may use a
+    | channel. The id names the resource, so
     | ID@REV is refused; read one revision with bd bdp get ID@REV.
     |
     | Only a scope that keeps revisions (revisionModel versioned) offers

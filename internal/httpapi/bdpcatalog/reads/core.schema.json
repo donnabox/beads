@@ -1,0 +1,744 @@
+{
+  "$defs": {
+    "Args_count": {
+      "type": "object",
+      "properties": {
+        "where": {
+          "$ref": "#/$defs/stdlib.QueryExpr"
+        }
+      },
+      "additionalProperties": false
+    },
+    "stdlib.QueryExpr": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "of": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/stdlib.QueryExpr"
+              }
+            },
+            "kind": {
+              "const": "all"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "of",
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "of": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/stdlib.QueryExpr"
+              }
+            },
+            "kind": {
+              "const": "any"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "of",
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "expr": {
+              "$ref": "#/$defs/stdlib.QueryExpr"
+            },
+            "kind": {
+              "const": "not"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "expr",
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "condition": {
+              "$ref": "#/$defs/core.listCondition"
+            },
+            "kind": {
+              "const": "cond"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "condition",
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "edge": {
+              "$ref": "#/$defs/model.PathString"
+            },
+            "direction": {
+              "anyOf": [
+                {
+                  "const": "out"
+                },
+                {
+                  "const": "in"
+                }
+              ],
+              "default": "out"
+            },
+            "where": {
+              "$ref": "#/$defs/stdlib.QueryExpr"
+            },
+            "kind": {
+              "const": "via"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "edge",
+            "kind"
+          ]
+        }
+      ]
+    },
+    "core.listCondition": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "$ref": "#/$defs/core.FieldPath"
+            },
+            "op": {
+              "anyOf": [
+                {
+                  "const": "eq"
+                },
+                {
+                  "const": "ne"
+                },
+                {
+                  "const": "lt"
+                },
+                {
+                  "const": "le"
+                },
+                {
+                  "const": "gt"
+                },
+                {
+                  "const": "ge"
+                },
+                {
+                  "const": "in"
+                }
+              ]
+            },
+            "value": {},
+            "kind": {
+              "const": "compare"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "field",
+            "op",
+            "value",
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "$ref": "#/$defs/core.FieldPath"
+            },
+            "pattern": {
+              "type": "string"
+            },
+            "using": {
+              "anyOf": [
+                {
+                  "const": "substring"
+                },
+                {
+                  "const": "glob"
+                },
+                {
+                  "const": "regex"
+                }
+              ]
+            },
+            "kind": {
+              "const": "matches"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "field",
+            "pattern",
+            "using",
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "$ref": "#/$defs/core.FieldPath"
+            },
+            "kind": {
+              "const": "has"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "field",
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "$ref": "#/$defs/core.FieldPath"
+            },
+            "kind": {
+              "const": "missing"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "field",
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "$ref": "#/$defs/core.FieldPath"
+            },
+            "value": {},
+            "kind": {
+              "const": "contains"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "field",
+            "value",
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "$ref": "#/$defs/core.FieldPath"
+            },
+            "values": {
+              "type": "array",
+              "items": {}
+            },
+            "kind": {
+              "const": "contains-any"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "field",
+            "values",
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "$ref": "#/$defs/core.FieldPath"
+            },
+            "value": {},
+            "kind": {
+              "const": "excludes"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "field",
+            "value",
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "$ref": "#/$defs/model.TypeRef"
+            },
+            "match": {
+              "anyOf": [
+                {
+                  "const": "exact"
+                },
+                {
+                  "const": "is-a"
+                }
+              ],
+              "default": "is-a"
+            },
+            "kind": {
+              "const": "is-type"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "condition": {
+              "$ref": "#/$defs/core.listCondition"
+            },
+            "kind": {
+              "const": "not"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "condition",
+            "kind"
+          ]
+        }
+      ]
+    },
+    "core.FieldPath": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "model.TypeRef": {
+      "type": "object",
+      "properties": {
+        "authority": {
+          "$ref": "#/$defs/model.Authority"
+        },
+        "type": {
+          "$ref": "#/$defs/model.PathString"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ]
+    },
+    "model.Authority": {
+      "$ref": "#/$defs/model.ResourceRef"
+    },
+    "model.ResourceRef": {
+      "$ref": "#/$defs/model.ResourceId"
+    },
+    "model.ResourceId": {
+      "type": "object",
+      "properties": {
+        "scope": {
+          "$ref": "#/$defs/model.Scope"
+        },
+        "id": {
+          "type": "string"
+        },
+        "rev": {
+          "$ref": "#/$defs/model.Rev"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ]
+    },
+    "model.Scope": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/model.BdpScope"
+        },
+        {
+          "const": "uri"
+        }
+      ]
+    },
+    "model.BdpScope": {
+      "$ref": "#/$defs/model.AbsoluteUri"
+    },
+    "model.AbsoluteUri": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:"
+    },
+    "model.Rev": {
+      "type": "string"
+    },
+    "model.PathString": {
+      "type": "string"
+    },
+    "count_where": {
+      "$ref": "#/$defs/stdlib.QueryExpr"
+    },
+    "count_success": {
+      "$ref": "#/$defs/stdlib.count.success"
+    },
+    "stdlib.count.success": {
+      "$ref": "#/$defs/model.integer"
+    },
+    "model.integer": {
+      "type": "integer"
+    },
+    "Args_query": {
+      "type": "object",
+      "properties": {
+        "where": {
+          "$ref": "#/$defs/stdlib.QueryExpr"
+        },
+        "sort": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/core.SortKey"
+          }
+        },
+        "select": {
+          "$ref": "#/$defs/core.selector"
+        },
+        "limit": {
+          "$ref": "#/$defs/model.integer"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "where"
+      ]
+    },
+    "query_where": {
+      "$ref": "#/$defs/stdlib.QueryExpr"
+    },
+    "core.SortKey": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "$ref": "#/$defs/core.FieldPath"
+        },
+        "direction": {
+          "anyOf": [
+            {
+              "const": "asc"
+            },
+            {
+              "const": "desc"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "field"
+      ]
+    },
+    "query_sort": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/core.SortKey"
+      }
+    },
+    "core.selector": {
+      "type": "object",
+      "properties": {
+        "include": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/core.JsonPointer"
+          }
+        },
+        "omit": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/core.JsonPointer"
+          }
+        },
+        "expand": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/model.LocalName"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "core.JsonPointer": {
+      "type": "string"
+    },
+    "model.LocalName": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"
+    },
+    "query_select": {
+      "$ref": "#/$defs/core.selector"
+    },
+    "query_limit": {
+      "$ref": "#/$defs/model.integer"
+    },
+    "query_success": {
+      "$ref": "#/$defs/stdlib.query.success"
+    },
+    "stdlib.query.success": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/core.ProjectedResource"
+      }
+    },
+    "core.ProjectedResource": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/model.ResourceId"
+        },
+        "authority": {
+          "$ref": "#/$defs/model.Authority"
+        },
+        "type": {
+          "$ref": "#/$defs/model.PathString"
+        },
+        "body": {},
+        "metadata": {
+          "$ref": "#/$defs/model.Metadata"
+        },
+        "provenance": {
+          "$ref": "#/$defs/core.Provenance"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/core.Timestamp"
+        },
+        "storageClass": {
+          "$ref": "#/$defs/core.StorageClass"
+        },
+        "retired": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type"
+      ]
+    },
+    "model.Metadata": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": {}
+    },
+    "core.Provenance": {
+      "type": "object",
+      "properties": {
+        "principals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/core.Principal"
+          }
+        },
+        "inception": {
+          "anyOf": [
+            {
+              "const": "create"
+            },
+            {
+              "const": "import"
+            },
+            {
+              "const": "revive"
+            },
+            {
+              "const": "unknown"
+            }
+          ]
+        },
+        "committedAt": {
+          "$ref": "#/$defs/core.Timestamp"
+        },
+        "previousRevision": {
+          "$ref": "#/$defs/model.Rev"
+        },
+        "message": {
+          "type": "string"
+        },
+        "metadata": {
+          "$ref": "#/$defs/model.Metadata"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "principals",
+        "inception",
+        "committedAt"
+      ]
+    },
+    "core.Principal": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/model.AbsoluteUri"
+        },
+        "displayName": {
+          "type": "string"
+        },
+        "roles": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "basis": {
+          "$ref": "#/$defs/core.IdentityBasis"
+        },
+        "authority": {
+          "$ref": "#/$defs/model.AbsoluteUri"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "basis"
+      ]
+    },
+    "core.IdentityBasis": {
+      "anyOf": [
+        {
+          "const": "writer-supplied"
+        },
+        {
+          "const": "channel-authenticated"
+        },
+        {
+          "const": "unknown"
+        }
+      ]
+    },
+    "core.Timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "core.StorageClass": {
+      "anyOf": [
+        {
+          "const": "durable"
+        },
+        {
+          "const": "ephemeral"
+        },
+        {
+          "const": "intrinsic"
+        }
+      ]
+    },
+    "Args_search": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "where": {
+          "$ref": "#/$defs/stdlib.QueryExpr"
+        },
+        "mode": {
+          "$ref": "#/$defs/stdlib.SearchMode",
+          "default": "lexical"
+        },
+        "select": {
+          "$ref": "#/$defs/core.selector"
+        },
+        "limit": {
+          "$ref": "#/$defs/model.integer"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "text"
+      ]
+    },
+    "search_text": {
+      "type": "string"
+    },
+    "search_where": {
+      "$ref": "#/$defs/stdlib.QueryExpr"
+    },
+    "stdlib.SearchMode": {
+      "anyOf": [
+        {
+          "const": "lexical"
+        },
+        {
+          "const": "semantic"
+        },
+        {
+          "const": "hybrid"
+        }
+      ]
+    },
+    "search_mode": {
+      "$ref": "#/$defs/stdlib.SearchMode",
+      "default": "lexical"
+    },
+    "search_select": {
+      "$ref": "#/$defs/core.selector"
+    },
+    "search_limit": {
+      "$ref": "#/$defs/model.integer"
+    },
+    "search_success": {
+      "$ref": "#/$defs/stdlib.search.success"
+    },
+    "stdlib.search.success": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/stdlib.SearchHit"
+      }
+    },
+    "stdlib.SearchHit": {
+      "type": "object",
+      "properties": {
+        "resource": {
+          "$ref": "#/$defs/core.ref__core.Resource"
+        },
+        "score": {
+          "type": "number"
+        },
+        "snippet": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "resource",
+        "score"
+      ]
+    },
+    "core.ref__core.Resource": {
+      "$ref": "#/$defs/model.ResourceRef"
+    }
+  }
+}

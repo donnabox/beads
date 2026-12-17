@@ -946,13 +946,19 @@ func (s *Server) bdpPackageOps() map[string]bdpPackageOp {
 	if s.cfg.bdpOps != nil {
 		return s.cfg.bdpOps
 	}
-	if bdpCatalog().Pack == "core" {
-		return map[string]bdpPackageOp{
+	if cat := bdpCatalog(); cat.Pack == "core" {
+		ops := map[string]bdpPackageOp{
 			"core/create": (*Server).bdpCoreWrite,
 			"core/update": (*Server).bdpCoreWrite,
 			"core/delete": (*Server).bdpCoreWrite,
 			"core/list":   (*Server).bdpCoreList,
 		}
+		for _, path := range []string{"stdlib/query", "stdlib/count", "stdlib/search"} {
+			if cat.Op(path) != nil {
+				ops[path] = (*Server).bdpStdlibRead
+			}
+		}
+		return ops
 	}
 	if cat := bdpCatalog(); cat.Pack == "proposed" {
 		ops := map[string]bdpPackageOp{
@@ -1208,6 +1214,12 @@ func bdpBind(op *bdpcatalog.Operation, req bdpCallRequest, base string) (*bdpPkg
 		}
 		// Reject an out-of-range request before assigning a call ID.
 		// Only execution can detect overflow of an unbounded result.
+		if name == "limit" && op.Authority == "https://pkg.gastownhall.dev/stdlib" {
+			var limit int
+			if json.Unmarshal(value, &limit) != nil || limit < 1 {
+				return nil, "limit must be positive"
+			}
+		}
 		if op.Path == "core/list" && name == "limit" {
 			var limit int
 			if json.Unmarshal(value, &limit) != nil || limit < 0 || limit > bdpcatalog.CoreListMaxLimit {
@@ -1570,9 +1582,9 @@ func (s *Server) bdpGateRows(r *http.Request, c *bdpPkgCall) (any, error) {
 		if err := c.decode("limit", &limit); err != nil || limit < 0 {
 			return nil, bdpInvalid("limit", "expected a nonnegative integer")
 		}
-		var predicate proposedPredicate
+		var predicate bdpResourcePredicate
 		if c.has("where") {
-			predicate, err = parseProposedPredicate(c.raw("where"), 0)
+			predicate, err = parseResourcePredicate(c.raw("where"), 0)
 			if err != nil {
 				return nil, err
 			}

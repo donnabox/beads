@@ -254,7 +254,19 @@ func bdpCount(ctx context.Context, cmd *cobra.Command) (handled bool, err error)
 	if err != nil {
 		return true, err
 	}
-	op, err := ws.needOperation(ctx, bdproute.CountOperation, ": no primitive counts in one request")
+	var op string
+	if path := ws.rec.stdlibReads["count"]; path != "" {
+		if groupBy != nil {
+			return true, ws.refuse("Stdlib count does not support grouping")
+		}
+		stdlibIssueFrame(&req)
+		if include, _ := cmd.Flags().GetBool("include-ephemeral"); !include {
+			req.Query = bdproute.Node{"kind": "all", "of": []bdproute.Node{req.Query, {"kind": "cond", "condition": bdproute.Condition{"kind": "compare", "field": []string{"storageClass"}, "op": "eq", "value": "durable"}}}}
+		}
+		op = strings.TrimPrefix(path, wire.PackagesPath)
+	} else {
+		op, err = ws.needOperation(ctx, bdproute.CountOperation, ": no primitive counts in one request")
+	}
 	if err != nil {
 		return true, err
 	}
@@ -342,17 +354,25 @@ func bdpSearch(ctx context.Context, cmd *cobra.Command, text string) (handled bo
 	flags["limit"] = []string{strconv.Itoa(limit)}
 	flags["all"] = []string{"true"}
 	flags["include-all-types"] = []string{"true"}
-	req, err := ws.filter(ctx, flags, []bdproute.Node{bdproute.SearchNode(text)})
-	if err != nil {
-		return true, err
-	}
-	op, err := ws.needOperation(ctx, bdproute.QueryOperation, ": a title or an id is an OR, which no flat list filter says")
-	if err != nil {
-		return true, err
-	}
-	rows, err := ws.queryRows(ctx, op, req)
-	if err != nil {
-		return true, err
+	var rows []bdpResource
+	if path := ws.rec.stdlibReads["search"]; path != "" {
+		rows, err = ws.stdlibSearch(ctx, path, text, flags, limit)
+		if err != nil {
+			return true, err
+		}
+	} else {
+		req, err := ws.filter(ctx, flags, []bdproute.Node{bdproute.SearchNode(text)})
+		if err != nil {
+			return true, err
+		}
+		op, err := ws.needOperation(ctx, bdproute.QueryOperation, ": a title or an id is an OR, which no flat list filter says")
+		if err != nil {
+			return true, err
+		}
+		rows, err = ws.queryRows(ctx, op, req)
+		if err != nil {
+			return true, err
+		}
 	}
 	issues := make([]*types.Issue, 0, len(rows))
 	for _, r := range rows {
@@ -653,4 +673,63 @@ func printCountGroups(total int64, counts map[string]int) error {
 		fmt.Printf("%s: %d\n", g.Group, g.Count)
 	}
 	return nil
+}
+
+// Stdlib search returns ranked references. Preserve order and pins while
+// fetching each issue for the native renderer. Wire output needs no GETs.
+func (ws *bdpWorkspace) stdlibSearch(ctx context.Context, path, text string, flags map[string][]string, limit int) ([]bdpResource, error) {
+	if _, ok := flags["sort"]; ok {
+		return nil, ws.refuse("Stdlib search returns relevance order")
+	}
+	if _, ok := flags["reverse"]; ok {
+		return nil, ws.refuse("Stdlib search cannot reverse relevance order")
+	}
+	req, err := ws.filter(ctx, flags, nil)
+	if err != nil {
+		return nil, err
+	}
+	stdlibIssueFrame(&req)
+	args := []wire.CallArgument{arg("text", text), arg("where", req.Query)}
+	if limit > 0 {
+		args = append(args, arg("limit", limit))
+	}
+	var hits []struct {
+		Resource struct {
+			ID, Rev string
+			Scope   *string
+		}
+		Score *float64
+	}
+	if err := ws.callWrite(ctx, strings.TrimPrefix(path, wire.PackagesPath), args, &hits); err != nil {
+		return nil, err
+	}
+	if ws.out != "" {
+		return nil, nil
+	}
+	if hits == nil {
+		return nil, bdpLocalError("stdlib/search expected an array")
+	}
+	rows := make([]bdpResource, 0, len(hits))
+	for _, hit := range hits {
+		ref := hit.Resource
+		if ref.Scope != nil && strings.TrimRight(*ref.Scope, "/") != strings.TrimRight(ws.serverURL, "/") {
+			return nil, bdpLocalError("stdlib/search returned a foreign target")
+		}
+		if _, err := wire.ParsePathID(ref.ID); err != nil || hit.Score == nil {
+			return nil, bdpLocalError("invalid Stdlib search hit")
+		}
+		res, err := ws.conn.GetSelect(ctx, wire.Ref{ID: ref.ID, Rev: ref.Rev}, nil)
+		if err != nil {
+			return nil, bdpLocalError("%v", err)
+		}
+		if res.Representation == nil {
+			return nil, ws.problem("get", res.Status, res.Problem)
+		}
+		var row bdpResource
+		if json.Unmarshal(res.Representation, &row) != nil || row.ID.ID != ref.ID || !strings.HasPrefix(row.typeName(), "issue/") {
+			return nil, bdpLocalError("unexpected search resource for %s", ref.ID)
+		}
+		rows = append(rows, row)
+	}
+	return rows, nil
 }
