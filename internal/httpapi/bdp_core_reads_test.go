@@ -125,7 +125,7 @@ func TestBDPProtocolList(t *testing.T) {
 	status, _, raw := ts.bdpSend(t, "GET", "/sys/capabilities", "", nil)
 	body := bdpJSON(t, raw)["body"].(map[string]any)
 	want := map[string]any{"show": map[string]any{}, "call": map[string]any{}, "list": map[string]any{"maxLimit": float64(bdpMaxLimit)}}
-	if status != 200 || !reflect.DeepEqual(body["basis"], want) || body["core"] == nil {
+	if status != 200 || !reflect.DeepEqual(body["basis"], want) || len(body) != 2 || body["scope"] == nil {
 		t.Fatalf("capabilities %d %s", status, raw)
 	}
 	get := func(query string) []map[string]any {

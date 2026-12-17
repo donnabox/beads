@@ -881,3 +881,16 @@ func TestBDPErrorsNeverSayBdServe(t *testing.T) {
 		t.Errorf("the v0 error text changed: %v", err)
 	}
 }
+
+func TestBDPCoreCapabilitiesSplitBasis(t *testing.T) {
+	for _, legacy := range []string{"", `,"core":{"enumerate":{},"create":{}}`} {
+		c, _ := newTestClient(t, Options{Protocol: ProtocolBDP}, nil, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"body":{"scope":{},"basis":{"show":{},"list":{"maxLimit":25},"call":{}}`+legacy+`}}`)
+		})
+		got, err := c.CoreCapabilities(context.Background())
+		if err != nil || string(got["get"]) != "{}" || string(got["list"]) != `{"maxLimit":25}` || got["call"] == nil || got["enumerate"] != nil || got["create"] != nil {
+			t.Fatalf("split capabilities: %s, %v", got, err)
+		}
+	}
+}

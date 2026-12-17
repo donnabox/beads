@@ -266,7 +266,7 @@ type bdpCapabilitiesRep struct {
 	} `json:"id"`
 	Type string `json:"type"`
 	Body struct {
-		Core  bdpCoreCaps   `json:"core"`
+		Core  *bdpCoreCaps  `json:"core,omitempty"`
 		Basis *bdpBasisCaps `json:"basis,omitempty"`
 		Scope struct {
 			StorageClasses []string `json:"storageClasses"`
@@ -362,19 +362,23 @@ func (s *Server) bdpCapabilities(w http.ResponseWriter, r *http.Request) {
 func (s *Server) bdpCapabilitiesResource() bdpCapabilitiesRep {
 	var rep bdpCapabilitiesRep
 	rep.ID.ID = "sys/capabilities"
-	rep.Type = "core/capabilities"
-	core := &rep.Body.Core
-	if bdpCatalog().Pack != "core" {
-		core.Call.Async = new(bool)
-	} else {
+	rep.Body.Scope.StorageClasses = []string{"durable", "ephemeral"}
+	rep.Body.Scope.RevisionModel = "unversioned"
+	rep.Body.Scope.IDModel = "reusable"
+	if bdpCatalog().Pack == "core" {
 		op := bdpCatalog().Op("core/create")
 		rep.Type = "capabilities"
 		rep.StorageClass = "intrinsic"
 		rep.Authority = &bdpRef{Scope: json.RawMessage(`"uri"`), ID: op.Authority, Rev: op.Revision}
-		core.Show.Selector = true
 		rep.Body.Basis = &bdpBasisCaps{}
 		rep.Body.Basis.List.MaxLimit = bdpMaxLimit
+		return rep
 	}
+
+	rep.Type = "core/capabilities"
+	core := &bdpCoreCaps{}
+	rep.Body.Core = core
+	core.Call.Async = new(bool)
 	core.Enumerate.Conditions = bdpConditionKinds
 	core.Enumerate.MatchModes = bdpMatchModes
 	core.Enumerate.MaxLimit = bdpMaxLimit
@@ -391,9 +395,6 @@ func (s *Server) bdpCapabilitiesResource() bdpCapabilitiesRep {
 			HistoryRestore bool `json:"historyRestore"`
 		}{}
 	}
-	rep.Body.Scope.StorageClasses = []string{"durable", "ephemeral"}
-	rep.Body.Scope.RevisionModel = "unversioned"
-	rep.Body.Scope.IDModel = "reusable"
 	return rep
 }
 

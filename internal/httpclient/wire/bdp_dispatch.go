@@ -371,7 +371,7 @@ func (c *Client) CallAdvertised(ctx context.Context) (bool, error) {
 }
 
 // CoreCapabilities reads the service's capabilities (`GET /sys/capabilities`)
-// and returns their `core` member: one entry per primitive the service
+// and returns `basis` or the legacy `core`: one entry per primitive the service
 // offers, each holding that primitive's limits (core.lumen#CoreCapabilities).
 // A primitive with no entry is not offered.
 func (c *Client) CoreCapabilities(ctx context.Context) (map[string]json.RawMessage, error) {
@@ -394,11 +394,20 @@ func (c *Client) CoreCapabilities(ctx context.Context) (map[string]json.RawMessa
 	}
 	var caps struct {
 		Body struct {
-			Core map[string]json.RawMessage `json:"core"`
+			Core  map[string]json.RawMessage `json:"core"`
+			Basis map[string]json.RawMessage `json:"basis"`
 		} `json:"body"`
 	}
 	if err := json.Unmarshal(res.body, &caps); err != nil {
 		return nil, fmt.Errorf("%s: decoding the capabilities from %s: %w", op, c.base.Redacted(), err)
+	}
+	// The split Protocol declares its own complete set of intrinsics.
+	// Never fill missing entries from a legacy profile.
+	if basis := caps.Body.Basis; basis != nil {
+		if show, ok := basis["show"]; ok {
+			basis["get"] = show
+		}
+		return basis, nil
 	}
 	// Core renamed the primitive get to show (gastownhall/bdp#806): a
 	// service on the new text advertises core.show, one on the old text

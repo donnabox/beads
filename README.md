@@ -256,8 +256,8 @@ Use native commands, `bd package core`, or set
   result is empty. Pages include system resources in byte order by full ID.
   Request `application/jsonl` for one record per line. The default JSON
   response is an array. This profile advertises the positive page limit
-  under `body.basis.list.maxLimit` in `sys/capabilities` and retains
-  `body.core` for existing clients. The legacy profile keeps `/-/enumerate`.
+  under `body.basis.list.maxLimit` in `sys/capabilities`. The legacy
+  profile keeps `body.core` and `/-/enumerate`. The client reads either shape.
 - `bd package core delete demo-one` previews the effect. Add
   `--dryRun=false` to commit. Use only with trusted package definitions.
 
