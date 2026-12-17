@@ -93,6 +93,7 @@ var bdpCodes = map[string]struct {
 	status int
 	title  string
 }{
+	"not-acceptable":           {http.StatusNotAcceptable, "No acceptable representation"},
 	"unauthenticated":          {http.StatusUnauthorized, "Authentication required"},
 	"resource-not-found":       {http.StatusNotFound, "No such resource"},
 	"capability-not-supported": {http.StatusMethodNotAllowed, "Capability not supported"},
@@ -169,9 +170,7 @@ func (s *Server) bdpMounts() []mount {
 		{pattern: "PUT " + BDPMountPath + "/", handler: s.bdpRoute("bdpPut", s.bdpPut), bdpOp: "bdpPut"},
 		{pattern: "PATCH " + BDPMountPath + "/", handler: s.bdpRoute("bdpPatch", s.bdpPatch), bdpOp: "bdpPatch"},
 		{pattern: "DELETE " + BDPMountPath + "/", handler: s.bdpRoute("bdpDelete", s.bdpDelete), bdpOp: "bdpDelete"},
-		// Core's listing before gastownhall/bdp#819, kept so an older client
-		// is refused as such rather than with a 404.
-		{pattern: "GET " + BDPMountPath + "/-/list", handler: s.bdpRoute("bdpList", s.bdpNotOffered("list")), bdpOp: "bdpList"},
+		{pattern: "GET " + BDPMountPath + "/-/list", handler: s.bdpRoute("bdpList", s.bdpProtocolList), bdpOp: "bdpList"},
 	}
 	// A Core-only installation must not offer the v0 bridge. Its absence
 	// also tells bd connect to use discovery rather than a v0 project pin.
@@ -267,13 +266,24 @@ type bdpCapabilitiesRep struct {
 	} `json:"id"`
 	Type string `json:"type"`
 	Body struct {
-		Core  bdpCoreCaps `json:"core"`
+		Core  bdpCoreCaps   `json:"core"`
+		Basis *bdpBasisCaps `json:"basis,omitempty"`
 		Scope struct {
 			StorageClasses []string `json:"storageClasses"`
 			RevisionModel  string   `json:"revisionModel"`
 			IDModel        string   `json:"idModel"`
 		} `json:"scope"`
 	} `json:"body"`
+}
+
+// The five-operation profile serves the split Protocol alongside legacy Core.
+// Only advertise intrinsics with a matching Protocol route.
+type bdpBasisCaps struct {
+	Show struct{} `json:"show"`
+	List struct {
+		MaxLimit int `json:"maxLimit"`
+	} `json:"list"`
+	Call struct{} `json:"call"`
 }
 
 // bdpCoreCaps is core.lumen#CoreCapabilities, in the primitive names of
@@ -362,6 +372,8 @@ func (s *Server) bdpCapabilitiesResource() bdpCapabilitiesRep {
 		rep.StorageClass = "intrinsic"
 		rep.Authority = &bdpRef{Scope: json.RawMessage(`"uri"`), ID: op.Authority, Rev: op.Revision}
 		core.Show.Selector = true
+		rep.Body.Basis = &bdpBasisCaps{}
+		rep.Body.Basis.List.MaxLimit = bdpMaxLimit
 	}
 	core.Enumerate.Conditions = bdpConditionKinds
 	core.Enumerate.MatchModes = bdpMatchModes

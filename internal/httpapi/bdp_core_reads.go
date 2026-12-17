@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"mime"
 	"net/http"
 	"net/url"
 	"slices"
@@ -253,23 +254,8 @@ func (s *Server) bdpCoreList(r *http.Request, c *bdpPkgCall) (any, error) {
 		return nil, err
 	}
 
-	reader, err := s.reader(r)
-	if err != nil {
-		return nil, err
-	}
-	// A storage limit here would discard candidates before global ordering.
-	all := 0
-	page, err := reader.List(r.Context(), issueops.ListRequest{
-		AllFlag: true, IncludeAllTypes: true, SkipCounts: true, SortBy: string(orderCreated), Limit: &all,
-	})
-	if err != nil {
-		return nil, err
-	}
-	if page.HasMore {
-		return nil, bdpFail("limit-exceeded", "incomplete storage result")
-	}
 	rows := make([]map[string]any, 0)
-	add := func(resource any) error {
+	err := s.bdpVisitResources(r, func(_ string, resource any) error {
 		rep, err := bdpGeneric(resource)
 		if err != nil {
 			return err
@@ -281,26 +267,9 @@ func (s *Server) bdpCoreList(r *http.Request, c *bdpPkgCall) (any, error) {
 			}
 		}
 		return nil
-	}
-	for _, item := range page.Items {
-		if item != nil && item.Issue != nil {
-			if err := add(bdpRepOf(item.Issue)); err != nil {
-				return nil, err
-			}
-		}
-	}
-	if err := add(s.bdpCapabilitiesResource()); err != nil {
+	})
+	if err != nil {
 		return nil, err
-	}
-	if s.cfg.EventsJournalEnabled {
-		if err := add(s.bdpChangesResource()); err != nil {
-			return nil, err
-		}
-	}
-	for _, op := range bdpCatalog().Ops() {
-		if err := add(op.Member); err != nil {
-			return nil, err
-		}
 	}
 	keys = append(keys, bdpCoreSortKey{Field: []string{"id", "id"}})
 	slices.SortFunc(rows, func(a, b map[string]any) int {
@@ -328,4 +297,161 @@ func (s *Server) bdpCoreList(r *http.Request, c *bdpPkgCall) (any, error) {
 		rows[i] = sel.project(row)
 	}
 	return rows, nil
+}
+
+// bdpVisitResources gives Core List and Protocol List the same live inventory.
+// Each applies its own ordering and limits after including system resources.
+func (s *Server) bdpVisitResources(r *http.Request, add func(string, any) error) error {
+	reader, err := s.reader(r)
+	if err != nil {
+		return err
+	}
+	// A storage limit here would discard candidates before global ordering.
+	all := 0
+	page, err := reader.List(r.Context(), issueops.ListRequest{
+		AllFlag: true, IncludeAllTypes: true, SkipCounts: true, SortBy: string(orderCreated), Limit: &all,
+	})
+	if err != nil {
+		return err
+	}
+	if page.HasMore {
+		return bdpFail("limit-exceeded", "incomplete storage result")
+	}
+	for _, item := range page.Items {
+		if item != nil && item.Issue != nil {
+			if err := add(item.Issue.ID, bdpRepOf(item.Issue)); err != nil {
+				return err
+			}
+		}
+	}
+	caps := s.bdpCapabilitiesResource()
+	if err := add(caps.ID.ID, caps); err != nil {
+		return err
+	}
+	if s.cfg.EventsJournalEnabled {
+		changes := s.bdpChangesResource()
+		if err := add(changes.ID.ID, changes); err != nil {
+			return err
+		}
+	}
+	for _, op := range bdpCatalog().Ops() {
+		if err := add(bdpPackagePrefix+op.Path, op.Member); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Protocol List walks IDs, independently of the filtered core/list Call.
+func (s *Server) bdpProtocolList(w http.ResponseWriter, r *http.Request) {
+	if bdpCatalog().Pack != "core" {
+		s.bdpNotOffered("list")(w, r)
+		return
+	}
+	w.Header().Add("Vary", "Accept")
+	format := bdpListFormat(r.Header.Values("Accept"))
+	if format == "" {
+		s.failBDP(w, r, "not-acceptable", "list offers application/json and application/jsonl")
+		return
+	}
+	if _, err := url.ParseQuery(r.URL.RawQuery); err != nil {
+		s.failBDP(w, r, "invalid-parameter", "invalid list query encoding")
+		return
+	}
+	q, err := bdpQuery(r, "list", "after", "limit")
+	if err != nil {
+		s.bdpWriteProblem(w, r, err)
+		return
+	}
+	limit, err := bdpLimit(q, 1)
+	if err != nil {
+		s.bdpWriteProblem(w, r, err)
+		return
+	}
+
+	// Go string order is unsigned byte order. The exclusive boundary need
+	// not be present, including when it was deleted since the last page.
+	items := make(map[string]any)
+	var ids []string
+	err = s.bdpVisitResources(r, func(id string, resource any) error {
+		if id > q["after"] {
+			if _, seen := items[id]; !seen {
+				ids = append(ids, id)
+			}
+			items[id] = resource
+		}
+		return nil
+	})
+	if err != nil {
+		s.bdpWriteProblem(w, r, err)
+		return
+	}
+	slices.Sort(ids)
+	ids = ids[:min(limit, len(ids))]
+	if format == "application/jsonl" {
+		w.Header().Set("Content-Type", format)
+		enc := json.NewEncoder(w)
+		for _, id := range ids {
+			if err := enc.Encode(items[id]); err != nil {
+				return
+			}
+		}
+		return
+	}
+	page := make([]any, 0, len(ids))
+	for _, id := range ids {
+		page = append(page, items[id])
+	}
+	writeJSON(w, page)
+}
+
+// For each offer the most specific range sets its quality, even at q=0.
+// JSON wins ties, including the default when no Accept field was sent.
+func bdpListFormat(headers []string) string {
+	if len(headers) == 0 {
+		return "application/json"
+	}
+	offers := [2]string{"application/json", "application/jsonl"}
+	specificity := [2]int{}
+	quality := [2]float64{}
+	for _, header := range headers {
+		for part := range strings.SplitSeq(header, ",") {
+			media, params, err := mime.ParseMediaType(part)
+			if err != nil {
+				continue
+			}
+			q := 1.0
+			if raw, ok := params["q"]; ok {
+				q, err = strconv.ParseFloat(raw, 64)
+				if err != nil || !(q >= 0 && q <= 1) {
+					continue
+				}
+				delete(params, "q")
+			}
+			if len(params) != 0 {
+				continue
+			}
+			for i, offer := range offers {
+				rank := 0
+				switch media {
+				case "*/*":
+					rank = 1
+				case "application/*":
+					rank = 2
+				case offer:
+					rank = 3
+				}
+				if rank > specificity[i] {
+					specificity[i], quality[i] = rank, q
+				}
+			}
+		}
+	}
+	if quality[1] > quality[0] {
+		return offers[1]
+	}
+	if quality[0] > 0 {
+		return offers[0]
+	}
+	return ""
 }

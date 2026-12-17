@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -115,5 +116,103 @@ func TestBDPCoreSelectorArrays(t *testing.T) {
 	got := sel.project(map[string]any{"body": map[string]any{"a/b": []any{"first", "second", "third"}}})
 	if !reflect.DeepEqual(got["body"], map[string]any{"a/b": []any{"third"}}) {
 		t.Fatalf("array indexes refer to original: %v", got)
+	}
+}
+
+func TestBDPProtocolList(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_CORE_WRITES", "1")
+	ts := bdpCoreServer(t, newBDPMemStore(bdpSampleIssues()...))
+	status, _, raw := ts.bdpSend(t, "GET", "/sys/capabilities", "", nil)
+	body := bdpJSON(t, raw)["body"].(map[string]any)
+	want := map[string]any{"show": map[string]any{}, "call": map[string]any{}, "list": map[string]any{"maxLimit": float64(bdpMaxLimit)}}
+	if status != 200 || !reflect.DeepEqual(body["basis"], want) || body["core"] == nil {
+		t.Fatalf("capabilities %d %s", status, raw)
+	}
+	get := func(query string) []map[string]any {
+		t.Helper()
+		status, h, raw := ts.bdpSend(t, "GET", "/-/list"+query, "", nil)
+		var rows []map[string]any
+		if status != 200 || h.Get("Vary") != "Accept" || json.Unmarshal(raw, &rows) != nil || rows == nil {
+			t.Fatalf("list %s: %d %v %.400s", query, status, h, raw)
+		}
+		return rows
+	}
+	var ids []string
+	after := ""
+	for len(ids) < 12 {
+		page := get("?limit=2&after=" + url.QueryEscape(after))
+		if len(page) == 0 {
+			break
+		}
+		if len(page) > 2 {
+			t.Fatal("list exceeded window")
+		}
+		for _, row := range page {
+			id := row["id"].(map[string]any)["id"].(string)
+			status, _, raw := ts.bdpSend(t, "GET", "/"+id, "", nil)
+			if id <= after || status != 200 || !reflect.DeepEqual(row, bdpJSON(t, raw)) {
+				t.Fatalf("invalid row %q after %q: %d", id, after, status)
+			}
+			ids = append(ids, id)
+			after = id
+		}
+	}
+	if len(ids) != 11 || ids[5] != "sys/capabilities" || len(get("")) != 11 || len(get("?after=sys%2Fcapabilities")) != 5 || len(get("?after=sys%252Fcapabilities")) != 6 || len(get("?after=bd-2z")) != 9 {
+		t.Fatalf("wrong inventory or exclusive boundary: %v", ids)
+	}
+	for _, q := range []string{"limit=0", "limit=-1", "limit=1.5", "limit=", "limit=1&limit=2", "after=a&after=b", "after=%XX", "select={}", "sort=x", "where=x"} {
+		status, _, raw := ts.bdpSend(t, "GET", "/-/list?"+q, "", nil)
+		bdpExpect(t, q, status, raw, 400, "invalid-parameter")
+	}
+}
+
+func TestBDPProtocolListFormats(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_CORE_WRITES", "1")
+	ts := bdpCoreServer(t, newBDPMemStore(bdpSampleIssues()...))
+	for _, accept := range []string{"application/jsonl", "application/*;q=1, application/json;q=0", "application/json;q=0.3, application/jsonl;q=0.8"} {
+		status, h, raw := ts.bdpSend(t, "GET", "/-/list?limit=2", "", map[string]string{"Accept": accept})
+		lines := strings.Split(string(raw), "\n")
+		if status != 200 || h.Get("Content-Type") != "application/jsonl" || len(lines) != 3 || lines[2] != "" || !json.Valid([]byte(lines[0])) || !json.Valid([]byte(lines[1])) {
+			t.Fatalf("Accept %q: %d %v %.400s", accept, status, h, raw)
+		}
+	}
+	status, _, raw := ts.bdpSend(t, "GET", "/-/list?after=z", "", map[string]string{"Accept": "application/jsonl"})
+	if status != 200 || len(raw) != 0 {
+		t.Fatalf("empty jsonl %d %s", status, raw)
+	}
+	status, _, raw = ts.bdpSend(t, "GET", "/-/list", "", map[string]string{"Accept": "text/plain, */*;q=0"})
+	bdpExpect(t, "unsupported format", status, raw, 406, "not-acceptable")
+}
+
+func TestBDPProtocolListClampsWindow(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_CORE_WRITES", "1")
+	m := newBDPMemStore()
+	for i := 0; i < bdpMaxLimit; i++ {
+		is := bdpSampleIssues()[0]
+		is.ID = fmt.Sprintf("bd-%04d", i)
+		m.issues[is.ID] = is
+	}
+	ts := bdpCoreServer(t, m)
+	status, _, raw := ts.bdpSend(t, "GET", "/-/list?limit=9999", "", nil)
+	var page []json.RawMessage
+	if status != 200 || json.Unmarshal(raw, &page) != nil || len(page) != bdpMaxLimit {
+		t.Fatalf("window %d: %d rows %.200s", status, len(page), raw)
+	}
+}
+
+func TestBDPProtocolLegacyProfile(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_CORE_WRITES", "")
+	t.Setenv("BD_EXPERIMENTAL_PROPOSED", "")
+	ts := bdpCoreServer(t, newBDPMemStore(bdpSampleIssues()...))
+	status, _, raw := ts.bdpSend(t, "GET", "/sys/capabilities", "", nil)
+	body := bdpJSON(t, raw)["body"].(map[string]any)
+	if status != 200 || body["basis"] != nil || body["core"] == nil {
+		t.Fatalf("legacy capabilities %d %s", status, raw)
+	}
+	status, _, raw = ts.bdpSend(t, "GET", "/-/list?limit=2", "", nil)
+	bdpExpect(t, "legacy list", status, raw, 405, "capability-not-supported")
+	status, _, raw = ts.bdpSend(t, "GET", "/-/enumerate?limit=2", "", nil)
+	if status != 200 || bdpJSON(t, raw)["items"] == nil {
+		t.Fatalf("legacy enumerate %d %s", status, raw)
 	}
 }

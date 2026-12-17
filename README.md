@@ -251,6 +251,13 @@ Use native commands, `bd package core`, or set
   inventory, use `bd package core list --limit 0`. Core list returns a single
   array. Zero or an omitted wire limit asks for every match. This provider
   refuses results above 1,000 rather than truncating them.
+- For a flat walk of whole resources, request `GET /-/list?limit=2` and
+  continue with the last `id.id` as the URL-encoded `after` value until the
+  result is empty. Pages include system resources in byte order by full ID.
+  Request `application/jsonl` for one record per line. The default JSON
+  response is an array. This profile advertises the positive page limit
+  under `body.basis.list.maxLimit` in `sys/capabilities` and retains
+  `body.core` for existing clients. The legacy profile keeps `/-/enumerate`.
 - `bd package core delete demo-one` previews the effect. Add
   `--dryRun=false` to commit. Use only with trusted package definitions.
 
