@@ -1,7 +1,7 @@
 """Build the experimental Beads read installation from the pinned Set 1 output.
 
 Run with Python 3.11 and PyYAML 6.0.5, passing the directory emitted by
-gastownhall/bdp scripts/set1/build.py at e8dd2af121f438f23ed740f149f8a324025c89ca.
+gastownhall/bdp scripts/set1/build.py at 649d1212825e2544a93713ce1d3394371ec3dfa6.
 The provider chooses its own local IDs. Clients must discover those IDs.
 """
 import hashlib
@@ -13,7 +13,7 @@ import yaml
 
 source = Path(sys.argv[1])
 output = Path(__file__).resolve().parents[1] / "internal/httpapi/bdpcatalog/reads"
-pin = "5a9c22e745662dee36fcffb4913bd2e2a6a25afee9979f70de45f63edf34baa6"
+pin = "f328443dea8f244bc36bd5d23730fd56f76a7b959305fa6dba801e7d71df436d"
 
 
 def checked(name, digest):

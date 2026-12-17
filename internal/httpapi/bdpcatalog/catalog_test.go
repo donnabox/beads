@@ -442,7 +442,7 @@ func TestStdlibReadsCatalog(t *testing.T) {
 	}
 	for _, path := range []string{"stdlib/query", "stdlib/count", "stdlib/search"} {
 		op := c.Op(path)
-		if op == nil || !op.Safe || op.Param("scope") != nil || op.Revision != "348c1fa72b58878b9cb8e8d3ced91c73f0db790b" {
+		if op == nil || !op.Safe || op.Param("scope") != nil || op.Revision != "d6cdf742e234ef0fd34c10f284555bd659d91f15" {
 			t.Fatalf("unexpected %s", path)
 		}
 	}
