@@ -83,6 +83,22 @@ func TestBDPCoreListIntrinsics(t *testing.T) {
 	}
 }
 
+func TestBDPCoreListInvalidLimitBeforeDispatch(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_CORE_WRITES", "1")
+	samples := bdpSampleIssues()
+	for _, n := range []int{0, len(samples)} {
+		ts := bdpCoreServer(t, newBDPMemStore(samples[:n]...))
+		for _, limit := range []string{"-1", "1001"} {
+			status, problem := ts.bdpPkgCall(t, "core/list", "limit", limit)
+			_, wrapped := problem["outcome"]
+			_, dispatched := problem["callId"]
+			if status != 400 || wrapped || dispatched || problem["code"] != "invalid-parameter" {
+				t.Errorf("rows=%d limit=%s: want bare invalid-parameter, got %d %.500v", n, limit, status, problem)
+			}
+		}
+	}
+}
+
 func TestBDPCoreListBounds(t *testing.T) {
 	t.Setenv("BD_EXPERIMENTAL_CORE_WRITES", "1")
 	m := newBDPMemStore()
@@ -92,7 +108,7 @@ func TestBDPCoreListBounds(t *testing.T) {
 		m.issues[is.ID] = is
 	}
 	ts := bdpCoreServer(t, m)
-	for _, args := range [][]string{nil, {"limit", "0"}, {"limit", "1001"}, {"limit", "-1"}, {"select", `{"expand":["links"]}`}} {
+	for _, args := range [][]string{nil, {"limit", "0"}, {"select", `{"expand":["links"]}`}} {
 		status, reply := ts.bdpPkgCall(t, "core/list", args...)
 		want := "invalid-parameter"
 		if args == nil || args[1] == "0" {

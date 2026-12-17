@@ -1206,6 +1206,14 @@ func bdpBind(op *bdpcatalog.Operation, req bdpCallRequest, base string) (*bdpPkg
 		if err := op.Validate(p, value); err != nil {
 			return nil, fmt.Sprintf("argument %q is not a %s: %v", name, p.Type, err)
 		}
+		// Reject an out-of-range request before assigning a call ID.
+		// Only execution can detect overflow of an unbounded result.
+		if op.Path == "core/list" && name == "limit" {
+			var limit int
+			if json.Unmarshal(value, &limit) != nil || limit < 0 || limit > bdpcatalog.CoreListMaxLimit {
+				return nil, fmt.Sprintf("limit: want 0 through %d", bdpcatalog.CoreListMaxLimit)
+			}
+		}
 		if p.Type == "Scope" {
 			if problem := bdpLocalScope(name, value, base); problem != "" {
 				return nil, problem

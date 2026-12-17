@@ -229,9 +229,6 @@ func (s *Server) bdpCoreList(r *http.Request, c *bdpPkgCall) (any, error) {
 	if err := c.decode("limit", &limit); err != nil {
 		return nil, err
 	}
-	if limit < 0 || limit > bdpcatalog.CoreListMaxLimit {
-		return nil, bdpInvalid("limit", "want 0 through %d", bdpcatalog.CoreListMaxLimit)
-	}
 	var keys []bdpCoreSortKey
 	if err := c.decode("sort", &keys); err != nil {
 		return nil, err

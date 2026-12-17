@@ -250,7 +250,9 @@ Use native commands, `bd package core`, or set
 - `bd list --status open` uses the native issue filters. For the generic
   inventory, use `bd package core list --limit 0`. Core list returns a single
   array. Zero or an omitted wire limit asks for every match. This provider
-  refuses results above 1,000 rather than truncating them.
+  rejects negative limits and limits above 1,000 before dispatch with a
+  bare HTTP 400 `invalid-parameter` Problem. If an unlimited request matches
+  more than 1,000 resources, the Call returns a `limit-exceeded` fault.
 - For a flat walk of whole resources, request `GET /-/list?limit=2` and
   continue with the last `id.id` as the URL-encoded `after` value until the
   result is empty. Pages include system resources in byte order by full ID.
