@@ -388,6 +388,7 @@ func routedRunInput(mode, command string, in bdproute.Input, planFlags []string,
 		// The record may predate something the service has since gained:
 		// before refusing, read an old record again, once.
 		if fresh, ok := routedReread(ctx, conn, serverURL, rec); ok {
+			rec = fresh
 			req, listOperation, reasons, err = decide(fresh.profile())
 		}
 	}
@@ -396,6 +397,9 @@ func routedRunInput(mode, command string, in bdproute.Input, planFlags []string,
 	}
 	if len(reasons) > 0 {
 		return refuse(reasons...)
+	}
+	if command == "export" && rec.HasCoreReads {
+		coreIssueFilter(in, req.Where)
 	}
 	if listOperation {
 		err = routedSendListOperation(ctx, conn, mode, serverURL, req)

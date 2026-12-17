@@ -124,3 +124,21 @@ func TestCoreReadLimits(t *testing.T) {
 		t.Fatal(string(raw))
 	}
 }
+
+func TestCoreReadExportFilter(t *testing.T) {
+	filter := func() bdproute.Condition {
+		return bdproute.Condition{"kind": "is-type", "type": map[string]any{"type": "issue"}}
+	}
+	where := []bdproute.Condition{filter(), filter()}
+	in := bdproute.Input{Command: "export"}
+	coreIssueFilter(in, where)
+	typ := func(i int) any { return where[i]["type"].(map[string]any)["type"] }
+	if typ(0) != "issue/issue" || typ(1) != "issue" {
+		t.Fatal(where)
+	}
+	in.Flags = map[string][]string{"all": {"true"}}
+	coreIssueFilter(in, where[1:])
+	if typ(1) != "issue" {
+		t.Fatal(where)
+	}
+}
