@@ -23,5 +23,17 @@
       "limit": "search_limit"
     },
     "returns": "search_success"
+  },
+  "stdlib/relationship/create": {
+    "parameters": {
+      "source": "relationship_create_source",
+      "target": "relationship_create_target",
+      "type": "relationship_create_type",
+      "authority": "relationship_create_authority",
+      "body": "relationship_create_body",
+      "metadata": "relationship_create_metadata",
+      "requestedId": "relationship_create_requestedId"
+    },
+    "returns": "relationship_create_success"
   }
 }

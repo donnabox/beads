@@ -1102,6 +1102,9 @@ jobs:
           grep -Fq -- "--- PASS: TestE2E_CoreWrites/stdlib (" "$log"
           for surface in native reflected package; do
             grep -Fq -- "--- PASS: TestE2E_CoreWrites/stdlib/$surface (" "$log"
+            for kind in blocks related tracks parent-child discovered-from; do
+              grep -Fq -- "--- PASS: TestE2E_CoreWrites/links/$surface/$kind (" "$log"
+            done
             for proof in query count search; do
               grep -Fq -- "--- PASS: TestE2E_CoreWrites/stdlib/$surface/$proof (" "$log"
             done

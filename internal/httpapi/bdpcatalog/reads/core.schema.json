@@ -739,6 +739,155 @@
     },
     "core.ref__core.Resource": {
       "$ref": "#/$defs/model.ResourceRef"
+    },
+    "Args_relationship/create": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/core.ref__any"
+        },
+        "target": {
+          "$ref": "#/$defs/core.ref__any"
+        },
+        "type": {
+          "$ref": "#/$defs/model.PathString"
+        },
+        "authority": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/model.Authority"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "body": {},
+        "metadata": {
+          "$ref": "#/$defs/model.Metadata"
+        },
+        "requestedId": {
+          "$ref": "#/$defs/core.RequestedId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "target",
+        "type"
+      ]
+    },
+    "core.ref__any": {
+      "$ref": "#/$defs/model.ResourceRef"
+    },
+    "relationship_create_source": {
+      "$ref": "#/$defs/core.ref__any"
+    },
+    "relationship_create_target": {
+      "$ref": "#/$defs/core.ref__any"
+    },
+    "relationship_create_type": {
+      "$ref": "#/$defs/model.PathString"
+    },
+    "relationship_create_authority": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/model.Authority"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "relationship_create_body": {},
+    "relationship_create_metadata": {
+      "$ref": "#/$defs/model.Metadata"
+    },
+    "core.RequestedId": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "anyOf": [
+            {
+              "const": "exact"
+            },
+            {
+              "const": "prefix"
+            }
+          ]
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "value"
+      ]
+    },
+    "relationship_create_requestedId": {
+      "$ref": "#/$defs/core.RequestedId"
+    },
+    "relationship_create_success": {
+      "$ref": "#/$defs/stdlib.relationship.create.success"
+    },
+    "stdlib.relationship.create.success": {
+      "$ref": "#/$defs/core.rep__core.rel__any__any"
+    },
+    "core.rep__core.rel__any__any": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/model.ResourceId"
+        },
+        "authority": {
+          "$ref": "#/$defs/model.Authority"
+        },
+        "type": {
+          "$ref": "#/$defs/model.PathString"
+        },
+        "body": {
+          "$ref": "#/$defs/core.rel__any__any"
+        },
+        "metadata": {
+          "$ref": "#/$defs/model.Metadata"
+        },
+        "provenance": {
+          "$ref": "#/$defs/core.Provenance"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/core.Timestamp"
+        },
+        "storageClass": {
+          "$ref": "#/$defs/core.StorageClass"
+        },
+        "retired": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "body"
+      ]
+    },
+    "core.rel__any__any": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/core.ref__any"
+        },
+        "target": {
+          "$ref": "#/$defs/core.ref__any"
+        }
+      },
+      "additionalProperties": {},
+      "required": [
+        "source",
+        "target"
+      ]
     }
   }
 }

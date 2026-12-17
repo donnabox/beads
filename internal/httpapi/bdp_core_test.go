@@ -1192,3 +1192,46 @@ func TestBDPShowCurrent(t *testing.T) {
 		t.Fatalf("show current = %v, queries %v", result, q.queryRequests())
 	}
 }
+
+func TestBDPRelationshipCreate(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_CORE_WRITES", "1")
+	t.Setenv("BD_EXPERIMENTAL_STDLIB_READS", "1")
+	t.Setenv("BD_EXPERIMENTAL_STDLIB_LINKS", "1")
+	editor := &roleDependencyEditor{}
+	ts := newTestServer(t, rolesConfig(Config{Protocol: ServeProtocolBDP, DependencyEditor: editor}))
+	const path = "/" + bdpPackagePrefix + "stdlib/relationship/create/-/call"
+	const args = `"source":{"id":"bd-1"},"target":{"id":"bd-2"},"type":"issue/Related"`
+	send := func(key, fields string) (int, []byte) {
+		body := `{"provenance":{"principals":[{"id":"urn:beads:actor:ann"}]},"idempotencyKey":"` + key + `","arguments":{` + fields + `}}`
+		status, _, raw := ts.bdpSend(t, http.MethodPost, path, body, nil)
+		return status, raw
+	}
+	for _, fields := range []string{
+		strings.Replace(args, `"id":"bd-1"`, `"id":"bd-1","rev":"old"`, 1),
+		strings.Replace(args, "issue/Related", "other/Related", 1),
+		args + `,"scope":null`, args + `,"body":{"source":{"id":"bd-1"}}`,
+		args + `,"metadata":{}`, args + `,"body":false`,
+	} {
+		if status, raw := send(bdpNewCallID(), fields); status < 400 || status >= 500 {
+			t.Fatalf("%s: %d %s", fields, status, raw)
+		}
+	}
+	if len(editor.addRequests()) != 0 {
+		t.Fatal("invalid edge dispatched")
+	}
+	for range 2 {
+		status, raw := send("same", args)
+		var reply map[string]any
+		if err := json.Unmarshal(raw, &reply); err != nil {
+			t.Fatal(err)
+		}
+		result := bdpSuccessValue(t, status, reply).(map[string]any)
+		if result["type"] != "issue/Related" || result["body"] == nil {
+			t.Fatalf("relationship %s", raw)
+		}
+	}
+	got := editor.addRequests()
+	if len(got) != 1 || len(got[0].Edges) != 1 || got[0].Edges[0].Type != issueops.DepRelated || got[0].SkipPerEdgeCycleCheck {
+		t.Fatalf("unexpected dispatch %+v", got)
+	}
+}

@@ -768,6 +768,31 @@ func bdpDependencyRequest(r *http.Request, c *bdpPkgCall) (issueops.DependencyEd
 	return req, actor, err
 }
 
+// This issue-backed provider owns only the named dependency types. The
+// dependency editor enforces endpoint existence and cycles in the transaction.
+func (s *Server) bdpRelationshipCreate(r *http.Request, c *bdpPkgCall) (any, error) {
+	for _, name := range []string{"authority", "metadata", "requestedId"} {
+		if c.has(name) {
+			return nil, bdpFail("capability-not-supported", "%s is unavailable for dependency edges", name)
+		}
+	}
+	if c.has("body") {
+		var body map[string]json.RawMessage
+		if err := c.decode("body", &body); err != nil || body == nil || len(body) != 0 {
+			return nil, bdpInvalid("body", "dependency edges accept only an empty object")
+		}
+	}
+	var typ string
+	if err := c.decode("type", &typ); err != nil {
+		return nil, err
+	}
+	kind, ok := bdpcatalog.DependencyKind(typ)
+	if !ok {
+		return nil, bdpFail("capability-not-supported", "unsupported dependency relationship type")
+	}
+	return s.addBDPEdge(r, c, issueops.DependencyType(kind), typ)
+}
+
 func (s *Server) bdpDepAdd(r *http.Request, c *bdpPkgCall) (any, error) {
 	if c.has("file") || c.has("noCycleCheck") {
 		return nil, bdpFail("capability-not-supported", "only single edges with cycle checks are supported")
@@ -781,11 +806,15 @@ func (s *Server) bdpDepAdd(r *http.Request, c *bdpPkgCall) (any, error) {
 			return nil, bdpFail("capability-not-supported", "only blocks dependencies are supported")
 		}
 	}
+	return s.addBDPEdge(r, c, issueops.DepBlocks, "issue/Blocks")
+}
+
+func (s *Server) addBDPEdge(r *http.Request, c *bdpPkgCall, kind issueops.DependencyType, typ string) (any, error) {
 	edge, actor, err := bdpDependencyRequest(r, c)
 	if err != nil {
 		return nil, err
 	}
-	edge.Type = issueops.DepBlocks
+	edge.Type = kind
 	editor, err := s.dependencyEditor(r)
 	if err != nil {
 		return nil, err
@@ -805,7 +834,7 @@ func (s *Server) bdpDepAdd(r *http.Request, c *bdpPkgCall) (any, error) {
 		endpoints["edge"], endpoints["type"] = id, "issue/Blocks"
 		return endpoints, nil
 	}
-	return map[string]any{"id": id, "type": "issue/Blocks", "body": endpoints}, nil
+	return map[string]any{"id": id, "type": typ, "body": endpoints}, nil
 }
 
 func (s *Server) bdpDepRemove(r *http.Request, c *bdpPkgCall) (any, error) {
@@ -952,6 +981,9 @@ func (s *Server) bdpPackageOps() map[string]bdpPackageOp {
 			"core/update": (*Server).bdpCoreWrite,
 			"core/delete": (*Server).bdpCoreWrite,
 			"core/list":   (*Server).bdpCoreList,
+		}
+		if cat.Op("stdlib/relationship/create") != nil {
+			ops["stdlib/relationship/create"] = (*Server).bdpRelationshipCreate
 		}
 		for _, path := range []string{"stdlib/query", "stdlib/count", "stdlib/search"} {
 			if cat.Op(path) != nil {

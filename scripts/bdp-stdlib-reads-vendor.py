@@ -64,11 +64,18 @@ def shape(schema):
 
 members = []
 types = {}
-for name in ("count", "query", "search"):
+for name in ("count", "query", "search", "relationship/create"):
     path = "stdlib/" + name
     op = ops[path]
-    decl = stdlib["operations"][name]
-    assert op["memberName"] == name and op["transport"] == "Call" and decl["safe"]
+    decl = stdlib
+    *modules, leaf = name.split("/")
+    for module in modules:
+        decl = decl["modules"][module]
+    decl = decl["operations"][leaf]
+    safe = decl.get("safe", False)
+    assert safe == (name != "relationship/create")
+    key_prefix = name.replace("/", "_")
+    assert op["memberName"] == name and op["transport"] == "Call"
     assert op["packageAuthority"] == stdlib["authority"]
     args = defs[op["arguments"].removeprefix("#/$defs/")]
     bundle["Args_" + name] = args
@@ -83,12 +90,12 @@ for name in ("count", "query", "search"):
         if "description" in hint:
             param["about"] = hint["description"]
         params.append(param)
-        index[key] = name + "_" + key
+        index[key] = key_prefix + "_" + key
         bundle[index[key]] = schema
     success = {"$ref": op["success"]}
-    bundle[name + "_success"] = success
-    types[path] = {"parameters": index, "returns": name + "_success"}
-    body = {"memberName": name, "packageAuthority": op["packageAuthority"], "safe": True,
+    bundle[key_prefix + "_success"] = success
+    types[path] = {"parameters": index, "returns": key_prefix + "_success"}
+    body = {"memberName": name, "packageAuthority": op["packageAuthority"], "safe": safe,
             "responseFormat": op["responseFormat"],
             "signature": {"parameters": params, "success": shape(success)}}
     members.append({"id": {"id": "sys/packages/" + path, "rev": rev},

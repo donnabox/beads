@@ -2789,6 +2789,7 @@ func TestE2E_CoreWrites(t *testing.T) {
 		})
 	}
 	t.Run("stdlib", checkStdlibReads)
+	t.Run("links", checkStdlibLinks)
 }
 
 func checkCoreOnlyCatalog(t *testing.T, reply []byte) {
@@ -2958,6 +2959,99 @@ func checkStdlibReads(t *testing.T) {
 						}
 					} else if !strings.Contains(res.stdout, id) || strings.Contains(res.stdout, "e2e-decoy") {
 						t.Fatalf("expected %s in %.320s", id, res.stdout)
+					}
+				})
+			}
+		})
+	}
+}
+
+// Use distinct sources per invocation. A duplicate insert must not be able
+// to pass by observing an edge created by the other client.
+func checkStdlibLinks(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_STDLIB_READS", "1")
+	t.Setenv("BD_EXPERIMENTAL_STDLIB_LINKS", "1")
+	bin := buildBD(t)
+	addr, store, counter := startFrontDoorServer(t)
+	ctx := t.Context()
+	env := []string{"BD_EXPERIMENTAL_CORE_WRITES=1", "BD_EXPERIMENTAL_STDLIB_READS=1", "BD_EXPERIMENTAL_STDLIB_LINKS=1"}
+	const path = "/v-bdp/sys/packages/stdlib/relationship/create/-/call"
+	for _, surface := range []string{"native", "reflected", "package"} {
+		t.Run(surface, func(t *testing.T) {
+			side := newFrontDoorSide(t, surface)
+			if err := frontDoorPrepare(ctx, bin, loadConnectFrontDoor(t), side, e2eConnect(addr, "--json"), false, false); err != nil {
+				t.Fatal(err)
+			}
+			for _, tc := range []struct{ kind, typ string }{
+				{"blocks", "issue/Blocks"}, {"related", "issue/Related"}, {"tracks", "issue/Tracks"},
+				{"parent-child", "issue/ParentChild"}, {"discovered-from", "issue/DiscoveredFrom"},
+			} {
+				t.Run(tc.kind, func(t *testing.T) {
+					source := "e2e-" + surface + "-" + tc.kind
+					target := source + "-target"
+					for _, id := range []string{source, target} {
+						res, err := frontDoorExec(ctx, bin, side, "", env, "create", id, "--id", id, "--json")
+						if err != nil || res.code != 0 {
+							t.Fatalf("seed %s: %s %v", id, res, err)
+						}
+					}
+					var args []string
+					switch surface {
+					case "native":
+						args = []string{"link", source, target, "--json"}
+						if tc.kind != "blocks" {
+							args = append(args, "--type", tc.kind)
+						}
+					case "package":
+						args = []string{"package", "--json", "stdlib", "relationship", "create", source, target, "--type", tc.typ}
+					case "reflected":
+						args = []string{"reflected", "--json", "link", "create", source, target, "--type", tc.typ}
+					}
+					counter.reset()
+					counter.mu.Lock()
+					counter.capturePath = path
+					counter.mu.Unlock()
+					res, err := frontDoorExec(ctx, bin, side, "", env, args...)
+					counter.mu.Lock()
+					defer counter.mu.Unlock()
+					var request struct{ Arguments map[string]any }
+					want := map[string]any{"source": map[string]any{"id": source}, "target": map[string]any{"id": target}, "type": tc.typ}
+					if err != nil || res.code != 0 || res.timedOut || counter.callStatus != 200 || counter.proposedSHA256 != "" || json.Unmarshal(counter.callBody, &request) != nil || !reflect.DeepEqual(request.Arguments, want) {
+						t.Fatalf("%v: %s %v HTTP %d via %v %.350s", args, res, err, counter.callStatus, counter.wire, counter.callBody)
+					}
+					n := 0
+					for _, route := range counter.wire {
+						switch route {
+						case "POST " + path:
+							n++
+						case "POST /v-bdp/sys/packages/stdlib/reflect/-/call", "GET /v-bdp", "GET /v-bdp/", "GET /v-bdp/sys/capabilities":
+						default:
+							t.Fatalf("unexpected route %s", route)
+						}
+					}
+					if n != 1 {
+						t.Fatalf("wanted one create, got %v", counter.wire)
+					}
+					var out struct {
+						Status, Type string
+						Issue        string `json:"issue_id"`
+						Depends      string `json:"depends_on_id"`
+						ID           struct{ ID string }
+						Body         struct{ Source, Target struct{ ID string } }
+					}
+					if json.Unmarshal([]byte(res.stdout), &out) != nil {
+						t.Fatalf("invalid result %s", res.stdout)
+					}
+					if surface == "native" {
+						if out.Status != "added" || out.Issue != source || out.Depends != target || out.Type != tc.kind {
+							t.Fatal(res.stdout)
+						}
+					} else if out.ID.ID == "" || out.Type != tc.typ || out.Body.Source.ID != source || out.Body.Target.ID != target {
+						t.Fatal(res.stdout)
+					}
+					edges, err := store.GetDependencyRecords(ctx, source)
+					if err != nil || len(edges) != 1 || edges[0].DependsOnID != target || string(edges[0].Type) != tc.kind {
+						t.Fatalf("stored edges %+v %v", edges, err)
 					}
 				})
 			}

@@ -36,10 +36,10 @@ type coreRead struct {
 // Compare the complete signature with the offline definition before using
 // the installation's restrictions. Never fetch a remote authority URL.
 func installedCoreRead(raw json.RawMessage) (*coreRead, error) {
-	return installedRead(raw, false)
+	return installedCatalogOperation(raw, false)
 }
 
-func installedRead(raw json.RawMessage, stdlib bool) (*coreRead, error) {
+func installedCatalogOperation(raw json.RawMessage, stdlib bool) (*coreRead, error) {
 	type authority struct{ Scope, ID, Rev string }
 	type descriptor struct {
 		ID   wire.Ref
@@ -60,16 +60,20 @@ func installedRead(raw json.RawMessage, stdlib bool) (*coreRead, error) {
 	b := m.Body
 	prefix := "core/"
 	load := bdpcatalog.CoreWrites
+	link := stdlib && b.MemberName == "relationship/create"
 	if stdlib {
-		if b.PackageAuthority.ID != "https://pkg.gastownhall.dev/stdlib" || (b.MemberName != "query" && b.MemberName != "count" && b.MemberName != "search") {
+		if b.PackageAuthority.ID != "https://pkg.gastownhall.dev/stdlib" || (!link && b.MemberName != "query" && b.MemberName != "count" && b.MemberName != "search") {
 			return nil, nil
 		}
 		prefix = "stdlib/"
 		load = bdpcatalog.StdlibReads
+		if link {
+			load = bdpcatalog.StdlibLinks
+		}
 	} else if b.PackageAuthority.ID != bdpcatalog.CoreAuthorityID || (b.MemberName != "show" && b.MemberName != "list") {
 		return nil, nil
 	}
-	if !strings.HasPrefix(m.ID.ID, wire.PackagesPath) || (!b.Safe && !b.Pure) {
+	if !strings.HasPrefix(m.ID.ID, wire.PackagesPath) || (b.Safe || b.Pure) == link {
 		return nil, fmt.Errorf("invalid %s installation", prefix+b.MemberName)
 	}
 	if _, err := wire.ParsePathID(m.ID.ID); err != nil {
@@ -443,4 +447,58 @@ func runStdlibQuery(ctx context.Context, conn *httpclient.Conn, mode, service, p
 		return routedPrintQueryPage(mode, req, out.Value, "")
 	}
 	return bdpPrint(os.Stdout, mode, out.Value, false)
+}
+
+// runStdlibLink preserves bare bd link. Always rediscover the installed
+// address for this write, including on workspaces with a cached read profile.
+func runStdlibLink(ctx context.Context, target httpclient.Target, ids []string, kind string) error {
+	typ, ok := bdpcatalog.DependencyType(kind)
+	if !ok {
+		return bdpLocalError("unsupported dependency type %q", kind)
+	}
+	args := make([]wire.CallArgument, 0, 3)
+	var refs [2]wire.Ref
+	for i, name := range []string{"source", "target"} {
+		ref, err := wire.ParseRef(ids[i])
+		if err != nil || ref.Pinned() {
+			return bdpLocalError("link requires an unpinned local %s issue", name)
+		}
+		refs[i] = ref
+		args = append(args, arg(name, ref))
+	}
+	args = append(args, arg("type", typ))
+	conn, err := httpclient.Dial(target, httpclient.DialOptions{UserAgent: "bd/" + Version + " " + httpclient.WireUserAgentSuffix})
+	if err != nil {
+		return err
+	}
+	if _, err := conn.Discover(ctx); err != nil {
+		return err
+	}
+	rec, err := discoverRoutedProfile(ctx, conn, target.String())
+	if err != nil {
+		return err
+	}
+	path := rec.linkPath
+	if path == "" {
+		return bdpLocalError("missing installed Stdlib relationship/create")
+	}
+	res, err := conn.CallAs(ctx, path, args, currentActor())
+	if err != nil {
+		return err
+	}
+	if res.Kind != "success" {
+		return reportCallResult(path, target.String(), res, "text")
+	}
+	var out struct{ Value json.RawMessage }
+	if err := json.Unmarshal(res.Outcome, &out); err != nil {
+		return err
+	}
+	if err := validateDesiredEdgeKind("stdlib/relationship/create", out.Value, refs[0], refs[1], typ); err != nil {
+		return err
+	}
+	if jsonOutput {
+		return outputJSON(map[string]string{"issue_id": refs[0].ID, "depends_on_id": refs[1].ID, "type": kind, "status": "added"})
+	}
+	fmt.Printf("✓ Linked: %s depends on %s (%s)\n", refs[0].ID, refs[1].ID, kind)
+	return nil
 }

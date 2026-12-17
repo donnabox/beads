@@ -447,3 +447,18 @@ func TestStdlibReadsCatalog(t *testing.T) {
 		}
 	}
 }
+
+func TestStdlibLinkInstallation(t *testing.T) {
+	cat, err := StdlibLinks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	op := cat.Op("stdlib/relationship/create")
+	if len(cat.Ops()) != 9 || op == nil || op.Safe || op.CLI != "link create" || op.Param("scope") != nil || !op.Param("type").Required {
+		t.Fatalf("unexpected link %v", op)
+	}
+	reads, err := StdlibReads()
+	if err != nil || reads.Op("stdlib/relationship/create") != nil {
+		t.Fatalf("read installation has writer: %v", err)
+	}
+}

@@ -151,13 +151,35 @@ func TestStdlibReadBinding(t *testing.T) {
 	for _, name := range []string{"query", "count", "search"} {
 		op := cat.Op("stdlib/" + name)
 		raw := bytes.Replace(op.Member, []byte("sys/packages/stdlib/"+name), []byte("sys/packages/alternate/another"), 1)
-		read, err := installedRead(raw, true)
+		read, err := installedCatalogOperation(raw, true)
 		if err != nil || read == nil || read.Path != "sys/packages/alternate/another" {
 			t.Fatalf("%s %v %v", name, read, err)
 		}
 		bad := bytes.ReplaceAll(raw, []byte(op.Revision), []byte("other"))
-		if _, err := installedRead(bad, true); err == nil {
+		if _, err := installedCatalogOperation(bad, true); err == nil {
 			t.Errorf("accepted unverified %s revision", name)
+		}
+	}
+}
+
+func TestStdlibLinkBinding(t *testing.T) {
+	cat, err := bdpcatalog.StdlibLinks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	op := cat.Op("stdlib/relationship/create")
+	raw := bytes.Replace(op.Member, []byte("sys/packages/stdlib/relationship/create"), []byte("sys/packages/actions/42"), 1)
+	binding, err := installedCatalogOperation(raw, true)
+	if err != nil || binding == nil || binding.Path != "sys/packages/actions/42" {
+		t.Fatalf("binding %v %v", binding, err)
+	}
+	for _, bad := range [][]byte{
+		bytes.ReplaceAll(raw, []byte(op.Revision), []byte("other")),
+		bytes.Replace(raw, []byte(`"safe": false`), []byte(`"safe": true`), 1),
+		bytes.Replace(raw, []byte(`"name": "target"`), []byte(`"name": "destination"`), 1),
+	} {
+		if _, err := installedCatalogOperation(bad, true); err == nil {
+			t.Fatal("accepted altered writer")
 		}
 	}
 }

@@ -253,6 +253,15 @@ is invalid. Lexical search ranks matches in string values and returns
 references. Native display fetches those resources with GET. Traversal,
 grouped counts, inline search expansion and semantic search are unavailable.
 
+To enable relationship creation, also set `BD_EXPERIMENTAL_STDLIB_LINKS=1`
+on the server. Native `bd link demo-one demo-two` defaults to `blocks`.
+The projected forms use `bd reflected link create demo-one demo-two --type issue/Blocks`
+or `bd package stdlib relationship create demo-one demo-two --type issue/Blocks`.
+These are alternatives for the same directed edge. Use exact unpinned local
+IDs. This provider supports blocks, related, tracks, parent-child and
+discovered-from. It refuses custom types, nonempty extra fields, explicit
+authorities, metadata and requested edge IDs before mutation.
+
 - `bd show demo-one` and `bd package core show demo-one` use HTTP GET.
   Native multi-ID reads preserve input order and duplicates without promising
   a common snapshot. The disposable provider is unversioned.

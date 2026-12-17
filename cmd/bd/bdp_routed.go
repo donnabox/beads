@@ -68,6 +68,7 @@ type routedProfileRecord struct {
 	// Cache only a discovery hint. Effective limits must be current.
 	HasCoreReads   bool `json:"hasCoreReads,omitempty"`
 	reads          map[string]*coreRead
+	linkPath       string
 	stdlibReads    map[string]string
 	HasStdlibReads bool `json:"hasStdlibReads,omitempty"`
 }
@@ -103,9 +104,16 @@ func discoverRoutedProfile(ctx context.Context, conn *httpclient.Conn, serverURL
 	}
 	rec.Reflect = true
 	for _, m := range o.Value {
-		installed, err := installedRead(m.raw, true)
+		installed, err := installedCatalogOperation(m.raw, true)
 		if err != nil {
 			return rec, err
+		}
+		if installed != nil && installed.Name == "relationship/create" {
+			if rec.linkPath != "" {
+				return rec, fmt.Errorf("ambiguous Stdlib relationship/create installation")
+			}
+			rec.linkPath = installed.Path
+			continue
 		}
 		if installed != nil {
 			if rec.stdlibReads == nil {

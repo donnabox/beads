@@ -120,7 +120,7 @@ func validateDesiredEdgeKind(path string, raw json.RawMessage, source, target wi
 		Edge localRef
 		Type string
 	}
-	if path == desiredDepAdd {
+	if path == desiredDepAdd || path == "stdlib/relationship/create" {
 		var rep struct {
 			ID   localRef
 			Type string

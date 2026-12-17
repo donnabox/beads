@@ -42,6 +42,13 @@ Examples:
 			}
 			return runAsdesiredDependency(rootCtx, t, desiredLink, cmd, args)
 		}
+		if target, ok := bdpNativeTarget(); ok {
+			kind, err := cmd.Flags().GetString("type")
+			if err != nil {
+				return err
+			}
+			return runStdlibLink(rootCtx, target, args, kind)
+		}
 		if usesProxiedServer() {
 			return runLinkProxiedServer(cmd, rootCtx, args)
 		}

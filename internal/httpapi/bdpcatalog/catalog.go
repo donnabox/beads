@@ -170,7 +170,13 @@ var CoreWrites = sync.OnceValues(func() (*Catalog, error) {
 
 // StdlibReads adds the three installed Set 1 reads without changing the
 // independent Core catalog or loading a legacy binding.
-var StdlibReads = sync.OnceValues(func() (*Catalog, error) {
+var StdlibReads = sync.OnceValues(func() (*Catalog, error) { return loadStdlib(false) })
+
+// StdlibLinks explicitly opts into the relationship writer. Enabling the
+// three Stdlib reads alone must never install a new write operation.
+var StdlibLinks = sync.OnceValues(func() (*Catalog, error) { return loadStdlib(true) })
+
+func loadStdlib(links bool) (*Catalog, error) {
 	core, err := CoreWrites()
 	if err != nil {
 		return nil, err
@@ -188,6 +194,9 @@ var StdlibReads = sync.OnceValues(func() (*Catalog, error) {
 	combined.order = nil
 	for _, source := range []*Catalog{core, reads} {
 		for _, op := range source.Ops() {
+			if !links && op.Path == "stdlib/relationship/create" {
+				continue
+			}
 			if combined.ops[op.Path] != nil {
 				return nil, fmt.Errorf("duplicate installation %s", op.Path)
 			}
@@ -196,13 +205,16 @@ var StdlibReads = sync.OnceValues(func() (*Catalog, error) {
 		}
 	}
 	return &combined, nil
-})
+}
 
 // Runtime selects one catalog for binding, validation, dispatch and reflection.
 // Never retry a missing proposed operation through the compatibility catalog.
 func Runtime() (*Catalog, error) {
 	if os.Getenv("BD_EXPERIMENTAL_CORE_WRITES") == "1" {
 		if os.Getenv("BD_EXPERIMENTAL_STDLIB_READS") == "1" {
+			if os.Getenv("BD_EXPERIMENTAL_STDLIB_LINKS") == "1" {
+				return StdlibLinks()
+			}
 			return StdlibReads()
 		}
 		return CoreWrites()
@@ -356,4 +368,25 @@ func loadCatalog(dir fs.FS, pack, prefix string) (*Catalog, error) {
 		}
 	}
 	return c, nil
+}
+
+// DependencyType maps the native link flag to the concrete Issue relationship.
+func DependencyType(kind string) (string, bool) {
+	typ, ok := dependencyTypes[kind]
+	return typ, ok
+}
+
+var dependencyTypes = map[string]string{
+	"blocks": "issue/Blocks", "tracks": "issue/Tracks", "related": "issue/Related",
+	"parent-child": "issue/ParentChild", "discovered-from": "issue/DiscoveredFrom",
+}
+
+// DependencyKind accepts only concrete types handled by the Beads edge editor.
+func DependencyKind(typ string) (string, bool) {
+	for kind, name := range dependencyTypes {
+		if typ == name {
+			return kind, true
+		}
+	}
+	return "", false
 }
