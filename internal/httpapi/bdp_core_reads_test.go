@@ -333,21 +333,6 @@ func TestBDPDiscoveryCollections(t *testing.T) {
 			if status != 200 || json.Unmarshal(raw, &rows) != nil || rows == nil || !strings.Contains(h.Get("Vary"), "Accept") {
 				t.Fatalf("%d %v %s", status, h, raw)
 			}
-			call := "/sys/packages/core/" + kind + "/-/call"
-			code, _, reply := ts.bdpSend(t, "POST", call, `{"arguments":{}}`, nil)
-			var answer struct {
-				CallID  string
-				Outcome struct {
-					Kind  string
-					Value []map[string]any
-				}
-			}
-			if code != 200 || json.Unmarshal(reply, &answer) != nil || answer.CallID == "" || answer.Outcome.Kind != "success" || !reflect.DeepEqual(answer.Outcome.Value, rows) {
-				t.Fatalf("discovery call differs from GET: %d %s", code, reply)
-			}
-			if code, _, _ := ts.bdpSend(t, "POST", call, `{"arguments":{"scope":null}}`, nil); code != 400 {
-				t.Fatalf("scope: %d", code)
-			}
 			if (kind == "types" && len(rows) != 0) || (kind == "operations" && len(rows) != 5) {
 				t.Fatalf("%s: %s", kind, raw)
 			}
@@ -415,16 +400,6 @@ func TestBDPDiscoveryEmpty(t *testing.T) {
 			code, _, body = ts.bdpSend(t, "GET", path, "", map[string]string{"Accept": "application/jsonl"})
 			if code != 200 || len(body) != 0 {
 				t.Fatalf("JSONL: %d %s", code, body)
-			}
-			code, _, body = ts.bdpSend(t, "POST", "/sys/packages/core/"+kind+"/-/call", `{"arguments":{}}`, nil)
-			var reply struct {
-				Outcome struct {
-					Kind  string
-					Value json.RawMessage
-				}
-			}
-			if code != 200 || json.Unmarshal(body, &reply) != nil || reply.Outcome.Kind != "success" || string(reply.Outcome.Value) != "[]" {
-				t.Fatalf("Call: %d %s", code, body)
 			}
 		})
 	}
@@ -495,7 +470,7 @@ func TestBDPCallFormats(t *testing.T) {
 		"core/create": `{"type":"issue/task","body":{"title":"No effect"}}`,
 		"core/update": `{"target":{"id":"bd-1"},"body":{"kind":"merge","value":{"title":"No effect"}}}`,
 		"core/delete": `{"target":{"id":"bd-1"},"dryRun":false}`,
-		"core/list":   `{}`, "core/types": `{}`, "core/operations": `{}`,
+		"core/list":   `{}`,
 	} {
 		code, _, body := post(op, args, "application/jsonl")
 		p := bdpJSON(t, body)

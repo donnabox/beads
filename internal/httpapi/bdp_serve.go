@@ -166,11 +166,6 @@ func (s *Server) bdpMounts() []mount {
 		{pattern: "GET " + BDPMountPath + "/-/types", handler: s.bdpRoute("bdpTypes", s.bdpInstalledCollection("types")), bdpOp: "bdpTypes"},
 		{pattern: "GET " + BDPMountPath + "/-/operations", handler: s.bdpRoute("bdpOperations", s.bdpInstalledCollection("operations")), bdpOp: "bdpOperations"},
 	}
-	for _, kind := range []string{"types", "operations"} {
-		path := bdpPackagePrefix + "core/" + kind
-		name := "bdpCall:" + path
-		out = append(out, mount{pattern: "POST " + BDPMountPath + "/" + path + "/-/call", handler: s.bdpRoute(name, s.bdpDiscoveryCall(kind)), bdpOp: name})
-	}
 	// A Core-only installation must not offer the v0 bridge. Its absence
 	// also tells bd connect to use discovery rather than a v0 project pin.
 	if bdpCatalog().Pack != "core" {

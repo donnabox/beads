@@ -1111,6 +1111,25 @@ jobs:
             done
           done
 
+      # Run the native v0 control independently of the BDP proof above.
+      # The matrix includes expected refusals and pending behavior observations.
+      - name: Verify the native v0 HTTP front door
+        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/native-v0.log"
+          bazel test //backend/http:http_test --config=ci ${BAZEL_SOLE_RUN:+"$BAZEL_SOLE_RUN"} ${BAZEL_FRESH:+"$BAZEL_FRESH"} \
+            --test_env=BEADS_TEST_PROTOCOL=v0 --test_env=BEADS_TEST_SKIP= \
+            --test_env=BEADS_TEST_EMBEDDED_DOLT=1 --test_env=BEADS_HTTP_TEST_REQUIRED=1 \
+            --test_filter='^TestE2E_ConnectFrontDoorMatrixPart[1-4]$' --test_timeout=1800 --test_output=all 2>&1 | tee "$log"
+          if grep -q -- '--- SKIP: TestE2E_ConnectFrontDoorMatrixPart' "$log"; then exit 1; fi
+          for part in 1 2 3 4; do
+            grep -Fq -- "--- PASS: TestE2E_ConnectFrontDoorMatrixPart$part (" "$log"
+          done
+          cases=$(sed -nE 's@.*--- PASS: TestE2E_ConnectFrontDoorMatrixPart[1-4]/([^ /]+) .*@\1@p' "$log" | sort -u | wc -l)
+          echo "Distinct native v0 HTTP cases: $cases"
+          test "$cases" -ge 248
+
       - name: Check live reflected operations against the pinned proposed package
         if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
         run: |

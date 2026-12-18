@@ -452,31 +452,6 @@ func bdpInstalledItems(kind string) []json.RawMessage {
 	return items
 }
 
-// The intrinsic operations have fixed addresses even in an empty scope.
-// They are not installations and must not populate their own result.
-func (s *Server) bdpDiscoveryCall(kind string) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		req, ok := s.bdpReadCallEnvelope(w, r, maxBDPCallBodyBytes, true)
-		if !ok {
-			return
-		}
-		if len(req.Arguments) != 0 {
-			s.failBDP(w, r, "invalid-parameter", kind+" takes no arguments")
-			return
-		}
-		if req.IdempotencyKey != "" {
-			s.failBDPUnsupported(w, r, "idempotencyKey is not supported by this operation")
-			return
-		}
-		w.Header().Add("Vary", "Accept")
-		if bdpCollectionFormat(r.Header.Values("Accept"), "application/json") == "" {
-			s.failBDP(w, r, "not-acceptable", kind+" Call offers application/json")
-			return
-		}
-		s.bdpAnswer(w, r, req, bdpInstalledItems(kind), nil)
-	}
-}
-
 func (s *Server) bdpInstalledCollection(kind string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Add("Vary", "Accept")

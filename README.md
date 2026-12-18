@@ -249,10 +249,9 @@ descriptors through `GET /-/types` and `GET /-/operations`. These reads
 also appear under `bd package core` and `bd reflected`. Local and v0
 `bd types` still list issue types. The service returns an array even when
 empty, or one descriptor per line for `Accept: application/jsonl`.
-The equivalent intrinsic Calls use `sys/packages/core/types` and
-`sys/packages/core/operations` with `{"arguments":{}}`. The intrinsic
-reads work independently of the installed package inventory. A schema
-definition alone does not install a type. This unversioned profile offers
+Discovery uses GET only in RC6, independently of the installed package
+inventory. A schema definition alone does not install a type.
+This unversioned profile offers
 no durable retry protection and rejects idempotency keys before dispatch.
 
 To add the experimental Stdlib reads, set `BD_EXPERIMENTAL_STDLIB_READS=1`

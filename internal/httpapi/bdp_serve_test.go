@@ -350,7 +350,7 @@ func TestBDPBasisDiscoveryAuth(t *testing.T) {
 				t.Errorf("anonymous GET %s%s: %d", base, path, code)
 			}
 		}
-		for _, path := range []string{"/bd-1", "/-/list", "/-/types", "/-/operations", "/sys/packages/core/show", "/sys/packages/core/create/-/call", "/sys/packages/core/types/-/call"} {
+		for _, path := range []string{"/bd-1", "/-/list", "/-/types", "/-/operations", "/sys/packages/core/show", "/sys/packages/core/create/-/call"} {
 			method := http.MethodGet
 			if strings.HasSuffix(path, "/-/call") {
 				method = http.MethodPost
