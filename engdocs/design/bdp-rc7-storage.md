@@ -374,12 +374,26 @@ Use the package's remember operation to allocate a new ID or upsert the requeste
 
 The Rust PostgreSQL reference provider at `0a5c0eaa` is a useful comparison point. It uses an append-only resources table with (scope, id, rev) lookup and ordinal indexes for current state and feed reads. Bead properties and metadata use JSONB. A scope-wide transaction advisory lock coordinates writes. The reference store can materialize type and reference indexes differently from Dolt. The provider derives an edge index. The HTTP graph path separately evaluates visible relationship documents. A separate Issue sync example has a mutable Issue table and dedicated links. Its behavior does not establish generic storage conformance.
 
-The supplemental identity exercise passed 82 of 82 checks on fresh PostgreSQL and in-memory instances at that candidate. This covered the earlier false type guards, missing declared ancestry and two spurious cycle failures. Filesystem received four focused in-process replay cases. These results establish neither restart behavior nor the proposed new storage models. Pinned graph views, dangling endpoint display and caller evidence retention still need explicit policy.
+### What the candidate demonstrated
 
-### Proposed reference implementation changes
+Against the frozen BDP spec at `57f0fbef`, the supplemental HTTP identity exercise passed 82 of 82 checks on each fresh PostgreSQL and in-memory service. This covered the earlier false type guards, missing declared ancestry and two spurious cycle failures. Four additional cases per store checked create, GET, keyed replay and GET across those two providers and the unversioned filesystem provider. Filesystem received only those four cases. The results cover in-process HTTP behavior. Direct SQL, restart safety and the proposed RC7 model require separate qualification.
 
-1. Resolve installed names once, retain the immutable authority URI and relative type name, and derive the same declared ancestry for direct SQL, guards and HTTP. Confirm authority equality across rebinding. Preserve or explicitly refuse unrepresentable older identities.
-2. Keep the complete logical JSON body authoritative for this greenfield store. Project title or other search fields when useful. Compare with Beads through logical representations. Test independent metadata edits and full caller evidence with basis and inception.
-3. Extract declared reference occurrences, replace all rows by owner and compare a fresh rebuild with incremental updates. Keep URI, foreign, pinned and ordinary JSON cases distinct. Exercise both indexed and HTTP traversal, including inverse queries.
-4. Implement source-owned dependency values, compare old and current source revisions, and test mixed-family constraints under two independent writers. Preserve scope serialization until an alternative proves the same guarantees.
-5. Reuse one behavioral corpus across PostgreSQL, an isolated Dolt reference store and Beads OSS. Grade unsupported capabilities, open semantic questions and measured passes separately. Keep release scoring independent of these experiments.
+| Area | Installed HTTP path | Direct PostgreSQL path |
+| --- | --- | --- |
+| Type membership | Uses reflected ancestry, including guard evaluation on the locked head. Automatic lookup remains incomplete for reserved package names. | Still infers ancestry from a path prefix. |
+| Authority | Omitting a type edit keeps the existing type. Pinned write authorities are explicitly refused. | Legacy scope and ID columns cannot represent a separate authority revision. A direct write can lose that pin. |
+| References | Installed writes recognize local relationship shapes. HTTP graph scans visible documents independently. | Native writes also infer top-level references from JSON. The index holds local adjacency. A walk stops at a foreign target. |
+
+The candidate replaces an owner's rows across shape changes. Neither path records every declared reference occurrence. Retiring an endpoint can remove adjacency while leaving a visible relationship document. Compare the same visible subset on both paths before drawing conclusions about consistency. Pinned graph views, dangling endpoint display and caller evidence retention remain policy questions.
+
+### First isolated experiments, in order
+
+1. Resolve explicit TypeRefs, exact installed IDs and visible type shorthand against one catalog generation. Test two mounts of one definition, a hidden candidate, conflicting imported closures, a rebind and a retry. Use complete case-sensitive segments and deduplicate by immutable authority URI and relative member path.
+2. Share declared ancestry across direct predicates, HTTP reads and locked write guards. Reject unrepresentable authority pins before mutation. Check a false prefix, an unrelated spelling with a declared parent and a different authority revision.
+3. Compare schema-directed scans, owner-replaced occurrence tuples and a clean rebuild. Exercise repeated positions, URI and foreign targets, pins, ordinary JSON, both traversal directions, edits, retirement and rollback. Compare the corresponding visible HTTP relationships.
+
+### Subsequent design work
+
+Keep the full logical JSON body authoritative for the reference store and project search fields as useful. Compare representations with Beads, including metadata-only edits, caller evidence, basis and inception. Once the Issue and Memory designs are settled, test source-owned dependencies, old and current revisions and mixed-family constraints with two independent writers. Preserve scope serialization until an alternative proves equivalent.
+
+Reuse one behavioral corpus across PostgreSQL, an isolated Dolt reference store and Beads OSS. Report unsupported capabilities, open semantic questions and measured passes separately. Keep experimental results separate from release scoring.
