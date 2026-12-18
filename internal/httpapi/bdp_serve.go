@@ -159,28 +159,9 @@ func (s *Server) bdpMounts() []mount {
 		{pattern: "GET " + BDPMountPath + "/{$}", handler: discovery, bdpOp: "bdpDiscovery"},
 		{pattern: "GET " + BDPMountPath + "/sys/capabilities", handler: s.bdpRoute("bdpGetCapabilities", s.bdpCapabilities), bdpOp: "bdpGetCapabilities"},
 		{pattern: "POST " + BDPMountPath + "/" + bdpReflectCall + "/-/call", handler: s.bdpRoute("bdpReflect", s.bdpReflect), bdpOp: "bdpReflect"},
-		{pattern: "GET " + BDPMountPath + bdpChangesPath, handler: s.bdpRoute("bdpGetChanges", s.bdpChangesDescriptor), bdpOp: "bdpGetChanges"},
-		{pattern: "GET " + BDPMountPath + bdpChangesPullPath, handler: s.bdpStreamRoute("bdpPull", s.bdpChanges), bdpOp: "bdpPull"},
-		// Core's primitives over bd's issues (bdp_core.go, bdp_bulk.go).
-		// enumerate is Core's listing at the scope root since
-		// gastownhall/bdp#819; its channels are pulled under
-		// sys/enumerations/. A POST enumerate is the selection spilled into a
-		// body, which this scope does not advertise (bodyFormSpill), so it is
-		// refused as an over-budget selection.
-		{pattern: "GET " + BDPMountPath + "/-/enumerate", handler: s.bdpRoute("bdpEnumerate", s.bdpEnumerate), bdpOp: "bdpEnumerate"},
-		{pattern: "POST " + BDPMountPath + "/-/enumerate", handler: s.bdpRoute("bdpEnumerate", s.bdpNoSpill), bdpOp: "bdpEnumerate"},
-		{pattern: "GET " + BDPMountPath + "/" + bdpEnumerationsPrefix + "{token}/-/pull", handler: s.bdpRoute("bdpPull", s.bdpEnumerationPull), bdpOp: "bdpPull"},
-		{pattern: "POST " + BDPMountPath + "/-/create", handler: s.bdpRoute("bdpCreate", s.bdpCreate), bdpOp: "bdpCreate"},
-		{pattern: "GET " + BDPMountPath + "/-/export", handler: s.bdpRoute("bdpExport", s.bdpExport), bdpOp: "bdpExport"},
-		{pattern: "POST " + BDPMountPath + "/-/import", handler: s.bdpRoute("bdpImport", s.bdpImport), bdpOp: "bdpImport"},
 		// show, on a one-segment id: an issue. Any other GET falls through to
 		// the unrouted answer below.
 		{pattern: "GET " + BDPMountPath + "/{id}", handler: s.bdpRoute("bdpShow", s.bdpShow), bdpOp: "bdpShow"},
-		// The resource-level writes, on any id: an issue's is served, and a
-		// system resource's or another path's refused (bdpNonIssueWrite).
-		{pattern: "PUT " + BDPMountPath + "/", handler: s.bdpRoute("bdpPut", s.bdpPut), bdpOp: "bdpPut"},
-		{pattern: "PATCH " + BDPMountPath + "/", handler: s.bdpRoute("bdpPatch", s.bdpPatch), bdpOp: "bdpPatch"},
-		{pattern: "DELETE " + BDPMountPath + "/", handler: s.bdpRoute("bdpDelete", s.bdpDelete), bdpOp: "bdpDelete"},
 		{pattern: "GET " + BDPMountPath + "/-/list", handler: s.bdpRoute("bdpList", s.bdpProtocolList), bdpOp: "bdpList"},
 		{pattern: "GET " + BDPMountPath + "/-/types", handler: s.bdpRoute("bdpTypes", s.bdpInstalledCollection("types")), bdpOp: "bdpTypes"},
 		{pattern: "GET " + BDPMountPath + "/-/operations", handler: s.bdpRoute("bdpOperations", s.bdpInstalledCollection("operations")), bdpOp: "bdpOperations"},
@@ -194,6 +175,38 @@ func (s *Server) bdpMounts() []mount {
 	// also tells bd connect to use discovery rather than a v0 project pin.
 	if bdpCatalog().Pack != "core" {
 		out = append(out, mount{pattern: "POST " + BDPMountPath + "/" + bdpCallPrefix + "{op}/-/call", handler: s.bdpRoute("bdpCall", s.bdpCall), bdpOp: "bdpCall"})
+		out = append(out, []mount{
+			{pattern: "GET " + BDPMountPath + bdpChangesPath, handler: s.bdpRoute("bdpGetChanges", s.bdpChangesDescriptor), bdpOp: "bdpGetChanges"},
+			{pattern: "GET " + BDPMountPath + bdpChangesPullPath, handler: s.bdpStreamRoute("bdpPull", s.bdpChanges), bdpOp: "bdpPull"},
+			// Core's primitives over bd's issues (bdp_core.go, bdp_bulk.go).
+			// enumerate is Core's listing at the scope root since
+			// gastownhall/bdp#819; its channels are pulled under
+			// sys/enumerations/. A POST enumerate is the selection spilled into a
+			// body, which this scope does not advertise (bodyFormSpill), so it is
+			// refused as an over-budget selection.
+			{pattern: "GET " + BDPMountPath + "/-/enumerate", handler: s.bdpRoute("bdpEnumerate", s.bdpEnumerate), bdpOp: "bdpEnumerate"},
+			{pattern: "POST " + BDPMountPath + "/-/enumerate", handler: s.bdpRoute("bdpEnumerate", s.bdpNoSpill), bdpOp: "bdpEnumerate"},
+			{pattern: "GET " + BDPMountPath + "/" + bdpEnumerationsPrefix + "{token}/-/pull", handler: s.bdpRoute("bdpPull", s.bdpEnumerationPull), bdpOp: "bdpPull"},
+			{pattern: "POST " + BDPMountPath + "/-/create", handler: s.bdpRoute("bdpCreate", s.bdpCreate), bdpOp: "bdpCreate"},
+			{pattern: "GET " + BDPMountPath + "/-/export", handler: s.bdpRoute("bdpExport", s.bdpExport), bdpOp: "bdpExport"},
+			{pattern: "POST " + BDPMountPath + "/-/import", handler: s.bdpRoute("bdpImport", s.bdpImport), bdpOp: "bdpImport"},
+			// The resource-level writes, on any id: an issue's is served, and a
+			// system resource's or another path's refused (bdpNonIssueWrite).
+			{pattern: "PUT " + BDPMountPath + "/", handler: s.bdpRoute("bdpPut", s.bdpPut), bdpOp: "bdpPut"},
+			{pattern: "PATCH " + BDPMountPath + "/", handler: s.bdpRoute("bdpPatch", s.bdpPatch), bdpOp: "bdpPatch"},
+			{pattern: "DELETE " + BDPMountPath + "/", handler: s.bdpRoute("bdpDelete", s.bdpDelete), bdpOp: "bdpDelete"},
+		}...)
+	} else {
+		// These optional Basis primitives are absent from the capabilities
+		// document. Never accept a legacy import on an RC6 connection.
+		for _, route := range []struct{ method, action, op string }{
+			{"GET", "changes", "bdpChanges"},
+			{"GET", "export", "bdpExport"},
+			{"POST", "import", "bdpImport"},
+		} {
+			out = append(out, mount{pattern: route.method + " " + BDPMountPath + "/-/" + route.action,
+				bdpOp: route.op, handler: s.bdpRoute(route.op, s.bdpAbsentPrimitive(route.action))})
+		}
 	}
 	// The catalog's operations this build serves (bdp_packages.go).
 	out = append(out, s.bdpPackageMounts()...)
@@ -210,7 +223,11 @@ func (s *Server) bdpRoute(op string, h http.HandlerFunc) http.Handler {
 		ctx, cancel := context.WithTimeout(r.Context(), requestDeadline)
 		defer cancel()
 		r = r.WithContext(ctx)
-		if s.auth != nil && !s.credentialAccepted(r, rec) {
+		// Protocol §4.1 publishes only the descriptor and capabilities.
+		// Keep bearer checks on all data, declarations and Calls, and
+		// preserve the legacy profile's authenticated discovery.
+		public := (op == "bdpDiscovery" || op == "bdpGetCapabilities") && bdpCatalog().Pack == "core"
+		if s.auth != nil && !public && !s.credentialAccepted(r, rec) {
 			s.failBDP(w, r, "unauthenticated", "")
 			return
 		}
@@ -258,24 +275,27 @@ type bdpDiscoveryDoc struct {
 // service does not offer it: no OpenAPI document (`serviceDesc`) yet.
 type bdpServiceLinks struct {
 	ServiceMeta string `json:"serviceMeta"`
-	Changes     string `json:"changes"`
+	Changes     string `json:"changes,omitempty"`
 }
 
 func (s *Server) bdpDiscovery(w http.ResponseWriter, r *http.Request) {
 	base := bdpBase(r)
 	meta := base + "/sys/capabilities"
-	changes := base + bdpChangesPath
-	w.Header().Set("Link", "<"+meta+`>; rel="service-meta", <`+changes+`>; rel="tag:bdp.dev,2026:rel/changes"`)
+	links := bdpServiceLinks{ServiceMeta: meta}
+	link := "<" + meta + `>; rel="service-meta"`
 	revision := bdpSpecRevision
-	if bdpCatalog().Pack == "core" {
-		// The split profile uses the source pinned in bdpcatalog/core/PIN.
-		revision = bdpCatalog().Commit
+	if cat := bdpCatalog(); cat.Pack == "core" {
+		revision = cat.Commit
+	} else {
+		links.Changes = base + bdpChangesPath
+		link += `, <` + links.Changes + `>; rel="tag:bdp.dev,2026:rel/changes"`
 	}
+	w.Header().Set("Link", link)
 	writeJSON(w, bdpDiscoveryDoc{
 		Version:  bdpVersion,
 		Revision: revision,
 		Base:     base,
-		Links:    bdpServiceLinks{ServiceMeta: meta, Changes: changes},
+		Links:    links,
 	})
 }
 
@@ -432,6 +452,12 @@ func (s *Server) bdpNoSpill(w http.ResponseWriter, r *http.Request) {
 	s.failBDP(w, r, "request-too-large", "enumerate: this scope does not take the selection in a body (no bodyFormSpill); send it on GET")
 }
 
+func (s *Server) bdpAbsentPrimitive(name string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		s.failBDPUnsupported(w, r, name+": this scope does not offer it (see /sys/capabilities)")
+	}
+}
+
 // bdpNotOffered answers a Core primitive this scope does not advertise in
 // /sys/capabilities: capability-not-supported (405), naming the primitive.
 func (s *Server) bdpNotOffered(primitive string) http.HandlerFunc {
@@ -450,6 +476,10 @@ func (s *Server) bdpNotOffered(primitive string) http.HandlerFunc {
 func (s *Server) bdpUnrouted(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet && bdpFencedAction(r.URL.EscapedPath()) == "revisions" {
 		requestInfo(r.Context()).op = "bdpRevisions"
+		if bdpCatalog().Pack == "core" {
+			s.bdpAbsentPrimitive("revisions")(w, r)
+			return
+		}
 		s.bdpNotOffered("revisions")(w, r)
 		return
 	}

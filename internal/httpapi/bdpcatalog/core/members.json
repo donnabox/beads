@@ -4,11 +4,11 @@
       "id": "sys/packages/core/create",
       "rev": "3cba332cfb16603cc965bd49fcd5eb4846c8948c"
     },
-    "type": "package/Operation",
+    "type": "Operation",
     "storageClass": "intrinsic",
     "authority": {
       "scope": "uri",
-      "id": "urn:beads:rc6:package",
+      "id": "https://pkg.gastownhall.dev/model",
       "rev": "3cba332cfb16603cc965bd49fcd5eb4846c8948c"
     },
     "body": {
@@ -104,11 +104,11 @@
       "id": "sys/packages/core/update",
       "rev": "3cba332cfb16603cc965bd49fcd5eb4846c8948c"
     },
-    "type": "package/Operation",
+    "type": "Operation",
     "storageClass": "intrinsic",
     "authority": {
       "scope": "uri",
-      "id": "urn:beads:rc6:package",
+      "id": "https://pkg.gastownhall.dev/model",
       "rev": "3cba332cfb16603cc965bd49fcd5eb4846c8948c"
     },
     "body": {
@@ -240,11 +240,11 @@
       "id": "sys/packages/core/delete",
       "rev": "3cba332cfb16603cc965bd49fcd5eb4846c8948c"
     },
-    "type": "package/Operation",
+    "type": "Operation",
     "storageClass": "intrinsic",
     "authority": {
       "scope": "uri",
-      "id": "urn:beads:rc6:package",
+      "id": "https://pkg.gastownhall.dev/model",
       "rev": "3cba332cfb16603cc965bd49fcd5eb4846c8948c"
     },
     "body": {
@@ -350,11 +350,11 @@
       "id": "sys/packages/core/show",
       "rev": "3cba332cfb16603cc965bd49fcd5eb4846c8948c"
     },
-    "type": "package/Operation",
+    "type": "Operation",
     "storageClass": "intrinsic",
     "authority": {
       "scope": "uri",
-      "id": "urn:beads:rc6:package",
+      "id": "https://pkg.gastownhall.dev/model",
       "rev": "3cba332cfb16603cc965bd49fcd5eb4846c8948c"
     },
     "body": {
@@ -415,11 +415,11 @@
       "id": "sys/packages/core/list",
       "rev": "3cba332cfb16603cc965bd49fcd5eb4846c8948c"
     },
-    "type": "package/Operation",
+    "type": "Operation",
     "storageClass": "intrinsic",
     "authority": {
       "scope": "uri",
-      "id": "urn:beads:rc6:package",
+      "id": "https://pkg.gastownhall.dev/model",
       "rev": "3cba332cfb16603cc965bd49fcd5eb4846c8948c"
     },
     "body": {

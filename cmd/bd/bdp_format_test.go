@@ -208,13 +208,19 @@ func TestFormatBackupFraming(t *testing.T) {
 	const begin = `{"kind":"export-begin","scope":"/","cursor":"c"}` + "\n"
 	const end = `{"kind":"export-end","count":0}` + "\n"
 	for name, stream := range map[string]string{
-		"missing":      begin,
-		"double begin": begin + begin + end,
-		"double end":   begin + end + end,
-		"trailing":     begin + end + "{}\n",
-		"count":        begin + `{"kind":"export-end","count":1}`,
-		"absent count": begin + `{"kind":"export-end"}`,
-		"null count":   begin + `{"kind":"export-end","count":null}`,
+		"missing":        begin,
+		"missing scope":  `{"kind":"export-begin","cursor":"c"}` + "\n" + end,
+		"missing cursor": `{"kind":"export-begin","scope":"http://h/"}` + "\n" + end,
+		"projected":      strings.Replace(formatFixtureBDP, `"kind":"export-begin"`, `"kind":"export-begin","projected":true`, 1),
+		"blank":          begin + "\n" + end,
+		"invalid UTF-8":  strings.Replace(formatFixtureBDP, "urgent", "\xff", 1),
+		"missing body":   begin + `{"id":{"id":"abc"},"type":"issue/task"}` + "\n" + `{"kind":"export-end","count":1}` + "\n",
+		"double begin":   begin + begin + end,
+		"double end":     begin + end + end,
+		"trailing":       begin + end + "{}\n",
+		"count":          begin + `{"kind":"export-end","count":1}`,
+		"absent count":   begin + `{"kind":"export-end"}`,
+		"null count":     begin + `{"kind":"export-end","count":null}`,
 	} {
 		if out, _, err := bdpToNative(strings.NewReader(stream)); err == nil || len(out) != 0 {
 			t.Errorf("%s: returned %s, %v", name, out, err)

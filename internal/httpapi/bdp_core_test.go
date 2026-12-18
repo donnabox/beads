@@ -763,6 +763,13 @@ func TestBDPExport(t *testing.T) {
 	if end := lines[6]; end["kind"] != "export-end" || end["count"] != float64(5) {
 		t.Errorf("end = %v", end)
 	}
+	for _, accept := range []string{"text/plain", "application/jsonl;q=0, */*;q=1"} {
+		code, _, body := ts.bdpSend(t, http.MethodGet, "/-/export", "", map[string]string{"Accept": accept})
+		bdpExpect(t, "export with "+accept, code, body, http.StatusNotAcceptable, "not-acceptable")
+	}
+	if code, _, _ := ts.bdpSend(t, http.MethodGet, "/-/export?where=%zz", "", nil); code != 400 {
+		t.Errorf("invalid export encoding: %d", code)
+	}
 	where := url.QueryEscape(`[{"kind":"is-type","type":{"type":"issue/task"},"match":"exact"}]`)
 	_, _, raw = ts.bdpSend(t, http.MethodGet, "/-/export?where="+where, "", nil)
 	lines = bdpLines(t, raw)
@@ -852,11 +859,14 @@ func TestBDPImportRefusesABrokenStream(t *testing.T) {
 	begin := `{"kind":"export-begin","scope":"http://x/v-bdp","cursor":"0"}`
 	rec := `{"id":{"id":"bd-1"},"type":"issue/task","body":{"title":"one","status":"open","priority":2}}`
 	for name, stream := range map[string]string{
-		"no begin":     rec + "\n" + `{"kind":"export-end","count":1}`,
-		"no end":       begin + "\n" + rec,
-		"a bad count":  begin + "\n" + rec + "\n" + `{"kind":"export-end","count":2}`,
-		"projected":    `{"kind":"export-begin","scope":"http://x/v-bdp","cursor":"0","projected":true}` + "\n" + rec + "\n" + `{"kind":"export-end","count":1}`,
-		"a second end": begin + "\n" + `{"kind":"export-end","count":0}` + "\n" + `{"kind":"export-end","count":1}`,
+		"missing cursor":    `{"kind":"export-begin","scope":"http://x/"}` + "\n" + rec + "\n" + `{"kind":"export-end","count":1}` + "\n",
+		"duplicate count":   begin + "\n" + rec + "\n" + `{"kind":"export-end","count":0,"count":1}` + "\n",
+		"invalid projected": `{"kind":"export-begin","scope":"http://x/","cursor":"0","projected":"true"}` + "\n" + rec + "\n" + `{"kind":"export-end","count":1}` + "\n",
+		"no begin":          rec + "\n" + `{"kind":"export-end","count":1}`,
+		"no end":            begin + "\n" + rec,
+		"a bad count":       begin + "\n" + rec + "\n" + `{"kind":"export-end","count":2}`,
+		"projected":         `{"kind":"export-begin","scope":"http://x/v-bdp","cursor":"0","projected":true}` + "\n" + rec + "\n" + `{"kind":"export-end","count":1}`,
+		"a second end":      begin + "\n" + `{"kind":"export-end","count":0}` + "\n" + `{"kind":"export-end","count":1}`,
 	} {
 		status, _, raw := ts.bdpSend(t, http.MethodPost, "/-/import", stream, jsonl)
 		bdpExpect(t, "import with "+name, status, raw, http.StatusBadRequest, "invalid-parameter")
@@ -868,6 +878,16 @@ func TestBDPImportRefusesABrokenStream(t *testing.T) {
 	for _, q := range []string{"fromOrdinal=2", "idRoot=x", "frob=1"} {
 		status, _, raw := ts.bdpSend(t, http.MethodPost, "/-/import?"+q, begin, jsonl)
 		bdpExpect(t, "import?"+q, status, raw, http.StatusBadRequest, "invalid-parameter")
+	}
+	valid := begin + "\n" + rec + "\n" + `{"kind":"export-end","count":1}` + "\n"
+	for name, stream := range map[string]string{"blank": begin + "\n\n" + rec + "\n" + `{"kind":"export-end","count":1}` + "\n", "utf8": strings.Replace(valid, "one", "\xff", 1)} {
+		code, _, body := ts.bdpSend(t, http.MethodPost, "/-/import", stream, jsonl)
+		bdpExpect(t, "import "+name, code, body, 400, "malformed-request")
+	}
+	code, _, body := ts.bdpSend(t, http.MethodPost, "/-/import", valid, map[string]string{"Content-Type": "application/jsonl", "Accept": "application/json;q=0, */*"})
+	bdpExpect(t, "unacceptable import", code, body, 406, "not-acceptable")
+	if code, _, _ := ts.bdpSend(t, http.MethodPost, "/-/import?dryRun=%zz", valid, jsonl); code != 400 {
+		t.Errorf("invalid import encoding: %d", code)
 	}
 	if len(m.imports) != 0 {
 		t.Errorf("a refused import wrote %d batches", len(m.imports))

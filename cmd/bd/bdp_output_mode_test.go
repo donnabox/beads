@@ -34,7 +34,7 @@ const (
 	outModeAck      = `{"acceptedThrough":1,"credit":10,"results":[{"kind":"accepted","ordinal":1}],"complete":true,"tallies":{"imported":1,"skipped":0,"conflicts":[]}}`
 	outModeQuery    = `{"initial":[` + readsRow + `]}`
 	outModeRows     = `{"items":[` + readsRow + `]}`
-	outModeStream   = `{"kind":"export-begin","scope":"/","cursor":"c1"}` + "\n" + `{"id":{"id":"a","rev":"r1"},"type":"issue/task","body":{"title":"T"}}` + "\n" + `{"kind":"export-end","count":1}` + "\n"
+	outModeStream   = `{"kind":"export-begin","scope":"http://service.invalid/","cursor":"c1"}` + "\n" + `{"id":{"id":"a","rev":"r1"},"type":"issue/task","body":{"title":"T"}}` + "\n" + `{"kind":"export-end","count":1}` + "\n"
 )
 
 const outModeCore = `{"call":{},"pull":{},"get":{},"put":{},"create":{},"patch":{"ifRevision":true,"precondition":true},` +

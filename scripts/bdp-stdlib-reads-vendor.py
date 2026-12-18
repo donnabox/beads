@@ -1,7 +1,7 @@
 """Build the experimental Beads read installation from the pinned Set 1 output.
 
 Run with Python 3.11 and PyYAML 6.0.5, passing the directory emitted by
-gastownhall/bdp scripts/set1/build.py at 02486238b82b9c41fe9bc6a6de13597902feda11.
+gastownhall/bdp scripts/set1/build.py at 57f0fbefa703bc54e99109b379be9ee2859a0dbf.
 The provider chooses its own local IDs. Clients must discover those IDs.
 """
 import hashlib
@@ -13,7 +13,7 @@ import yaml
 
 source = Path(sys.argv[1])
 output = Path(__file__).resolve().parents[1] / "internal/httpapi/bdpcatalog/reads"
-pin = "122dfdcda66e97a8bf6b08bd93fe56d48bb733b678cf65700cb52180be4aae8a"
+pin = "ffe88c925bb27c6fea20246383f27ad609c5f91cc6bb3601a130467fcef00679"
 
 
 def checked(name, digest):
@@ -25,6 +25,9 @@ def checked(name, digest):
 
 manifest = json.loads(checked("manifest.json", pin))
 rev = manifest["bdp"]
+model_authority = manifest["authorities"]["model"]
+if model_authority != {"scope": "uri", "id": "https://pkg.gastownhall.dev/model", "rev": rev}:
+    raise ValueError("unexpected Model authority")
 
 
 def read(name):
@@ -99,8 +102,8 @@ for name in sorted(expected):
             "responseFormat": op["responseFormat"],
             "signature": {"parameters": params, "success": shape(success)}}
     members.append({"id": {"id": "sys/packages/" + path, "rev": rev},
-                    "type": "package/Operation", "storageClass": "intrinsic",
-                    "authority": {"scope": "uri", "id": "urn:beads:rc6:package", "rev": rev},
+                    "type": "Operation", "storageClass": "intrinsic",
+                    "authority": model_authority,
                     "body": body, "metadata": {"extern": {"cli": decl["$metadata"]["extern.cli"]}}})
 
 # The Go validator already enforces integral values for type integer.

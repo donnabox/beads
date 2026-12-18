@@ -9,6 +9,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 	"github.com/steveyegge/beads/internal/bdproute"
@@ -229,6 +230,9 @@ func nativeToBDP(r io.Reader, filtered bool) (stream []byte, notes []string, err
 	line := 0
 	for scanner.Scan() {
 		line++
+		if !utf8.Valid(scanner.Bytes()) {
+			return nil, nil, &bdpRecordError{line, "not valid UTF-8"}
+		}
 		text := bytes.TrimSpace(scanner.Bytes())
 		if len(text) == 0 {
 			continue
@@ -474,9 +478,12 @@ func bdpToNative(r io.Reader) (native []byte, notes []string, err error) {
 	begun, ended := false, false
 	for scanner.Scan() {
 		line++
+		if !utf8.Valid(scanner.Bytes()) {
+			return nil, nil, &bdpRecordError{line, "not valid UTF-8"}
+		}
 		text := bytes.TrimSpace(scanner.Bytes())
 		if len(text) == 0 {
-			continue
+			return nil, nil, &bdpRecordError{line, "blank line in BDP export"}
 		}
 		if ended {
 			return nil, nil, &bdpRecordError{line, "record after export-end"}
@@ -491,6 +498,17 @@ func bdpToNative(r io.Reader) (native []byte, notes []string, err error) {
 		if !begun {
 			if frame.Kind != "export-begin" {
 				return nil, nil, &bdpRecordError{line, "a BDP stream starts with an export-begin record"}
+			}
+			var begin struct {
+				Scope     string          `json:"scope"`
+				Cursor    *string         `json:"cursor"`
+				Projected json.RawMessage `json:"projected"`
+			}
+			if err := json.Unmarshal(text, &begin); err != nil || begin.Scope == "" || begin.Cursor == nil {
+				return nil, nil, &bdpRecordError{line, "export-begin must identify the scope and snapshot cursor"}
+			}
+			if begin.Projected != nil && string(begin.Projected) != "false" {
+				return nil, nil, &bdpRecordError{line, "a projected BDP export cannot restore whole resources"}
 			}
 			begun = true
 			continue
@@ -512,6 +530,9 @@ func bdpToNative(r io.Reader) (native []byte, notes []string, err error) {
 		}
 		if res.Retired {
 			return nil, nil, &bdpRecordError{line, fmt.Sprintf("%s is a removed resource, which bd's own format has no record for", res.ID.ID)}
+		}
+		if res.Body == nil {
+			return nil, nil, &bdpRecordError{line, "expected a whole resource with a body"}
 		}
 		typ := res.typeName()
 		_, hasSource := res.Body["source"]

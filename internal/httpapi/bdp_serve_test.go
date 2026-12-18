@@ -339,3 +339,25 @@ func TestBDPProposedReflectedBindings(t *testing.T) {
 		t.Error("expected a group and an unavailable local command")
 	}
 }
+
+func TestBDPBasisDiscoveryAuth(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_CORE_WRITES", "1")
+	auth, _, _ := newAuthForTest(t, "good-token\n")
+	ts := newTestServer(t, Config{Protocol: ServeProtocolBDP, Auth: auth})
+	for _, base := range []string{"", BDPMountPath} {
+		for _, path := range []string{"/", "/sys/capabilities"} {
+			if code, _, _ := ts.bdpDo(t, http.MethodGet, base+path, ""); code != 200 {
+				t.Errorf("anonymous GET %s%s: %d", base, path, code)
+			}
+		}
+		for _, path := range []string{"/bd-1", "/-/list", "/-/types", "/-/operations", "/sys/packages/core/show", "/sys/packages/core/create/-/call", "/sys/packages/core/types/-/call"} {
+			method := http.MethodGet
+			if strings.HasSuffix(path, "/-/call") {
+				method = http.MethodPost
+			}
+			if code, _, p := ts.bdpDo(t, method, base+path, ""); code != 401 || p["code"] != "unauthenticated" {
+				t.Errorf("%s %s%s: %d %v", method, base, path, code, p)
+			}
+		}
+	}
+}

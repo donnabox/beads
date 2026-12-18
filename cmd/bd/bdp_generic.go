@@ -476,8 +476,12 @@ func (ws *bdpWorkspace) callOp(ctx context.Context, op string, args []wire.CallA
 	missingOK := policy != rejectMissing && ws.out == ""
 	path := wire.PackagesPath + op
 	call := ws.conn.CallAs
-	if path == ws.rec.stdlibReads["count"] || path == ws.rec.stdlibReads["search"] {
-		call = ws.conn.CallUnkeyed
+	for _, name := range []string{"count", "search"} {
+		if id := ws.rec.stdlibReads[name]; id != "" && op == strings.TrimPrefix(id, wire.PackagesPath) {
+			path = id
+			call = ws.conn.CallUnkeyed
+			break
+		}
 	}
 	res, cerr := call(ctx, path, args, ws.caller)
 	if cerr != nil {

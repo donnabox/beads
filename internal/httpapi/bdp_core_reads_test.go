@@ -429,3 +429,108 @@ func TestBDPDiscoveryEmpty(t *testing.T) {
 		})
 	}
 }
+
+func TestBDPUnadvertisedBasis(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_CORE_WRITES", "1")
+	t.Setenv("BD_EXPERIMENTAL_STDLIB_READS", "1")
+	ts := bdpCoreServer(t, newBDPMemStore(bdpSampleIssues()...))
+	for _, prefix := range []string{"", BDPMountPath} {
+		code, headers, doc := ts.bdpDo(t, "GET", prefix+"/", "")
+		if code != 200 || doc["links"].(map[string]any)["changes"] != nil || strings.Contains(headers.Get("Link"), "changes") {
+			t.Fatalf("discovery %s: %d %v %v", prefix, code, headers, doc)
+		}
+		code, _, caps := ts.bdpDo(t, "GET", prefix+"/sys/capabilities", "")
+		basis := caps["body"].(map[string]any)["basis"].(map[string]any)
+		if code != 200 || basis["operations"] == nil || basis["types"] == nil {
+			t.Fatalf("missing discovery: %v", caps)
+		}
+		for _, tc := range []struct{ name, method, path string }{
+			{"changes", "GET", "/-/changes"},
+			{"revisions", "GET", "/sys/capabilities/-/revisions"},
+			{"revisions", "GET", "/bd-1/-/revisions"},
+			{"export", "GET", "/-/export"},
+			{"import", "POST", "/-/import?dryRun=true"},
+			{"import", "POST", "/-/import"},
+		} {
+			code, h, problem := ts.bdpDo(t, tc.method, prefix+tc.path, "")
+			if _, ok := basis[tc.name]; ok || code != 501 || h.Get("Content-Type") != "application/problem+json" || problem["status"] != float64(501) || problem["code"] != "capability-not-supported" || problem["outcome"] != nil || problem["callId"] != nil {
+				t.Errorf("%s%s: %d %v %v", prefix, tc.path, code, basis, problem)
+			}
+		}
+		if code, _, problem := ts.bdpDo(t, "GET", prefix+"/sys/unknown", ""); code != 404 || problem["code"] != "resource-not-found" {
+			t.Fatalf("unknown resource: %d %v", code, problem)
+		}
+	}
+}
+
+func TestBDPInvalidArgumentsBeforeUnsupportedKey(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_CORE_WRITES", "1")
+	m := newBDPMemStore()
+	ts := bdpCoreServer(t, m)
+	for _, args := range []string{`{}`, `{"type":42}`, `{"scope":null,"type":"issue/task"}`, `{"type":"issue/task","unknown":true}`} {
+		code, problem := ts.bdpPkgCallRaw(t, "core/create", `{"arguments":`+args+`,"idempotencyKey":"unsupported"}`)
+		if code != 400 || problem["code"] != "invalid-parameter" || problem["callId"] != nil || problem["outcome"] != nil {
+			t.Fatalf("%s: %d %v", args, code, problem)
+		}
+	}
+	if len(m.creates) > 0 {
+		t.Fatal("unbound call reached storage")
+	}
+}
+
+func TestBDPCallFormats(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_CORE_WRITES", "1")
+	t.Setenv("BD_EXPERIMENTAL_STDLIB_READS", "1")
+	m := newBDPMemStore(bdpSampleIssues()...)
+	ts := bdpCoreServer(t, m)
+	post := func(op, args, accept string) (int, string, []byte) {
+		t.Helper()
+		code, h, body := ts.bdpSend(t, "POST", "/sys/packages/"+op+"/-/call", `{"arguments":`+args+`}`, map[string]string{"Accept": accept})
+		if !strings.Contains(h.Get("Vary"), "Accept") {
+			t.Fatalf("missing Vary: Accept on %s: %d %.300s", op, code, body)
+		}
+		return code, h.Get("Content-Type"), body
+	}
+	for op, args := range map[string]string{
+		"core/create": `{"type":"issue/task","body":{"title":"No effect"}}`,
+		"core/update": `{"target":{"id":"bd-1"},"body":{"kind":"merge","value":{"title":"No effect"}}}`,
+		"core/delete": `{"target":{"id":"bd-1"},"dryRun":false}`,
+		"core/list":   `{}`, "core/types": `{}`, "core/operations": `{}`,
+	} {
+		code, _, body := post(op, args, "application/jsonl")
+		p := bdpJSON(t, body)
+		if code != 406 || p["code"] != "not-acceptable" || p["callId"] != nil || p["outcome"] != nil {
+			t.Fatalf("%s: %d %s", op, code, body)
+		}
+	}
+	if len(m.creates)+len(m.updates)+len(m.deletes) != 0 {
+		t.Fatal("unacceptable response format reached storage")
+	}
+	for _, tc := range []struct {
+		args string
+		n    int
+	}{
+		{`{"where":{"kind":"cond","condition":{"kind":"has","field":["body","priority"]}},"limit":2}`, 2},
+		{`{"where":{"kind":"cond","condition":{"kind":"has","field":["body","never-present"]}}}`, 0},
+	} {
+		code, _, body := post("stdlib/query", tc.args, "*/*")
+		if code != 200 {
+			t.Fatal(string(body))
+		}
+		rows := bdpSuccessValue(t, code, bdpJSON(t, body)).([]any)
+		code, typ, stream := post("stdlib/query", tc.args, "application/json;q=0.1, application/jsonl")
+		lines := strings.Split(string(stream), "\n")
+		if code != 200 || typ != "application/jsonl" || len(rows) != tc.n || len(lines) != tc.n+1 {
+			t.Fatalf("%d %s %.300s", code, typ, stream)
+		}
+		for i, row := range rows {
+			if !reflect.DeepEqual(row, bdpJSON(t, []byte(lines[i]))) {
+				t.Fatalf("item %d differs", i)
+			}
+		}
+		tail := bdpJSON(t, []byte(lines[tc.n]))
+		if tail["callId"] == nil || !reflect.DeepEqual(tail["outcome"], map[string]any{"kind": "success", "value": nil}) {
+			t.Fatal(tail)
+		}
+	}
+}

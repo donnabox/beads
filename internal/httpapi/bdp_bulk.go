@@ -7,7 +7,9 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"net/url"
 	"strconv"
+	"unicode/utf8"
 
 	"github.com/steveyegge/beads/internal/types"
 	"github.com/steveyegge/beads/issueops"
@@ -53,6 +55,15 @@ type bdpExportEnd struct {
 // labels, comments and dependencies are not Core resources here yet (the
 // dependency pass), so an export is not yet a whole backup of bd's state.
 func (s *Server) bdpExport(w http.ResponseWriter, r *http.Request) {
+	w.Header().Add("Vary", "Accept")
+	if bdpCollectionFormat(r.Header.Values("Accept"), "application/jsonl") == "" {
+		s.failBDP(w, r, "not-acceptable", "export offers application/jsonl")
+		return
+	}
+	if _, err := url.ParseQuery(r.URL.RawQuery); err != nil {
+		s.failBDP(w, r, "invalid-parameter", "invalid export query encoding")
+		return
+	}
 	q, err := bdpQuery(r, "export", "where", "revisions", "after", "limit")
 	if err != nil {
 		s.bdpWriteProblem(w, r, err)
@@ -128,7 +139,10 @@ func (s *Server) bdpExport(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 		}
-		_ = enc.Encode(rep)
+		if err := enc.Encode(rep); err != nil {
+			s.bdpWriteProblem(w, r, err)
+			return
+		}
 		count++
 	}
 	_ = enc.Encode(bdpExportEnd{Kind: "export-end", Count: count})
@@ -196,6 +210,15 @@ func (s *Server) bdpImport(w http.ResponseWriter, r *http.Request) {
 	}
 	if bdpMediaType(r) != "application/jsonl" {
 		s.failBDP(w, r, "unsupported-media-type", "import: the body is application/jsonl")
+		return
+	}
+	w.Header().Add("Vary", "Accept")
+	if bdpCollectionFormat(r.Header.Values("Accept"), "application/json") == "" {
+		s.failBDP(w, r, "not-acceptable", "import offers application/json")
+		return
+	}
+	if _, err := url.ParseQuery(r.URL.RawQuery); err != nil {
+		s.failBDP(w, r, "invalid-parameter", "invalid import query encoding")
 		return
 	}
 	q, err := bdpQuery(r, "import", "importId", "fromOrdinal", "dedup", "allowStale", "dryRun", "idRoot")
@@ -369,18 +392,15 @@ func bdpReason(err error) string {
 	return err.Error()
 }
 
-// bdpJSONLines splits a jsonl body into its non-blank lines, each a JSON
-// value.
+// bdpJSONLines checks every line before dispatch. The legacy import
+// still accepts the final record without LF.
 func bdpJSONLines(raw []byte) ([]json.RawMessage, error) {
 	var out []json.RawMessage
 	sc := bufio.NewScanner(bytes.NewReader(raw))
 	sc.Buffer(make([]byte, 0, 64<<10), maxBDPImportBodyBytes)
 	for n := 1; sc.Scan(); n++ {
-		line := bytes.TrimSpace(sc.Bytes())
-		if len(line) == 0 {
-			continue
-		}
-		if !json.Valid(line) {
+		line := sc.Bytes()
+		if !utf8.Valid(line) || !json.Valid(line) {
 			return nil, bdpFail("malformed-request", "import: line %d is not JSON", n)
 		}
 		out = append(out, append(json.RawMessage(nil), line...))
@@ -406,25 +426,33 @@ func bdpCheckFraming(lines []json.RawMessage) error {
 	if len(lines) < 2 || kind(lines[0]) != "export-begin" {
 		return bdpFail("invalid-parameter", "import: the stream opens with an ExportBegin record")
 	}
-	var begin struct {
-		Projected bool `json:"projected"`
+	fields, _, err := bdpObjectFields(lines[0])
+	if err != nil {
+		return bdpFail("invalid-parameter", "import: invalid ExportBegin record")
 	}
-	_ = json.Unmarshal(lines[0], &begin)
-	if begin.Projected {
+	var scope string
+	var cursor *string
+	if json.Unmarshal(fields["scope"], &scope) != nil || json.Unmarshal(fields["cursor"], &cursor) != nil || cursor == nil {
+		return bdpFail("invalid-parameter", "import: ExportBegin requires scope and cursor")
+	}
+	u, err := url.Parse(scope)
+	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return bdpFail("invalid-parameter", "import: scope must be an absolute HTTP URL")
+	}
+	if projected, ok := fields["projected"]; ok && string(projected) != "false" {
 		return bdpFail("invalid-parameter", "import: the export is projected; a cut-down record would overwrite the whole resource")
 	}
 	last := lines[len(lines)-1]
 	if kind(last) != "export-end" {
 		return bdpFail("invalid-parameter", "import: the stream ends without an ExportEnd record, so it may be truncated")
 	}
-	var end struct {
-		Count *int `json:"count"`
-	}
-	if err := json.Unmarshal(last, &end); err != nil || end.Count == nil {
+	fields, _, err = bdpObjectFields(last)
+	var count *int
+	if err != nil || json.Unmarshal(fields["count"], &count) != nil || count == nil {
 		return bdpFail("invalid-parameter", "import: the ExportEnd record carries no count")
 	}
-	if *end.Count != len(lines)-2 {
-		return bdpFail("invalid-parameter", "import: ExportEnd counts %d records, and the stream carries %d", *end.Count, len(lines)-2)
+	if *count != len(lines)-2 {
+		return bdpFail("invalid-parameter", "import: ExportEnd counts %d records, and the stream carries %d", *count, len(lines)-2)
 	}
 	for i, line := range lines[1 : len(lines)-1] {
 		if k := kind(line); k == "export-begin" || k == "export-end" {

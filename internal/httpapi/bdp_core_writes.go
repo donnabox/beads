@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/steveyegge/beads/internal/types"
 	"github.com/steveyegge/beads/issueops"
@@ -272,6 +273,14 @@ func (s *Server) bdpCoreCreate(r *http.Request, m bdpCoreMutation) (any, error) 
 	if err != nil {
 		return nil, err
 	}
+	// The legacy role echoes the supplied timestamps while the store
+	// persists seconds. Stamp once at the shared precision so the receipt
+	// agrees with GET without re-reading after the transaction.
+	now := time.Now().UTC().Truncate(time.Second)
+	if is.CreatedAt.IsZero() {
+		is.CreatedAt = now
+	}
+	is.UpdatedAt = now
 	res, err := lc.Create(r.Context(), issueops.CreateRequest{Actor: m.actor, Issue: is})
 	if err != nil {
 		return nil, err

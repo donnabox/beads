@@ -6,9 +6,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io/fs"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 // TestExperimentalCatalogMatchesPin: every vendored file is byte-identical to
@@ -332,6 +334,68 @@ func TestProposedArrayMinimum(t *testing.T) {
 	}
 }
 
+func TestCatalogResponseFormat(t *testing.T) {
+	formats, err := responseFormats(nil)
+	if err != nil || !slices.Equal(formats, []string{"json"}) {
+		t.Fatalf("omitted responseFormat: %v, %v", formats, err)
+	}
+	formats, err = responseFormats(json.RawMessage(`["jsonl","json"]`))
+	if err != nil || !slices.Equal(formats, []string{"jsonl", "json"}) {
+		t.Fatalf("lost preference order: %v, %v", formats, err)
+	}
+	for _, raw := range []string{`null`, `[]`, `"json"`, `["json","xml"]`, `["json","json"]`} {
+		if _, err := responseFormats(json.RawMessage(raw)); err == nil {
+			t.Errorf("accepted responseFormat %s", raw)
+		}
+	}
+	c, err := StdlibReads()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range c.Ops() {
+		want := []string{"json"}
+		if op.Path == "stdlib/query" {
+			want = append(want, "jsonl")
+		}
+		if !slices.Equal(op.ResponseFormat, want) {
+			t.Errorf("%s responseFormat = %v, want %v", op.Path, op.ResponseFormat, want)
+		}
+	}
+}
+
+func TestCatalogRejectsWrongModelAuthority(t *testing.T) {
+	for _, dir := range []string{"core", "reads"} {
+		t.Run(dir, func(t *testing.T) {
+			files := fstest.MapFS{}
+			for _, name := range []string{"members.json", "types.json", "core.schema.json"} {
+				data, err := experimentalFiles.ReadFile(dir + "/" + name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				files[name] = &fstest.MapFile{Data: data}
+			}
+			var rows []map[string]any
+			if err := json.Unmarshal(files["members.json"].Data, &rows); err != nil {
+				t.Fatal(err)
+			}
+			for _, key := range []string{"scope", "id", "rev"} {
+				authority := rows[0]["authority"].(map[string]any)
+				before := authority[key]
+				authority[key] = "wrong"
+				data, err := json.Marshal(rows)
+				if err != nil {
+					t.Fatal(err)
+				}
+				files["members.json"].Data = data
+				authority[key] = before
+				if _, err := loadCatalog(files, "core", "https://pkg.gastownhall.dev/"); err == nil || !strings.Contains(err.Error(), "invalid Model authority") {
+					t.Errorf("wrong %s: expected authority error, got %v", key, err)
+				}
+			}
+		})
+	}
+}
+
 func TestCoreWritesCatalog(t *testing.T) {
 	checkCatalogPin(t, "core")
 	t.Setenv("BD_EXPERIMENTAL_CORE_WRITES", "1")
@@ -365,7 +429,7 @@ func TestCoreWritesCatalog(t *testing.T) {
 		if err := json.Unmarshal(op.Member, &member); err != nil {
 			t.Fatal(err)
 		}
-		if member.ID.ID != "sys/packages/"+op.Path || member.ID.Rev != c.Commit || member.Type != "package/Operation" {
+		if member.ID.ID != "sys/packages/"+op.Path || member.ID.Rev != c.Commit || member.Type != "Operation" {
 			t.Fatalf("%s has wrong identity %v %s", verb, member.ID, member.Type)
 		}
 		if err := c.ValidateType("Operation", member.Body); err != nil {

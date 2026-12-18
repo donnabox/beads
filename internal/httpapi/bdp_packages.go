@@ -1168,6 +1168,25 @@ func (s *Server) bdpPackageCall(op *bdpcatalog.Operation) http.HandlerFunc {
 			s.failBDP(w, r, "invalid-parameter", problem)
 			return
 		}
+		// Bind before checking replay support so an invalid argument is
+		// always a bare 400. No split-profile member offers durable keys.
+		if req.IdempotencyKey != "" && bdpCatalog().Pack == "core" {
+			s.failBDPUnsupported(w, r, "idempotencyKey is not supported by this operation")
+			return
+		}
+		format := "application/json"
+		if bdpCatalog().Pack == "core" {
+			w.Header().Add("Vary", "Accept")
+			var offers []string
+			for _, f := range op.ResponseFormat {
+				offers = append(offers, "application/"+f)
+			}
+			format = bdpCollectionFormat(r.Header.Values("Accept"), offers...)
+			if format == "" {
+				s.failBDP(w, r, "not-acceptable", "no acceptable response format for "+op.Path)
+				return
+			}
+		}
 		// Validate the request first. Unsupported guards must not allocate
 		// a call ID, enter keyed replay or reach any type-specific handler.
 		if (op.Path == "core/update" || op.Path == "core/delete") && call.has("ifRevision") {
@@ -1182,7 +1201,7 @@ func (s *Server) bdpPackageCall(op *bdpcatalog.Operation) http.HandlerFunc {
 			return
 		}
 		value, err := s.bdpInvoke(req.attach(r), call)
-		s.bdpAnswer(w, r, req, value, err)
+		s.bdpAnswerFormat(w, r, req, value, err, format)
 	}
 }
 
@@ -1435,6 +1454,10 @@ func bdpProblemFor(code, detail string, v0 json.RawMessage) (int, bdpV0Upstream)
 
 // bdpAnswer writes the Reply for an implementation's result.
 func (s *Server) bdpAnswer(w http.ResponseWriter, r *http.Request, req bdpCallRequest, value any, err error) {
+	s.bdpAnswerFormat(w, r, req, value, err, "application/json")
+}
+
+func (s *Server) bdpAnswerFormat(w http.ResponseWriter, r *http.Request, req bdpCallRequest, value any, err error, format string) {
 	rec := requestInfo(r.Context())
 	callID := bdpNewCallID()
 	reply := bdpReply{Cause: req.CausedBy, CallID: callID}
@@ -1465,6 +1488,36 @@ func (s *Server) bdpAnswer(w http.ResponseWriter, r *http.Request, req bdpCallRe
 		status, problem = bdpClassify(err)
 		rec.code = Code(problem.Code)
 		reply.Outcome = bdpPkgFault{Kind: "fault", Problem: problem}
+	}
+	if format == "application/jsonl" {
+		// Only LF-terminated records are items. The final Reply is the
+		// unterminated tail, including for empty arrays and late faults.
+		var buf bytes.Buffer
+		if success, ok := reply.Outcome.(bdpSuccess); ok {
+			var rows []json.RawMessage
+			if json.Unmarshal(success.Value, &rows) != nil || rows == nil {
+				rec.code = "temporarily-unavailable"
+				_, problem := bdpClassify(bdpFail("temporarily-unavailable", "expected an array for a streamed operation"))
+				reply.Outcome = bdpPkgFault{Kind: "fault", Problem: problem}
+			} else {
+				for _, row := range rows {
+					buf.Write(row)
+					buf.WriteByte('\n')
+				}
+				reply.Outcome = bdpSuccess{Kind: "success", Value: json.RawMessage("null")}
+			}
+		}
+		tail, marshalErr := json.Marshal(reply)
+		if marshalErr != nil {
+			s.failBDP(w, r, "temporarily-unavailable", "cannot encode terminal Reply")
+			return
+		}
+		buf.Write(tail)
+		w.Header().Set("Content-Type", format)
+		w.Header().Set("Content-Length", strconv.Itoa(buf.Len()))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(buf.Bytes())
+		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)

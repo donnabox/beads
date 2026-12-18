@@ -171,7 +171,7 @@ func (s bdpCoreSelector) project(rep map[string]any) map[string]any {
 	}
 	out["id"], out["type"] = rep["id"], rep["type"]
 	// A partial descriptor cannot assert the operation's effective limits.
-	if rep["type"] == "package/Operation" {
+	if rep["type"] == "Operation" || rep["type"] == "package/Operation" {
 		if body, ok := out["body"].(map[string]any); ok {
 			delete(body, "limitsFor")
 			delete(body, "limits")
@@ -464,6 +464,15 @@ func (s *Server) bdpDiscoveryCall(kind string) http.HandlerFunc {
 			s.failBDP(w, r, "invalid-parameter", kind+" takes no arguments")
 			return
 		}
+		if req.IdempotencyKey != "" {
+			s.failBDPUnsupported(w, r, "idempotencyKey is not supported by this operation")
+			return
+		}
+		w.Header().Add("Vary", "Accept")
+		if bdpCollectionFormat(r.Header.Values("Accept"), "application/json") == "" {
+			s.failBDP(w, r, "not-acceptable", kind+" Call offers application/json")
+			return
+		}
 		s.bdpAnswer(w, r, req, bdpInstalledItems(kind), nil)
 	}
 }
@@ -566,12 +575,18 @@ func (s *Server) bdpProtocolList(w http.ResponseWriter, r *http.Request) {
 // For each offer the most specific range sets its quality, even at q=0.
 // JSON wins ties, including the default when no Accept field was sent.
 func bdpListFormat(headers []string) string {
-	if len(headers) == 0 {
-		return "application/json"
+	return bdpCollectionFormat(headers, "application/json", "application/jsonl")
+}
+
+func bdpCollectionFormat(headers []string, offers ...string) string {
+	if len(offers) == 0 {
+		return ""
 	}
-	offers := [2]string{"application/json", "application/jsonl"}
-	specificity := [2]int{}
-	quality := [2]float64{}
+	if len(headers) == 0 {
+		return offers[0]
+	}
+	specificity := make([]int, len(offers))
+	quality := make([]float64, len(offers))
 	for _, header := range headers {
 		for part := range strings.SplitSeq(header, ",") {
 			media, params, err := mime.ParseMediaType(part)
@@ -605,11 +620,12 @@ func bdpListFormat(headers []string) string {
 			}
 		}
 	}
-	if quality[1] > quality[0] {
-		return offers[1]
+	var selected string
+	var best float64
+	for i, q := range quality {
+		if q > best {
+			selected, best = offers[i], q
+		}
 	}
-	if quality[0] > 0 {
-		return offers[0]
-	}
-	return ""
+	return selected
 }

@@ -4,11 +4,11 @@
       "id": "sys/packages/stdlib/count",
       "rev": "3cba332cfb16603cc965bd49fcd5eb4846c8948c"
     },
-    "type": "package/Operation",
+    "type": "Operation",
     "storageClass": "intrinsic",
     "authority": {
       "scope": "uri",
-      "id": "urn:beads:rc6:package",
+      "id": "https://pkg.gastownhall.dev/model",
       "rev": "3cba332cfb16603cc965bd49fcd5eb4846c8948c"
     },
     "body": {
@@ -66,11 +66,11 @@
       "id": "sys/packages/stdlib/graph",
       "rev": "3cba332cfb16603cc965bd49fcd5eb4846c8948c"
     },
-    "type": "package/Operation",
+    "type": "Operation",
     "storageClass": "intrinsic",
     "authority": {
       "scope": "uri",
-      "id": "urn:beads:rc6:package",
+      "id": "https://pkg.gastownhall.dev/model",
       "rev": "3cba332cfb16603cc965bd49fcd5eb4846c8948c"
     },
     "body": {
@@ -207,11 +207,11 @@
       "id": "sys/packages/stdlib/query",
       "rev": "3cba332cfb16603cc965bd49fcd5eb4846c8948c"
     },
-    "type": "package/Operation",
+    "type": "Operation",
     "storageClass": "intrinsic",
     "authority": {
       "scope": "uri",
-      "id": "urn:beads:rc6:package",
+      "id": "https://pkg.gastownhall.dev/model",
       "rev": "3cba332cfb16603cc965bd49fcd5eb4846c8948c"
     },
     "body": {
@@ -299,11 +299,11 @@
       "id": "sys/packages/stdlib/search",
       "rev": "3cba332cfb16603cc965bd49fcd5eb4846c8948c"
     },
-    "type": "package/Operation",
+    "type": "Operation",
     "storageClass": "intrinsic",
     "authority": {
       "scope": "uri",
-      "id": "urn:beads:rc6:package",
+      "id": "https://pkg.gastownhall.dev/model",
       "rev": "3cba332cfb16603cc965bd49fcd5eb4846c8948c"
     },
     "body": {

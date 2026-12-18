@@ -40,6 +40,59 @@ func installedCoreRead(raw json.RawMessage) (*coreRead, error) {
 	return installedRead(raw, false)
 }
 
+// A Model operation names its defining type and installed package separately.
+// A locator alone conveys neither identity.
+func modelOperation(raw json.RawMessage) bool {
+	var rep struct {
+		Type      string
+		Authority map[string]string
+	}
+	if json.Unmarshal(raw, &rep) != nil || rep.Type != "Operation" {
+		return false
+	}
+	a := rep.Authority
+	return len(a) == 3 && a["scope"] == "uri" && a["id"] == bdpcatalog.ModelAuthorityID && a["rev"] == bdpcatalog.ModelAuthorityRevision
+}
+
+func installedCoreWriter(raw json.RawMessage) (name, path string, err error) {
+	var rep struct {
+		ID   wire.Ref
+		Body struct {
+			PackageAuthority struct{ Scope, ID, Rev string }
+			MemberName       string
+			Signature        any
+			Safe, Pure       bool
+		}
+	}
+	if !modelOperation(raw) || json.Unmarshal(raw, &rep) != nil {
+		return "", "", nil
+	}
+	a := rep.Body.PackageAuthority
+	if a.ID != bdpcatalog.CoreAuthorityID {
+		return "", "", nil
+	}
+	switch rep.Body.MemberName {
+	case "create", "update", "delete":
+	default:
+		return "", "", nil
+	}
+	name = "core/" + rep.Body.MemberName
+	cat, err := bdpcatalog.CoreWrites()
+	if err != nil {
+		return "", "", err
+	}
+	var local struct{ Body struct{ Signature any } }
+	op := cat.Op(name)
+	if a.Scope != "uri" || a.Rev != bdpcatalog.CoreAuthorityRevision || rep.Body.Safe || rep.Body.Pure || op == nil || json.Unmarshal(op.Member, &local) != nil || !reflect.DeepEqual(rep.Body.Signature, local.Body.Signature) {
+		return "", "", fmt.Errorf("unverified %s writer", name)
+	}
+	path, err = wire.NormalizeCallOp(rep.ID.ID)
+	if err != nil || path != rep.ID.ID {
+		return "", "", fmt.Errorf("invalid %s address", name)
+	}
+	return name, path, nil
+}
+
 func installedRead(raw json.RawMessage, stdlib bool) (*coreRead, error) {
 	type authority struct{ Scope, ID, Rev string }
 	type descriptor struct {
@@ -55,7 +108,7 @@ func installedRead(raw json.RawMessage, stdlib bool) (*coreRead, error) {
 		}
 	}
 	var m descriptor
-	if json.Unmarshal(raw, &m) != nil || m.Type != "package/Operation" {
+	if json.Unmarshal(raw, &m) != nil || (m.Type != "package/Operation" && m.Type != "Operation") {
 		return nil, nil
 	}
 	b := m.Body
@@ -70,7 +123,10 @@ func installedRead(raw json.RawMessage, stdlib bool) (*coreRead, error) {
 	} else if b.PackageAuthority.ID != bdpcatalog.CoreAuthorityID || (b.MemberName != "show" && b.MemberName != "list") {
 		return nil, nil
 	}
-	if !strings.HasPrefix(m.ID.ID, wire.PackagesPath) || (!b.Safe && !b.Pure) {
+	if m.Type == "Operation" && !modelOperation(raw) {
+		return nil, fmt.Errorf("unverified Model authority for %s", prefix+b.MemberName)
+	}
+	if (m.Type == "package/Operation" && !strings.HasPrefix(m.ID.ID, wire.PackagesPath)) || (!b.Safe && !b.Pure) {
 		return nil, fmt.Errorf("invalid %s installation", prefix+b.MemberName)
 	}
 	if _, err := wire.ParsePathID(m.ID.ID); err != nil {

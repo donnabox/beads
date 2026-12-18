@@ -214,3 +214,56 @@ func TestBDPExportStreamReturnsAProblem(t *testing.T) {
 		t.Errorf("answer: status %d, lines %v, problem %s", res.Status, res.Lines, res.Problem)
 	}
 }
+
+// A missing close, conflicting counts or a transport failure after a
+// seemingly valid close must never produce a restorable whole backup.
+func TestBDPExportWholeFile(t *testing.T) {
+	const begin = `{"kind":"export-begin","scope":"http://source.example/","cursor":"cut"}` + "\n"
+	const record = `{"id":{"id":"x"},"type":"issue/task","body":{"title":"T"}}` + "\n"
+	const end = `{"kind":"export-end","count":1}` + "\n"
+	const valid = begin + record + end
+	for name, body := range map[string]string{
+		"valid":           valid,
+		"missing begin":   record + end,
+		"missing scope":   strings.Replace(valid, `"scope":"http://source.example/",`, "", 1),
+		"missing cursor":  strings.Replace(valid, `,"cursor":"cut"`, "", 1),
+		"missing end":     begin + record,
+		"duplicate begin": begin + valid,
+		"duplicate end":   valid + end,
+		"wrong count":     begin + end,
+		"trailing data":   valid + record,
+		"blank line":      begin + "\n" + record + end,
+		"invalid utf8":    strings.Replace(valid, `"T"`, "\"\xff\"", 1),
+		"no final LF":     strings.TrimSuffix(valid, "\n"),
+		"late truncation": valid,
+		"wrong media":     valid,
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, _ := newTestClient(t, Options{Protocol: ProtocolBDP}, nil, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/jsonl; charset=UTF-8")
+				if name == "late truncation" {
+					w.Header().Set("Content-Length", "4096")
+				}
+				if name == "wrong media" {
+					w.Header().Set("Content-Type", "text/html")
+				}
+				_, _ = io.WriteString(w, body)
+			})
+			ctx := context.Background()
+			stream, err := c.ExportStream(ctx, ExportParams{})
+			var data []byte
+			if err == nil {
+				data, err = io.ReadAll(stream.Lines)
+				_ = stream.Lines.Close()
+			}
+			result, readErr := c.Export(ctx, ExportParams{})
+			if name == "valid" {
+				if err != nil || readErr != nil || string(data) != body || string(result.Lines) != body {
+					t.Fatalf("stream %q (%v), buffered %v (%v)", data, err, result, readErr)
+				}
+			} else if err == nil || readErr == nil || strings.Contains(string(data), "export-end") {
+				t.Fatalf("invalid backup got stream %q (%v), buffered %v (%v)", data, err, result, readErr)
+			}
+		})
+	}
+}

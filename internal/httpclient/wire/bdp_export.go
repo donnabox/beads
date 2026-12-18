@@ -1,15 +1,18 @@
 package wire
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"strconv"
 	"time"
+	"unicode/utf8"
 )
 
 // BDP `export` (core.lumen#export): GET {base}/-/export, the scope as a
@@ -101,7 +104,22 @@ func (c *Client) ExportStream(ctx context.Context, p ExportParams) (*ExportStrea
 		return nil, redirectRefused(r.Op, c.base.Redacted(), resp)
 	}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		return &ExportStream{Status: resp.StatusCode, Lines: resp.Body, Cursor: resp.Header.Get(BDPCursorHeader)}, nil
+		if err := checkExportMedia(resp.Header); err != nil {
+			_ = resp.Body.Close()
+			return nil, err
+		}
+		cursor := resp.Header.Get(BDPCursorHeader)
+		lines := resp.Body
+		if p.After == "" && cursor == "" {
+			// A legacy chunk can start or finish mid-file. Only a whole
+			// response has both boundaries and an independently checkable count.
+			if resp.ProtoMajor == 1 && resp.ContentLength < 0 && len(resp.TransferEncoding) == 0 {
+				_ = resp.Body.Close()
+				return nil, fmt.Errorf("export: connection close cannot establish completion")
+			}
+			lines = &exportReader{Closer: resp.Body, source: bufio.NewReader(resp.Body)}
+		}
+		return &ExportStream{Status: resp.StatusCode, Lines: lines, Cursor: cursor}, nil
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, c.maxBytes+1))
@@ -112,6 +130,85 @@ func (c *Client) ExportStream(ctx context.Context, p ExportParams) (*ExportStrea
 		return nil, &ResponseTooLargeError{Op: r.Op, ServerURL: c.base.Redacted(), Limit: c.maxBytes}
 	}
 	return &ExportStream{Status: resp.StatusCode, Problem: exportProblem(resp.StatusCode, raw)}, nil
+}
+
+func checkExportMedia(h http.Header) error {
+	media, _, err := mime.ParseMediaType(h.Get("Content-Type"))
+	if err != nil || media != "application/jsonl" {
+		return fmt.Errorf("export: expected application/jsonl")
+	}
+	return nil
+}
+
+// exportReader holds at most one record, without limiting the total
+// export. Do not release export-end until the transport confirms EOF.
+// A failed copy must not leave an apparently complete backup behind.
+type exportReader struct {
+	io.Closer
+	source  *bufio.Reader
+	pending []byte
+	begun   bool
+	ended   bool
+	count   int
+	line    int
+}
+
+func (r *exportReader) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if len(r.pending) == 0 {
+		if r.ended {
+			return 0, io.EOF
+		}
+		line, err := r.source.ReadBytes('\n')
+		if err == io.EOF {
+			return 0, fmt.Errorf("export: incomplete backup, expected LF-terminated export-end")
+		}
+		if err != nil {
+			return 0, err
+		}
+		r.line++
+		var row struct {
+			Kind   string  `json:"kind"`
+			Scope  string  `json:"scope"`
+			Cursor *string `json:"cursor"`
+			Count  *int    `json:"count"`
+			ID     struct {
+				ID string `json:"id"`
+			} `json:"id"`
+		}
+		if !utf8.Valid(line) || json.Unmarshal(line, &row) != nil {
+			return 0, fmt.Errorf("export: invalid JSONL at line %d", r.line)
+		}
+		switch {
+		case !r.begun:
+			u, err := url.Parse(row.Scope)
+			if row.Kind != "export-begin" || err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || row.Cursor == nil {
+				return 0, fmt.Errorf("export: expected export-begin with scope and cursor")
+			}
+			r.begun = true
+		case row.Kind == "export-end":
+			if row.Count == nil || *row.Count != r.count {
+				return 0, fmt.Errorf("export: export-end must count exactly %d records", r.count)
+			}
+			if _, err := r.source.Peek(1); err != io.EOF {
+				if err != nil {
+					return 0, err
+				}
+				return 0, fmt.Errorf("export: data after export-end")
+			}
+			r.ended = true
+		case row.Kind != "" || row.ID.ID == "":
+			return 0, fmt.Errorf("export: expected a resource at line %d", r.line)
+		default:
+			r.count++
+		}
+		r.pending = line
+	}
+	n := copy(p, r.pending)
+	r.pending = r.pending[n:]
+	return n, nil
 }
 
 // exportRequest is the one `export` request p asks for, and its URL.
@@ -204,8 +301,17 @@ func (c *Client) Export(ctx context.Context, p ExportParams) (*ExportResult, err
 	}
 	out := &ExportResult{Status: res.status}
 	if res.status >= 200 && res.status < 300 {
+		if err := checkExportMedia(res.header); err != nil {
+			return nil, err
+		}
 		out.Lines = res.body
 		out.Cursor = res.header.Get(BDPCursorHeader)
+		if p.After == "" && out.Cursor == "" {
+			reader := &exportReader{source: bufio.NewReader(bytes.NewReader(out.Lines))}
+			if _, err := io.Copy(io.Discard, reader); err != nil {
+				return nil, err
+			}
+		}
 		return out, nil
 	}
 	out.Problem = exportProblem(res.status, res.body)

@@ -5,8 +5,8 @@
 # bash scripts/bdp-core-writes-vendor.sh BDP_CHECKOUT [--check]
 set -euo pipefail
 base=3cba332cfb16603cc965bd49fcd5eb4846c8948c
-tooling=02486238b82b9c41fe9bc6a6de13597902feda11
-manifest=122dfdcda66e97a8bf6b08bd93fe56d48bb733b678cf65700cb52180be4aae8a
+tooling=57f0fbefa703bc54e99109b379be9ee2859a0dbf
+manifest=ffe88c925bb27c6fea20246383f27ad609c5f91cc6bb3601a130467fcef00679
 bdp=$(cd "${1:?BDP checkout required}" && pwd)
 dir=$(cd "$(dirname "$0")/.." && pwd)/internal/httpapi/bdpcatalog/core
 tmp=$(mktemp -d)
@@ -90,7 +90,8 @@ function shape(root) {
   ajv.compile(standalone);
   return {kind:'json-type', jsonSchema:{kind:'inline', text:JSON.stringify(standalone)}};
 }
-const authority = {scope:'uri', id:'urn:beads:rc6:package', rev};
+const authority = require('./generated/manifest.json').authorities.model;
+assert.deepEqual(authority, {scope:'uri', id:'https://pkg.gastownhall.dev/model', rev});
 const members = [];
 const types = {};
 for (const name of ['create','update','delete','show','list']) {
@@ -135,7 +136,7 @@ for (const name of ['create','update','delete','show','list']) {
   } else {
     assert.equal(op.limits, undefined);
   }
-  const member = {id:{id:'sys/packages/' + path, rev}, type:'package/Operation', storageClass:'intrinsic',
+  const member = {id:{id:'sys/packages/' + path, rev}, type:'Operation', storageClass:'intrinsic',
     authority, body, metadata:{extern:{cli:{name}}}};
   assert(operation(body), ajv.errorsText(operation.errors));
   assert(resource(member), ajv.errorsText(resource.errors));

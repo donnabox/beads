@@ -42,7 +42,7 @@ func TestRoutedSendIsOneRequest(t *testing.T) {
 			_, _ = io.WriteString(w, `{"outcome":{"kind":"success","value":{"initial":[],"channel":{"id":"sys/channels/c1"}}}}`)
 		case r.URL.Path == "/-/export":
 			w.Header().Set("Content-Type", "application/jsonl")
-			_, _ = io.WriteString(w, `{"kind":"export-begin"}`+"\n")
+			_, _ = io.WriteString(w, `{"kind":"export-begin","scope":"http://service.invalid/","cursor":"0"}`+"\n"+`{"kind":"export-end","count":0}`+"\n")
 		case r.Method == http.MethodGet:
 			_, _ = io.WriteString(w, `{"id":{"id":"bd-1"},"type":"issue","body":{"title":"T"}}`)
 		case r.Method == http.MethodDelete:

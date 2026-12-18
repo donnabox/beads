@@ -63,9 +63,10 @@ type routedProfileRecord struct {
 	Core map[string]json.RawMessage `json:"core"`
 	// Reflect says the service answered stdlib reflect; Members is what it
 	// reflected.
-	Reflect    bool              `json:"reflect"`
-	Members    []bdproute.Member `json:"members,omitempty"`
-	CoreWrites []string          `json:"coreWrites,omitempty"`
+	Reflect     bool              `json:"reflect"`
+	Members     []bdproute.Member `json:"members,omitempty"`
+	CoreTargets map[string]string `json:"coreTargets,omitempty"`
+	CoreWrites  []string          `json:"coreWrites,omitempty"`
 	// Cache only a discovery hint. Effective limits must be current.
 	HasCoreReads   bool `json:"hasCoreReads,omitempty"`
 	reads          map[string]*coreRead
@@ -135,6 +136,26 @@ func discoverRoutedProfile(ctx context.Context, conn *httpclient.Conn, serverURL
 			}
 			rec.reads[read.Name] = read
 			rec.HasCoreReads = true
+		}
+		if split {
+			name, path, err := installedCoreWriter(m.raw)
+			if err != nil {
+				return rec, err
+			}
+			if name != "" {
+				if rec.CoreTargets == nil {
+					rec.CoreTargets = map[string]string{}
+				}
+				if rec.CoreTargets[name] != "" {
+					return rec, fmt.Errorf("ambiguous %s installation", name)
+				}
+				rec.CoreTargets[name] = path
+				rec.CoreWrites = append(rec.CoreWrites, name)
+				continue
+			}
+			if modelOperation(m.raw) {
+				continue
+			}
 		}
 		// Only the installed ID locates a writer. A member named "create"
 		// in a different package does not implement core/create.
@@ -428,6 +449,7 @@ func routedRunInput(mode, command string, in bdproute.Input, planFlags []string,
 		return refuse(reasons...)
 	}
 	req.Basis = rec.Basis
+	req.CallTarget = rec.CoreTargets[req.Operation]
 	if command == "export" && rec.HasCoreReads {
 		coreIssueFilter(in, req.Where)
 	}
@@ -628,7 +650,11 @@ func routedCoreWrite(ctx context.Context, conn *httpclient.Conn, req bdproute.Re
 	if req.Basis {
 		invoke = conn.CallUnkeyed
 	}
-	call, err := invoke(ctx, wire.PackagesPath+req.Operation, args, currentActor())
+	path := req.CallTarget
+	if path == "" {
+		path = wire.PackagesPath + req.Operation
+	}
+	call, err := invoke(ctx, path, args, currentActor())
 	if err != nil {
 		return nil, err
 	}

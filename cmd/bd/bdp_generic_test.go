@@ -109,6 +109,9 @@ func newGenericService(t *testing.T, core string, members []bdproute.Member) *ge
 			if svc.answer != nil {
 				status, body = svc.answer(r.Method, r.URL.Path, q)
 			}
+			if r.URL.Path == "/-/export" && status == http.StatusOK {
+				w.Header().Set("Content-Type", "application/jsonl")
+			}
 			if sse && status == http.StatusOK {
 				w.Header().Set("Content-Type", "text/event-stream")
 			}

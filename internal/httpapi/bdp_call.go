@@ -390,12 +390,6 @@ func (s *Server) bdpReadCallEnvelope(w http.ResponseWriter, r *http.Request, lim
 			return req, false
 		}
 	}
-	// No operation in the Core profile offers durable duplicate suppression.
-	// Its optional keys must never enter the legacy in-process replay cache.
-	if core && req.IdempotencyKey != "" {
-		s.failBDPUnsupported(w, r, "idempotencyKey is not supported by this operation")
-		return req, false
-	}
 	return req, true
 }
 

@@ -259,7 +259,7 @@ func TestBDPCoreWriteDiscovery(t *testing.T) {
 	for _, m := range operations {
 		id, _ := m["id"].(map[string]any)
 		path, _ := id["id"].(string)
-		if id["rev"] == nil || m["type"] != "package/Operation" || m["implemented"] != nil || m["body"] == nil || !strings.HasPrefix(path, "sys/packages/core/") {
+		if id["rev"] == nil || m["type"] != "Operation" || m["implemented"] != nil || m["body"] == nil || !strings.HasPrefix(path, "sys/packages/core/") {
 			t.Fatalf("unexpected descriptor %.500v", m)
 		}
 		seen[path] = true

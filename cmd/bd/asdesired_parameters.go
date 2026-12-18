@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/steveyegge/beads/internal/httpapi"
+	"github.com/steveyegge/beads/internal/httpapi/bdpcatalog"
 	"github.com/steveyegge/beads/internal/httpclient"
 	"github.com/steveyegge/beads/internal/httpclient/wire"
 	"github.com/steveyegge/beads/internal/ui"
@@ -293,12 +294,13 @@ type liveParamHints struct {
 
 type liveMode struct{ Of, Flag string }
 type liveMember struct {
-	read       *coreRead
-	conn       *httpclient.Conn
-	mode       liveMode
-	route      string
-	localScope bool
-	hints      map[string]liveParamHints
+	read        *coreRead
+	conn        *httpclient.Conn
+	mode        liveMode
+	route       string
+	installedID string
+	localScope  bool
+	hints       map[string]liveParamHints
 
 	PackageAuthority struct{ ID string }
 	MemberName       string
@@ -347,7 +349,11 @@ func liveOperationTree(qualified bool) (*cobra.Command, error) {
 			return nil, err
 		}
 	}
+	targets := map[string]string{}
 	for i := range members {
+		if id := members[i].installedID; id != "" {
+			targets[members[i].route] = id
+		}
 		members[i].conn = conn
 	}
 	tree, err := buildLiveTree(members, func(member string, args []wire.CallArgument, safe bool) (*wire.CallResult, error) {
@@ -372,7 +378,14 @@ func liveOperationTree(qualified bool) (*cobra.Command, error) {
 		if split {
 			call = conn.CallUnkeyed
 		}
-		reply, err := call(rootCtx, wire.PackagesPath+member, args, actor)
+		path := targets[member]
+		if path == "" {
+			if split {
+				return nil, fmt.Errorf("missing installation for %s", member)
+			}
+			path = wire.PackagesPath + member
+		}
+		reply, err := call(rootCtx, path, args, actor)
 		if err != nil {
 			// No trustworthy outcome. Surface the transport failure without
 			// trying a second writer or translating it to a usage error.
@@ -1063,11 +1076,36 @@ func operationDeclarations(raw []json.RawMessage, qualified bool) ([]liveMember,
 			}
 			continue
 		}
-		if bead.Type != "operation" && bead.Type != "package/Operation" {
+		if bead.Type != "operation" && bead.Type != "package/Operation" && !modelOperation(data) {
 			continue
 		}
 		route, ok := strings.CutPrefix(bead.ID.ID, wire.PackagesPath)
-		if !ok {
+		if modelOperation(data) {
+			id, err := wire.NormalizeCallOp(bead.ID.ID)
+			if err != nil || id != bead.ID.ID {
+				return nil, fmt.Errorf("invalid installed address %q", bead.ID.ID)
+			}
+			var identity struct {
+				Body struct {
+					PackageAuthority struct{ ID, Scope, Rev string }
+				}
+			}
+			if err := json.Unmarshal(data, &identity); err != nil {
+				return nil, err
+			}
+			a := identity.Body.PackageAuthority
+			switch a.ID {
+			case "https://pkg.gastownhall.dev/core", "https://pkg.gastownhall.dev/stdlib":
+				if a.Scope != "uri" || a.Rev != bdpcatalog.CoreAuthorityRevision {
+					return nil, fmt.Errorf("unverified package authority for %s", id)
+				}
+				route = strings.TrimPrefix(a.ID, "https://pkg.gastownhall.dev/") + "/" + bead.Body.MemberName
+			default:
+				if !ok {
+					route = id
+				}
+			}
+		} else if !ok {
 			continue
 		}
 		for _, part := range strings.Split(route, "/") {
@@ -1090,6 +1128,7 @@ func operationDeclarations(raw []json.RawMessage, qualified bool) ([]liveMember,
 		}
 		var m liveMember
 		m.route = route
+		m.installedID = bead.ID.ID
 		read, err := installedCoreRead(data)
 		if err != nil {
 			return nil, err

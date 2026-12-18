@@ -47,6 +47,7 @@ type Operation struct {
 	Safe                bool
 	Idempotent          bool
 	Returns             string
+	ResponseFormat      []string // Split profile success encodings, in preference order.
 	About               string
 	Params              []*Parameter
 	byName              map[string]*Parameter
@@ -153,9 +154,11 @@ var Proposed = sync.OnceValues(func() (*Catalog, error) {
 // The isolated Core fixture has a pinned identity independent of the local
 // installation path and the commit that generated the members.
 const (
-	CoreAuthorityID       = "https://pkg.gastownhall.dev/core"
-	CoreAuthorityRevision = "3cba332cfb16603cc965bd49fcd5eb4846c8948c"
-	CoreListMaxLimit      = 1000
+	ModelAuthorityID       = "https://pkg.gastownhall.dev/model"
+	ModelAuthorityRevision = "3cba332cfb16603cc965bd49fcd5eb4846c8948c"
+	CoreAuthorityID        = "https://pkg.gastownhall.dev/core"
+	CoreAuthorityRevision  = "3cba332cfb16603cc965bd49fcd5eb4846c8948c"
+	CoreListMaxLimit       = 1000
 )
 
 // CoreWrites is the isolated Package/Core draft. It has its own Issue body
@@ -221,10 +224,31 @@ func Load(dir fs.FS) (*Catalog, error) {
 	return loadCatalog(dir, "asdesired", AuthorityPrefix)
 }
 
+func responseFormats(raw json.RawMessage) ([]string, error) {
+	if raw == nil {
+		return []string{"json"}, nil
+	}
+	var formats []string
+	if err := json.Unmarshal(raw, &formats); err != nil || len(formats) == 0 {
+		return nil, fmt.Errorf("responseFormat must be a nonempty array")
+	}
+	seen := map[string]bool{}
+	for _, format := range formats {
+		if format != "json" && format != "jsonl" {
+			return nil, fmt.Errorf("unsupported responseFormat %q", format)
+		}
+		if seen[format] {
+			return nil, fmt.Errorf("duplicate responseFormat %q", format)
+		}
+		seen[format] = true
+	}
+	return formats, nil
+}
+
 func loadCatalog(dir fs.FS, pack, prefix string) (*Catalog, error) {
 	catalogFile, typesFile, kind := "asdesired.members.json", "asdesired.types.json", "operation"
 	if pack == "core" {
-		catalogFile, typesFile, kind = "members.json", "types.json", "package/Operation"
+		catalogFile, typesFile, kind = "members.json", "types.json", "Operation"
 	}
 	schemas := newSchemas()
 	entries, err := fs.ReadDir(dir, ".")
@@ -268,8 +292,9 @@ func loadCatalog(dir fs.FS, pack, prefix string) (*Catalog, error) {
 	c := &Catalog{Pack: pack, ops: map[string]*Operation{}, schemas: schemas}
 	for _, row := range rows {
 		var member struct {
-			Type     string
-			Metadata struct {
+			Type      string
+			Authority map[string]string
+			Metadata  struct {
 				Extern struct {
 					CLI struct {
 						Name    string
@@ -279,6 +304,7 @@ func loadCatalog(dir fs.FS, pack, prefix string) (*Catalog, error) {
 			}
 			Body struct {
 				PackageAuthority  struct{ ID, Rev string }
+				ResponseFormat    json.RawMessage
 				MemberName, About string
 				Safe, Idempotent  bool
 				Signature         struct {
@@ -297,6 +323,11 @@ func loadCatalog(dir fs.FS, pack, prefix string) (*Catalog, error) {
 		pkg, ok := strings.CutPrefix(b.PackageAuthority.ID, prefix)
 		name := b.MemberName
 		key := pkg + "/" + name
+		// Model defines Operation. The separate body.packageAuthority
+		// identifies the package that defines this particular operation.
+		if a := member.Authority; pack == "core" && (len(a) != 3 || a["scope"] != "uri" || a["id"] != ModelAuthorityID || a["rev"] != ModelAuthorityRevision) {
+			return nil, fmt.Errorf("%s: invalid Model authority", key)
+		}
 		if !ok || member.Type != kind || pkg == "" || strings.Contains(pkg, "/") || name == "" || path.Clean(key) != key || b.PackageAuthority.Rev == "" {
 			return nil, fmt.Errorf("invalid operation %q", key)
 		}
@@ -318,6 +349,12 @@ func loadCatalog(dir fs.FS, pack, prefix string) (*Catalog, error) {
 			Path: key, CLI: cli, CLIAliases: hint.Aliases, Package: pkg, Name: name,
 			Safe: b.Safe, Idempotent: b.Safe || b.Idempotent, Returns: decl.Returns, About: b.About,
 			byName: map[string]*Parameter{}, schemas: schemas,
+		}
+		if pack == "core" {
+			op.ResponseFormat, err = responseFormats(b.ResponseFormat)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", key, err)
+			}
 		}
 		if _, err := schemas.typeSchema(decl.Returns); err != nil {
 			return nil, fmt.Errorf("%s: %s returns: %w", catalogFile, key, err)

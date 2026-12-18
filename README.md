@@ -285,7 +285,19 @@ grouped counts, inline search expansion and semantic search are unavailable.
 - `bd package core delete demo-one` previews the effect. Add
   `--dryRun=false` to commit. Use only with trusted package definitions.
 
-This profile uses the existing BDP handshake and draft package identities.
+The experimental Core profile exposes the scope descriptor and
+`/sys/capabilities` anonymously. If bearer authentication is configured,
+it still protects the installed descriptors, issue data and Calls.
+Installed operations use the Model authority and the type `Operation`.
+The member's own package authority identifies its contract.
+
+Only Stdlib query offers both JSON and JSONL Call results. A JSONL Call
+ends with an unterminated Reply after zero or more LF-terminated items.
+An unacceptable format returns 406 before any effects. The profile is
+unversioned and does not offer changes, revisions or backup transfer.
+Those four HTTP primitives return 501. Use a legacy profile for legacy
+backup transfer. A full JSONL download must finish cleanly before the
+client emits the closing record.
 
 On a versioned provider, `bd bdp revisions ID` reads one window. Pass its
 cursor with `--cursor` and the same limit to continue. For Protocol array
