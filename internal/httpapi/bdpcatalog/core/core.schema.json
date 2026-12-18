@@ -1,367 +1,142 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:bdp:cli",
   "$defs": {
-    "AbsoluteUri": {
+    "model.LocalName": {
       "type": "string",
-      "format": "uri",
-      "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:"
+      "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"
     },
-    "BdpScope": {
-      "$ref": "#/$defs/AbsoluteUri"
+    "LocalName": {
+      "$ref": "#/$defs/model.LocalName"
     },
-    "Scope": {
-      "description": "The decoder ring for every id — the namespace an `id` resolves in, and so how to read the `id`.",
-      "oneOf": [
+    "model.TypeRef": {
+      "type": "object",
+      "properties": {
+        "authority": {
+          "$ref": "#/$defs/model.Authority"
+        },
+        "type": {
+          "$ref": "#/$defs/model.PathString"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ]
+    },
+    "TypeRef": {
+      "$ref": "#/$defs/model.TypeRef"
+    },
+    "model.Authority": {
+      "$ref": "#/$defs/model.ResourceRef"
+    },
+    "Authority": {
+      "$ref": "#/$defs/model.Authority"
+    },
+    "model.ResourceRef": {
+      "$ref": "#/$defs/model.ResourceId"
+    },
+    "ResourceRef": {
+      "$ref": "#/$defs/model.ResourceRef"
+    },
+    "model.ResourceId": {
+      "type": "object",
+      "properties": {
+        "scope": {
+          "$ref": "#/$defs/model.Scope"
+        },
+        "id": {
+          "type": "string"
+        },
+        "rev": {
+          "$ref": "#/$defs/model.Rev"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ]
+    },
+    "ResourceId": {
+      "$ref": "#/$defs/model.ResourceId"
+    },
+    "model.Scope": {
+      "anyOf": [
         {
           "type": "null"
         },
         {
-          "$ref": "#/$defs/BdpScope"
+          "$ref": "#/$defs/model.BdpScope"
         },
         {
           "const": "uri"
         }
       ]
     },
-    "ResourceId": {
-      "type": "object",
-      "properties": {
-        "scope": {
-          "$ref": "#/$defs/Scope"
-        },
-        "id": {
-          "type": "string"
-        },
-        "rev": {
-          "$ref": "#/$defs/Rev"
-        }
-      },
-      "required": [
-        "id"
-      ],
-      "additionalProperties": false
+    "Scope": {
+      "$ref": "#/$defs/model.Scope"
     },
-    "ResourceRef": {
-      "$ref": "#/$defs/ResourceId"
+    "model.BdpScope": {
+      "$ref": "#/$defs/model.AbsoluteUri"
+    },
+    "BdpScope": {
+      "$ref": "#/$defs/model.BdpScope"
+    },
+    "model.AbsoluteUri": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:"
+    },
+    "AbsoluteUri": {
+      "$ref": "#/$defs/model.AbsoluteUri"
+    },
+    "model.Rev": {
+      "type": "string"
     },
     "Rev": {
+      "$ref": "#/$defs/model.Rev"
+    },
+    "model.PathString": {
       "type": "string"
-    },
-    "Metadata": {
-      "type": "object",
-      "properties": {},
-      "additionalProperties": true
-    },
-    "Authority": {
-      "$ref": "#/$defs/ResourceRef"
-    },
-    "integer": {
-      "type": "integer"
     },
     "PathString": {
+      "$ref": "#/$defs/model.PathString"
+    },
+    "model.Markdown": {
       "type": "string"
-    },
-    "SemVer": {
-      "type": "string"
-    },
-    "Duration": {
-      "description": "A time span as an ISO 8601 duration, such as `P30D` or `PT15M`.",
-      "type": "string",
-      "format": "duration"
-    },
-    "TransferFormat": {
-      "enum": [
-        "json",
-        "jsonl",
-        "sse"
-      ]
-    },
-    "LocalNode": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "value": {},
-            "kind": {
-              "const": "literal"
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "path": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            },
-            "kind": {
-              "const": "field"
-            }
-          },
-          "required": [
-            "kind",
-            "path"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "path": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            },
-            "kind": {
-              "const": "has"
-            }
-          },
-          "required": [
-            "kind",
-            "path"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "$ref": "#/$defs/TypeRef"
-            },
-            "match": {
-              "enum": [
-                "exact",
-                "is-a"
-              ]
-            },
-            "kind": {
-              "const": "is-type"
-            }
-          },
-          "required": [
-            "kind",
-            "type",
-            "match"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "op": {
-              "enum": [
-                "eq",
-                "ne",
-                "lt",
-                "le",
-                "gt",
-                "ge"
-              ]
-            },
-            "left": {},
-            "right": {},
-            "kind": {
-              "const": "compare"
-            }
-          },
-          "required": [
-            "kind",
-            "op",
-            "left",
-            "right"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "of": {
-              "type": "array",
-              "items": {}
-            },
-            "kind": {
-              "const": "all"
-            }
-          },
-          "required": [
-            "kind",
-            "of"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "of": {
-              "type": "array",
-              "items": {}
-            },
-            "kind": {
-              "const": "any"
-            }
-          },
-          "required": [
-            "kind",
-            "of"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "expr": {},
-            "kind": {
-              "const": "not"
-            }
-          },
-          "required": [
-            "kind",
-            "expr"
-          ],
-          "additionalProperties": false
-        }
-      ],
-      "discriminator": {
-        "propertyName": "kind"
-      }
-    },
-    "BeadExpression": {
-      "$ref": "#/$defs/LocalNode"
-    },
-    "Traversal": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "edge": {
-              "$ref": "#/$defs/TypeRef"
-            },
-            "direction": {
-              "enum": [
-                "out",
-                "in"
-              ]
-            },
-            "where": {},
-            "kind": {
-              "const": "via"
-            }
-          },
-          "required": [
-            "kind",
-            "edge",
-            "direction"
-          ],
-          "additionalProperties": false
-        }
-      ],
-      "discriminator": {
-        "propertyName": "kind"
-      }
-    },
-    "GraphExpression": {
-      "oneOf": [
-        {
-          "$ref": "#/$defs/LocalNode"
-        },
-        {
-          "$ref": "#/$defs/Traversal"
-        }
-      ]
-    },
-    "LocalName": {
-      "type": "string",
-      "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"
-    },
-    "TypeRef": {
-      "type": "object",
-      "properties": {
-        "authority": {
-          "$ref": "#/$defs/Authority"
-        },
-        "type": {
-          "$ref": "#/$defs/PathString"
-        }
-      },
-      "required": [
-        "type"
-      ],
-      "additionalProperties": false
     },
     "Markdown": {
-      "type": "string"
+      "$ref": "#/$defs/model.Markdown"
     },
-    "Bead": {
+    "model.Content": {
       "type": "object",
       "properties": {},
       "additionalProperties": false
     },
     "Content": {
-      "type": "object",
-      "properties": {},
-      "additionalProperties": false
+      "$ref": "#/$defs/model.Content"
     },
-    "BeadType": {
-      "type": "object",
-      "properties": {
-        "packageAuthority": {
-          "$ref": "#/$defs/Authority"
-        },
-        "memberName": {
-          "$ref": "#/$defs/PathString"
-        },
-        "about": {
-          "$ref": "#/$defs/Markdown"
-        },
-        "refines": {
-          "$ref": "#/$defs/TypeRef"
-        },
-        "abstract": {
-          "type": "boolean"
-        },
-        "bodySchema": {
-          "$ref": "#/$defs/BeadSchema"
-        },
-        "titleProperty": {
-          "$ref": "#/$defs/LocalName"
-        },
-        "bodyProperty": {
-          "$ref": "#/$defs/LocalName"
-        },
-        "supertypes": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/TypeRef"
-          }
-        }
-      },
-      "required": [
-        "memberName",
-        "bodySchema"
-      ],
-      "additionalProperties": false
-    },
-    "BeadSchema": {
+    "model.BeadSchema": {
       "oneOf": [
         {
           "type": "object",
           "properties": {
             "of": {
-              "enum": [
-                "string",
-                "number",
-                "integer",
-                "bool",
-                "bytes"
+              "anyOf": [
+                {
+                  "const": "string"
+                },
+                {
+                  "const": "number"
+                },
+                {
+                  "const": "integer"
+                },
+                {
+                  "const": "bool"
+                },
+                {
+                  "const": "bytes"
+                }
               ]
             },
             "constraints": {
@@ -383,10 +158,10 @@
                   "type": "number"
                 },
                 "minLength": {
-                  "type": "integer"
+                  "$ref": "#/$defs/model.integer"
                 },
                 "maxLength": {
-                  "type": "integer"
+                  "$ref": "#/$defs/model.integer"
                 },
                 "pattern": {
                   "type": "string"
@@ -401,11 +176,11 @@
               "const": "scalar"
             }
           },
+          "additionalProperties": false,
           "required": [
-            "kind",
-            "of"
-          ],
-          "additionalProperties": false
+            "of",
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -427,11 +202,11 @@
               "const": "literal"
             }
           },
+          "additionalProperties": false,
           "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
+            "value",
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -445,30 +220,34 @@
                     "type": "string"
                   },
                   "type": {
-                    "$ref": "#/$defs/BeadSchema"
+                    "$ref": "#/$defs/model.BeadSchema"
                   },
                   "required": {
                     "type": "boolean"
                   },
                   "access": {
-                    "enum": [
-                      "computed",
-                      "readonly"
+                    "anyOf": [
+                      {
+                        "const": "computed"
+                      },
+                      {
+                        "const": "readonly"
+                      }
                     ]
                   },
                   "about": {
-                    "$ref": "#/$defs/Markdown"
+                    "$ref": "#/$defs/model.Markdown"
                   },
                   "metadata": {
-                    "$ref": "#/$defs/Metadata"
+                    "$ref": "#/$defs/model.Metadata"
                   }
                 },
+                "additionalProperties": false,
                 "required": [
                   "name",
                   "type",
                   "required"
-                ],
-                "additionalProperties": false
+                ]
               }
             },
             "open": {
@@ -478,12 +257,12 @@
               "const": "record"
             }
           },
+          "additionalProperties": false,
           "required": [
-            "kind",
             "properties",
-            "open"
-          ],
-          "additionalProperties": false
+            "open",
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -497,24 +276,24 @@
                     "type": "string"
                   },
                   "payload": {
-                    "$ref": "#/$defs/BeadSchema"
+                    "$ref": "#/$defs/model.BeadSchema"
                   }
                 },
+                "additionalProperties": false,
                 "required": [
                   "tag"
-                ],
-                "additionalProperties": false
+                ]
               }
             },
             "kind": {
               "const": "d-u"
             }
           },
+          "additionalProperties": false,
           "required": [
-            "kind",
-            "arms"
-          ],
-          "additionalProperties": false
+            "arms",
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -522,33 +301,33 @@
             "options": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/BeadSchema"
+                "$ref": "#/$defs/model.BeadSchema"
               }
             },
             "kind": {
               "const": "union"
             }
           },
+          "additionalProperties": false,
           "required": [
-            "kind",
-            "options"
-          ],
-          "additionalProperties": false
+            "options",
+            "kind"
+          ]
         },
         {
           "type": "object",
           "properties": {
             "element": {
-              "$ref": "#/$defs/BeadSchema"
+              "$ref": "#/$defs/model.BeadSchema"
             },
             "constraints": {
               "type": "object",
               "properties": {
                 "minItems": {
-                  "type": "integer"
+                  "$ref": "#/$defs/model.integer"
                 },
                 "maxItems": {
-                  "type": "integer"
+                  "$ref": "#/$defs/model.integer"
                 },
                 "uniqueItems": {
                   "type": "boolean"
@@ -560,39 +339,39 @@
               "const": "array"
             }
           },
+          "additionalProperties": false,
           "required": [
-            "kind",
-            "element"
-          ],
-          "additionalProperties": false
+            "element",
+            "kind"
+          ]
         },
         {
           "type": "object",
           "properties": {
             "element": {
-              "$ref": "#/$defs/BeadSchema"
+              "$ref": "#/$defs/model.BeadSchema"
             },
             "on": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/LocalName"
+                "$ref": "#/$defs/model.LocalName"
               }
             },
             "kind": {
               "const": "set"
             }
           },
+          "additionalProperties": false,
           "required": [
-            "kind",
-            "element"
-          ],
-          "additionalProperties": false
+            "element",
+            "kind"
+          ]
         },
         {
           "type": "object",
           "properties": {
             "to": {
-              "$ref": "#/$defs/TypeRef"
+              "$ref": "#/$defs/model.TypeRef"
             },
             "kind": {
               "const": "ref"
@@ -607,7 +386,7 @@
           "type": "object",
           "properties": {
             "jsonSchema": {
-              "$ref": "#/$defs/JsonSchemaSource"
+              "$ref": "#/$defs/model.JsonSchemaSource"
             },
             "id": {
               "type": "string"
@@ -616,18 +395,32 @@
               "const": "json-type"
             }
           },
+          "additionalProperties": false,
           "required": [
-            "kind",
-            "jsonSchema"
-          ],
-          "additionalProperties": false
+            "jsonSchema",
+            "kind"
+          ]
         }
-      ],
-      "discriminator": {
-        "propertyName": "kind"
-      }
+      ]
     },
-    "JsonSchemaSource": {
+    "BeadSchema": {
+      "$ref": "#/$defs/model.BeadSchema"
+    },
+    "model.integer": {
+      "type": "integer"
+    },
+    "integer": {
+      "$ref": "#/$defs/model.integer"
+    },
+    "model.Metadata": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": {}
+    },
+    "Metadata": {
+      "$ref": "#/$defs/model.Metadata"
+    },
+    "model.JsonSchemaSource": {
       "oneOf": [
         {
           "type": "object",
@@ -639,11 +432,11 @@
               "const": "inline"
             }
           },
+          "additionalProperties": false,
           "required": [
-            "kind",
-            "text"
-          ],
-          "additionalProperties": false
+            "text",
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -655,68 +448,628 @@
               "const": "url"
             }
           },
+          "additionalProperties": false,
           "required": [
-            "kind",
-            "url"
-          ],
-          "additionalProperties": false
+            "url",
+            "kind"
+          ]
         }
-      ],
-      "discriminator": {
-        "propertyName": "kind"
-      }
+      ]
     },
-    "PackageMember": {
+    "JsonSchemaSource": {
+      "$ref": "#/$defs/model.JsonSchemaSource"
+    },
+    "model.Signature": {
       "type": "object",
       "properties": {
-        "packageAuthority": {
-          "$ref": "#/$defs/Authority"
-        },
-        "memberName": {
-          "$ref": "#/$defs/PathString"
-        },
-        "about": {
-          "$ref": "#/$defs/Markdown"
-        }
-      },
-      "required": [
-        "memberName"
-      ],
-      "additionalProperties": false
-    },
-    "Operation": {
-      "type": "object",
-      "properties": {
-        "packageAuthority": {
-          "$ref": "#/$defs/Authority"
-        },
-        "memberName": {
-          "$ref": "#/$defs/PathString"
-        },
-        "about": {
-          "$ref": "#/$defs/Markdown"
-        },
-        "signature": {
-          "$ref": "#/$defs/Signature"
-        },
-        "responseFormat": {
-          "description": "Success encodings in preference order. Defaults to JSON.",
+        "parameters": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/TransferFormat"
+            "$ref": "#/$defs/model.ParameterDeclaration"
+          }
+        },
+        "success": {
+          "$ref": "#/$defs/model.BeadSchema"
+        },
+        "failure": {
+          "$ref": "#/$defs/model.BeadSchema"
+        },
+        "returns": {
+          "type": "object",
+          "properties": {
+            "about": {
+              "$ref": "#/$defs/model.Markdown"
+            },
+            "metadata": {
+              "$ref": "#/$defs/model.Metadata"
+            }
+          },
+          "additionalProperties": false
+        },
+        "creates": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Signature": {
+      "$ref": "#/$defs/model.Signature"
+    },
+    "model.ParameterDeclaration": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/model.BeadSchema"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "about": {
+          "$ref": "#/$defs/model.Markdown"
+        },
+        "metadata": {
+          "$ref": "#/$defs/model.Metadata"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "type"
+      ]
+    },
+    "ParameterDeclaration": {
+      "$ref": "#/$defs/model.ParameterDeclaration"
+    },
+    "model.SemVer": {
+      "type": "string"
+    },
+    "SemVer": {
+      "$ref": "#/$defs/model.SemVer"
+    },
+    "model.Duration": {
+      "type": "string",
+      "format": "duration"
+    },
+    "Duration": {
+      "$ref": "#/$defs/model.Duration"
+    },
+    "model.TransferFormat": {
+      "anyOf": [
+        {
+          "const": "json"
+        },
+        {
+          "const": "jsonl"
+        },
+        {
+          "const": "sse"
+        }
+      ]
+    },
+    "TransferFormat": {
+      "$ref": "#/$defs/model.TransferFormat"
+    },
+    "model.BeadExpression": {
+      "$ref": "#/$defs/model.LocalNode__model.BeadExpression"
+    },
+    "BeadExpression": {
+      "$ref": "#/$defs/model.BeadExpression"
+    },
+    "model.LocalNode__model.BeadExpression": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "value": {},
+            "kind": {
+              "const": "literal"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "value",
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "kind": {
+              "const": "field"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "kind": {
+              "const": "has"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "$ref": "#/$defs/model.TypeRef"
+            },
+            "match": {
+              "anyOf": [
+                {
+                  "const": "exact"
+                },
+                {
+                  "const": "is-a"
+                }
+              ]
+            },
+            "kind": {
+              "const": "isType"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "match",
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "anyOf": [
+                {
+                  "const": "eq"
+                },
+                {
+                  "const": "ne"
+                },
+                {
+                  "const": "lt"
+                },
+                {
+                  "const": "le"
+                },
+                {
+                  "const": "gt"
+                },
+                {
+                  "const": "ge"
+                }
+              ]
+            },
+            "left": {
+              "$ref": "#/$defs/model.BeadExpression"
+            },
+            "right": {
+              "$ref": "#/$defs/model.BeadExpression"
+            },
+            "kind": {
+              "const": "compare"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "left",
+            "right",
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "of": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/model.BeadExpression"
+              }
+            },
+            "kind": {
+              "const": "all"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "of",
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "of": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/model.BeadExpression"
+              }
+            },
+            "kind": {
+              "const": "any"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "of",
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "expr": {
+              "$ref": "#/$defs/model.BeadExpression"
+            },
+            "kind": {
+              "const": "not"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "expr",
+            "kind"
+          ]
+        }
+      ]
+    },
+    "model.GraphExpression": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/model.LocalNode__model.GraphExpression"
+        },
+        {
+          "$ref": "#/$defs/model.Traversal__model.GraphExpression"
+        }
+      ]
+    },
+    "GraphExpression": {
+      "$ref": "#/$defs/model.GraphExpression"
+    },
+    "model.LocalNode__model.GraphExpression": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "value": {},
+            "kind": {
+              "const": "literal"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "value",
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "kind": {
+              "const": "field"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "kind": {
+              "const": "has"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "$ref": "#/$defs/model.TypeRef"
+            },
+            "match": {
+              "anyOf": [
+                {
+                  "const": "exact"
+                },
+                {
+                  "const": "is-a"
+                }
+              ]
+            },
+            "kind": {
+              "const": "isType"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "match",
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "anyOf": [
+                {
+                  "const": "eq"
+                },
+                {
+                  "const": "ne"
+                },
+                {
+                  "const": "lt"
+                },
+                {
+                  "const": "le"
+                },
+                {
+                  "const": "gt"
+                },
+                {
+                  "const": "ge"
+                }
+              ]
+            },
+            "left": {
+              "$ref": "#/$defs/model.GraphExpression"
+            },
+            "right": {
+              "$ref": "#/$defs/model.GraphExpression"
+            },
+            "kind": {
+              "const": "compare"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "left",
+            "right",
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "of": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/model.GraphExpression"
+              }
+            },
+            "kind": {
+              "const": "all"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "of",
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "of": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/model.GraphExpression"
+              }
+            },
+            "kind": {
+              "const": "any"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "of",
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "expr": {
+              "$ref": "#/$defs/model.GraphExpression"
+            },
+            "kind": {
+              "const": "not"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "expr",
+            "kind"
+          ]
+        }
+      ]
+    },
+    "model.Traversal__model.GraphExpression": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "edge": {
+              "$ref": "#/$defs/model.TypeRef"
+            },
+            "direction": {
+              "anyOf": [
+                {
+                  "const": "out"
+                },
+                {
+                  "const": "in"
+                }
+              ]
+            },
+            "where": {
+              "$ref": "#/$defs/model.GraphExpression"
+            },
+            "kind": {
+              "const": "via"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "edge",
+            "direction",
+            "kind"
+          ]
+        }
+      ]
+    },
+    "model.Bead": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "Bead": {
+      "$ref": "#/$defs/model.Bead"
+    },
+    "model.BeadType": {
+      "type": "object",
+      "properties": {
+        "packageAuthority": {
+          "$ref": "#/$defs/model.Authority"
+        },
+        "memberName": {
+          "$ref": "#/$defs/model.PathString"
+        },
+        "about": {
+          "$ref": "#/$defs/model.Markdown"
+        },
+        "refines": {
+          "$ref": "#/$defs/model.TypeRef"
+        },
+        "abstract": {
+          "type": "boolean"
+        },
+        "bodySchema": {
+          "$ref": "#/$defs/model.BeadSchema"
+        },
+        "titleProperty": {
+          "$ref": "#/$defs/model.LocalName"
+        },
+        "bodyProperty": {
+          "$ref": "#/$defs/model.LocalName"
+        },
+        "supertypes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/model.TypeRef"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "memberName",
+        "bodySchema",
+        "supertypes"
+      ]
+    },
+    "BeadType": {
+      "$ref": "#/$defs/model.BeadType"
+    },
+    "model.PackageMember": {
+      "type": "object",
+      "properties": {
+        "packageAuthority": {
+          "$ref": "#/$defs/model.Authority"
+        },
+        "memberName": {
+          "$ref": "#/$defs/model.PathString"
+        },
+        "about": {
+          "$ref": "#/$defs/model.Markdown"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "memberName"
+      ]
+    },
+    "PackageMember": {
+      "$ref": "#/$defs/model.PackageMember"
+    },
+    "model.Operation": {
+      "type": "object",
+      "properties": {
+        "packageAuthority": {
+          "$ref": "#/$defs/model.Authority"
+        },
+        "memberName": {
+          "$ref": "#/$defs/model.PathString"
+        },
+        "about": {
+          "$ref": "#/$defs/model.Markdown"
+        },
+        "signature": {
+          "$ref": "#/$defs/model.Signature"
+        },
+        "responseFormat": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/model.TransferFormat"
           },
           "minItems": 1,
           "uniqueItems": true
         },
         "limitsFor": {
-          "$ref": "#/$defs/SemVer"
+          "$ref": "#/$defs/model.SemVer"
         },
         "limits": {
-          "oneOf": [
+          "anyOf": [
             {
               "type": "object",
               "properties": {},
-              "additionalProperties": true
+              "additionalProperties": {}
             },
             {
               "type": "null"
@@ -732,261 +1085,169 @@
         "idempotent": {
           "type": "boolean"
         },
+        "idempotency": {
+          "type": "boolean"
+        },
         "atomic": {
           "type": "boolean"
         }
       },
+      "additionalProperties": false,
       "required": [
         "memberName",
         "signature"
-      ],
-      "additionalProperties": false
+      ]
     },
-    "Signature": {
-      "type": "object",
-      "properties": {
-        "parameters": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/ParameterDeclaration"
-          }
-        },
-        "success": {
-          "$ref": "#/$defs/BeadSchema"
-        },
-        "failure": {
-          "$ref": "#/$defs/BeadSchema"
-        },
-        "returns": {
-          "type": "object",
-          "properties": {
-            "about": {
-              "$ref": "#/$defs/Markdown"
-            },
-            "metadata": {
-              "$ref": "#/$defs/Metadata"
-            }
-          },
-          "additionalProperties": false
-        },
-        "creates": {
-          "type": "boolean"
-        }
-      },
-      "additionalProperties": false
+    "Operation": {
+      "$ref": "#/$defs/model.Operation"
     },
-    "ParameterDeclaration": {
+    "model.Package": {
       "type": "object",
       "properties": {
         "name": {
-          "type": "string"
-        },
-        "type": {
-          "$ref": "#/$defs/BeadSchema"
-        },
-        "required": {
-          "type": "boolean"
-        },
-        "about": {
-          "$ref": "#/$defs/Markdown"
-        },
-        "metadata": {
-          "$ref": "#/$defs/Metadata"
-        }
-      },
-      "required": [
-        "name",
-        "type"
-      ],
-      "additionalProperties": false
-    },
-    "Package": {
-      "type": "object",
-      "properties": {
-        "name": {
-          "$ref": "#/$defs/LocalName"
+          "$ref": "#/$defs/model.LocalName"
         },
         "version": {
-          "$ref": "#/$defs/SemVer"
+          "$ref": "#/$defs/model.SemVer"
         },
         "packageAuthority": {
-          "$ref": "#/$defs/Authority"
+          "$ref": "#/$defs/model.Authority"
         },
         "imports": {
           "type": "object",
           "properties": {},
-          "additionalProperties": true
+          "additionalProperties": {
+            "$ref": "#/$defs/model.ResourceRef"
+          }
         },
         "members": {
           "type": "object",
           "properties": {},
-          "additionalProperties": true
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "id"
+            ]
+          }
         }
       },
+      "additionalProperties": false,
       "required": [
         "name",
         "version",
         "packageAuthority",
         "imports",
         "members"
-      ],
+      ]
+    },
+    "Package": {
+      "$ref": "#/$defs/model.Package"
+    },
+    "core.AliasCaps": {
+      "type": "object",
+      "properties": {},
       "additionalProperties": false
     },
-    "AbsoluteHttpUrl": {
-      "type": "string",
-      "format": "uri"
+    "AliasCaps": {
+      "$ref": "#/$defs/core.AliasCaps"
     },
-    "ref": {
-      "$ref": "#/$defs/ResourceRef"
-    },
-    "rep": {
+    "core.ProjectedResource": {
       "type": "object",
       "properties": {
         "id": {
-          "$ref": "#/$defs/ResourceId"
+          "$ref": "#/$defs/model.ResourceId"
         },
         "authority": {
-          "$ref": "#/$defs/Authority"
+          "$ref": "#/$defs/model.Authority"
         },
         "type": {
-          "$ref": "#/$defs/PathString"
+          "$ref": "#/$defs/model.PathString"
         },
         "body": {},
         "metadata": {
-          "$ref": "#/$defs/Metadata"
+          "$ref": "#/$defs/model.Metadata"
         },
         "provenance": {
-          "$ref": "#/$defs/Provenance"
+          "$ref": "#/$defs/core.Provenance"
         },
         "createdAt": {
-          "$ref": "#/$defs/Timestamp"
+          "$ref": "#/$defs/core.Timestamp"
         },
         "storageClass": {
-          "$ref": "#/$defs/StorageClass"
+          "$ref": "#/$defs/core.StorageClass"
         },
         "retired": {
           "type": "boolean"
         }
       },
+      "additionalProperties": false,
       "required": [
         "id",
-        "type",
-        "body"
-      ],
-      "additionalProperties": false
-    },
-    "Resource": {
-      "$ref": "#/$defs/rep"
-    },
-    "RevisionModel": {
-      "enum": [
-        "versioned",
-        "unversioned"
+        "type"
       ]
     },
-    "IdModel": {
-      "enum": [
-        "permanent",
-        "reusable"
-      ]
+    "ProjectedResource": {
+      "$ref": "#/$defs/core.ProjectedResource"
     },
-    "pinned": {
-      "type": "object",
-      "properties": {
-        "scope": {
-          "$ref": "#/$defs/Scope"
-        },
-        "id": {
-          "type": "string"
-        },
-        "rev": {
-          "$ref": "#/$defs/Rev"
-        }
-      },
-      "required": [
-        "id",
-        "rev"
-      ],
-      "additionalProperties": false
-    },
-    "unpinned": {
-      "type": "object",
-      "properties": {
-        "scope": {
-          "$ref": "#/$defs/Scope"
-        },
-        "id": {
-          "type": "string"
-        },
-        "rev": {
-          "allOf": [
-            {
-              "$ref": "#/$defs/Rev"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "id"
-      ],
-      "additionalProperties": false
-    },
-    "StorageClass": {
-      "enum": [
-        "durable",
-        "ephemeral",
-        "intrinsic"
-      ]
-    },
-    "Timestamp": {
-      "type": "string",
-      "format": "date-time"
-    },
-    "Provenance": {
+    "core.Provenance": {
       "type": "object",
       "properties": {
         "principals": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/Principal"
+            "$ref": "#/$defs/core.Principal"
           }
         },
         "inception": {
-          "enum": [
-            "create",
-            "import",
-            "revive",
-            "unknown"
+          "anyOf": [
+            {
+              "const": "create"
+            },
+            {
+              "const": "import"
+            },
+            {
+              "const": "revive"
+            },
+            {
+              "const": "unknown"
+            }
           ]
         },
         "committedAt": {
-          "$ref": "#/$defs/Timestamp"
+          "$ref": "#/$defs/core.Timestamp"
         },
         "previousRevision": {
-          "$ref": "#/$defs/Rev"
+          "$ref": "#/$defs/model.Rev"
         },
         "message": {
           "type": "string"
         },
         "metadata": {
-          "$ref": "#/$defs/Metadata"
+          "$ref": "#/$defs/model.Metadata"
         }
       },
+      "additionalProperties": false,
       "required": [
         "principals",
         "inception",
         "committedAt"
-      ],
-      "additionalProperties": false
+      ]
     },
-    "Principal": {
+    "Provenance": {
+      "$ref": "#/$defs/core.Provenance"
+    },
+    "core.Principal": {
       "type": "object",
       "properties": {
         "id": {
-          "$ref": "#/$defs/AbsoluteUri"
+          "$ref": "#/$defs/model.AbsoluteUri"
         },
         "displayName": {
           "type": "string"
@@ -998,20 +1259,23 @@
           }
         },
         "basis": {
-          "$ref": "#/$defs/IdentityBasis"
+          "$ref": "#/$defs/core.IdentityBasis"
         },
         "authority": {
-          "$ref": "#/$defs/AbsoluteUri"
+          "$ref": "#/$defs/model.AbsoluteUri"
         }
       },
+      "additionalProperties": false,
       "required": [
         "id",
         "basis"
-      ],
-      "additionalProperties": false
+      ]
     },
-    "IdentityBasis": {
-      "oneOf": [
+    "Principal": {
+      "$ref": "#/$defs/core.Principal"
+    },
+    "core.IdentityBasis": {
+      "anyOf": [
         {
           "const": "writer-supplied"
         },
@@ -1020,454 +1284,1055 @@
         },
         {
           "const": "unknown"
-        },
-        {
-          "type": "string",
-          "not": {
-            "enum": [
-              "writer-supplied",
-              "channel-authenticated",
-              "unknown"
-            ]
-          }
         }
       ]
     },
-    "Problem": {
+    "IdentityBasis": {
+      "$ref": "#/$defs/core.IdentityBasis"
+    },
+    "core.Timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "Timestamp": {
+      "$ref": "#/$defs/core.Timestamp"
+    },
+    "core.StorageClass": {
+      "anyOf": [
+        {
+          "const": "durable"
+        },
+        {
+          "const": "ephemeral"
+        },
+        {
+          "const": "intrinsic"
+        }
+      ]
+    },
+    "StorageClass": {
+      "$ref": "#/$defs/core.StorageClass"
+    },
+    "core.JsonPointer": {
+      "type": "string"
+    },
+    "JsonPointer": {
+      "$ref": "#/$defs/core.JsonPointer"
+    },
+    "core.selector": {
+      "type": "object",
+      "properties": {
+        "include": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/core.JsonPointer"
+          }
+        },
+        "omit": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/core.JsonPointer"
+          }
+        },
+        "expand": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/model.LocalName"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "selector": {
+      "$ref": "#/$defs/core.selector"
+    },
+    "core.FieldPath": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "FieldPath": {
+      "$ref": "#/$defs/core.FieldPath"
+    },
+    "core.listCondition": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "$ref": "#/$defs/core.FieldPath"
+            },
+            "op": {
+              "anyOf": [
+                {
+                  "const": "eq"
+                },
+                {
+                  "const": "ne"
+                },
+                {
+                  "const": "lt"
+                },
+                {
+                  "const": "le"
+                },
+                {
+                  "const": "gt"
+                },
+                {
+                  "const": "ge"
+                },
+                {
+                  "const": "in"
+                }
+              ]
+            },
+            "value": {},
+            "kind": {
+              "const": "compare"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "field",
+            "op",
+            "value",
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "$ref": "#/$defs/core.FieldPath"
+            },
+            "pattern": {
+              "type": "string"
+            },
+            "using": {
+              "anyOf": [
+                {
+                  "const": "substring"
+                },
+                {
+                  "const": "glob"
+                },
+                {
+                  "const": "regex"
+                }
+              ]
+            },
+            "kind": {
+              "const": "matches"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "field",
+            "pattern",
+            "using",
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "$ref": "#/$defs/core.FieldPath"
+            },
+            "kind": {
+              "const": "has"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "field",
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "$ref": "#/$defs/core.FieldPath"
+            },
+            "kind": {
+              "const": "missing"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "field",
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "$ref": "#/$defs/core.FieldPath"
+            },
+            "value": {},
+            "kind": {
+              "const": "contains"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "field",
+            "value",
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "$ref": "#/$defs/core.FieldPath"
+            },
+            "values": {
+              "type": "array",
+              "items": {}
+            },
+            "kind": {
+              "const": "contains-any"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "field",
+            "values",
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "$ref": "#/$defs/core.FieldPath"
+            },
+            "value": {},
+            "kind": {
+              "const": "excludes"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "field",
+            "value",
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "$ref": "#/$defs/model.TypeRef"
+            },
+            "match": {
+              "anyOf": [
+                {
+                  "const": "exact"
+                },
+                {
+                  "const": "is-a"
+                }
+              ],
+              "default": "is-a"
+            },
+            "kind": {
+              "const": "is-type"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "condition": {
+              "$ref": "#/$defs/core.listCondition"
+            },
+            "kind": {
+              "const": "not"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "condition",
+            "kind"
+          ]
+        }
+      ]
+    },
+    "listCondition": {
+      "$ref": "#/$defs/core.listCondition"
+    },
+    "core.Filter": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/core.listCondition"
+      }
+    },
+    "Filter": {
+      "$ref": "#/$defs/core.Filter"
+    },
+    "core.SortKey": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "$ref": "#/$defs/core.FieldPath"
+        },
+        "direction": {
+          "anyOf": [
+            {
+              "const": "asc"
+            },
+            {
+              "const": "desc"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "field"
+      ]
+    },
+    "SortKey": {
+      "$ref": "#/$defs/core.SortKey"
+    },
+    "core.ConditionKind": {
+      "anyOf": [
+        {
+          "const": "compare"
+        },
+        {
+          "const": "matches"
+        },
+        {
+          "const": "has"
+        },
+        {
+          "const": "missing"
+        },
+        {
+          "const": "contains"
+        },
+        {
+          "const": "contains-any"
+        },
+        {
+          "const": "excludes"
+        },
+        {
+          "const": "is-type"
+        },
+        {
+          "const": "not"
+        }
+      ]
+    },
+    "ConditionKind": {
+      "$ref": "#/$defs/core.ConditionKind"
+    },
+    "core.ListLimits": {
+      "type": "object",
+      "properties": {
+        "conditions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/core.ConditionKind"
+          },
+          "uniqueItems": true
+        },
+        "sort": {
+          "type": "boolean"
+        },
+        "selector": {
+          "type": "boolean"
+        },
+        "maxLimit": {
+          "$ref": "#/$defs/model.integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "ListLimits": {
+      "$ref": "#/$defs/core.ListLimits"
+    },
+    "core.UpdateLimits": {
+      "type": "object",
+      "properties": {
+        "ifRevision": {
+          "type": "boolean"
+        },
+        "precondition": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "UpdateLimits": {
+      "$ref": "#/$defs/core.UpdateLimits"
+    },
+    "core.DeleteLimits": {
+      "type": "object",
+      "properties": {
+        "ifRevision": {
+          "type": "boolean"
+        },
+        "precondition": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "DeleteLimits": {
+      "$ref": "#/$defs/core.DeleteLimits"
+    },
+    "core.RequestedId": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "anyOf": [
+            {
+              "const": "exact"
+            },
+            {
+              "const": "prefix"
+            }
+          ]
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "value"
+      ]
+    },
+    "RequestedId": {
+      "$ref": "#/$defs/core.RequestedId"
+    },
+    "core.DeleteResult": {
+      "type": "object",
+      "properties": {
+        "affected": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/core.ref__any"
+          }
+        },
+        "cascadeRequired": {
+          "type": "boolean"
+        },
+        "dryRun": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "affected",
+        "cascadeRequired",
+        "dryRun"
+      ]
+    },
+    "DeleteResult": {
+      "$ref": "#/$defs/core.DeleteResult"
+    },
+    "core.ref__any": {
+      "$ref": "#/$defs/model.ResourceRef"
+    },
+    "ref__any": {
+      "$ref": "#/$defs/core.ref__any"
+    },
+    "core.AbsoluteHttpUrl": {
+      "type": "string",
+      "format": "uri"
+    },
+    "AbsoluteHttpUrl": {
+      "$ref": "#/$defs/core.AbsoluteHttpUrl"
+    },
+    "core.Resource": {
+      "$ref": "#/$defs/core.rep__any"
+    },
+    "Resource": {
+      "$ref": "#/$defs/core.Resource"
+    },
+    "core.rep__any": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/model.ResourceId"
+        },
+        "authority": {
+          "$ref": "#/$defs/model.Authority"
+        },
+        "type": {
+          "$ref": "#/$defs/model.PathString"
+        },
+        "body": {},
+        "metadata": {
+          "$ref": "#/$defs/model.Metadata"
+        },
+        "provenance": {
+          "$ref": "#/$defs/core.Provenance"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/core.Timestamp"
+        },
+        "storageClass": {
+          "$ref": "#/$defs/core.StorageClass"
+        },
+        "retired": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "body"
+      ]
+    },
+    "rep__any": {
+      "$ref": "#/$defs/core.rep__any"
+    },
+    "core.RevisionModel": {
+      "anyOf": [
+        {
+          "const": "versioned"
+        },
+        {
+          "const": "unversioned"
+        }
+      ]
+    },
+    "RevisionModel": {
+      "$ref": "#/$defs/core.RevisionModel"
+    },
+    "core.IdModel": {
+      "anyOf": [
+        {
+          "const": "permanent"
+        },
+        {
+          "const": "reusable"
+        }
+      ]
+    },
+    "IdModel": {
+      "$ref": "#/$defs/core.IdModel"
+    },
+    "core.Problem": {
       "type": "object",
       "properties": {
         "type": {
-          "$ref": "#/$defs/AbsoluteUri"
+          "$ref": "#/$defs/model.AbsoluteUri"
         },
         "title": {
           "type": "string"
         },
         "status": {
-          "type": "integer"
+          "$ref": "#/$defs/model.integer"
         },
         "code": {
-          "$ref": "#/$defs/ProblemCode"
+          "$ref": "#/$defs/core.ProblemCode"
         },
         "retry": {
-          "enum": [
-            "never",
-            "after-state-change",
-            "after-delay"
+          "anyOf": [
+            {
+              "const": "never"
+            },
+            {
+              "const": "after-state-change"
+            },
+            {
+              "const": "after-delay"
+            }
           ]
         },
         "detail": {
           "type": "string"
         },
         "instance": {
-          "$ref": "#/$defs/AbsoluteUri"
+          "$ref": "#/$defs/model.AbsoluteUri"
         }
       },
+      "additionalProperties": {},
       "required": [
         "type",
         "title",
         "status",
         "code",
         "retry"
-      ],
-      "additionalProperties": true
-    },
-    "ProblemCode": {
-      "enum": [
-        "malformed-request",
-        "invalid-parameter",
-        "unauthenticated",
-        "forbidden",
-        "resource-not-found",
-        "resource-erased",
-        "revision-mismatch",
-        "precondition-failed",
-        "identity-taken",
-        "referential-integrity",
-        "validation-failed",
-        "cursor-expired",
-        "request-too-large",
-        "unsupported-media-type",
-        "limit-exceeded",
-        "rate-limited",
-        "capability-not-supported",
-        "temporarily-unavailable",
-        "not-acceptable"
       ]
     },
-    "ServiceDescriptor": {
+    "Problem": {
+      "$ref": "#/$defs/core.Problem"
+    },
+    "core.ProblemCode": {
+      "anyOf": [
+        {
+          "const": "malformed-request"
+        },
+        {
+          "const": "invalid-parameter"
+        },
+        {
+          "const": "unauthenticated"
+        },
+        {
+          "const": "forbidden"
+        },
+        {
+          "const": "resource-not-found"
+        },
+        {
+          "const": "resource-erased"
+        },
+        {
+          "const": "revision-mismatch"
+        },
+        {
+          "const": "precondition-failed"
+        },
+        {
+          "const": "identity-taken"
+        },
+        {
+          "const": "referential-integrity"
+        },
+        {
+          "const": "validation-failed"
+        },
+        {
+          "const": "cursor-expired"
+        },
+        {
+          "const": "request-too-large"
+        },
+        {
+          "const": "unsupported-media-type"
+        },
+        {
+          "const": "limit-exceeded"
+        },
+        {
+          "const": "rate-limited"
+        },
+        {
+          "const": "capability-not-supported"
+        },
+        {
+          "const": "temporarily-unavailable"
+        },
+        {
+          "const": "not-acceptable"
+        }
+      ]
+    },
+    "ProblemCode": {
+      "$ref": "#/$defs/core.ProblemCode"
+    },
+    "core.ServiceDescriptor": {
       "type": "object",
       "properties": {
         "version": {
-          "$ref": "#/$defs/SemVer"
+          "$ref": "#/$defs/model.SemVer"
         },
         "about": {
-          "$ref": "#/$defs/Markdown"
+          "$ref": "#/$defs/model.Markdown"
         },
         "revision": {
-          "$ref": "#/$defs/Rev"
+          "$ref": "#/$defs/model.Rev"
         },
         "supportedVersions": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/SupportedVersion"
+            "$ref": "#/$defs/core.SupportedVersion"
           }
         },
         "scope": {
-          "$ref": "#/$defs/BdpScope"
+          "$ref": "#/$defs/model.BdpScope"
         },
         "base": {
-          "$ref": "#/$defs/AbsoluteHttpUrl"
+          "$ref": "#/$defs/core.AbsoluteHttpUrl"
         },
         "links": {
-          "$ref": "#/$defs/ServiceLinks"
+          "$ref": "#/$defs/core.ServiceLinks"
         }
       },
+      "additionalProperties": false,
       "required": [
         "version",
         "links"
-      ],
-      "additionalProperties": false
+      ]
     },
-    "SupportedVersion": {
+    "ServiceDescriptor": {
+      "$ref": "#/$defs/core.ServiceDescriptor"
+    },
+    "core.SupportedVersion": {
       "type": "object",
       "properties": {
         "version": {
-          "$ref": "#/$defs/SemVer"
+          "$ref": "#/$defs/model.SemVer"
         },
         "spec": {
-          "$ref": "#/$defs/AbsoluteHttpUrl"
+          "$ref": "#/$defs/core.AbsoluteHttpUrl"
         }
       },
+      "additionalProperties": false,
       "required": [
         "version",
         "spec"
-      ],
-      "additionalProperties": false
+      ]
     },
-    "ServiceLinks": {
+    "SupportedVersion": {
+      "$ref": "#/$defs/core.SupportedVersion"
+    },
+    "core.ServiceLinks": {
       "type": "object",
       "properties": {
         "serviceMeta": {
-          "$ref": "#/$defs/AbsoluteHttpUrl"
+          "$ref": "#/$defs/core.AbsoluteHttpUrl"
         },
         "serviceDoc": {
-          "$ref": "#/$defs/AbsoluteHttpUrl"
+          "$ref": "#/$defs/core.AbsoluteHttpUrl"
         },
         "changes": {
-          "$ref": "#/$defs/AbsoluteHttpUrl"
+          "$ref": "#/$defs/core.AbsoluteHttpUrl"
         }
       },
+      "additionalProperties": false,
       "required": [
         "serviceMeta"
-      ],
-      "additionalProperties": false
+      ]
     },
-    "Cursor": {
+    "ServiceLinks": {
+      "$ref": "#/$defs/core.ServiceLinks"
+    },
+    "core.Cursor": {
       "type": "string"
     },
+    "Cursor": {
+      "$ref": "#/$defs/core.Cursor"
+    },
+    "core.Ordinal": {
+      "$ref": "#/$defs/model.integer"
+    },
     "Ordinal": {
-      "type": "integer"
+      "$ref": "#/$defs/core.Ordinal"
+    },
+    "core.ChangeEvent": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/core.Created"
+        },
+        {
+          "$ref": "#/$defs/core.Updated"
+        },
+        {
+          "$ref": "#/$defs/core.Deleted"
+        },
+        {
+          "$ref": "#/$defs/core.CallEnter"
+        },
+        {
+          "$ref": "#/$defs/core.CallLeave"
+        }
+      ]
     },
     "ChangeEvent": {
-      "oneOf": [
-        {
-          "$ref": "#/$defs/Created"
-        },
-        {
-          "$ref": "#/$defs/Updated"
-        },
-        {
-          "$ref": "#/$defs/Deleted"
-        },
-        {
-          "$ref": "#/$defs/CallEnter"
-        },
-        {
-          "$ref": "#/$defs/CallLeave"
-        }
-      ],
-      "discriminator": {
-        "propertyName": "kind"
-      }
+      "$ref": "#/$defs/core.ChangeEvent"
     },
-    "ChangeEnvelope": {
+    "core.Created": {
       "type": "object",
       "properties": {
         "ordinal": {
-          "$ref": "#/$defs/Ordinal"
+          "$ref": "#/$defs/core.Ordinal"
         },
         "at": {
-          "$ref": "#/$defs/Timestamp"
+          "$ref": "#/$defs/core.Timestamp"
         },
         "transaction": {
-          "$ref": "#/$defs/Transaction"
+          "$ref": "#/$defs/core.Transaction"
         },
         "cause": {
-          "$ref": "#/$defs/Cause"
+          "$ref": "#/$defs/core.Cause"
         },
         "causedBy": {
-          "$ref": "#/$defs/Cause"
+          "$ref": "#/$defs/core.Cause"
         },
         "callId": {
-          "$ref": "#/$defs/CallId"
+          "$ref": "#/$defs/core.CallId"
         },
         "calledBy": {
-          "$ref": "#/$defs/CallId"
+          "$ref": "#/$defs/core.CallId"
+        },
+        "subject": {
+          "$ref": "#/$defs/model.ResourceId"
+        },
+        "subjectType": {
+          "$ref": "#/$defs/model.PathString"
+        },
+        "subjectAuthority": {
+          "$ref": "#/$defs/model.Authority"
+        },
+        "representation": {
+          "$ref": "#/$defs/core.Resource"
+        },
+        "kind": {
+          "const": "created"
         }
       },
+      "additionalProperties": false,
       "required": [
         "ordinal",
         "at",
-        "transaction"
-      ],
-      "additionalProperties": false
+        "transaction",
+        "subject",
+        "representation",
+        "kind"
+      ]
     },
-    "ResourceChange": {
+    "Created": {
+      "$ref": "#/$defs/core.Created"
+    },
+    "core.ResourceChange": {
       "type": "object",
       "properties": {
         "ordinal": {
-          "$ref": "#/$defs/Ordinal"
+          "$ref": "#/$defs/core.Ordinal"
         },
         "at": {
-          "$ref": "#/$defs/Timestamp"
+          "$ref": "#/$defs/core.Timestamp"
         },
         "transaction": {
-          "$ref": "#/$defs/Transaction"
+          "$ref": "#/$defs/core.Transaction"
         },
         "cause": {
-          "$ref": "#/$defs/Cause"
+          "$ref": "#/$defs/core.Cause"
         },
         "causedBy": {
-          "$ref": "#/$defs/Cause"
+          "$ref": "#/$defs/core.Cause"
         },
         "callId": {
-          "$ref": "#/$defs/CallId"
+          "$ref": "#/$defs/core.CallId"
         },
         "calledBy": {
-          "$ref": "#/$defs/CallId"
+          "$ref": "#/$defs/core.CallId"
         },
         "subject": {
-          "$ref": "#/$defs/ResourceId"
+          "$ref": "#/$defs/model.ResourceId"
         },
         "subjectType": {
-          "$ref": "#/$defs/PathString"
+          "$ref": "#/$defs/model.PathString"
         },
         "subjectAuthority": {
-          "$ref": "#/$defs/Authority"
+          "$ref": "#/$defs/model.Authority"
         }
       },
+      "additionalProperties": false,
       "required": [
         "ordinal",
         "at",
         "transaction",
         "subject"
-      ],
-      "additionalProperties": false
+      ]
     },
-    "Created": {
+    "ResourceChange": {
+      "$ref": "#/$defs/core.ResourceChange"
+    },
+    "core.ChangeEnvelope": {
       "type": "object",
       "properties": {
-        "kind": {
-          "const": "created"
-        },
         "ordinal": {
-          "$ref": "#/$defs/Ordinal"
+          "$ref": "#/$defs/core.Ordinal"
         },
         "at": {
-          "$ref": "#/$defs/Timestamp"
+          "$ref": "#/$defs/core.Timestamp"
         },
         "transaction": {
-          "$ref": "#/$defs/Transaction"
+          "$ref": "#/$defs/core.Transaction"
         },
         "cause": {
-          "$ref": "#/$defs/Cause"
+          "$ref": "#/$defs/core.Cause"
         },
         "causedBy": {
-          "$ref": "#/$defs/Cause"
+          "$ref": "#/$defs/core.Cause"
         },
         "callId": {
-          "$ref": "#/$defs/CallId"
+          "$ref": "#/$defs/core.CallId"
         },
         "calledBy": {
-          "$ref": "#/$defs/CallId"
-        },
-        "subject": {
-          "$ref": "#/$defs/ResourceId"
-        },
-        "subjectType": {
-          "$ref": "#/$defs/PathString"
-        },
-        "subjectAuthority": {
-          "$ref": "#/$defs/Authority"
-        },
-        "representation": {
-          "$ref": "#/$defs/Resource"
+          "$ref": "#/$defs/core.CallId"
         }
       },
+      "additionalProperties": false,
       "required": [
-        "kind",
         "ordinal",
         "at",
-        "transaction",
-        "subject",
-        "representation"
-      ],
-      "additionalProperties": false
+        "transaction"
+      ]
     },
-    "Updated": {
+    "ChangeEnvelope": {
+      "$ref": "#/$defs/core.ChangeEnvelope"
+    },
+    "core.Transaction": {
+      "type": "string"
+    },
+    "Transaction": {
+      "$ref": "#/$defs/core.Transaction"
+    },
+    "core.Cause": {
+      "type": "string"
+    },
+    "Cause": {
+      "$ref": "#/$defs/core.Cause"
+    },
+    "core.CallId": {
+      "type": "string"
+    },
+    "CallId": {
+      "$ref": "#/$defs/core.CallId"
+    },
+    "core.Updated": {
       "type": "object",
       "properties": {
-        "kind": {
-          "const": "updated"
-        },
         "ordinal": {
-          "$ref": "#/$defs/Ordinal"
+          "$ref": "#/$defs/core.Ordinal"
         },
         "at": {
-          "$ref": "#/$defs/Timestamp"
+          "$ref": "#/$defs/core.Timestamp"
         },
         "transaction": {
-          "$ref": "#/$defs/Transaction"
+          "$ref": "#/$defs/core.Transaction"
         },
         "cause": {
-          "$ref": "#/$defs/Cause"
+          "$ref": "#/$defs/core.Cause"
         },
         "causedBy": {
-          "$ref": "#/$defs/Cause"
+          "$ref": "#/$defs/core.Cause"
         },
         "callId": {
-          "$ref": "#/$defs/CallId"
+          "$ref": "#/$defs/core.CallId"
         },
         "calledBy": {
-          "$ref": "#/$defs/CallId"
+          "$ref": "#/$defs/core.CallId"
         },
         "subject": {
-          "$ref": "#/$defs/ResourceId"
+          "$ref": "#/$defs/model.ResourceId"
         },
         "subjectType": {
-          "$ref": "#/$defs/PathString"
+          "$ref": "#/$defs/model.PathString"
         },
         "subjectAuthority": {
-          "$ref": "#/$defs/Authority"
+          "$ref": "#/$defs/model.Authority"
         },
         "content": {
-          "$ref": "#/$defs/ChangeContent"
-        }
-      },
-      "required": [
-        "kind",
-        "ordinal",
-        "at",
-        "transaction",
-        "subject",
-        "content"
-      ],
-      "additionalProperties": false
-    },
-    "Deleted": {
-      "type": "object",
-      "properties": {
+          "$ref": "#/$defs/core.ChangeContent"
+        },
         "kind": {
-          "const": "deleted"
-        },
-        "ordinal": {
-          "$ref": "#/$defs/Ordinal"
-        },
-        "at": {
-          "$ref": "#/$defs/Timestamp"
-        },
-        "transaction": {
-          "$ref": "#/$defs/Transaction"
-        },
-        "cause": {
-          "$ref": "#/$defs/Cause"
-        },
-        "causedBy": {
-          "$ref": "#/$defs/Cause"
-        },
-        "callId": {
-          "$ref": "#/$defs/CallId"
-        },
-        "calledBy": {
-          "$ref": "#/$defs/CallId"
-        },
-        "subject": {
-          "$ref": "#/$defs/ResourceId"
-        },
-        "subjectType": {
-          "$ref": "#/$defs/PathString"
-        },
-        "subjectAuthority": {
-          "$ref": "#/$defs/Authority"
-        },
-        "provenance": {
-          "$ref": "#/$defs/Provenance"
+          "const": "updated"
         }
       },
+      "additionalProperties": false,
       "required": [
-        "kind",
         "ordinal",
         "at",
         "transaction",
         "subject",
-        "provenance"
-      ],
-      "additionalProperties": false
+        "content",
+        "kind"
+      ]
     },
-    "ChangeContent": {
+    "Updated": {
+      "$ref": "#/$defs/core.Updated"
+    },
+    "core.ChangeContent": {
       "oneOf": [
         {
           "type": "object",
           "properties": {
             "representation": {
-              "$ref": "#/$defs/Resource"
+              "$ref": "#/$defs/core.Resource"
             },
             "kind": {
               "const": "full"
             }
           },
+          "additionalProperties": false,
           "required": [
-            "kind",
-            "representation"
-          ],
-          "additionalProperties": false
+            "representation",
+            "kind"
+          ]
         },
         {
           "type": "object",
           "properties": {
             "patch": {
-              "$ref": "#/$defs/JsonPatch"
+              "$ref": "#/$defs/core.JsonPatch"
             },
             "provenance": {
-              "$ref": "#/$defs/Provenance"
+              "$ref": "#/$defs/core.Provenance"
             },
             "kind": {
               "const": "patch"
             }
           },
+          "additionalProperties": false,
           "required": [
-            "kind",
             "patch",
-            "provenance"
-          ],
-          "additionalProperties": false
+            "provenance",
+            "kind"
+          ]
         }
-      ],
-      "discriminator": {
-        "propertyName": "kind"
+      ]
+    },
+    "ChangeContent": {
+      "$ref": "#/$defs/core.ChangeContent"
+    },
+    "core.JsonPatch": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/core.JsonPatchOp"
       }
     },
-    "JsonPatchOp": {
+    "JsonPatch": {
+      "$ref": "#/$defs/core.JsonPatch"
+    },
+    "core.JsonPatchOp": {
       "type": "object",
       "properties": {
         "op": {
-          "enum": [
-            "add",
-            "remove",
-            "replace",
-            "move",
-            "copy",
-            "test"
+          "anyOf": [
+            {
+              "const": "add"
+            },
+            {
+              "const": "remove"
+            },
+            {
+              "const": "replace"
+            },
+            {
+              "const": "move"
+            },
+            {
+              "const": "copy"
+            },
+            {
+              "const": "test"
+            }
           ]
         },
         "path": {
@@ -1478,71 +2343,291 @@
           "type": "string"
         }
       },
+      "additionalProperties": false,
       "required": [
         "op",
         "path"
-      ],
-      "additionalProperties": false
+      ]
     },
-    "JsonPatch": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/JsonPatchOp"
-      }
+    "JsonPatchOp": {
+      "$ref": "#/$defs/core.JsonPatchOp"
     },
-    "Request": {
+    "core.Deleted": {
+      "type": "object",
+      "properties": {
+        "ordinal": {
+          "$ref": "#/$defs/core.Ordinal"
+        },
+        "at": {
+          "$ref": "#/$defs/core.Timestamp"
+        },
+        "transaction": {
+          "$ref": "#/$defs/core.Transaction"
+        },
+        "cause": {
+          "$ref": "#/$defs/core.Cause"
+        },
+        "causedBy": {
+          "$ref": "#/$defs/core.Cause"
+        },
+        "callId": {
+          "$ref": "#/$defs/core.CallId"
+        },
+        "calledBy": {
+          "$ref": "#/$defs/core.CallId"
+        },
+        "subject": {
+          "$ref": "#/$defs/model.ResourceId"
+        },
+        "subjectType": {
+          "$ref": "#/$defs/model.PathString"
+        },
+        "subjectAuthority": {
+          "$ref": "#/$defs/model.Authority"
+        },
+        "provenance": {
+          "$ref": "#/$defs/core.Provenance"
+        },
+        "kind": {
+          "const": "deleted"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "ordinal",
+        "at",
+        "transaction",
+        "subject",
+        "provenance",
+        "kind"
+      ]
+    },
+    "Deleted": {
+      "$ref": "#/$defs/core.Deleted"
+    },
+    "core.CallEnter": {
+      "type": "object",
+      "properties": {
+        "ordinal": {
+          "$ref": "#/$defs/core.Ordinal"
+        },
+        "at": {
+          "$ref": "#/$defs/core.Timestamp"
+        },
+        "transaction": {
+          "$ref": "#/$defs/core.Transaction"
+        },
+        "cause": {
+          "$ref": "#/$defs/core.Cause"
+        },
+        "causedBy": {
+          "$ref": "#/$defs/core.Cause"
+        },
+        "callId": {
+          "$ref": "#/$defs/core.CallId"
+        },
+        "calledBy": {
+          "$ref": "#/$defs/core.CallId"
+        },
+        "operation": {
+          "$ref": "#/$defs/core.ref__model.Operation"
+        },
+        "kind": {
+          "const": "call-enter"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "ordinal",
+        "at",
+        "transaction",
+        "operation",
+        "kind"
+      ]
+    },
+    "CallEnter": {
+      "$ref": "#/$defs/core.CallEnter"
+    },
+    "core.ref__model.Operation": {
+      "$ref": "#/$defs/model.ResourceRef"
+    },
+    "core.CallLeave": {
+      "type": "object",
+      "properties": {
+        "ordinal": {
+          "$ref": "#/$defs/core.Ordinal"
+        },
+        "at": {
+          "$ref": "#/$defs/core.Timestamp"
+        },
+        "transaction": {
+          "$ref": "#/$defs/core.Transaction"
+        },
+        "cause": {
+          "$ref": "#/$defs/core.Cause"
+        },
+        "causedBy": {
+          "$ref": "#/$defs/core.Cause"
+        },
+        "callId": {
+          "$ref": "#/$defs/core.CallId"
+        },
+        "calledBy": {
+          "$ref": "#/$defs/core.CallId"
+        },
+        "outcome": {
+          "$ref": "#/$defs/core.Outcome__any__any"
+        },
+        "kind": {
+          "const": "call-leave"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "ordinal",
+        "at",
+        "transaction",
+        "outcome",
+        "kind"
+      ]
+    },
+    "CallLeave": {
+      "$ref": "#/$defs/core.CallLeave"
+    },
+    "core.Outcome__any__any": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/core.Result__any__any"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "fault"
+            },
+            "problem": {
+              "$ref": "#/$defs/core.Problem"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "problem"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "canceled"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    },
+    "Outcome__any__any": {
+      "$ref": "#/$defs/core.Outcome__any__any"
+    },
+    "core.Result__any__any": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "value": {},
+            "kind": {
+              "const": "success"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "value",
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "error": {},
+            "kind": {
+              "const": "failure"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "error",
+            "kind"
+          ]
+        }
+      ]
+    },
+    "Result__any__any": {
+      "$ref": "#/$defs/core.Result__any__any"
+    },
+    "core.Request": {
       "type": "object",
       "properties": {
         "arguments": {
           "type": "object",
           "properties": {},
-          "additionalProperties": true
+          "additionalProperties": {}
         },
         "causedBy": {
-          "$ref": "#/$defs/Cause"
+          "$ref": "#/$defs/core.Cause"
         },
         "calledBy": {
-          "$ref": "#/$defs/CallId"
+          "$ref": "#/$defs/core.CallId"
         },
         "provenance": {
-          "$ref": "#/$defs/CallerProvenance"
+          "$ref": "#/$defs/core.CallerProvenance"
         },
         "idempotencyKey": {
-          "$ref": "#/$defs/IdempotencyKey"
+          "$ref": "#/$defs/core.IdempotencyKey"
         },
         "metadata": {
-          "$ref": "#/$defs/Metadata"
+          "$ref": "#/$defs/model.Metadata"
         }
       },
+      "additionalProperties": false,
       "required": [
-        "arguments",
-        "idempotencyKey"
-      ],
-      "additionalProperties": false
+        "arguments"
+      ]
     },
-    "CallerProvenance": {
+    "Request": {
+      "$ref": "#/$defs/core.Request"
+    },
+    "core.CallerProvenance": {
       "type": "object",
       "properties": {
         "principals": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/CallerPrincipal"
+            "$ref": "#/$defs/core.CallerPrincipal"
           }
         },
         "message": {
           "type": "string"
         },
         "metadata": {
-          "$ref": "#/$defs/Metadata"
+          "$ref": "#/$defs/model.Metadata"
         }
       },
       "additionalProperties": false
     },
-    "CallerPrincipal": {
+    "CallerProvenance": {
+      "$ref": "#/$defs/core.CallerProvenance"
+    },
+    "core.CallerPrincipal": {
       "type": "object",
       "properties": {
         "id": {
-          "$ref": "#/$defs/AbsoluteUri"
+          "$ref": "#/$defs/model.AbsoluteUri"
         },
         "displayName": {
           "type": "string"
@@ -1554,379 +2639,220 @@
           }
         }
       },
+      "additionalProperties": false,
       "required": [
         "id"
-      ],
-      "additionalProperties": false
+      ]
     },
-    "Result": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "value": {},
-            "kind": {
-              "const": "success"
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "error": {},
-            "kind": {
-              "const": "failure"
-            }
-          },
-          "required": [
-            "kind",
-            "error"
-          ],
-          "additionalProperties": false
-        }
-      ],
-      "discriminator": {
-        "propertyName": "kind"
-      }
+    "CallerPrincipal": {
+      "$ref": "#/$defs/core.CallerPrincipal"
     },
-    "Outcome": {
-      "oneOf": [
-        {
-          "$ref": "#/$defs/Result"
-        },
-        {
-          "type": "object",
-          "properties": {
-            "problem": {
-              "$ref": "#/$defs/Problem"
-            },
-            "kind": {
-              "const": "fault"
-            }
-          },
-          "required": [
-            "kind",
-            "problem"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "reason": {
-              "type": "string"
-            },
-            "kind": {
-              "const": "canceled"
-            }
-          },
-          "required": [
-            "kind"
-          ]
-        },
-        {
-          "type": "object",
-          "required": [
-            "kind"
-          ],
-          "properties": {
-            "kind": {
-              "type": "string",
-              "not": {
-                "enum": [
-                  "success",
-                  "failure",
-                  "fault",
-                  "canceled"
-                ]
-              }
-            }
-          }
-        }
-      ],
-      "discriminator": {
-        "propertyName": "kind"
-      }
+    "core.IdempotencyKey": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,256}$"
     },
-    "Reply": {
+    "IdempotencyKey": {
+      "$ref": "#/$defs/core.IdempotencyKey"
+    },
+    "core.Reply": {
       "type": "object",
       "properties": {
         "outcome": {
-          "$ref": "#/$defs/Outcome"
+          "$ref": "#/$defs/core.Outcome__any__any"
         },
         "cause": {
-          "$ref": "#/$defs/Cause"
+          "$ref": "#/$defs/core.Cause"
         },
         "callId": {
-          "$ref": "#/$defs/CallId"
+          "$ref": "#/$defs/core.CallId"
         },
         "transaction": {
-          "$ref": "#/$defs/Transaction"
+          "$ref": "#/$defs/core.Transaction"
         },
         "metadata": {
-          "$ref": "#/$defs/Metadata"
+          "$ref": "#/$defs/model.Metadata"
         }
       },
+      "additionalProperties": false,
       "required": [
         "outcome",
         "cause",
         "callId"
-      ],
-      "additionalProperties": false
+      ]
     },
-    "Cause": {
-      "type": "string"
+    "Reply": {
+      "$ref": "#/$defs/core.Reply"
     },
-    "CallId": {
-      "type": "string"
-    },
-    "Transaction": {
-      "type": "string"
-    },
-    "IdempotencyKey": {
-      "type": "string",
-      "pattern": "^[A-Za-z0-9_-]{1,256}$"
-    },
-    "CallEnter": {
-      "type": "object",
-      "properties": {
-        "kind": {
-          "const": "call-enter"
-        },
-        "ordinal": {
-          "$ref": "#/$defs/Ordinal"
-        },
-        "at": {
-          "$ref": "#/$defs/Timestamp"
-        },
-        "transaction": {
-          "$ref": "#/$defs/Transaction"
-        },
-        "cause": {
-          "$ref": "#/$defs/Cause"
-        },
-        "causedBy": {
-          "$ref": "#/$defs/Cause"
-        },
-        "callId": {
-          "$ref": "#/$defs/CallId"
-        },
-        "calledBy": {
-          "$ref": "#/$defs/CallId"
-        },
-        "operation": {
-          "$ref": "#/$defs/ResourceRef"
-        }
-      },
-      "required": [
-        "kind",
-        "ordinal",
-        "at",
-        "transaction",
-        "operation"
-      ],
-      "additionalProperties": false
-    },
-    "CallLeave": {
-      "type": "object",
-      "properties": {
-        "kind": {
-          "const": "call-leave"
-        },
-        "ordinal": {
-          "$ref": "#/$defs/Ordinal"
-        },
-        "at": {
-          "$ref": "#/$defs/Timestamp"
-        },
-        "transaction": {
-          "$ref": "#/$defs/Transaction"
-        },
-        "cause": {
-          "$ref": "#/$defs/Cause"
-        },
-        "causedBy": {
-          "$ref": "#/$defs/Cause"
-        },
-        "callId": {
-          "$ref": "#/$defs/CallId"
-        },
-        "calledBy": {
-          "$ref": "#/$defs/CallId"
-        },
-        "outcome": {
-          "$ref": "#/$defs/Outcome"
-        }
-      },
-      "required": [
-        "kind",
-        "ordinal",
-        "at",
-        "transaction",
-        "outcome"
-      ],
-      "additionalProperties": false
-    },
-    "ExportBegin": {
+    "core.ExportBegin": {
       "type": "object",
       "properties": {
         "kind": {
           "const": "export-begin"
         },
         "scope": {
-          "$ref": "#/$defs/AbsoluteHttpUrl"
+          "$ref": "#/$defs/core.AbsoluteHttpUrl"
         },
         "cursor": {
-          "$ref": "#/$defs/Cursor"
+          "$ref": "#/$defs/core.Cursor"
         },
         "changeOrdinal": {
-          "$ref": "#/$defs/Ordinal"
+          "$ref": "#/$defs/core.Ordinal"
         }
       },
+      "additionalProperties": false,
       "required": [
         "kind",
         "scope",
         "cursor"
-      ],
-      "additionalProperties": false
+      ]
     },
-    "ExportRecord": {
-      "oneOf": [
+    "ExportBegin": {
+      "$ref": "#/$defs/core.ExportBegin"
+    },
+    "core.ExportRecord": {
+      "anyOf": [
         {
-          "$ref": "#/$defs/ExportBegin"
+          "$ref": "#/$defs/core.ExportBegin"
         },
         {
-          "$ref": "#/$defs/Resource"
+          "$ref": "#/$defs/core.Resource"
         },
         {
-          "$ref": "#/$defs/ExportEnd"
+          "$ref": "#/$defs/core.ExportEnd"
         }
       ]
     },
-    "ExportEnd": {
+    "ExportRecord": {
+      "$ref": "#/$defs/core.ExportRecord"
+    },
+    "core.ExportEnd": {
       "type": "object",
       "properties": {
         "kind": {
           "const": "export-end"
         },
         "count": {
-          "type": "integer"
+          "$ref": "#/$defs/model.integer"
         }
       },
+      "additionalProperties": false,
       "required": [
         "kind",
         "count"
-      ],
-      "additionalProperties": false
-    },
-    "ImportPolicy": {
-      "enum": [
-        "fail",
-        "skip",
-        "replace"
       ]
     },
-    "ImportConflict": {
+    "ExportEnd": {
+      "$ref": "#/$defs/core.ExportEnd"
+    },
+    "core.ImportPolicy": {
+      "anyOf": [
+        {
+          "const": "fail"
+        },
+        {
+          "const": "skip"
+        },
+        {
+          "const": "replace"
+        }
+      ]
+    },
+    "ImportPolicy": {
+      "$ref": "#/$defs/core.ImportPolicy"
+    },
+    "core.ImportConflict": {
       "type": "object",
       "properties": {
         "ordinal": {
-          "$ref": "#/$defs/Ordinal"
+          "$ref": "#/$defs/core.Ordinal"
         },
         "id": {
-          "$ref": "#/$defs/ResourceRef"
+          "$ref": "#/$defs/core.ref__any"
         },
         "revision": {
-          "$ref": "#/$defs/Rev"
+          "$ref": "#/$defs/model.Rev"
         },
         "reason": {
           "type": "string"
         }
       },
+      "additionalProperties": false,
       "required": [
         "ordinal",
         "reason"
-      ],
-      "additionalProperties": false
+      ]
     },
-    "ImportReport": {
+    "ImportConflict": {
+      "$ref": "#/$defs/core.ImportConflict"
+    },
+    "core.ImportReport": {
       "type": "object",
       "properties": {
         "imported": {
-          "type": "integer"
+          "$ref": "#/$defs/model.integer"
         },
         "skipped": {
-          "type": "integer"
+          "$ref": "#/$defs/model.integer"
         },
         "conflicts": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ImportConflict"
+            "$ref": "#/$defs/core.ImportConflict"
           }
         }
       },
+      "additionalProperties": false,
       "required": [
         "imported",
         "skipped",
         "conflicts"
-      ],
-      "additionalProperties": false
+      ]
     },
-    "Capabilities": {
-      "type": "object",
-      "properties": {
-        "scope": {
-          "$ref": "#/$defs/ScopeCapabilities"
-        },
-        "basis": {
-          "$ref": "#/$defs/BasisCapabilities"
-        }
-      },
-      "required": [
-        "scope",
-        "basis"
-      ],
-      "additionalProperties": false
+    "ImportReport": {
+      "$ref": "#/$defs/core.ImportReport"
     },
-    "ScopeCapabilities": {
+    "core.ScopeCapabilities": {
       "type": "object",
       "properties": {
         "storageClasses": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/StorageClass"
+            "$ref": "#/$defs/core.StorageClass"
           }
         },
         "revisionModel": {
-          "$ref": "#/$defs/RevisionModel"
+          "$ref": "#/$defs/core.RevisionModel"
         },
         "idModel": {
-          "$ref": "#/$defs/IdModel"
+          "$ref": "#/$defs/core.IdModel"
         },
         "aliases": {
-          "$ref": "#/$defs/AliasCaps"
+          "$ref": "#/$defs/core.AliasCaps"
         }
       },
+      "additionalProperties": false,
       "required": [
         "storageClasses",
         "revisionModel",
         "idModel"
-      ],
-      "additionalProperties": false
+      ]
     },
-    "ReadLimits": {
+    "ScopeCapabilities": {
+      "$ref": "#/$defs/core.ScopeCapabilities"
+    },
+    "core.ReadLimits": {
       "type": "object",
       "properties": {
         "maxLimit": {
-          "type": "integer"
+          "$ref": "#/$defs/model.integer"
         }
       },
       "additionalProperties": false
     },
-    "BasisCapabilities": {
+    "ReadLimits": {
+      "$ref": "#/$defs/core.ReadLimits"
+    },
+    "core.BasisCapabilities": {
       "type": "object",
       "properties": {
         "show": {
@@ -1935,10 +2861,10 @@
           "additionalProperties": false
         },
         "list": {
-          "$ref": "#/$defs/ReadLimits"
+          "$ref": "#/$defs/core.ReadLimits"
         },
         "revisions": {
-          "$ref": "#/$defs/ReadLimits"
+          "$ref": "#/$defs/core.ReadLimits"
         },
         "changes": {
           "type": "object",
@@ -1947,10 +2873,10 @@
               "type": "boolean"
             }
           },
+          "additionalProperties": false,
           "required": [
             "sse"
-          ],
-          "additionalProperties": false
+          ]
         },
         "types": {
           "type": "object",
@@ -1969,10 +2895,10 @@
               "type": "boolean"
             }
           },
+          "additionalProperties": false,
           "required": [
             "history"
-          ],
-          "additionalProperties": false
+          ]
         },
         "import": {
           "type": "object",
@@ -1981,10 +2907,10 @@
               "type": "boolean"
             }
           },
+          "additionalProperties": false,
           "required": [
             "history"
-          ],
-          "additionalProperties": false
+          ]
         },
         "call": {
           "type": "object",
@@ -1992,83 +2918,77 @@
           "additionalProperties": false
         }
       },
+      "additionalProperties": false,
       "required": [
         "show",
         "list"
-      ],
-      "additionalProperties": false
+      ]
     },
-    "rel": {
+    "BasisCapabilities": {
+      "$ref": "#/$defs/core.BasisCapabilities"
+    },
+    "core.Alias": {
       "type": "object",
       "properties": {
-        "source": {
-          "$ref": "#/$defs/ResourceRef"
-        },
         "target": {
-          "$ref": "#/$defs/ResourceRef"
+          "$ref": "#/$defs/core.ref__any"
         }
       },
+      "additionalProperties": false,
       "required": [
-        "source",
         "target"
-      ],
-      "additionalProperties": true
+      ]
     },
     "Alias": {
-      "type": "object",
-      "properties": {
-        "target": {
-          "$ref": "#/$defs/ResourceRef"
-        }
-      },
-      "required": [
-        "target"
-      ],
-      "additionalProperties": false
+      "$ref": "#/$defs/core.Alias"
     },
-    "RelationshipType": {
+    "core.RelationshipType": {
       "type": "object",
       "properties": {
         "packageAuthority": {
-          "$ref": "#/$defs/Authority"
+          "$ref": "#/$defs/model.Authority"
         },
         "memberName": {
-          "$ref": "#/$defs/PathString"
+          "$ref": "#/$defs/model.PathString"
         },
         "about": {
-          "$ref": "#/$defs/Markdown"
+          "$ref": "#/$defs/model.Markdown"
         },
         "refines": {
-          "$ref": "#/$defs/TypeRef"
+          "$ref": "#/$defs/model.TypeRef"
         },
         "abstract": {
           "type": "boolean"
         },
         "bodySchema": {
-          "$ref": "#/$defs/BeadSchema"
+          "$ref": "#/$defs/model.BeadSchema"
         },
         "titleProperty": {
-          "$ref": "#/$defs/LocalName"
+          "$ref": "#/$defs/model.LocalName"
         },
         "bodyProperty": {
-          "$ref": "#/$defs/LocalName"
+          "$ref": "#/$defs/model.LocalName"
         },
         "supertypes": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/TypeRef"
+            "$ref": "#/$defs/model.TypeRef"
           }
         },
         "source": {
-          "$ref": "#/$defs/TypeRef"
+          "$ref": "#/$defs/model.TypeRef"
         },
         "target": {
-          "$ref": "#/$defs/TypeRef"
+          "$ref": "#/$defs/model.TypeRef"
         },
         "referentialIntegrity": {
-          "enum": [
-            "cascade",
-            "dangle"
+          "anyOf": [
+            {
+              "const": "cascade"
+            },
+            {
+              "const": "dangle"
+            }
           ]
         },
         "unique": {
@@ -2084,358 +3004,162 @@
           "type": "boolean"
         }
       },
+      "additionalProperties": false,
       "required": [
         "memberName",
-        "bodySchema"
-      ],
-      "additionalProperties": false
+        "bodySchema",
+        "supertypes"
+      ]
     },
-    "AliasCaps": {
-      "type": "object",
-      "properties": {},
-      "additionalProperties": false
+    "RelationshipType": {
+      "$ref": "#/$defs/core.RelationshipType"
     },
-    "ProjectedResource": {
+    "core.Capabilities": {
       "type": "object",
       "properties": {
-        "id": {
-          "$ref": "#/$defs/ResourceId"
+        "scope": {
+          "$ref": "#/$defs/core.ScopeCapabilities"
+        },
+        "basis": {
+          "$ref": "#/$defs/core.BasisCapabilities"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "scope",
+        "basis"
+      ]
+    },
+    "Capabilities": {
+      "$ref": "#/$defs/core.Capabilities"
+    },
+    "core.ref__core.Resource": {
+      "$ref": "#/$defs/model.ResourceRef"
+    },
+    "core.rel__any__any": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/core.ref__any"
+        },
+        "target": {
+          "$ref": "#/$defs/core.ref__any"
+        }
+      },
+      "additionalProperties": {},
+      "required": [
+        "source",
+        "target"
+      ]
+    },
+    "rel__any__any": {
+      "$ref": "#/$defs/core.rel__any__any"
+    },
+    "core.ref__core.rel__any__any": {
+      "$ref": "#/$defs/model.ResourceRef"
+    },
+    "core.show.arguments": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/core.ref__any"
+        },
+        "select": {
+          "$ref": "#/$defs/core.selector"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "target"
+      ]
+    },
+    "core.show.success": {
+      "$ref": "#/$defs/core.ProjectedResource"
+    },
+    "core.list.arguments": {
+      "type": "object",
+      "properties": {
+        "where": {
+          "$ref": "#/$defs/core.Filter"
+        },
+        "sort": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/core.SortKey"
+          }
+        },
+        "limit": {
+          "$ref": "#/$defs/model.integer"
+        },
+        "select": {
+          "$ref": "#/$defs/core.selector"
+        }
+      },
+      "additionalProperties": false
+    },
+    "core.list.success": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/core.ProjectedResource"
+      }
+    },
+    "core.list.limits": {
+      "$ref": "#/$defs/core.ListLimits"
+    },
+    "core.create.arguments": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "$ref": "#/$defs/model.PathString"
         },
         "authority": {
-          "$ref": "#/$defs/Authority__projected"
-        },
-        "type": {
-          "$ref": "#/$defs/PathString"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/model.Authority"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "body": {},
         "metadata": {
-          "$ref": "#/$defs/Metadata"
+          "$ref": "#/$defs/model.Metadata"
         },
-        "provenance": {
-          "$ref": "#/$defs/Provenance__projected"
-        },
-        "createdAt": {
-          "$ref": "#/$defs/Timestamp"
-        },
-        "storageClass": {
-          "$ref": "#/$defs/StorageClass"
-        },
-        "retired": {
-          "type": "boolean"
+        "requestedId": {
+          "$ref": "#/$defs/core.RequestedId"
         }
       },
+      "additionalProperties": false,
       "required": [
-        "id",
         "type"
-      ],
-      "additionalProperties": false
-    },
-    "JsonPointer": {
-      "type": "string"
-    },
-    "selector": {
-      "type": "object",
-      "properties": {
-        "include": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/JsonPointer"
-          }
-        },
-        "omit": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/JsonPointer"
-          }
-        },
-        "expand": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/LocalName"
-          }
-        }
-      },
-      "additionalProperties": false
-    },
-    "FieldPath": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      }
-    },
-    "listCondition": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "field": {
-              "$ref": "#/$defs/FieldPath"
-            },
-            "op": {
-              "enum": [
-                "eq",
-                "ne",
-                "lt",
-                "le",
-                "gt",
-                "ge",
-                "in"
-              ]
-            },
-            "value": {},
-            "kind": {
-              "const": "compare"
-            }
-          },
-          "required": [
-            "kind",
-            "field",
-            "op",
-            "value"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "field": {
-              "$ref": "#/$defs/FieldPath"
-            },
-            "pattern": {
-              "type": "string"
-            },
-            "using": {
-              "enum": [
-                "substring",
-                "glob",
-                "regex"
-              ]
-            },
-            "kind": {
-              "const": "matches"
-            }
-          },
-          "required": [
-            "kind",
-            "field",
-            "pattern",
-            "using"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "field": {
-              "$ref": "#/$defs/FieldPath"
-            },
-            "kind": {
-              "const": "has"
-            }
-          },
-          "required": [
-            "kind",
-            "field"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "field": {
-              "$ref": "#/$defs/FieldPath"
-            },
-            "kind": {
-              "const": "missing"
-            }
-          },
-          "required": [
-            "kind",
-            "field"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "field": {
-              "$ref": "#/$defs/FieldPath"
-            },
-            "value": {},
-            "kind": {
-              "const": "contains"
-            }
-          },
-          "required": [
-            "kind",
-            "field",
-            "value"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "field": {
-              "$ref": "#/$defs/FieldPath"
-            },
-            "values": {
-              "type": "array",
-              "items": {}
-            },
-            "kind": {
-              "const": "contains-any"
-            }
-          },
-          "required": [
-            "kind",
-            "field",
-            "values"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "field": {
-              "$ref": "#/$defs/FieldPath"
-            },
-            "value": {},
-            "kind": {
-              "const": "excludes"
-            }
-          },
-          "required": [
-            "kind",
-            "field",
-            "value"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "$ref": "#/$defs/TypeRef"
-            },
-            "match": {
-              "enum": [
-                "exact",
-                "is-a"
-              ],
-              "default": "is-a"
-            },
-            "kind": {
-              "const": "is-type"
-            }
-          },
-          "required": [
-            "kind",
-            "type"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "condition": {
-              "$ref": "#/$defs/listCondition"
-            },
-            "kind": {
-              "const": "not"
-            }
-          },
-          "required": [
-            "kind",
-            "condition"
-          ],
-          "additionalProperties": false
-        }
-      ],
-      "discriminator": {
-        "propertyName": "kind"
-      }
-    },
-    "Filter": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/listCondition"
-      }
-    },
-    "SortKey": {
-      "type": "object",
-      "properties": {
-        "field": {
-          "$ref": "#/$defs/FieldPath"
-        },
-        "direction": {
-          "enum": [
-            "asc",
-            "desc"
-          ]
-        }
-      },
-      "required": [
-        "field"
-      ],
-      "additionalProperties": false
-    },
-    "ConditionKind": {
-      "enum": [
-        "compare",
-        "matches",
-        "has",
-        "missing",
-        "contains",
-        "contains-any",
-        "excludes",
-        "is-type",
-        "not"
       ]
     },
-    "ListLimits": {
-      "type": "object",
-      "properties": {
-        "conditions": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/ConditionKind"
-          },
-          "uniqueItems": true
-        },
-        "sort": {
-          "type": "boolean"
-        },
-        "selector": {
-          "type": "boolean"
-        },
-        "maxLimit": {
-          "type": "integer",
-          "minimum": 0
-        }
-      },
-      "additionalProperties": false
+    "core.create.success": {
+      "$ref": "#/$defs/core.rep__any"
     },
-    "RequestedId": {
+    "core.unpinned__any": {
       "type": "object",
       "properties": {
-        "kind": {
-          "enum": [
-            "exact",
-            "prefix"
-          ]
+        "scope": {
+          "$ref": "#/$defs/model.Scope"
         },
-        "value": {
+        "id": {
           "type": "string"
+        },
+        "rev": {
+          "type": "null"
         }
       },
+      "additionalProperties": false,
       "required": [
-        "kind",
-        "value"
-      ],
-      "additionalProperties": false
+        "id"
+      ]
     },
-    "Edit": {
+    "unpinned__any": {
+      "$ref": "#/$defs/core.unpinned__any"
+    },
+    "core.Edit__any": {
       "oneOf": [
         {
           "type": "object",
@@ -2445,9 +3169,10 @@
               "const": "replace"
             }
           },
+          "additionalProperties": false,
           "required": [
-            "kind",
-            "value"
+            "value",
+            "kind"
           ]
         },
         {
@@ -2456,165 +3181,103 @@
             "value": {
               "type": "object",
               "properties": {},
-              "additionalProperties": true
+              "additionalProperties": {}
             },
             "kind": {
               "const": "merge"
             }
           },
+          "additionalProperties": false,
           "required": [
-            "kind",
-            "value"
+            "value",
+            "kind"
           ]
         },
         {
           "type": "object",
           "properties": {
             "operations": {
-              "$ref": "#/$defs/JsonPatch"
+              "$ref": "#/$defs/core.JsonPatch"
             },
             "kind": {
               "const": "jsonpatch"
             }
           },
+          "additionalProperties": false,
           "required": [
-            "kind",
-            "operations"
+            "operations",
+            "kind"
+          ]
+        }
+      ]
+    },
+    "Edit__any": {
+      "$ref": "#/$defs/core.Edit__any"
+    },
+    "core.Edit__model.Metadata": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "value": {
+              "$ref": "#/$defs/model.Metadata"
+            },
+            "kind": {
+              "const": "replace"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "value",
+            "kind"
           ]
         },
         {
           "type": "object",
-          "required": [
-            "kind"
-          ],
           "properties": {
+            "value": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": {}
+            },
             "kind": {
-              "type": "string",
-              "not": {
-                "enum": [
-                  "replace",
-                  "merge",
-                  "jsonpatch"
-                ]
-              }
+              "const": "merge"
             }
-          }
-        }
-      ],
-      "discriminator": {
-        "propertyName": "kind"
-      }
-    },
-    "DeleteResult": {
-      "type": "object",
-      "properties": {
-        "affected": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/ResourceRef"
-          }
-        },
-        "cascadeRequired": {
-          "type": "boolean"
-        },
-        "dryRun": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "affected",
-        "cascadeRequired",
-        "dryRun"
-      ],
-      "additionalProperties": false
-    },
-    "Args_show": {
-      "type": "object",
-      "properties": {
-        "target": {
-          "$ref": "#/$defs/ResourceRef"
-        },
-        "select": {
-          "$ref": "#/$defs/selector"
-        }
-      },
-      "required": [
-        "target"
-      ],
-      "additionalProperties": false
-    },
-    "Success_show": {
-      "$ref": "#/$defs/ProjectedResource"
-    },
-    "Args_list": {
-      "type": "object",
-      "properties": {
-        "where": {
-          "$ref": "#/$defs/Filter"
-        },
-        "sort": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/SortKey"
-          }
-        },
-        "limit": {
-          "type": "integer"
-        },
-        "select": {
-          "$ref": "#/$defs/selector"
-        }
-      },
-      "additionalProperties": false
-    },
-    "Success_list": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/ProjectedResource"
-      }
-    },
-    "Args_create": {
-      "type": "object",
-      "properties": {
-        "type": {
-          "$ref": "#/$defs/PathString"
-        },
-        "authority": {
-          "oneOf": [
-            {
-              "$ref": "#/$defs/Authority"
-            },
-            {
-              "type": "null"
-            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "value",
+            "kind"
           ]
         },
-        "body": {},
-        "metadata": {
-          "$ref": "#/$defs/Metadata"
-        },
-        "requestedId": {
-          "$ref": "#/$defs/RequestedId"
+        {
+          "type": "object",
+          "properties": {
+            "operations": {
+              "$ref": "#/$defs/core.JsonPatch"
+            },
+            "kind": {
+              "const": "jsonpatch"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "operations",
+            "kind"
+          ]
         }
-      },
-      "required": [
-        "type"
-      ],
-      "additionalProperties": false
+      ]
     },
-    "Success_create": {
-      "$ref": "#/$defs/rep"
-    },
-    "Args_update": {
+    "core.update.arguments": {
       "type": "object",
       "properties": {
         "target": {
-          "$ref": "#/$defs/unpinned"
+          "$ref": "#/$defs/core.unpinned__any"
         },
         "type": {
-          "oneOf": [
+          "anyOf": [
             {
-              "$ref": "#/$defs/PathString"
+              "$ref": "#/$defs/model.PathString"
             },
             {
               "type": "null"
@@ -2622,9 +3285,9 @@
           ]
         },
         "authority": {
-          "oneOf": [
+          "anyOf": [
             {
-              "$ref": "#/$defs/Authority"
+              "$ref": "#/$defs/model.Authority"
             },
             {
               "type": "null"
@@ -2632,140 +3295,43 @@
           ]
         },
         "body": {
-          "oneOf": [
-            {
-              "type": "object",
-              "properties": {
-                "value": {},
-                "kind": {
-                  "const": "replace"
-                }
-              },
-              "required": [
-                "kind",
-                "value"
-              ]
-            },
-            {
-              "type": "object",
-              "properties": {
-                "value": {
-                  "type": "object",
-                  "properties": {},
-                  "additionalProperties": true
-                },
-                "kind": {
-                  "const": "merge"
-                }
-              },
-              "required": [
-                "kind",
-                "value"
-              ]
-            },
-            {
-              "type": "object",
-              "properties": {
-                "operations": {
-                  "$ref": "#/$defs/JsonPatch"
-                },
-                "kind": {
-                  "const": "jsonpatch"
-                }
-              },
-              "required": [
-                "kind",
-                "operations"
-              ]
-            }
-          ],
-          "discriminator": {
-            "propertyName": "kind"
-          }
+          "$ref": "#/$defs/core.Edit__any"
         },
         "metadata": {
-          "oneOf": [
-            {
-              "type": "object",
-              "properties": {
-                "value": {
-                  "$ref": "#/$defs/Metadata"
-                },
-                "kind": {
-                  "const": "replace"
-                }
-              },
-              "required": [
-                "kind",
-                "value"
-              ]
-            },
-            {
-              "type": "object",
-              "properties": {
-                "value": {
-                  "type": "object",
-                  "properties": {},
-                  "additionalProperties": true
-                },
-                "kind": {
-                  "const": "merge"
-                }
-              },
-              "required": [
-                "kind",
-                "value"
-              ]
-            },
-            {
-              "type": "object",
-              "properties": {
-                "operations": {
-                  "$ref": "#/$defs/JsonPatch"
-                },
-                "kind": {
-                  "const": "jsonpatch"
-                }
-              },
-              "required": [
-                "kind",
-                "operations"
-              ]
-            }
-          ],
-          "discriminator": {
-            "propertyName": "kind"
-          }
+          "$ref": "#/$defs/core.Edit__model.Metadata"
         },
         "ifRevision": {
-          "$ref": "#/$defs/Rev"
+          "$ref": "#/$defs/model.Rev"
         },
         "precondition": {
-          "$ref": "#/$defs/Filter"
+          "$ref": "#/$defs/core.Filter"
         },
         "upsert": {
           "type": "boolean"
         }
       },
+      "additionalProperties": false,
       "required": [
         "target"
-      ],
-      "additionalProperties": false
+      ]
     },
-    "Success_update": {
-      "$ref": "#/$defs/rep"
+    "core.update.success": {
+      "$ref": "#/$defs/core.rep__any"
     },
-    "Args_delete": {
+    "core.update.limits": {
+      "$ref": "#/$defs/core.UpdateLimits"
+    },
+    "core.delete.arguments": {
       "type": "object",
       "properties": {
         "target": {
-          "$ref": "#/$defs/unpinned"
+          "$ref": "#/$defs/core.unpinned__any"
         },
         "ifRevision": {
-          "$ref": "#/$defs/Rev"
+          "$ref": "#/$defs/model.Rev"
         },
         "precondition": {
-          "$ref": "#/$defs/Filter"
+          "$ref": "#/$defs/core.Filter"
         },
         "cascade": {
           "type": "boolean"
@@ -2774,90 +3340,165 @@
           "type": "boolean"
         }
       },
+      "additionalProperties": false,
       "required": [
         "target"
-      ],
-      "additionalProperties": false
+      ]
     },
-    "Success_delete": {
-      "$ref": "#/$defs/DeleteResult"
+    "core.delete.success": {
+      "$ref": "#/$defs/core.DeleteResult"
     },
-    "ResourceId__projected": {
+    "core.delete.limits": {
+      "$ref": "#/$defs/core.DeleteLimits"
+    },
+    "Args_create": {
       "type": "object",
       "properties": {
-        "scope": {
-          "$ref": "#/$defs/Scope"
-        },
-        "id": {
-          "type": "string"
-        },
-        "rev": {
-          "$ref": "#/$defs/Rev"
-        }
-      },
-      "additionalProperties": false
-    },
-    "ResourceRef__projected": {
-      "$ref": "#/$defs/ResourceId__projected"
-    },
-    "Authority__projected": {
-      "$ref": "#/$defs/ResourceRef__projected"
-    },
-    "Principal__projected": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "$ref": "#/$defs/AbsoluteUri"
-        },
-        "displayName": {
-          "type": "string"
-        },
-        "roles": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "basis": {
-          "$ref": "#/$defs/IdentityBasis"
+        "type": {
+          "$ref": "#/$defs/model.PathString"
         },
         "authority": {
-          "$ref": "#/$defs/AbsoluteUri"
-        }
-      },
-      "additionalProperties": false
-    },
-    "Provenance__projected": {
-      "type": "object",
-      "properties": {
-        "principals": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/Principal__projected"
-          }
-        },
-        "inception": {
-          "enum": [
-            "create",
-            "import",
-            "revive",
-            "unknown"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/model.Authority"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
-        "committedAt": {
-          "$ref": "#/$defs/Timestamp"
+        "body": {},
+        "metadata": {
+          "$ref": "#/$defs/model.Metadata"
         },
-        "previousRevision": {
-          "$ref": "#/$defs/Rev"
+        "requestedId": {
+          "$ref": "#/$defs/core.RequestedId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ]
+    },
+    "rep": {
+      "$ref": "#/$defs/core.rep__any"
+    },
+    "Args_update": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/core.unpinned__any"
         },
-        "message": {
-          "type": "string"
+        "type": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/model.PathString"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "authority": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/model.Authority"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "body": {
+          "$ref": "#/$defs/core.Edit__any"
         },
         "metadata": {
-          "$ref": "#/$defs/Metadata"
+          "$ref": "#/$defs/core.Edit__model.Metadata"
+        },
+        "ifRevision": {
+          "$ref": "#/$defs/model.Rev"
+        },
+        "precondition": {
+          "$ref": "#/$defs/core.Filter"
+        },
+        "upsert": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "target"
+      ]
+    },
+    "unpinned": {
+      "$ref": "#/$defs/core.unpinned__any"
+    },
+    "Edit": {
+      "$ref": "#/$defs/core.Edit__any"
+    },
+    "Args_delete": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/core.unpinned__any"
+        },
+        "ifRevision": {
+          "$ref": "#/$defs/model.Rev"
+        },
+        "precondition": {
+          "$ref": "#/$defs/core.Filter"
+        },
+        "cascade": {
+          "type": "boolean"
+        },
+        "dryRun": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "target"
+      ]
+    },
+    "Args_show": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/core.ref__any"
+        },
+        "select": {
+          "$ref": "#/$defs/core.selector"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "target"
+      ]
+    },
+    "ref": {
+      "$ref": "#/$defs/core.ref__any"
+    },
+    "Args_list": {
+      "type": "object",
+      "properties": {
+        "where": {
+          "$ref": "#/$defs/core.Filter"
+        },
+        "sort": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/core.SortKey"
+          }
+        },
+        "limit": {
+          "$ref": "#/$defs/model.integer"
+        },
+        "select": {
+          "$ref": "#/$defs/core.selector"
         }
       },
       "additionalProperties": false
     }
-  }
+  },
+  "$id": "urn:beads:core"
 }

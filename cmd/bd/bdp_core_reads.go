@@ -16,6 +16,7 @@ import (
 	"github.com/steveyegge/beads/internal/httpapi/bdpcatalog"
 	"github.com/steveyegge/beads/internal/httpclient"
 	"github.com/steveyegge/beads/internal/httpclient/wire"
+	"github.com/steveyegge/beads/internal/types"
 )
 
 type coreListLimits struct {
@@ -61,7 +62,7 @@ func installedRead(raw json.RawMessage, stdlib bool) (*coreRead, error) {
 	prefix := "core/"
 	load := bdpcatalog.CoreWrites
 	if stdlib {
-		if b.PackageAuthority.ID != "https://pkg.gastownhall.dev/stdlib" || (b.MemberName != "query" && b.MemberName != "count" && b.MemberName != "search") {
+		if b.PackageAuthority.ID != "https://pkg.gastownhall.dev/stdlib" || (b.MemberName != "query" && b.MemberName != "count" && b.MemberName != "search" && b.MemberName != "graph") {
 			return nil, nil
 		}
 		prefix = "stdlib/"
@@ -355,7 +356,7 @@ func (read *coreRead) run(ctx context.Context, conn *httpclient.Conn, mode, serv
 	if err != nil {
 		return bdpLocalError("%v", err)
 	}
-	res, err := conn.Call(ctx, read.Path, args)
+	res, err := conn.CallUnkeyed(ctx, read.Path, args, "")
 	if err != nil {
 		return bdpLocalError("%v", err)
 	}
@@ -425,7 +426,7 @@ func runStdlibQuery(ctx context.Context, conn *httpclient.Conn, mode, service, p
 	if req.Limit > 0 {
 		args = append(args, arg("limit", req.Limit))
 	}
-	result, err := conn.Call(ctx, path, args)
+	result, err := conn.CallUnkeyed(ctx, path, args, "")
 	if err != nil {
 		return bdpLocalError("%v", err)
 	}
@@ -443,4 +444,162 @@ func runStdlibQuery(ctx context.Context, conn *httpclient.Conn, mode, service, p
 		return routedPrintQueryPage(mode, req, out.Value, "")
 	}
 	return bdpPrint(os.Stdout, mode, out.Value, false)
+}
+
+// A single graph asks for the entire connected component. For --all,
+// query the open issues first and use every one as a root. One outgoing
+// hop then captures every edge between open issues, including cycles,
+// while the query preserves isolated issues.
+func stdlibGraph(ctx context.Context, target httpclient.Target, ids []string) (*TemplateSubgraph, error) {
+	conn, err := httpclient.Dial(target, httpclient.DialOptions{UserAgent: "bd/" + Version + " " + httpclient.WireUserAgentSuffix})
+	if err != nil {
+		return nil, err
+	}
+	rec, err := discoverRoutedProfile(ctx, conn, target.String())
+	if err != nil {
+		return nil, err
+	}
+	call := func(name string, args []wire.CallArgument, out any) error {
+		path := rec.stdlibReads[name]
+		if path == "" {
+			return fmt.Errorf("missing installed Stdlib %s", name)
+		}
+		res, err := conn.CallUnkeyed(ctx, path, args, "")
+		if err != nil {
+			return err
+		}
+		if res.Kind != "success" {
+			return fmt.Errorf("%s returned HTTP %d: %s", name, res.Status, res.Outcome)
+		}
+		var value struct{ Value json.RawMessage }
+		if err := json.Unmarshal(res.Outcome, &value); err != nil {
+			return err
+		}
+		if string(value.Value) == "null" {
+			return fmt.Errorf("empty Stdlib %s result", name)
+		}
+		return json.Unmarshal(value.Value, out)
+	}
+	graph := &TemplateSubgraph{IssueMap: map[string]*types.Issue{}}
+	addIssue := func(rep proposedIssueResource) error {
+		var issue types.Issue
+		if err := rep.decode(&issue); err != nil {
+			return err
+		}
+		if graph.IssueMap[issue.ID] != nil {
+			return fmt.Errorf("duplicate graph member %q", issue.ID)
+		}
+		if len(ids) == 0 && !isOpenStatus(issue.Status) {
+			return nil
+		}
+		graph.Issues = append(graph.Issues, &issue)
+		graph.IssueMap[issue.ID] = &issue
+		return nil
+	}
+	type graphRef struct {
+		wire.Ref
+		Scope json.RawMessage
+	}
+
+	type edge struct {
+		Source, Target graphRef
+		Edge           graphRef
+		Type           string
+	}
+	var result struct {
+		Nodes []struct{ Resource graphRef }
+		Edges []edge
+	}
+	var roots []wire.Ref
+	direction, depth := "both", 2147483647
+	if len(ids) == 0 {
+		where := bdproute.Node{"kind": "cond", "condition": bdproute.Condition{"kind": "is-type", "type": map[string]any{"type": "issue/issue"}}}
+		var rows []proposedIssueResource
+		if err := call("query", []wire.CallArgument{arg("where", where)}, &rows); err != nil {
+			return nil, err
+		}
+		for _, rep := range rows {
+			if err := addIssue(rep); err != nil {
+				return nil, err
+			}
+		}
+
+		if len(graph.Issues) == 0 {
+			return graph, nil
+		}
+		for _, issue := range graph.Issues {
+			roots = append(roots, wire.Ref{ID: issue.ID})
+		}
+		direction, depth = "out", 1
+	} else {
+		root, err := wire.ParseRef(ids[0])
+		if err != nil || root.Pinned() {
+			return nil, fmt.Errorf("expected an unpinned issue ID")
+		}
+		roots = []wire.Ref{root}
+	}
+	args := []wire.CallArgument{arg("roots", roots), arg("direction", direction), arg("depth", depth)}
+	if err := call("graph", args, &result); err != nil {
+		return nil, err
+	}
+	if result.Edges == nil || result.Nodes == nil {
+		return nil, fmt.Errorf("graph omitted nodes or edges")
+	}
+	reached := make(map[string]bool, len(result.Nodes))
+	for _, n := range result.Nodes {
+		if len(n.Resource.Scope) > 0 {
+			return nil, fmt.Errorf("scoped graph node requires cross-service resolution")
+		}
+		ref := n.Resource.Ref
+		if _, err := wire.ParsePathID(ref.ID); err != nil {
+			return nil, err
+		}
+		if reached[ref.ID] {
+			return nil, fmt.Errorf("duplicate graph node %q", ref.ID)
+		}
+		reached[ref.ID] = true
+		if len(ids) == 0 {
+			if ref.Pinned() {
+				return nil, fmt.Errorf("cannot combine pinned graph node %s with current issue data", ref)
+			}
+			continue
+		}
+		response, err := conn.GetRef(ctx, ref)
+		if err != nil {
+			return nil, err
+		}
+		var rep proposedIssueResource
+		if response.Status != 200 || json.Unmarshal(response.Representation, &rep) != nil || rep.ID.ID != ref.ID || ref.Pinned() && rep.ID.Rev != ref.Rev {
+			return nil, fmt.Errorf("invalid graph node %s (HTTP %d)", ref.ID, response.Status)
+		}
+		if err := addIssue(rep); err != nil {
+			return nil, err
+		}
+	}
+
+	for _, root := range roots {
+		if !reached[root.ID] {
+			return nil, fmt.Errorf("graph omitted root %q", root.ID)
+		}
+	}
+	if len(ids) > 0 {
+		graph.Root = graph.IssueMap[roots[0].ID]
+	}
+	for _, e := range result.Edges {
+		if !reached[e.Source.ID] || !reached[e.Target.ID] || len(e.Edge.Scope) > 0 {
+			return nil, fmt.Errorf("invalid dependency %q", e.Edge.ID)
+		}
+		kind, ok := bdpcatalog.DependencyKind(e.Type)
+		if !ok || len(e.Source.Scope) > 0 || len(e.Target.Scope) > 0 || e.Edge.ID == "" || e.Source.ID == "" || e.Target.ID == "" || e.Source.Pinned() || e.Target.Pinned() {
+			return nil, fmt.Errorf("unrepresentable dependency %s", e.Edge.ID)
+		}
+		if graph.IssueMap[e.Source.ID] == nil || graph.IssueMap[e.Target.ID] == nil {
+			if len(ids) == 0 {
+				continue
+			}
+			return nil, fmt.Errorf("missing endpoint of %s", e.Edge.ID)
+		}
+		graph.Dependencies = append(graph.Dependencies, &types.Dependency{IssueID: e.Source.ID, DependsOnID: e.Target.ID, Type: types.DependencyType(kind)})
+	}
+	return graph, nil
 }

@@ -244,13 +244,26 @@ In a fresh client directory, run `bd connect http://127.0.0.1:12345`.
 Use native commands, `bd package core`, or set
 `BD_EXPERIMENTAL_CORE_WRITES=1` on the client to use `bd reflected`.
 
+On this connection, `bd types` and `bd operations` read the installed
+descriptors through `GET /-/types` and `GET /-/operations`. These reads
+also appear under `bd package core` and `bd reflected`. Local and v0
+`bd types` still list issue types. The service returns an array even when
+empty, or one descriptor per line for `Accept: application/jsonl`.
+The equivalent intrinsic Calls use `sys/packages/core/types` and
+`sys/packages/core/operations` with `{"arguments":{}}`. The intrinsic
+reads work independently of the installed package inventory. A schema
+definition alone does not install a type. This unversioned profile offers
+no durable retry protection and rejects idempotency keys before dispatch.
+
 To add the experimental Stdlib reads, set `BD_EXPERIMENTAL_STDLIB_READS=1`
 alongside `BD_EXPERIMENTAL_CORE_WRITES=1` on the server. Try `bd query status=open`,
 `bd count --status open` and `bd search needle`. The projected equivalents
 use `bd package stdlib` or `bd reflected` and take a JSON predicate for
 `--where`. The service URL selects the store. An explicit `scope` argument
 is invalid. Lexical search ranks matches in string values and returns
-references. Native display fetches those resources with GET. Traversal,
+references. Native display fetches those resources with GET. Use
+`bd graph demo-one` to traverse issue dependencies through `stdlib/graph`.
+The new relationship command family remains outside this profile. Currently,
 grouped counts, inline search expansion and semantic search are unavailable.
 
 - `bd show demo-one` and `bd package core show demo-one` use HTTP GET.

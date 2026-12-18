@@ -85,6 +85,12 @@ Examples:
 		}()
 
 		showSections, _ := cmd.Flags().GetBool("sections")
+		if useInstalledTypes() {
+			if len(args) != 0 || showSections {
+				return HandleErrorRespectJSON("BDP types takes no arguments or --sections")
+			}
+			return runDiscovery(cmd, "types", nil, nil)
+		}
 		if showSections {
 			return printSections(jsonOutput)
 		}
@@ -275,4 +281,12 @@ func asdesiredCustomTypes(raw json.RawMessage) ([]string, error) {
 		}
 	}
 	return custom, nil
+}
+
+func useInstalledTypes() bool {
+	if asdesiredEnabled() {
+		return false
+	}
+	_, ok := packageTarget()
+	return ok
 }

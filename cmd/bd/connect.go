@@ -587,7 +587,7 @@ func (r connectProtocolReport) print() {
 		fmt.Printf("  bdp revision:   %s\n", r.bdpRevision)
 	}
 	if r.v0NotOffered {
-		fmt.Printf("  v0 operations:  not offered (bd show, list, create, update and delete are sent as BDP primitives; bd's other issue commands cannot run here)\n")
+		fmt.Printf("  v0 operations:  not offered (use bd operations to list installed BDP operations)\n")
 	} else {
 		fmt.Printf("  v0 operations:  offered\n")
 	}

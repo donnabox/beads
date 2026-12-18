@@ -10,15 +10,15 @@ func TestBDPCoreWriteCalls(t *testing.T) {
 	t.Setenv("BD_EXPERIMENTAL_CORE_WRITES", "1")
 	m := newBDPMemStore()
 	ts := bdpCoreServer(t, m)
-	call := func(verb, key, args string, want int) map[string]any {
+	call := func(verb, label, args string, want int) map[string]any {
 		t.Helper()
-		status, reply := ts.bdpPkgCallRaw(t, "core/"+verb, `{"idempotencyKey":"`+key+`","arguments":`+args+`}`)
+		status, reply := ts.bdpPkgCallRaw(t, "core/"+verb, `{"arguments":`+args+`}`)
 		if status != want {
-			t.Fatalf("%s: got %d want %d: %v", key, status, want, reply)
+			t.Fatalf("%s: got %d want %d: %v", label, status, want, reply)
 		}
 		outcome, ok := reply["outcome"].(map[string]any)
 		if want == http.StatusOK && (!ok || outcome["kind"] != "success") {
-			t.Fatalf("%s: %v", key, reply)
+			t.Fatalf("%s: %v", label, reply)
 		}
 		return reply
 	}
@@ -44,8 +44,9 @@ func TestBDPCoreWriteCalls(t *testing.T) {
 	if body["title"] != "Edited" || body["status"] != "open" || body["priority"] != float64(2) {
 		t.Fatalf("wrong post-state: %v", updated)
 	}
-	if replay := call("create", "new", create, http.StatusOK); !reflect.DeepEqual(before, replay) || len(m.creates) != 1 {
-		t.Fatalf("create not replayed: %v", replay)
+	status, rejected := ts.bdpPkgCallRaw(t, "core/create", `{"idempotencyKey":"new","arguments":`+create+`}`)
+	if status != http.StatusNotImplemented || rejected["code"] != "capability-not-supported" || len(m.creates) != 1 || m.get("bd-1").Title != "Edited" {
+		t.Fatalf("keyed create after edit: %d %v", status, rejected)
 	}
 	call("update", "loser", edit, http.StatusPreconditionFailed)
 	call("update", "invalid", `{`+target+`,"body":{"kind":"merge","value":{"title":"lost"}},"metadata":{"kind":"jsonpatch","operations":[{"op":"remove","path":"/missing"}]}}`, http.StatusBadRequest)
@@ -101,6 +102,25 @@ func TestBDPCoreWriteOwners(t *testing.T) {
 	}
 }
 
+func TestBDPCoreWriteRevisionGuardBeforeDispatch(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_CORE_WRITES", "1")
+	m := newBDPMemStore(bdpSampleIssues()...)
+	ts := bdpCoreServer(t, m)
+	for _, verb := range []string{"update", "delete"} {
+		for _, id := range []string{"bd-1", "bd-missing"} {
+			args := `{"target":{"id":"` + id + `"},"ifRevision":"r1"}`
+			status, reply := ts.bdpPkgCallRaw(t, "core/"+verb, `{"arguments":`+args+`}`)
+			if status != http.StatusNotImplemented || reply["status"] != float64(http.StatusNotImplemented) ||
+				reply["code"] != "capability-not-supported" || reply["callId"] != nil || reply["outcome"] != nil {
+				t.Fatalf("%s %s: expected bare unsupported guard, got %d %v", verb, id, status, reply)
+			}
+		}
+	}
+	if len(m.creates)+len(m.updates)+len(m.deletes) != 0 {
+		t.Fatal("provider wrote after unsupported revision guard")
+	}
+}
+
 func TestBDPCoreWriteRefusals(t *testing.T) {
 	t.Setenv("BD_EXPERIMENTAL_CORE_WRITES", "1")
 	m := newBDPMemStore(bdpSampleIssues()...)
@@ -108,7 +128,7 @@ func TestBDPCoreWriteRefusals(t *testing.T) {
 	for name, tc := range map[string]struct{ verb, args string }{
 		"foreign":       {"delete", `{"target":{"scope":"https://elsewhere.test/","id":"bd-1"}}`},
 		"pinned":        {"delete", `{"target":{"id":"bd-1","rev":"v1"}}`},
-		"unversioned":   {"update", `{"target":{"id":"bd-1"},"ifRevision":"r1"}`},
+		"bad-revision":  {"update", `{"target":{"id":"bd-1"},"ifRevision":42}`},
 		"computed":      {"update", `{"target":{"id":"bd-1"},"body":{"kind":"merge","value":{"isBlocked":true}}}`},
 		"null-type":     {"update", `{"target":{"id":"bd-1"},"type":null}`},
 		"no-type":       {"update", `{"target":{"id":"bd-missing"},"upsert":true,"body":{"kind":"merge","value":{"title":"new"}}}`},
@@ -116,12 +136,43 @@ func TestBDPCoreWriteRefusals(t *testing.T) {
 		"non-issue":     {"create", `{"type":"other/task","body":{"title":"new"}}`},
 		"scalar":        {"create", `{"type":"issue/task","body":"wrong"}`},
 	} {
-		status, reply := ts.bdpPkgCallRaw(t, "core/"+tc.verb, `{"idempotencyKey":"`+name+`","arguments":`+tc.args+`}`)
+		status, reply := ts.bdpPkgCallRaw(t, "core/"+tc.verb, `{"arguments":`+tc.args+`}`)
 		if status != http.StatusBadRequest {
 			t.Errorf("%s got %d: %v", name, status, reply)
 		}
 	}
 	if len(m.creates)+len(m.updates)+len(m.deletes) != 0 {
 		t.Fatal("provider wrote after refusal")
+	}
+}
+
+func TestBDPCoreUnsupportedIdempotency(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_CORE_WRITES", "1")
+	t.Setenv("BD_EXPERIMENTAL_STDLIB_READS", "1")
+	t.Setenv("BD_EXPERIMENTAL_PROPOSED", "")
+	m := newBDPMemStore(bdpSampleIssues()...)
+	ts := bdpCoreServer(t, m)
+	for path, args := range map[string]string{
+		"core/create":  `{"type":"issue/task","body":{"title":"New"}}`,
+		"core/update":  `{"target":{"id":"bd-1"},"body":{"kind":"merge","value":{"title":"Changed"}}}`,
+		"core/delete":  `{"target":{"id":"bd-1"},"dryRun":false}`,
+		"core/list":    `{}`,
+		"stdlib/count": `{}`,
+	} {
+		for _, key := range []string{`"valid_-1"`, `null`, `42`, `""`, `"bad/key"`} {
+			want, code := http.StatusBadRequest, "malformed-request"
+			if key == `"valid_-1"` {
+				want, code = http.StatusNotImplemented, "capability-not-supported"
+			}
+			status, reply := ts.bdpPkgCallRaw(t, path, `{"arguments":`+args+`,"idempotencyKey":`+key+`}`)
+			_, hasID := reply["callId"]
+			_, hasOutcome := reply["outcome"]
+			if status != want || reply["status"] != float64(want) || reply["code"] != code || hasID || hasOutcome {
+				t.Fatalf("%s key %s: expected bare %d %s, got %d %v", path, key, want, code, status, reply)
+			}
+		}
+	}
+	if len(m.creates)+len(m.updates)+len(m.deletes) != 0 {
+		t.Fatal("a keyed Call reached the store")
 	}
 }

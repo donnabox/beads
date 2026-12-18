@@ -440,6 +440,66 @@ func (s *Server) bdpVisitResources(r *http.Request, add func(string, any) error)
 	return nil
 }
 
+// Discovery enumerates installed descriptors only. The issue store and the
+// package schema definitions are not installations of BeadType resources.
+func bdpInstalledItems(kind string) []json.RawMessage {
+	items := make([]json.RawMessage, 0)
+	if cat := bdpCatalog(); kind == "operations" && cat.Pack == "core" {
+		for _, op := range cat.Ops() {
+			items = append(items, op.Member)
+		}
+	}
+	return items
+}
+
+// The intrinsic operations have fixed addresses even in an empty scope.
+// They are not installations and must not populate their own result.
+func (s *Server) bdpDiscoveryCall(kind string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		req, ok := s.bdpReadCallEnvelope(w, r, maxBDPCallBodyBytes, true)
+		if !ok {
+			return
+		}
+		if len(req.Arguments) != 0 {
+			s.failBDP(w, r, "invalid-parameter", kind+" takes no arguments")
+			return
+		}
+		s.bdpAnswer(w, r, req, bdpInstalledItems(kind), nil)
+	}
+}
+
+func (s *Server) bdpInstalledCollection(kind string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Vary", "Accept")
+		format := bdpListFormat(r.Header.Values("Accept"))
+		if format == "" {
+			s.failBDP(w, r, "not-acceptable", kind+" offers application/json and application/jsonl")
+			return
+		}
+		if _, err := url.ParseQuery(r.URL.RawQuery); err != nil {
+			s.failBDP(w, r, "invalid-parameter", "invalid discovery query encoding")
+			return
+		}
+		if _, err := bdpQuery(r, kind); err != nil {
+			s.bdpWriteProblem(w, r, err)
+			return
+		}
+		items := bdpInstalledItems(kind)
+		if format == "application/jsonl" {
+			w.Header().Set("Content-Type", format)
+			w.WriteHeader(http.StatusOK)
+			enc := json.NewEncoder(w)
+			for _, item := range items {
+				if err := enc.Encode(item); err != nil {
+					return
+				}
+			}
+			return
+		}
+		writeJSON(w, items)
+	}
+}
+
 // Protocol List walks IDs, independently of the filtered core/list Call.
 func (s *Server) bdpProtocolList(w http.ResponseWriter, r *http.Request) {
 	if bdpCatalog().Pack != "core" {

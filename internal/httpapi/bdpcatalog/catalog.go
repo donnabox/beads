@@ -154,7 +154,7 @@ var Proposed = sync.OnceValues(func() (*Catalog, error) {
 // installation path and the commit that generated the members.
 const (
 	CoreAuthorityID       = "https://pkg.gastownhall.dev/core"
-	CoreAuthorityRevision = "71e0cc743517af5233f83bbafad309e82c92ad11"
+	CoreAuthorityRevision = "3cba332cfb16603cc965bd49fcd5eb4846c8948c"
 	CoreListMaxLimit      = 1000
 )
 
@@ -168,7 +168,7 @@ var CoreWrites = sync.OnceValues(func() (*Catalog, error) {
 	return loadCatalog(sub, "core", "https://pkg.gastownhall.dev/")
 })
 
-// StdlibReads adds the three installed Set 1 reads without changing the
+// StdlibReads adds the four installed Set 1 reads without changing the
 // independent Core catalog or loading a legacy binding.
 var StdlibReads = sync.OnceValues(func() (*Catalog, error) {
 	core, err := CoreWrites()
@@ -356,4 +356,33 @@ func loadCatalog(dir fs.FS, pack, prefix string) (*Catalog, error) {
 		}
 	}
 	return c, nil
+}
+
+// DependencyType maps a stored dependency kind to the concrete Issue relationship.
+func DependencyType(kind string) (string, bool) {
+	typ, ok := dependencyTypes[kind]
+	return typ, ok
+}
+
+// Issue relationship paths for the built-in Beads dependency types.
+var dependencyTypes = map[string]string{
+	"blocks": "issue/Blocks", "parent-child": "issue/ParentChild",
+	"conditional-blocks": "issue/ConditionalBlocks", "waits-for": "issue/WaitsFor",
+	"related": "issue/Related", "discovered-from": "issue/DiscoveredFrom",
+	"replies-to": "issue/RepliesTo", "relates-to": "issue/RelatesTo",
+	"duplicates": "issue/Duplicates", "supersedes": "issue/Supersedes",
+	"authored-by": "issue/AuthoredBy", "assigned-to": "issue/AssignedTo",
+	"approved-by": "issue/ApprovedBy", "attests": "issue/Attests",
+	"tracks": "issue/Tracks", "until": "issue/Until", "caused-by": "issue/CausedBy",
+	"validates": "issue/Validates", "delegated-from": "issue/DelegatedFrom",
+}
+
+// DependencyKind accepts only concrete types represented by Beads.
+func DependencyKind(typ string) (string, bool) {
+	for kind, name := range dependencyTypes {
+		if typ == name {
+			return kind, true
+		}
+	}
+	return "", false
 }

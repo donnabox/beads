@@ -250,15 +250,13 @@ func TestBDPCoreWriteDiscovery(t *testing.T) {
 	t.Setenv("BD_EXPERIMENTAL_CORE_WRITES", "1")
 	t.Setenv("BD_EXPERIMENTAL_PROPOSED", "")
 	ts := newTestServer(t, Config{Protocol: ServeProtocolBoth})
-	status, raw := ts.send(t, http.MethodPost, bdpReflectPath, bdpCallBody(t, nil), nil)
-	var reply struct {
-		Outcome struct{ Value []map[string]any }
-	}
-	if status != 200 || json.Unmarshal(raw, &reply) != nil || len(reply.Outcome.Value) != 5 {
-		t.Fatalf("reflect %d: %.500s", status, raw)
+	status, raw := ts.send(t, http.MethodGet, BDPMountPath+"/-/operations", "", nil)
+	var operations []map[string]any
+	if status != 200 || json.Unmarshal(raw, &operations) != nil || len(operations) != 5 {
+		t.Fatalf("operations %d: %.500s", status, raw)
 	}
 	seen := map[string]bool{}
-	for _, m := range reply.Outcome.Value {
+	for _, m := range operations {
 		id, _ := m["id"].(map[string]any)
 		path, _ := id["id"].(string)
 		if id["rev"] == nil || m["type"] != "package/Operation" || m["implemented"] != nil || m["body"] == nil || !strings.HasPrefix(path, "sys/packages/core/") {

@@ -103,6 +103,33 @@ in total before any individual status trips it.`,
 		}
 
 		out := cmd.OutOrStdout()
+		if target, ok := bdpNativeTarget(); ok {
+			maxRows, source, err := resolveMaxRows(cmd)
+			if err != nil {
+				return err
+			}
+			subgraph, err := stdlibGraph(rootCtx, target, args)
+			if err != nil {
+				return HandleErrorRespectJSON("loading graph: %v", err)
+			}
+			found := len(subgraph.Issues)
+			if graphAll && maxRows > 0 {
+				// Local --all applies the cap separately to each open status.
+				byStatus := map[types.Status]int{}
+				found = 0
+				for _, issue := range subgraph.Issues {
+					byStatus[issue.Status]++
+					found = max(found, byStatus[issue.Status])
+				}
+			}
+			if maxRows > 0 && found > maxRows {
+				return handleMaxRowsError(&issueops.ErrTooManyRows{Found: found, Cap: maxRows, Source: source})
+			}
+			if graphAll {
+				return renderGraphAllSubgraphs(out, assembleAllSubgraphs(subgraph.Issues, subgraph.IssueMap, subgraph.Dependencies))
+			}
+			return renderGraphSingleSubgraph(out, subgraph)
+		}
 		if usesProxiedServer() {
 			if err := rejectMaxRowsUnderProxiedServer(cmd); err != nil {
 				return err

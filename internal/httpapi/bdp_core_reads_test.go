@@ -76,7 +76,7 @@ func TestBDPCoreListIntrinsics(t *testing.T) {
 			t.Fatalf("list and GET differ for %q: %d %.400s", id, status, raw)
 		}
 	}
-	status, reply = ts.bdpPkgCall(t, "core/list", "where", `[{"kind":"is-type","type":{"type":"capabilities","authority":{"scope":"uri","id":"https://pkg.gastownhall.dev/core","rev":"71e0cc743517af5233f83bbafad309e82c92ad11"}}}]`)
+	status, reply = ts.bdpPkgCall(t, "core/list", "where", `[{"kind":"is-type","type":{"type":"capabilities","authority":{"scope":"uri","id":"https://pkg.gastownhall.dev/core","rev":"3cba332cfb16603cc965bd49fcd5eb4846c8948c"}}}]`)
 	rows = bdpSuccessValue(t, status, reply).([]any)
 	if len(rows) != 1 || rows[0].(map[string]any)["id"].(map[string]any)["id"] != "sys/capabilities" {
 		t.Fatalf("capabilities missing: %.500v", rows)
@@ -140,7 +140,7 @@ func TestBDPProtocolList(t *testing.T) {
 	ts := bdpCoreServer(t, newBDPMemStore(bdpSampleIssues()...))
 	status, _, raw := ts.bdpSend(t, "GET", "/sys/capabilities", "", nil)
 	body := bdpJSON(t, raw)["body"].(map[string]any)
-	want := map[string]any{"show": map[string]any{}, "call": map[string]any{}, "list": map[string]any{"maxLimit": float64(bdpMaxLimit)}}
+	want := map[string]any{"types": map[string]any{}, "operations": map[string]any{}, "show": map[string]any{}, "call": map[string]any{}, "list": map[string]any{"maxLimit": float64(bdpMaxLimit)}}
 	if status != 200 || !reflect.DeepEqual(body["basis"], want) || len(body) != 2 || body["scope"] == nil {
 		t.Fatalf("capabilities %d %s", status, raw)
 	}
@@ -270,5 +270,162 @@ func TestBDPStdlibReads(t *testing.T) {
 				t.Errorf("%s explicit scope: %d %v", op, status, p)
 			}
 		}
+	}
+}
+
+func TestBDPStdlibGraphTraversal(t *testing.T) {
+	edge := func(a, b, typ string) bdpLinkEdge {
+		return bdpLinkEdge{Edge: bdpRepID{ID: a + b}, Type: typ, Source: bdpRepID{ID: a}, Target: bdpRepID{ID: b}}
+	}
+	edges := []bdpLinkEdge{edge("a", "b", "issue/Blocks"), edge("b", "c", "issue/Related"), edge("c", "a", "issue/Related"), edge("x", "y", "issue/Related")}
+	for _, tc := range []struct {
+		name, direction string
+		depth           int
+		roots, prefixes []string
+		nodes           map[string]int
+		ids             []string
+	}{
+		{"zero", "both", 0, []string{"b"}, nil, map[string]int{"b": 0}, []string{}},
+		{"incoming", "in", 1, []string{"a"}, nil, map[string]int{"a": 0, "c": 1}, []string{"ca"}},
+		{"cycle", "out", 4, []string{"a"}, nil, map[string]int{"a": 0, "b": 1, "c": 2}, []string{"ab", "bc", "ca"}},
+		{"two-roots", "both", 3, []string{"a", "c", "a"}, []string{"issue"}, map[string]int{"a": 0, "c": 0, "b": 1}, []string{"ab", "ca", "bc"}},
+		{"filtered", "both", 2, []string{"b"}, []string{"issue/Blocks"}, map[string]int{"a": 1, "b": 0}, []string{"ab"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			encoded, err := json.Marshal(bdpTraverseLinks(tc.roots, edges, tc.direction, tc.depth, tc.prefixes))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var graph struct {
+				Nodes []struct {
+					Resource bdpRepID
+					Depth    int
+				}
+				Edges []bdpLinkEdge
+			}
+			if err := json.Unmarshal(encoded, &graph); err != nil {
+				t.Fatal(err)
+			}
+			nodes := map[string]int{}
+			for _, node := range graph.Nodes {
+				nodes[node.Resource.ID] = node.Depth
+			}
+			ids := []string{}
+			for _, e := range graph.Edges {
+				ids = append(ids, e.Edge.ID)
+			}
+			if len(graph.Nodes) != len(tc.nodes) || graph.Edges == nil || !reflect.DeepEqual(tc.nodes, nodes) || !reflect.DeepEqual(ids, tc.ids) {
+				t.Fatalf("graph %s", encoded)
+			}
+		})
+	}
+}
+
+func TestBDPDiscoveryCollections(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_CORE_WRITES", "1")
+	t.Setenv("BD_EXPERIMENTAL_STDLIB_READS", "")
+	ts := bdpCoreServer(t, newBDPMemStore())
+	for _, kind := range []string{"types", "operations"} {
+		t.Run(kind, func(t *testing.T) {
+			path := "/-/" + kind
+			status, h, raw := ts.bdpSend(t, "GET", path, "", nil)
+			var rows []map[string]any
+			if status != 200 || json.Unmarshal(raw, &rows) != nil || rows == nil || !strings.Contains(h.Get("Vary"), "Accept") {
+				t.Fatalf("%d %v %s", status, h, raw)
+			}
+			call := "/sys/packages/core/" + kind + "/-/call"
+			code, _, reply := ts.bdpSend(t, "POST", call, `{"arguments":{}}`, nil)
+			var answer struct {
+				CallID  string
+				Outcome struct {
+					Kind  string
+					Value []map[string]any
+				}
+			}
+			if code != 200 || json.Unmarshal(reply, &answer) != nil || answer.CallID == "" || answer.Outcome.Kind != "success" || !reflect.DeepEqual(answer.Outcome.Value, rows) {
+				t.Fatalf("discovery call differs from GET: %d %s", code, reply)
+			}
+			if code, _, _ := ts.bdpSend(t, "POST", call, `{"arguments":{"scope":null}}`, nil); code != 400 {
+				t.Fatalf("scope: %d", code)
+			}
+			if (kind == "types" && len(rows) != 0) || (kind == "operations" && len(rows) != 5) {
+				t.Fatalf("%s: %s", kind, raw)
+			}
+			status, h, raw = ts.bdpSend(t, "GET", path, "", map[string]string{"Accept": "application/jsonl"})
+			lines := strings.Split(string(raw), "\n")
+			if status != 200 || h.Get("Content-Type") != "application/jsonl" || len(lines) != len(rows)+1 || lines[len(rows)] != "" {
+				t.Fatalf("%d %v %s", status, h, raw)
+			}
+			seen := map[string]bool{}
+			for i, row := range rows {
+				id := row["id"].(map[string]any)["id"].(string)
+				code, _, one := ts.bdpSend(t, "GET", "/"+id, "", nil)
+				if seen[id] || code != 200 || !reflect.DeepEqual(row, bdpJSON(t, one)) || !reflect.DeepEqual(row, bdpJSON(t, []byte(lines[i]))) {
+					t.Fatalf("bad descriptor %s: %s", id, one)
+				}
+				seen[id] = true
+			}
+			if code, _, _ := ts.bdpSend(t, "GET", path+"?limit=1", "", nil); code != 400 {
+				t.Fatalf("unknown parameter: %d", code)
+			}
+			if code, _, _ := ts.bdpSend(t, "GET", path, "", map[string]string{"Accept": "text/plain"}); code != 406 {
+				t.Fatalf("encoding: %d", code)
+			}
+		})
+	}
+	if code, _, _ := ts.bdpSend(t, "POST", "/sys/packages/stdlib/reflect/-/call", `{"arguments":{}}`, nil); code != 404 {
+		t.Fatalf("legacy reflect still mounted: %d", code)
+	}
+}
+
+func TestBDPStdlibGraphBinding(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_CORE_WRITES", "1")
+	t.Setenv("BD_EXPERIMENTAL_STDLIB_READS", "1")
+	t.Setenv("BD_EXPERIMENTAL_PROPOSED", "")
+	ts := bdpCoreServer(t, newBDPMemStore(bdpSampleIssues()...))
+	const roots = `[{"id":"bd-1"}]`
+	for _, bad := range [][]string{
+		{},
+		{"roots", roots, "scope", "null"},
+		{"roots", roots, "scope", `"https://scope.example/"`},
+		{"roots", roots, "direction", `"sideways"`},
+		{"roots", roots, "depth", "-1"},
+		{"roots", roots, "depth", "0.5"},
+		{"roots", roots, "edgeTypes", `"issue/Blocks"`},
+	} {
+		status, p := ts.bdpPkgCall(t, "stdlib/graph", bad...)
+		if status != 400 || p["code"] != "invalid-parameter" || p["outcome"] != nil || p["callId"] != nil {
+			t.Errorf("arguments %v: %d %v", bad, status, p)
+		}
+	}
+}
+
+func TestBDPDiscoveryEmpty(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_CORE_WRITES", "")
+	t.Setenv("BD_EXPERIMENTAL_STDLIB_READS", "")
+	t.Setenv("BD_EXPERIMENTAL_PROPOSED", "")
+	ts := bdpCoreServer(t, newBDPMemStore())
+	for _, kind := range []string{"types", "operations"} {
+		t.Run(kind, func(t *testing.T) {
+			path := "/-/" + kind
+			code, _, body := ts.bdpSend(t, "GET", path, "", nil)
+			if code != 200 || strings.TrimSpace(string(body)) != "[]" {
+				t.Fatalf("JSON: %d %s", code, body)
+			}
+			code, _, body = ts.bdpSend(t, "GET", path, "", map[string]string{"Accept": "application/jsonl"})
+			if code != 200 || len(body) != 0 {
+				t.Fatalf("JSONL: %d %s", code, body)
+			}
+			code, _, body = ts.bdpSend(t, "POST", "/sys/packages/core/"+kind+"/-/call", `{"arguments":{}}`, nil)
+			var reply struct {
+				Outcome struct {
+					Kind  string
+					Value json.RawMessage
+				}
+			}
+			if code != 200 || json.Unmarshal(body, &reply) != nil || reply.Outcome.Kind != "success" || string(reply.Outcome.Value) != "[]" {
+				t.Fatalf("Call: %d %s", code, body)
+			}
+		})
 	}
 }

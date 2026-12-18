@@ -411,6 +411,186 @@
     "model.integer": {
       "type": "integer"
     },
+    "Args_graph": {
+      "type": "object",
+      "properties": {
+        "roots": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/core.ref__core.Resource"
+          }
+        },
+        "edgeTypes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/model.PathString"
+          }
+        },
+        "direction": {
+          "anyOf": [
+            {
+              "const": "out"
+            },
+            {
+              "const": "in"
+            },
+            {
+              "const": "both"
+            }
+          ],
+          "default": "out"
+        },
+        "depth": {
+          "$ref": "#/$defs/model.integer",
+          "default": 1.0
+        },
+        "select": {
+          "$ref": "#/$defs/core.selector"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "roots"
+      ]
+    },
+    "core.ref__core.Resource": {
+      "$ref": "#/$defs/model.ResourceRef"
+    },
+    "graph_roots": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/core.ref__core.Resource"
+      }
+    },
+    "graph_edgeTypes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/model.PathString"
+      }
+    },
+    "graph_direction": {
+      "anyOf": [
+        {
+          "const": "out"
+        },
+        {
+          "const": "in"
+        },
+        {
+          "const": "both"
+        }
+      ],
+      "default": "out"
+    },
+    "graph_depth": {
+      "$ref": "#/$defs/model.integer",
+      "default": 1.0
+    },
+    "core.selector": {
+      "type": "object",
+      "properties": {
+        "include": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/core.JsonPointer"
+          }
+        },
+        "omit": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/core.JsonPointer"
+          }
+        },
+        "expand": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/model.LocalName"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "core.JsonPointer": {
+      "type": "string"
+    },
+    "model.LocalName": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"
+    },
+    "graph_select": {
+      "$ref": "#/$defs/core.selector"
+    },
+    "graph_success": {
+      "$ref": "#/$defs/stdlib.graph.success"
+    },
+    "stdlib.graph.success": {
+      "$ref": "#/$defs/stdlib.Subgraph"
+    },
+    "stdlib.Subgraph": {
+      "type": "object",
+      "properties": {
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/stdlib.GraphNode"
+          }
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/stdlib.GraphEdge"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "nodes",
+        "edges"
+      ]
+    },
+    "stdlib.GraphNode": {
+      "type": "object",
+      "properties": {
+        "resource": {
+          "$ref": "#/$defs/core.ref__core.Resource"
+        },
+        "depth": {
+          "$ref": "#/$defs/model.integer"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "resource",
+        "depth"
+      ]
+    },
+    "stdlib.GraphEdge": {
+      "type": "object",
+      "properties": {
+        "edge": {
+          "$ref": "#/$defs/core.ref__core.rel__any__any"
+        },
+        "type": {
+          "$ref": "#/$defs/model.PathString"
+        },
+        "source": {
+          "$ref": "#/$defs/core.ref__core.Resource"
+        },
+        "target": {
+          "$ref": "#/$defs/core.ref__core.Resource"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "edge",
+        "type",
+        "source",
+        "target"
+      ]
+    },
+    "core.ref__core.rel__any__any": {
+      "$ref": "#/$defs/model.ResourceRef"
+    },
     "Args_query": {
       "type": "object",
       "properties": {
@@ -465,37 +645,6 @@
       "items": {
         "$ref": "#/$defs/core.SortKey"
       }
-    },
-    "core.selector": {
-      "type": "object",
-      "properties": {
-        "include": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/core.JsonPointer"
-          }
-        },
-        "omit": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/core.JsonPointer"
-          }
-        },
-        "expand": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/model.LocalName"
-          }
-        }
-      },
-      "additionalProperties": false
-    },
-    "core.JsonPointer": {
-      "type": "string"
-    },
-    "model.LocalName": {
-      "type": "string",
-      "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"
     },
     "query_select": {
       "$ref": "#/$defs/core.selector"
@@ -736,9 +885,6 @@
         "resource",
         "score"
       ]
-    },
-    "core.ref__core.Resource": {
-      "$ref": "#/$defs/model.ResourceRef"
     }
   }
 }

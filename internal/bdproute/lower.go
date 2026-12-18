@@ -38,6 +38,8 @@ type PatchOp map[string]any
 
 // Request is the one primitive request a command line lowers to.
 type Request struct {
+	// Basis selects the split Protocol envelope for the installed Call.
+	Basis bool `json:"-"`
 	// Primitive is get, list, revisions, create, patch or delete.
 	Primitive string `json:"primitive"`
 	// ID is the resource the request names (get, patch, delete), which

@@ -375,22 +375,30 @@ func (c *Client) CallAdvertised(ctx context.Context) (bool, error) {
 // offers, each holding that primitive's limits (core.lumen#CoreCapabilities).
 // A primitive with no entry is not offered.
 func (c *Client) CoreCapabilities(ctx context.Context) (map[string]json.RawMessage, error) {
+	caps, _, err := c.DiscoveryCapabilities(ctx)
+	return caps, err
+}
+
+// DiscoveryCapabilities distinguishes Protocol Basis services from legacy
+// Core-only services before making a discovery request. Never retry a failed
+// collection read through the legacy Call endpoint.
+func (c *Client) DiscoveryCapabilities(ctx context.Context) (map[string]json.RawMessage, bool, error) {
 	const op = "bdpCapabilities"
 	if c.protocol != ProtocolBDP {
-		return nil, fmt.Errorf("%s: the client speaks %s, not %s", op, c.Protocol(), ProtocolBDP)
+		return nil, false, fmt.Errorf("%s: the client speaks %s, not %s", op, c.Protocol(), ProtocolBDP)
 	}
 	var cr Request
 	cr.Op, cr.Method, cr.Path = op, http.MethodGet, "sys/capabilities"
 	u, err := c.resolve(cr.Path, nil)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", op, err)
+		return nil, false, fmt.Errorf("%s: %w", op, err)
 	}
 	res, err := c.roundTrip(ctx, cr, u, nil)
 	if err != nil {
-		return nil, c.relabel(err)
+		return nil, false, c.relabel(err)
 	}
 	if res.status < 200 || res.status >= 300 {
-		return nil, c.relabel(mapProblem(c.target(cr), res.status, res.header, res.body, c.maxRetry))
+		return nil, false, c.relabel(mapProblem(c.target(cr), res.status, res.header, res.body, c.maxRetry))
 	}
 	var caps struct {
 		Body struct {
@@ -399,7 +407,7 @@ func (c *Client) CoreCapabilities(ctx context.Context) (map[string]json.RawMessa
 		} `json:"body"`
 	}
 	if err := json.Unmarshal(res.body, &caps); err != nil {
-		return nil, fmt.Errorf("%s: decoding the capabilities from %s: %w", op, c.base.Redacted(), err)
+		return nil, false, fmt.Errorf("%s: decoding the capabilities from %s: %w", op, c.base.Redacted(), err)
 	}
 	// The split Protocol declares its own complete set of intrinsics.
 	// Never fill missing entries from a legacy profile.
@@ -407,7 +415,7 @@ func (c *Client) CoreCapabilities(ctx context.Context) (map[string]json.RawMessa
 		if show, ok := basis["show"]; ok {
 			basis["get"] = show
 		}
-		return basis, nil
+		return basis, true, nil
 	}
 	// Core renamed the primitive get to show (gastownhall/bdp#806): a
 	// service on the new text advertises core.show, one on the old text
@@ -424,5 +432,46 @@ func (c *Client) CoreCapabilities(ctx context.Context) (map[string]json.RawMessa
 	if enumerate, ok := caps.Body.Core["enumerate"]; ok {
 		caps.Body.Core["list"] = enumerate
 	}
-	return caps.Body.Core, nil
+	return caps.Body.Core, false, nil
+}
+
+// Installed reads one complete Protocol discovery collection. Empty arrays
+// are valid. A null result, partial descriptor, or duplicate ID is not.
+func (c *Client) Installed(ctx context.Context, kind string) ([]json.RawMessage, error) {
+	if c.protocol != ProtocolBDP || (kind != "operations" && kind != "types") {
+		return nil, fmt.Errorf("invalid BDP collection %q", kind)
+	}
+	var req Request
+	req.Op, req.Method, req.Path, req.Idempotent = "bdp"+kind, http.MethodGet, "-/"+kind, true
+	u, err := c.resolve(req.Path, nil)
+	if err != nil {
+		return nil, err
+	}
+	res, err := c.roundTrip(ctx, req, u, nil)
+	if err != nil {
+		return nil, c.relabel(err)
+	}
+	if res.status != http.StatusOK {
+		if res.status >= 200 && res.status < 300 {
+			return nil, fmt.Errorf("%s: expected HTTP 200, got %d", kind, res.status)
+		}
+		return nil, c.relabel(mapProblem(c.target(req), res.status, res.header, res.body, c.maxRetry))
+	}
+	var rows []json.RawMessage
+	if err := json.Unmarshal(res.body, &rows); err != nil || rows == nil {
+		return nil, fmt.Errorf("%s: expected a JSON array of installed descriptors", kind)
+	}
+	seen := map[string]bool{}
+	for i, row := range rows {
+		var desc struct {
+			ID   struct{ ID string }
+			Type string
+			Body map[string]json.RawMessage
+		}
+		if json.Unmarshal(row, &desc) != nil || desc.ID.ID == "" || desc.Type == "" || desc.Body == nil || seen[desc.ID.ID] {
+			return nil, fmt.Errorf("%s: invalid or duplicate descriptor at index %d", kind, i)
+		}
+		seen[desc.ID.ID] = true
+	}
+	return rows, nil
 }

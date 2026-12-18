@@ -106,6 +106,17 @@ func (c *Client) Call(ctx context.Context, op string, args []CallArgument) (*Cal
 // CallAs carries caller attribution in Core provenance, independently of
 // operation arguments. An empty actor omits provenance, as Call does.
 func (c *Client) CallAs(ctx context.Context, op string, args []CallArgument, actor string) (*CallResult, error) {
+	return c.callAs(ctx, op, args, actor, true)
+}
+
+// CallUnkeyed invokes an installed operation without requesting replay
+// protection. Use only when the service does not advertise durable keys.
+// There is no retry after an ambiguous result.
+func (c *Client) CallUnkeyed(ctx context.Context, op string, args []CallArgument, actor string) (*CallResult, error) {
+	return c.callAs(ctx, op, args, actor, false)
+}
+
+func (c *Client) callAs(ctx context.Context, op string, args []CallArgument, actor string, mint bool) (*CallResult, error) {
 	named, err := namedCallArguments(args)
 	if err != nil {
 		return nil, fmt.Errorf("call %s: %w", op, err)
@@ -114,7 +125,8 @@ func (c *Client) CallAs(ctx context.Context, op string, args []CallArgument, act
 	if actor != "" {
 		request.Provenance = &CallerProvenance{Principals: []CallerPrincipal{actorPrincipal(actor)}}
 	}
-	return c.CallWithRequest(ctx, op, request)
+	res, err := c.call(ctx, op, request, mint)
+	return res, c.relabel(err)
 }
 
 // Core identifies a principal by absolute URI. Preserve existing URIs except
@@ -131,11 +143,11 @@ func actorPrincipal(actor string) CallerPrincipal {
 // CallWithRequest sends a complete Core Request. A missing key is minted
 // once before sending, so credential refresh preserves the same envelope.
 func (c *Client) CallWithRequest(ctx context.Context, op string, request CallRequest) (*CallResult, error) {
-	res, err := c.call(ctx, op, request)
+	res, err := c.call(ctx, op, request, true)
 	return res, c.relabel(err)
 }
 
-func (c *Client) call(ctx context.Context, op string, request CallRequest) (*CallResult, error) {
+func (c *Client) call(ctx context.Context, op string, request CallRequest, mint bool) (*CallResult, error) {
 	if c.protocol != ProtocolBDP {
 		return nil, fmt.Errorf("call %s: the client speaks %s, not %s", op, c.Protocol(), ProtocolBDP)
 	}
@@ -153,7 +165,7 @@ func (c *Client) call(ctx context.Context, op string, request CallRequest) (*Cal
 			return nil, fmt.Errorf("call %s: argument name is not valid UTF-8", path)
 		}
 	}
-	if request.IdempotencyKey == "" {
+	if mint && request.IdempotencyKey == "" {
 		request.IdempotencyKey = NewIdempotencyKey()
 	}
 	body, err := json.Marshal(request)

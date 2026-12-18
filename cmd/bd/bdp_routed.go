@@ -54,6 +54,7 @@ func routedProfilePath(serverURL string) string {
 
 // routedProfileRecord is one such file.
 type routedProfileRecord struct {
+	Basis bool `json:"basis,omitempty"`
 	// Service is the URL the record describes.
 	Service string `json:"service"`
 	// RecordedAt is when bd read the service.
@@ -83,26 +84,29 @@ func (r routedProfileRecord) profile() bdproute.Profile {
 // operations: the two discovery reads.
 func discoverRoutedProfile(ctx context.Context, conn *httpclient.Conn, serverURL string) (routedProfileRecord, error) {
 	rec := routedProfileRecord{Service: serverURL, RecordedAt: time.Now().UTC().Format(time.RFC3339)}
-	core, err := conn.CoreCapabilities(ctx)
+	core, split, err := conn.DiscoveryCapabilities(ctx)
 	if err != nil {
 		return rec, err
 	}
 	rec.Core = core
-	res, err := conn.Call(ctx, reflectOp, []wire.CallArgument{{Name: "memberType", Value: "operation"}})
+	rec.Basis = split
+	rows, err := discoverOperations(ctx, conn, split, true)
 	if err != nil {
 		return rec, err
 	}
-	if res.Kind != "success" {
+	if rows == nil {
 		return rec, nil
 	}
-	var o struct {
-		Value []reflectedMember `json:"value"`
-	}
-	if err := json.Unmarshal(res.Outcome, &o); err != nil {
-		return rec, fmt.Errorf("%s at %s answered a value that is not a list of package members: %v", reflectOp, serverURL, err)
+	var members []reflectedMember
+	for _, row := range rows {
+		var m reflectedMember
+		if err := json.Unmarshal(row, &m); err != nil {
+			return rec, fmt.Errorf("invalid operation at %s: %w", serverURL, err)
+		}
+		members = append(members, m)
 	}
 	rec.Reflect = true
-	for _, m := range o.Value {
+	for _, m := range members {
 		installed, err := installedRead(m.raw, true)
 		if err != nil {
 			return rec, err
@@ -423,6 +427,7 @@ func routedRunInput(mode, command string, in bdproute.Input, planFlags []string,
 	if len(reasons) > 0 {
 		return refuse(reasons...)
 	}
+	req.Basis = rec.Basis
 	if command == "export" && rec.HasCoreReads {
 		coreIssueFilter(in, req.Where)
 	}
@@ -619,7 +624,11 @@ func routedCoreWrite(ctx context.Context, conn *httpclient.Conn, req bdproute.Re
 			return nil, fmt.Errorf("unknown Core write %q", req.Operation)
 		}
 	}
-	call, err := conn.CallAs(ctx, wire.PackagesPath+req.Operation, args, currentActor())
+	invoke := conn.CallAs
+	if req.Basis {
+		invoke = conn.CallUnkeyed
+	}
+	call, err := invoke(ctx, wire.PackagesPath+req.Operation, args, currentActor())
 	if err != nil {
 		return nil, err
 	}
@@ -794,4 +803,31 @@ func bdpNewestFirst(page json.RawMessage, keep int) (json.RawMessage, error) {
 	}
 	list, _ := json.Marshal(items)
 	return bdpSetMembers(page, map[string]json.RawMessage{"items": list})
+}
+
+// A legacy Core service can decline reflection when constructing a route
+// profile. A Basis service must implement operations even when it has none.
+func discoverOperations(ctx context.Context, conn *httpclient.Conn, split, profile bool) ([]json.RawMessage, error) {
+	if split {
+		return conn.Installed(ctx, "operations")
+	}
+	var args []wire.CallArgument
+	if profile {
+		args = []wire.CallArgument{{Name: "memberType", Value: "operation"}}
+	}
+	res, err := conn.Call(ctx, reflectOp, args)
+	if err != nil {
+		return nil, err
+	}
+	if res.Kind != "success" {
+		if profile {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("service refused stdlib/reflect (HTTP %d)", res.Status)
+	}
+	var o struct{ Value []json.RawMessage }
+	if err := json.Unmarshal(res.Outcome, &o); err != nil {
+		return nil, fmt.Errorf("%s: invalid member list: %w", reflectOp, err)
+	}
+	return o.Value, nil
 }

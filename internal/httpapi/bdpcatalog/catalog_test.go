@@ -340,7 +340,7 @@ func TestCoreWritesCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Pack != "core" || c.Commit != "0f52b3a482fbf9c87f0ef95a4354c559725b0f12" || len(c.Ops()) != 5 {
+	if c.Pack != "core" || c.Commit != "3cba332cfb16603cc965bd49fcd5eb4846c8948c" || len(c.Ops()) != 5 {
 		t.Fatalf("unexpected profile %s %s %d", c.Pack, c.Commit, len(c.Ops()))
 	}
 	for _, typ := range []string{"Task", "Issue", "Duration", "CallerProvenance"} {
@@ -394,6 +394,21 @@ func TestCoreWritesCatalog(t *testing.T) {
 			if err := json.Unmarshal(body.Limits, &limits); err != nil || body.LimitsFor != "0.2.3" || len(limits) != 1 || limits["maxLimit"] != CoreListMaxLimit {
 				t.Fatalf("list limits %s: %s", body.LimitsFor, body.Limits)
 			}
+		} else if verb == "update" || verb == "delete" {
+			schema := "UpdateLimits"
+			if verb == "delete" {
+				schema = "DeleteLimits"
+			}
+			if err := c.ValidateType(schema, body.Limits); err != nil {
+				t.Fatal(err)
+			}
+			var limits map[string]bool
+			if err := json.Unmarshal(body.Limits, &limits); err != nil {
+				t.Fatal(err)
+			}
+			if enabled, present := limits["ifRevision"]; body.LimitsFor != "0.2.3" || !present || enabled || len(limits) != 1 {
+				t.Fatalf("%s limits %s: %s", verb, body.LimitsFor, body.Limits)
+			}
 		} else if body.LimitsFor != "" || body.Limits != nil {
 			t.Fatalf("unexpected limits on %s", verb)
 		}
@@ -437,12 +452,12 @@ func TestStdlibReadsCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Ops()) != 8 || c.Op("stdlib/show") != nil {
+	if len(c.Ops()) != 9 || c.Op("stdlib/show") != nil {
 		t.Fatalf("unexpected catalog: %v", c.order)
 	}
-	for _, path := range []string{"stdlib/query", "stdlib/count", "stdlib/search"} {
+	for _, path := range []string{"stdlib/query", "stdlib/count", "stdlib/search", "stdlib/graph"} {
 		op := c.Op(path)
-		if op == nil || !op.Safe || op.Param("scope") != nil || op.Revision != "d6cdf742e234ef0fd34c10f284555bd659d91f15" {
+		if op == nil || !op.Safe || op.Param("scope") != nil || op.Revision != "3cba332cfb16603cc965bd49fcd5eb4846c8948c" {
 			t.Fatalf("unexpected %s", path)
 		}
 	}

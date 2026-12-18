@@ -1,7 +1,7 @@
 """Build the experimental Beads read installation from the pinned Set 1 output.
 
 Run with Python 3.11 and PyYAML 6.0.5, passing the directory emitted by
-gastownhall/bdp scripts/set1/build.py at 649d1212825e2544a93713ce1d3394371ec3dfa6.
+gastownhall/bdp scripts/set1/build.py at 02486238b82b9c41fe9bc6a6de13597902feda11.
 The provider chooses its own local IDs. Clients must discover those IDs.
 """
 import hashlib
@@ -13,7 +13,7 @@ import yaml
 
 source = Path(sys.argv[1])
 output = Path(__file__).resolve().parents[1] / "internal/httpapi/bdpcatalog/reads"
-pin = "f328443dea8f244bc36bd5d23730fd56f76a7b959305fa6dba801e7d71df436d"
+pin = "122dfdcda66e97a8bf6b08bd93fe56d48bb733b678cf65700cb52180be4aae8a"
 
 
 def checked(name, digest):
@@ -64,7 +64,9 @@ def shape(schema):
 
 members = []
 types = {}
-for name in ("count", "query", "search"):
+expected = {"count", "graph", "query", "search"}
+assert set(stdlib["operations"]) == expected
+for name in sorted(expected):
     path = "stdlib/" + name
     op = ops[path]
     decl = stdlib["operations"][name]
@@ -78,6 +80,11 @@ for name in ("count", "query", "search"):
     for key, schema in args["properties"].items():
         hint = decl["parameters"][key].get("$metadata", {})
         param = {"name": key, "required": key in args.get("required", []), "type": shape(schema)}
+        if "default" in decl["parameters"][key]:
+            default = decl["parameters"][key]["default"]
+            if isinstance(default, float) and default.is_integer():
+                default = int(default)
+            hint.setdefault("extern.cli", {})["default"] = default
         if "extern.cli" in hint:
             param["metadata"] = {"extern": {"cli": hint["extern.cli"]}}
         if "description" in hint:

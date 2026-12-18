@@ -192,3 +192,41 @@ func TestBDPGenericCallErrors(t *testing.T) {
 		t.Error("a v0 client should refuse Call")
 	}
 }
+
+func TestBDPInstalledCollections(t *testing.T) {
+	const descriptor = `{"id":{"id":"actions/42"},"type":"operation","body":{}}`
+	for _, kind := range []string{"types", "operations"} {
+		for _, tc := range []struct {
+			body  string
+			valid bool
+		}{
+			{"[]", true}, {"null", false}, {"{}", false}, {"[{}]", false},
+			{"[" + descriptor + "," + descriptor + "]", false},
+		} {
+			c, _ := newTestClient(t, Options{Protocol: ProtocolBDP}, nil, func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != "GET" || r.URL.Path != "/-/"+kind {
+					t.Errorf("unexpected request %s %s", r.Method, r.URL)
+				}
+				_, _ = io.WriteString(w, tc.body)
+			})
+			items, err := c.Installed(context.Background(), kind)
+			if (err == nil) != tc.valid || tc.valid && items == nil {
+				t.Errorf("%s %s: %v %v", kind, tc.body, items, err)
+			}
+		}
+	}
+}
+
+func TestBDPGenericCallUnkeyed(t *testing.T) {
+	c, rec := newTestClient(t, Options{Protocol: ProtocolBDP}, nil, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"outcome":{"kind":"success","value":[]}}`)
+	})
+	if _, err := c.CallUnkeyed(context.Background(), "sys/packages/core/types", nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	body := rec.at(t, 0).body
+	var sent map[string]json.RawMessage
+	if json.Unmarshal(body, &sent) != nil || sent["idempotencyKey"] != nil || string(sent["arguments"]) != "{}" {
+		t.Fatalf("unexpected body %s", body)
+	}
+}

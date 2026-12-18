@@ -122,14 +122,25 @@ func (s *Server) failBDP(w http.ResponseWriter, r *http.Request, code, detail st
 	if !ok {
 		panic("httpapi: undeclared BDP problem code " + code)
 	}
+	writeBDPProblemStatus(w, r, c.status, code, c.title, detail)
+}
+
+// RC6 rejects a well-formed request for an unsupported capability before
+// dispatch with 501. Older profiles keep their 405 mapping.
+func (s *Server) failBDPUnsupported(w http.ResponseWriter, r *http.Request, detail string) {
+	const code = "capability-not-supported"
+	writeBDPProblemStatus(w, r, http.StatusNotImplemented, code, bdpCodes[code].title, detail)
+}
+
+func writeBDPProblemStatus(w http.ResponseWriter, r *http.Request, status int, code, title, detail string) {
 	rec := requestInfo(r.Context())
 	rec.code = Code(code)
 	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(c.status)
+	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(bdpProblem{
 		Type:   bdpProblemTypePrefix + code,
-		Title:  c.title,
-		Status: c.status,
+		Title:  title,
+		Status: status,
 		Code:   code,
 		Retry:  "never",
 		Detail: detail,
@@ -171,6 +182,13 @@ func (s *Server) bdpMounts() []mount {
 		{pattern: "PATCH " + BDPMountPath + "/", handler: s.bdpRoute("bdpPatch", s.bdpPatch), bdpOp: "bdpPatch"},
 		{pattern: "DELETE " + BDPMountPath + "/", handler: s.bdpRoute("bdpDelete", s.bdpDelete), bdpOp: "bdpDelete"},
 		{pattern: "GET " + BDPMountPath + "/-/list", handler: s.bdpRoute("bdpList", s.bdpProtocolList), bdpOp: "bdpList"},
+		{pattern: "GET " + BDPMountPath + "/-/types", handler: s.bdpRoute("bdpTypes", s.bdpInstalledCollection("types")), bdpOp: "bdpTypes"},
+		{pattern: "GET " + BDPMountPath + "/-/operations", handler: s.bdpRoute("bdpOperations", s.bdpInstalledCollection("operations")), bdpOp: "bdpOperations"},
+	}
+	for _, kind := range []string{"types", "operations"} {
+		path := bdpPackagePrefix + "core/" + kind
+		name := "bdpCall:" + path
+		out = append(out, mount{pattern: "POST " + BDPMountPath + "/" + path + "/-/call", handler: s.bdpRoute(name, s.bdpDiscoveryCall(kind)), bdpOp: name})
 	}
 	// A Core-only installation must not offer the v0 bridge. Its absence
 	// also tells bd connect to use discovery rather than a v0 project pin.
@@ -248,9 +266,14 @@ func (s *Server) bdpDiscovery(w http.ResponseWriter, r *http.Request) {
 	meta := base + "/sys/capabilities"
 	changes := base + bdpChangesPath
 	w.Header().Set("Link", "<"+meta+`>; rel="service-meta", <`+changes+`>; rel="tag:bdp.dev,2026:rel/changes"`)
+	revision := bdpSpecRevision
+	if bdpCatalog().Pack == "core" {
+		// The split profile uses the source pinned in bdpcatalog/core/PIN.
+		revision = bdpCatalog().Commit
+	}
 	writeJSON(w, bdpDiscoveryDoc{
 		Version:  bdpVersion,
-		Revision: bdpSpecRevision,
+		Revision: revision,
 		Base:     base,
 		Links:    bdpServiceLinks{ServiceMeta: meta, Changes: changes},
 	})
@@ -279,8 +302,10 @@ type bdpCapabilitiesRep struct {
 // The five-operation profile serves the split Protocol alongside legacy Core.
 // Only advertise intrinsics with a matching Protocol route.
 type bdpBasisCaps struct {
-	Show struct{} `json:"show"`
-	List struct {
+	Types      struct{} `json:"types"`
+	Operations struct{} `json:"operations"`
+	Show       struct{} `json:"show"`
+	List       struct {
 		MaxLimit int `json:"maxLimit"`
 	} `json:"list"`
 	Call struct{} `json:"call"`

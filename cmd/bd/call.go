@@ -190,7 +190,13 @@ func (c *caller) call(op string, args []wire.CallArgument) (*wire.CallResult, er
 		return nil, HandleError("operation 'call %s' is not allowed in read-only mode: bd cannot tell that it only reads (read-only mode calls only %s and bd's own v0 reads, the GET operations under %s)",
 			op, reflectOp, wire.AsbuiltCallPrefix)
 	}
-	res, err := c.conn.Call(context.Background(), op, args)
+	var res *wire.CallResult
+	var err error
+	if strings.HasPrefix(op, "sys/packages/core/") {
+		res, err = c.conn.CallUnkeyed(context.Background(), op, args, "")
+	} else {
+		res, err = c.conn.Call(context.Background(), op, args)
+	}
 	if err != nil {
 		return nil, HandleError("%v", err)
 	}

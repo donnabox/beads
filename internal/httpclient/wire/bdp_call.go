@@ -37,7 +37,7 @@ type CallRequest struct {
 	CausedBy       string            `json:"causedBy,omitempty"`
 	CalledBy       string            `json:"calledBy,omitempty"`
 	Provenance     *CallerProvenance `json:"provenance,omitempty"`
-	IdempotencyKey string            `json:"idempotencyKey"`
+	IdempotencyKey string            `json:"idempotencyKey,omitempty"`
 	Metadata       map[string]any    `json:"metadata,omitempty"`
 }
 

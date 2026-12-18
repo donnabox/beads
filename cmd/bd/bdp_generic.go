@@ -475,7 +475,11 @@ func (ws *bdpWorkspace) callOp(ctx context.Context, op string, args []wire.CallA
 	ws.replyMetadata = nil
 	missingOK := policy != rejectMissing && ws.out == ""
 	path := wire.PackagesPath + op
-	res, cerr := ws.conn.CallAs(ctx, path, args, ws.caller)
+	call := ws.conn.CallAs
+	if path == ws.rec.stdlibReads["count"] || path == ws.rec.stdlibReads["search"] {
+		call = ws.conn.CallUnkeyed
+	}
+	res, cerr := call(ctx, path, args, ws.caller)
 	if cerr != nil {
 		return false, bdpLocalError("%v", cerr)
 	}

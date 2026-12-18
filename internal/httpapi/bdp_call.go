@@ -219,7 +219,7 @@ type bdpCallRequest struct {
 	CalledBy       string                     `json:"calledBy,omitempty"`
 	Provenance     json.RawMessage            `json:"provenance,omitempty"`
 	Metadata       map[string]json.RawMessage `json:"metadata,omitempty"`
-	IdempotencyKey string                     `json:"idempotencyKey"`
+	IdempotencyKey string                     `json:"idempotencyKey,omitempty"`
 	Async          bool                       `json:"async,omitempty"`
 	order          []string
 	actor          string
@@ -299,10 +299,10 @@ func (req *bdpCallRequest) UnmarshalJSON(data []byte) error {
 			return fmt.Errorf("%s: %w", name, err)
 		}
 	}
-	if v.Arguments == nil || fields["idempotencyKey"] == nil {
-		return errors.New("a Request requires arguments and idempotencyKey")
+	if v.Arguments == nil {
+		return errors.New("a Request requires arguments")
 	}
-	if !validBDPIdempotencyKey(v.IdempotencyKey) {
+	if fields["idempotencyKey"] != nil && !validBDPIdempotencyKey(v.IdempotencyKey) {
 		return errors.New("invalid idempotencyKey")
 	}
 	*req = v
@@ -349,6 +349,10 @@ func bdpCallActor(raw json.RawMessage) (string, error) {
 // All call routes share one pre-dispatch envelope check, with a smaller
 // size limit on reflection. Unmarshal rejects a second trailing JSON value.
 func (s *Server) bdpReadCallRequest(w http.ResponseWriter, r *http.Request, limit int64) (bdpCallRequest, bool) {
+	return s.bdpReadCallEnvelope(w, r, limit, bdpCatalog().Pack == "core")
+}
+
+func (s *Server) bdpReadCallEnvelope(w http.ResponseWriter, r *http.Request, limit int64, core bool) (bdpCallRequest, bool) {
 	var req bdpCallRequest
 	if r.URL.Query().Get("mode") == "async" {
 		s.failBDP(w, r, "invalid-parameter", "mode: this scope is sync-only (core.call.async is false)")
@@ -367,6 +371,10 @@ func (s *Server) bdpReadCallRequest(w http.ResponseWriter, r *http.Request, limi
 		s.failBDP(w, r, "malformed-request", "the call body is not a Request: "+err.Error())
 		return req, false
 	}
+	if !core && req.IdempotencyKey == "" {
+		s.failBDP(w, r, "malformed-request", "the call body is not a Request: a Request requires arguments and idempotencyKey")
+		return req, false
+	}
 	if req.Async {
 		s.failBDP(w, r, "invalid-parameter", "async: this scope is sync-only (core.call.async is false)")
 		return req, false
@@ -381,6 +389,12 @@ func (s *Server) bdpReadCallRequest(w http.ResponseWriter, r *http.Request, limi
 			s.failBDP(w, r, "invalid-parameter", "provenance: "+err.Error())
 			return req, false
 		}
+	}
+	// No operation in the Core profile offers durable duplicate suppression.
+	// Its optional keys must never enter the legacy in-process replay cache.
+	if core && req.IdempotencyKey != "" {
+		s.failBDPUnsupported(w, r, "idempotencyKey is not supported by this operation")
+		return req, false
 	}
 	return req, true
 }
@@ -492,6 +506,9 @@ func BDPCallTarget(operationID string, callBody []byte) (method, target string, 
 	var req bdpCallRequest
 	if err := json.Unmarshal(callBody, &req); err != nil {
 		return "", "", nil, fmt.Errorf("the call body is not a Request: %w", err)
+	}
+	if req.IdempotencyKey == "" {
+		return "", "", nil, errors.New("the call body is not a Request: a Request requires arguments and idempotencyKey")
 	}
 	carrier, err := http.NewRequest(http.MethodPost, "/", nil)
 	if err != nil {

@@ -250,7 +250,7 @@ func startMaskingProxy(t *testing.T, upstream string, mask func(map[string]any))
 		proxy.ModifyResponse = func(resp *http.Response) error {
 			counter.mu.Lock()
 			defer counter.mu.Unlock()
-			if counter.capturePath != "" && resp.Request.Method == http.MethodPost && resp.Request.URL.Path == counter.capturePath {
+			if counter.capturePath != "" && (resp.Request.Method == http.MethodPost || resp.Request.Method == http.MethodGet) && resp.Request.URL.Path == counter.capturePath {
 				// Preserve the measured reply for exact generic output comparison.
 				raw, err := io.ReadAll(resp.Body)
 				_ = resp.Body.Close()

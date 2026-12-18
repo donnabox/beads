@@ -5,6 +5,16 @@
     },
     "returns": "count_success"
   },
+  "stdlib/graph": {
+    "parameters": {
+      "roots": "graph_roots",
+      "edgeTypes": "graph_edgeTypes",
+      "direction": "graph_direction",
+      "depth": "graph_depth",
+      "select": "graph_select"
+    },
+    "returns": "graph_success"
+  },
   "stdlib/query": {
     "parameters": {
       "where": "query_where",

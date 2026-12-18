@@ -1713,6 +1713,20 @@ commands:
   - command: bd onboard
     class: local-only
     reason: prints an agent-instructions snippet; never opens the issue store
+  - command: bd operations
+    cases:
+      - id: operations
+        class: refuses
+        note: 'The installed operation inventory requires a BDP connection.'
+        args: [operations]
+        exit: 1
+        words: 'connect to a BDP service first'
+        embedded_exit: 1
+        bdp:
+          class: served-only
+          note: 'Protocol discovery returns an empty inventory without an installed package.'
+          expect_stdout: '^\[\]\s*$'
+          embedded_exit: 1
   - command: bd orphans
     cases:
       - id: orphans
@@ -2208,6 +2222,11 @@ commands:
       - id: types
         class: works
         args: [types, '--json']
+        bdp:
+          class: served-only
+          note: 'BDP reports installed type descriptors. The embedded command lists issue types.'
+          expect_stdout: '^\[\]\s*$'
+          embedded_exit: 0
   - command: bd unclaim
     cases:
       - id: unclaim

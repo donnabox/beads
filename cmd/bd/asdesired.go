@@ -213,7 +213,10 @@ func asdesiredCountArgs(includeEphemeral bool) []wire.CallArgument {
 }
 
 func init() {
-	bdpClassify(bdpClassBDP, "", "package")
+	bdpClassify(bdpClassBDP, "", "package", "operations")
+	operations := discoveryCommand("operations", nil, nil)
+	operations.GroupID = "views"
+	rootCmd.AddCommand(operations)
 	rootCmd.AddCommand(&cobra.Command{
 		Use: "package", Short: "Explore and call operations under sys/packages on the connected BDP service", GroupID: "advanced",
 		Annotations:        map[string]string{skipStoreAnnotation: "1"},

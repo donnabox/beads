@@ -332,20 +332,20 @@ func liveOperationTree(qualified bool) (*cobra.Command, error) {
 			return nil, err
 		}
 	}
-	res, err := conn.Call(rootCtx, reflectOp, nil)
+	_, split, err := conn.DiscoveryCapabilities(rootCtx)
 	if err != nil {
 		return nil, err
 	}
-	if res.Kind != "success" {
-		return nil, fmt.Errorf("service refused stdlib/reflect (HTTP %d)", res.Status)
-	}
-	var outcome struct{ Value []json.RawMessage }
-	if err := json.Unmarshal(res.Outcome, &outcome); err != nil {
-		return nil, err
-	}
-	members, err := operationDeclarations(outcome.Value, qualified)
+	rows, err := discoverOperations(rootCtx, conn, split, false)
 	if err != nil {
 		return nil, err
+	}
+	var members []liveMember
+	if !split || len(rows) > 0 {
+		members, err = operationDeclarations(rows, qualified)
+		if err != nil {
+			return nil, err
+		}
 	}
 	for i := range members {
 		members[i].conn = conn
@@ -368,7 +368,11 @@ func liveOperationTree(qualified bool) (*cobra.Command, error) {
 				return nil, fmt.Errorf("writes require an actor (set BEADS_ACTOR)")
 			}
 		}
-		reply, err := conn.CallAs(rootCtx, wire.PackagesPath+member, args, actor)
+		call := conn.CallAs
+		if split {
+			call = conn.CallUnkeyed
+		}
+		reply, err := call(rootCtx, wire.PackagesPath+member, args, actor)
 		if err != nil {
 			// No trustworthy outcome. Surface the transport failure without
 			// trying a second writer or translating it to a usage error.
@@ -380,7 +384,72 @@ func liveOperationTree(qualified bool) (*cobra.Command, error) {
 		tree.Use = "package"
 		tree.Annotations[cobra.CommandDisplayNameAnnotation] = "bd package"
 	}
+	if err == nil && split {
+		parent := tree
+		if qualified {
+			parent = asbuiltChild(tree, "core", "")
+		}
+		for _, kind := range []string{"types", "operations"} {
+			for _, child := range parent.Commands() {
+				if child.Name() == kind {
+					return nil, fmt.Errorf("operation shadows Core discovery command %s", kind)
+				}
+			}
+			parent.AddCommand(discoveryCommand(kind, conn, rows))
+		}
+	}
 	return tree, err
+}
+
+// Project the two intrinsic Protocol reads even on services with no
+// installed operations. Their wire routes do not depend on package IDs.
+func discoveryCommand(kind string, conn *httpclient.Conn, operations []json.RawMessage) *cobra.Command {
+	return &cobra.Command{Use: kind, Short: "List installed BDP " + kind, Args: cobra.NoArgs,
+		Annotations: map[string]string{skipStoreAnnotation: "1"},
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return runDiscovery(cmd, kind, conn, operations)
+		}}
+}
+
+func runDiscovery(cmd *cobra.Command, kind string, conn *httpclient.Conn, operations []json.RawMessage) error {
+	if conn == nil {
+		t, ok := packageTarget()
+		if !ok {
+			return HandleErrorRespectJSON("connect to a BDP service first")
+		}
+		var err error
+		conn, err = httpclient.Dial(t, httpclient.DialOptions{UserAgent: "bd/" + Version + " " + httpclient.WireUserAgentSuffix})
+		if err != nil {
+			return err
+		}
+		if t.ExpectProjectID != "" {
+			if _, err := conn.Handshake(rootCtx); err != nil {
+				return err
+			}
+		}
+	}
+	rows := operations
+	if kind != "operations" || rows == nil {
+		var err error
+		rows, err = conn.Installed(rootCtx, kind)
+		if err != nil {
+			return bdpLocalError("%s: %s", kind, ui.SanitizeForTerminal(err.Error()))
+		}
+	}
+	raw, err := json.Marshal(rows)
+	if err != nil {
+		return err
+	}
+	mode, err := bdpOutputMode(cmd)
+	if err != nil {
+		return err
+	}
+	if f := cmd.Flag("output-mode"); f != nil && f.Changed {
+		mode = f.Value.String()
+	} else if f := cmd.Flag("json"); f != nil && f.Value.String() == "true" {
+		mode = "raw"
+	}
+	return bdpPrint(cmd.OutOrStdout(), mode, raw, false)
 }
 
 var liveName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_-]*$`)
@@ -601,6 +670,7 @@ func buildLiveTree(members []liveMember, invoke liveInvoke) (*cobra.Command, err
 // Resolve scalars, references and arrays from the inline JSON Schema.
 // Structured parameters accept JSON. The server enforces the full schema.
 type liveSchema struct {
+	AnyOf []struct{ Const json.RawMessage } `json:"anyOf"`
 	Type  string
 	Ref   string                 `json:"$ref"`
 	Defs  map[string]*liveSchema `json:"$defs"`
@@ -613,9 +683,17 @@ func liveKind(s *liveSchema, defs map[string]*liveSchema) string {
 			return "ref"
 		}
 		if s.Ref == "" {
+			if s.Type == "" && len(s.AnyOf) > 0 {
+				for _, option := range s.AnyOf {
+					if len(option.Const) == 0 || option.Const[0] != '"' {
+						return ""
+					}
+				}
+				return "choice"
+			}
 			return s.Type
 		}
-		if s.Ref == "#/$defs/ResourceRef" || s.Ref == "#/$defs/unpinned" || strings.HasSuffix(s.Ref, ".ref") || strings.HasSuffix(s.Ref, ".ResourceRef") {
+		if s.Ref == "#/$defs/ResourceRef" || s.Ref == "#/$defs/unpinned" || s.Ref == "#/$defs/core.unpinned__any" || strings.HasSuffix(s.Ref, ".ref") || strings.HasSuffix(s.Ref, ".ResourceRef") {
 			return "ref"
 		}
 		s = defs[strings.TrimPrefix(s.Ref, "#/$defs/")]

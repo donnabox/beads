@@ -44,6 +44,7 @@ import (
 	"github.com/steveyegge/beads/internal/storage"
 	"github.com/steveyegge/beads/internal/storage/embeddeddolt"
 	"github.com/steveyegge/beads/internal/types"
+	"github.com/steveyegge/beads/issueops"
 )
 
 func TestE2E_ConnectFrontDoorMatrixPart1(t *testing.T) { testConnectFrontDoorMatrix(t, 1) }
@@ -2671,7 +2672,7 @@ func TestE2E_CoreWrites(t *testing.T) {
 	t.Setenv("BD_EXPERIMENTAL_ASDESIRED", "")
 	bin := buildBD(t)
 	addr, store, counter := startFrontDoorServer(t)
-	const reflectPath = "/v-bdp/sys/packages/stdlib/reflect/-/call"
+	const operationsPath = "/v-bdp/-/operations"
 	capture := func(path string) {
 		counter.reset()
 		counter.mu.Lock()
@@ -2682,7 +2683,7 @@ func TestE2E_CoreWrites(t *testing.T) {
 		t.Run(surface, func(t *testing.T) {
 			ctx := t.Context()
 			side := newFrontDoorSide(t, surface)
-			capture(reflectPath)
+			capture(operationsPath)
 			if err := frontDoorPrepare(ctx, bin, loadConnectFrontDoor(t), side, e2eConnect(addr, "--json"), false, false); err != nil {
 				t.Fatal(err)
 			}
@@ -2690,6 +2691,44 @@ func TestE2E_CoreWrites(t *testing.T) {
 			catalog := counter.callReply
 			counter.mu.Unlock()
 			checkCoreOnlyCatalog(t, catalog)
+			for _, kind := range []string{"types", "operations"} {
+				t.Run(kind, func(t *testing.T) {
+					path := "/v-bdp/-/" + kind
+					capture(path)
+					argv := []string{kind, "--json"}
+					if surface == "reflected" {
+						argv = []string{"reflected", "--json", kind}
+					}
+					if surface == "package" {
+						argv = []string{"package", "--json", "core", kind}
+					}
+					result, err := frontDoorExec(ctx, bin, side, "", []string{"BD_EXPERIMENTAL_CORE_WRITES=1"}, argv...)
+					counter.mu.Lock()
+					defer counter.mu.Unlock()
+					var got, want []any
+					if err != nil || result.code != 0 || result.timedOut || counter.callStatus != 200 || json.Unmarshal(counter.callReply, &want) != nil || json.Unmarshal([]byte(result.stdout), &got) != nil || got == nil || !reflect.DeepEqual(got, want) {
+						t.Fatalf("%v: %s %v via %v", argv, result, err, counter.wire)
+					}
+					if kind == "types" && len(got) != 0 || kind == "operations" && len(got) != 5 {
+						t.Fatalf("unexpected %s inventory: %s", kind, result.stdout)
+					}
+					hits := 0
+					for _, req := range counter.wire {
+						if req == "GET "+path {
+							hits++
+							continue
+						}
+						switch req {
+						case "GET /v-bdp", "GET /v-bdp/", "GET /v-bdp/sys/capabilities", "GET /v-bdp/-/operations":
+						default:
+							t.Fatalf("unexpected discovery traffic: %v", counter.wire)
+						}
+					}
+					if hits != 1 {
+						t.Fatalf("want exactly one GET %s via %v", path, counter.wire)
+					}
+				})
+			}
 
 			id := "e2e-" + surface
 			run := func(name, verb string, args ...string) {
@@ -2718,7 +2757,7 @@ func TestE2E_CoreWrites(t *testing.T) {
 					var data []string
 					for _, req := range counter.wire {
 						switch req {
-						case "POST " + reflectPath, "GET /v-bdp", "GET /v-bdp/", "GET /v-bdp/sys/capabilities",
+						case "GET " + operationsPath, "GET /v-bdp", "GET /v-bdp/", "GET /v-bdp/sys/capabilities",
 							"GET /v-bdp/sys/packages/core/show", "GET /v-bdp/sys/packages/core/list":
 							continue
 						}
@@ -2793,22 +2832,18 @@ func TestE2E_CoreWrites(t *testing.T) {
 
 func checkCoreOnlyCatalog(t *testing.T, reply []byte) {
 	t.Helper()
-	var catalog struct {
-		Outcome struct {
-			Value []struct {
-				ID   struct{ ID string }
-				Body struct {
-					LimitsFor string
-					Limits    struct{ MaxLimit int }
-				}
-			}
+	var catalog []struct {
+		ID   struct{ ID string }
+		Body struct {
+			LimitsFor string
+			Limits    struct{ MaxLimit int }
 		}
 	}
 	if err := json.Unmarshal(reply, &catalog); err != nil {
 		t.Fatalf("missing Core inventory on connect: %v", err)
 	}
 	var members []string
-	for _, member := range catalog.Outcome.Value {
+	for _, member := range catalog {
 		name, ok := strings.CutPrefix(member.ID.ID, "sys/packages/core/")
 		if !ok {
 			t.Fatalf("unexpected installed operation %q", member.ID.ID)
@@ -2855,12 +2890,16 @@ func checkStdlibReads(t *testing.T) {
 	addr, store, counter := startFrontDoorServer(t)
 	ctx := t.Context()
 	env := []string{"BD_EXPERIMENTAL_CORE_WRITES=1", "BD_EXPERIMENTAL_STDLIB_READS=1"}
-	const id, title = "e2e-reads", "NeedleTest"
+	const id, title, target = "e2e-reads", "NeedleTest", "e2e-linked"
 	setup := newFrontDoorSide(t, "seed")
 	if err := frontDoorPrepare(ctx, bin, loadConnectFrontDoor(t), setup, e2eConnect(addr, "--json"), false, false); err != nil {
 		t.Fatal(err)
 	}
-	for _, item := range []struct{ id, title, status string }{{id, title, "open"}, {"e2e-decoy", "Unrelated", "in_progress"}} {
+	for _, item := range []struct{ id, title, status string }{
+		{id, title, "open"},
+		{target, "Prerequisite", "in_progress"},
+		{"e2e-decoy", "Unrelated", "in_progress"},
+	} {
 		seed, err := frontDoorExec(ctx, bin, setup, "", env, "create", item.title, "--id", item.id, "--json")
 		if err != nil || seed.code != 0 {
 			t.Fatalf("seed %v %v", seed, err)
@@ -2875,13 +2914,25 @@ func checkStdlibReads(t *testing.T) {
 			t.Fatalf("missing fixture %v %v", issue, err)
 		}
 	}
+	// Seed through the store so the graph read needs no relationship package.
+	editor, err := store.DependencyEditor()
+	if err != nil {
+		t.Fatal(err)
+	}
+	edge := issueops.DependencyEdge{IssueID: id, DependsOnID: target, Type: issueops.DepBlocks}
+	added, err := editor.AddDependencies(ctx, issueops.AddDependenciesRequest{
+		Actor: "graph-fixture", Edges: []issueops.DependencyEdge{edge},
+	})
+	if err != nil || len(added.Added) != 1 || added.Added[0] != edge {
+		t.Fatalf("seed graph edge: %+v %v", added, err)
+	}
 	for _, surface := range []string{"native", "reflected", "package"} {
 		t.Run(surface, func(t *testing.T) {
 			side := newFrontDoorSide(t, surface)
 			if err := frontDoorPrepare(ctx, bin, loadConnectFrontDoor(t), side, e2eConnect(addr, "--json"), false, false); err != nil {
 				t.Fatal(err)
 			}
-			for _, name := range []string{"query", "count", "search"} {
+			for _, name := range []string{"query", "count", "search", "graph"} {
 				t.Run(name, func(t *testing.T) {
 					path := "/v-bdp/sys/packages/stdlib/" + name + "/-/call"
 					counter.reset()
@@ -2897,6 +2948,8 @@ func checkStdlibReads(t *testing.T) {
 							args = append(args, "--status", "open")
 						case "search":
 							args = append(args, title)
+						case "graph":
+							args = append(args, id)
 						}
 					} else {
 						args = []string{surface, "--json"}
@@ -2904,9 +2957,15 @@ func checkStdlibReads(t *testing.T) {
 							args = append(args, "stdlib")
 						}
 						args = append(args, name)
-						if name == "search" {
+						switch name {
+						case "search":
 							args = append(args, title)
-						} else {
+						case "graph":
+							args = append(args, id)
+							if surface == "package" {
+								args = append(args, "--direction", "both", "--depth", "2")
+							}
+						default:
 							args = append(args, "--where", `{"kind":"cond","condition":{"kind":"compare","field":["body","status"],"op":"eq","value":"open"}}`)
 						}
 					}
@@ -2917,7 +2976,9 @@ func checkStdlibReads(t *testing.T) {
 					if err != nil || res.timedOut || res.code != 0 || !json.Valid([]byte(res.stdout)) || counter.callStatus != 200 || counter.proposedSHA256 != "" || json.Unmarshal(counter.callBody, &call) != nil || call.Arguments == nil || call.Arguments["scope"] != nil {
 						t.Fatalf("%v: %s %v via %v HTTP %d body %.350s", args, res, err, counter.wire, counter.callStatus, counter.callBody)
 					}
-					if name == "search" {
+					if name == "graph" {
+						checkStdlibGraph(t, surface, id, target, call.Arguments, counter.callReply, res.stdout)
+					} else if name == "search" {
 						if string(call.Arguments["text"]) != fmt.Sprintf("%q", title) {
 							t.Fatalf("missing text: %s", counter.callBody)
 						}
@@ -2929,9 +2990,13 @@ func checkStdlibReads(t *testing.T) {
 						switch r {
 						case "POST " + path:
 							calls++
-						case "POST /v-bdp/sys/packages/stdlib/reflect/-/call", "GET /v-bdp", "GET /v-bdp/", "GET /v-bdp/sys/capabilities":
+						case "GET /v-bdp/-/operations", "GET /v-bdp", "GET /v-bdp/", "GET /v-bdp/sys/capabilities":
 						case "GET /v-bdp/" + id:
-							if surface != "native" || name != "search" {
+							if surface != "native" || (name != "graph" && name != "search") {
+								t.Fatalf("unexpected GET %s", r)
+							}
+						case "GET /v-bdp/" + target:
+							if surface != "native" || name != "graph" {
 								t.Fatalf("unexpected GET %s", r)
 							}
 						default:
@@ -2956,11 +3021,70 @@ func checkStdlibReads(t *testing.T) {
 						if n != want {
 							t.Fatalf("count %d want %d", n, want)
 						}
-					} else if !strings.Contains(res.stdout, id) || strings.Contains(res.stdout, "e2e-decoy") {
+					} else if !strings.Contains(res.stdout, id) || strings.Contains(res.stdout, "e2e-decoy") || (name != "graph" && strings.Contains(res.stdout, target)) {
 						t.Fatalf("expected %s in %.320s", id, res.stdout)
 					}
 				})
 			}
 		})
+	}
+}
+
+func checkStdlibGraph(t *testing.T, surface, source, target string, args map[string]json.RawMessage, reply []byte, stdout string) {
+	t.Helper()
+	direction, depth := `"out"`, "1"
+	switch surface {
+	case "native":
+		direction, depth = `"both"`, "2147483647"
+	case "package":
+		direction, depth = `"both"`, "2"
+	}
+	var roots []map[string]string
+	if len(args) != 3 || string(args["direction"]) != direction || string(args["depth"]) != depth ||
+		json.Unmarshal(args["roots"], &roots) != nil || !reflect.DeepEqual(roots, []map[string]string{{"id": source}}) {
+		t.Fatalf("graph arguments %v", args)
+	}
+	var response struct {
+		Outcome struct{ Value json.RawMessage }
+	}
+	var graph struct {
+		Nodes []struct {
+			Resource struct{ ID string }
+			Depth    int
+		}
+		Edges []struct {
+			Edge, Source, Target struct{ ID string }
+			Type                 string
+		}
+	}
+	if json.Unmarshal(reply, &response) != nil || json.Unmarshal(response.Outcome.Value, &graph) != nil ||
+		len(graph.Nodes) != 2 || len(graph.Edges) != 1 {
+		t.Fatalf("unexpected graph reply %s", reply)
+	}
+	depths := map[string]int{}
+	for _, node := range graph.Nodes {
+		depths[node.Resource.ID] = node.Depth
+	}
+	edge := graph.Edges[0]
+	if !reflect.DeepEqual(depths, map[string]int{source: 0, target: 1}) || edge.Edge.ID == "" ||
+		edge.Type != "issue/Blocks" || edge.Source.ID != source || edge.Target.ID != target {
+		t.Fatalf("wrong traversal %s", reply)
+	}
+	if surface == "native" {
+		var view struct {
+			Root   struct{ ID string }
+			Layout struct {
+				Nodes map[string]struct{ DependsOn []string }
+			}
+		}
+		if json.Unmarshal([]byte(stdout), &view) != nil || view.Root.ID != source || len(view.Layout.Nodes) != 2 ||
+			!reflect.DeepEqual(view.Layout.Nodes[source].DependsOn, []string{target}) {
+			t.Fatalf("wrong native graph layout %s", stdout)
+		}
+		return
+	}
+	var got, want any
+	if json.Unmarshal([]byte(stdout), &got) != nil || json.Unmarshal(response.Outcome.Value, &want) != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("projected graph %s differs from wire value %s", stdout, response.Outcome.Value)
 	}
 }

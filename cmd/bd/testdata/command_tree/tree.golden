@@ -6295,6 +6295,14 @@ bd onboard
     | For agents or environments that do not auto-inject hook output, use
     | 'bd init --agents-profile=full' to embed the complete command reference.
 
+bd operations
+  use: "operations"
+  short: "List installed BDP operations"
+  group: "views"
+  hidden: false
+  runnable: true
+  annotations: {bd:skip_store="1"}
+
 bd orphans
   use: "orphans"
   short: "Identify orphaned issues (referenced in commits but still open)"

@@ -148,7 +148,7 @@ func TestStdlibReadBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"query", "count", "search"} {
+	for _, name := range []string{"query", "count", "search", "graph"} {
 		op := cat.Op("stdlib/" + name)
 		raw := bytes.Replace(op.Member, []byte("sys/packages/stdlib/"+name), []byte("sys/packages/alternate/another"), 1)
 		read, err := installedRead(raw, true)

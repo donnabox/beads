@@ -1640,7 +1640,7 @@ var rootCmd = &cobra.Command{
 		// added to the noDbCommands list above. Commands defined in other files
 		// or build-tagged variants use this to exempt themselves without editing
 		// the central list.
-		if commandOptsOutOfStore(cmd) {
+		if commandOptsOutOfStore(cmd) || (cmd == typesCmd && useInstalledTypes()) {
 			skipsStoreInit = true
 		}
 
