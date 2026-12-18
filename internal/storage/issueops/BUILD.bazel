@@ -241,12 +241,16 @@ go_test(
     ],
 )
 
-# Source files linked by the Preview 3 CLI parity root-cause map.
+# Source files linked by the CLI parity map and RC7 storage design.
 exports_files(
     [
         "batch_apply.go",
+        "close.go",
         "create_batch.go",
         "delete_role.go",
+        "dependencies.go",
+        "execution.go",
+        "version_history.go",
     ],
     visibility = ["//test/docsync:__pkg__"],
 )
