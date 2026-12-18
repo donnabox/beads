@@ -107,6 +107,19 @@ for surface in native reflected package; do
     grep -Fq -- "--- PASS: TestE2E_CoreWrites/$surface/$proof (" "$log"
   done
 done`,
+		"Verify the native v0 HTTP front door": `set -euo pipefail
+log="$RUNNER_TEMP/native-v0.log"
+bazel test //backend/http:http_test --config=ci ${BAZEL_SOLE_RUN:+"$BAZEL_SOLE_RUN"} ${BAZEL_FRESH:+"$BAZEL_FRESH"} \
+  --test_env=BEADS_TEST_PROTOCOL=v0 --test_env=BEADS_TEST_SKIP= \
+  --test_env=BEADS_TEST_EMBEDDED_DOLT=1 --test_env=BEADS_HTTP_TEST_REQUIRED=1 \
+  --test_filter='^TestE2E_ConnectFrontDoorMatrixPart[1-4]$' --test_timeout=1800 --test_output=all 2>&1 | tee "$log"
+if grep -q -- '--- SKIP: TestE2E_ConnectFrontDoorMatrixPart' "$log"; then exit 1; fi
+for part in 1 2 3 4; do
+  grep -Fq -- "--- PASS: TestE2E_ConnectFrontDoorMatrixPart$part (" "$log"
+done
+cases=$(sed -nE 's@.*--- PASS: TestE2E_ConnectFrontDoorMatrixPart[1-4]/([^ /]+) .*@\1@p' "$log" | sort -u | wc -l)
+echo "Distinct native v0 HTTP cases: $cases"
+test "$cases" -ge 248`,
 		"Check live reflected operations against the pinned proposed package": `set -euo pipefail
 log="$RUNNER_TEMP/reflected.log"
 bazel test //backend/http:http_test --config=ci ${BAZEL_SOLE_RUN:+"$BAZEL_SOLE_RUN"} ${BAZEL_FRESH:+"$BAZEL_FRESH"} \
@@ -702,11 +715,12 @@ func TestBazelPRLanesArePinned(t *testing.T) {
 			step := job.step(t, name)
 			switch name {
 			case "Verify native and projected Core and Stdlib reads and writes without proposed",
+				"Verify the native v0 HTTP front door",
 				"Check live reflected operations against the pinned proposed package",
 				"Compare live reflected and native requests on independent stores",
 				"Check native bd calls against the pinned proposed package",
 				"Check current and projected CLI over the experimental BDP catalog":
-				// These BDP checks must run on local fork dispatches too.
+				// These CLI checks must run on local fork dispatches too.
 				if step.If != "${{ !cancelled() && steps.test.outcome != 'skipped' }}" {
 					t.Errorf("%s step %q must run whenever the main test step runs unless cancelled, got if %q", lane, name, step.If)
 				}
