@@ -5,6 +5,14 @@ exports_files(
     visibility = ["//:__pkg__"],
 )
 
+exports_files(
+    [
+        "migrations/0043_drop_dependencies_generated_column.up.sql",
+        "migrations/0050_dependencies_deterministic_id.up.sql",
+    ],
+    visibility = ["//test/docsync:__pkg__"],
+)
+
 go_library(
     name = "schema",
     srcs = [
