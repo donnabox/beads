@@ -99,11 +99,11 @@ grep -Fq -- "--- PASS: TestE2E_CoreWrites (" "$log"
 grep -Fq -- "--- PASS: TestE2E_CoreWrites/stdlib (" "$log"
 for surface in native reflected package; do
   grep -Fq -- "--- PASS: TestE2E_CoreWrites/stdlib/$surface (" "$log"
-  for proof in query count search; do
+  for proof in query count search graph; do
     grep -Fq -- "--- PASS: TestE2E_CoreWrites/stdlib/$surface/$proof (" "$log"
   done
   grep -Fq -- "--- PASS: TestE2E_CoreWrites/$surface (" "$log"
-  for proof in create update show list over-limit preview delete; do
+  for proof in types operations create update show list over-limit preview delete; do
     grep -Fq -- "--- PASS: TestE2E_CoreWrites/$surface/$proof (" "$log"
   done
 done`,
