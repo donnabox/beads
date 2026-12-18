@@ -1080,6 +1080,7 @@ func operationDeclarations(raw []json.RawMessage, qualified bool) ([]liveMember,
 			continue
 		}
 		route, ok := strings.CutPrefix(bead.ID.ID, wire.PackagesPath)
+		var coreDelete bool
 		if modelOperation(data) {
 			id, err := wire.NormalizeCallOp(bead.ID.ID)
 			if err != nil || id != bead.ID.ID {
@@ -1100,6 +1101,11 @@ func operationDeclarations(raw []json.RawMessage, qualified bool) ([]liveMember,
 					return nil, fmt.Errorf("unverified package authority for %s", id)
 				}
 				route = strings.TrimPrefix(a.ID, "https://pkg.gastownhall.dev/") + "/" + bead.Body.MemberName
+				writer, _, err := installedCoreWriter(data)
+				if err != nil {
+					return nil, err
+				}
+				coreDelete = writer == "core/delete"
 			default:
 				if !ok {
 					route = id
@@ -1160,7 +1166,13 @@ func operationDeclarations(raw []json.RawMessage, qualified bool) ([]liveMember,
 					m.localScope = true
 					continue
 				}
-				m.hints[param.Name] = param.Metadata.Extern.CLI
+				hint := param.Metadata.Extern.CLI
+				// A provider may omit CLI annotations. Core delete still
+				// requires explicit consent to commit in either projection.
+				if coreDelete && param.Name == "dryRun" {
+					hint.Default = json.RawMessage("true")
+				}
+				m.hints[param.Name] = hint
 				schema, err := liveCoreSchema(param.Type)
 				if err != nil {
 					return nil, fmt.Errorf("%s %s: %w", route, param.Name, err)

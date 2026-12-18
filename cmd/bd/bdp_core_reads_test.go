@@ -196,3 +196,87 @@ func TestCoreModelBinding(t *testing.T) {
 		}
 	}
 }
+
+func TestCompatibleSignature(t *testing.T) {
+	cat, err := bdpcatalog.CoreWrites()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var member struct {
+		Body struct{ Signature json.RawMessage }
+	}
+	if err = json.Unmarshal(cat.Op("core/delete").Member, &member); err != nil {
+		t.Fatal(err)
+	}
+	want := member.Body.Signature
+	var sig map[string]any
+	if err = json.Unmarshal(want, &sig); err != nil {
+		t.Fatal(err)
+	}
+	params := sig["parameters"].([]any)
+	for _, param := range params {
+		p := param.(map[string]any)
+		delete(p, "metadata")
+		if p["name"] == "cascade" || p["name"] == "dryRun" {
+			p["type"] = map[string]any{"kind": "scalar", "of": "bool"}
+		}
+	}
+	sig["creates"] = false
+	check := func(label string, ok bool) {
+		t.Helper()
+		got, err := json.Marshal(sig)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if compatibleSignature("core/delete", want, got) != ok {
+			t.Errorf("%s: expected compatible=%t", label, ok)
+		}
+	}
+	check("structural booleans", true)
+	params[0], params[1] = params[1], params[0]
+	check("order", false)
+	params[0], params[1] = params[1], params[0]
+	for _, change := range []struct {
+		obj   map[string]any
+		key   string
+		value any
+	}{
+		{sig, "creates", "no"}, {sig, "success", nil}, {sig, "unknown", true},
+		{params[0].(map[string]any), "name", "other"}, {params[0].(map[string]any), "required", false},
+		{params[len(params)-1].(map[string]any), "type", map[string]any{"kind": "scalar", "of": "string"}},
+	} {
+		old, present := change.obj[change.key]
+		change.obj[change.key] = change.value
+		check(change.key, false)
+		if present {
+			change.obj[change.key] = old
+		} else {
+			delete(change.obj, change.key)
+		}
+	}
+}
+
+func TestCoreReadDeletePreviewWithoutHints(t *testing.T) {
+	cat, err := bdpcatalog.CoreWrites()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err = json.Unmarshal(cat.Op("core/delete").Member, &m); err != nil {
+		t.Fatal(err)
+	}
+	params := m["body"].(map[string]any)["signature"].(map[string]any)["parameters"].([]any)
+	for _, param := range params {
+		delete(param.(map[string]any), "metadata")
+	}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, qualified := range []bool{true, false} {
+		rows, err := operationDeclarations([]json.RawMessage{raw}, qualified)
+		if err != nil || len(rows) != 2 || string(rows[1].hints["dryRun"].Default) != "true" {
+			t.Fatalf("qualified=%t: missing safe default, err=%v", qualified, err)
+		}
+	}
+}

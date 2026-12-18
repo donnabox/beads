@@ -283,7 +283,9 @@ grouped counts, inline search expansion and semantic search are unavailable.
   under `body.basis.list.maxLimit` in `sys/capabilities`. The legacy
   profile keeps `body.core` and `/-/enumerate`. The client reads either shape.
 - `bd package core delete demo-one` previews the effect. Add
-  `--dryRun=false` to commit. Use only with trusted package definitions.
+  `--dryRun=false` to commit. Both `bd package` and `bd reflected` default to preview
+  even when a provider omits the Core delete CLI hints. Use only with
+  trusted package definitions.
 
 The experimental Core profile exposes the scope descriptor and
 `/sys/capabilities` anonymously. If bearer authentication is configured,

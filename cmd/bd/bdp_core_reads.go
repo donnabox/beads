@@ -60,7 +60,7 @@ func installedCoreWriter(raw json.RawMessage) (name, path string, err error) {
 		Body struct {
 			PackageAuthority struct{ Scope, ID, Rev string }
 			MemberName       string
-			Signature        any
+			Signature        json.RawMessage
 			Safe, Pure       bool
 		}
 	}
@@ -81,9 +81,11 @@ func installedCoreWriter(raw json.RawMessage) (name, path string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	var local struct{ Body struct{ Signature any } }
+	var local struct {
+		Body struct{ Signature json.RawMessage }
+	}
 	op := cat.Op(name)
-	if a.Scope != "uri" || a.Rev != bdpcatalog.CoreAuthorityRevision || rep.Body.Safe || rep.Body.Pure || op == nil || json.Unmarshal(op.Member, &local) != nil || !reflect.DeepEqual(rep.Body.Signature, local.Body.Signature) {
+	if a.Scope != "uri" || a.Rev != bdpcatalog.CoreAuthorityRevision || rep.Body.Safe || rep.Body.Pure || op == nil || json.Unmarshal(op.Member, &local) != nil || !compatibleSignature(name, local.Body.Signature, rep.Body.Signature) {
 		return "", "", fmt.Errorf("unverified %s writer", name)
 	}
 	path, err = wire.NormalizeCallOp(rep.ID.ID)
@@ -141,8 +143,7 @@ func installedRead(raw json.RawMessage, stdlib bool) (*coreRead, error) {
 	if op == nil || json.Unmarshal(op.Member, &known) != nil || known.Body.PackageAuthority != b.PackageAuthority {
 		return nil, fmt.Errorf("unverified %s authority", prefix+b.MemberName)
 	}
-	var want, got any
-	if json.Unmarshal(known.Body.Signature, &want) != nil || json.Unmarshal(b.Signature, &got) != nil || !reflect.DeepEqual(want, got) {
+	if !compatibleSignature(prefix+b.MemberName, known.Body.Signature, b.Signature) {
 		return nil, fmt.Errorf("inconsistent %s signature", prefix+b.MemberName)
 	}
 	read := &coreRead{Name: b.MemberName, Path: m.ID.ID}
@@ -159,6 +160,75 @@ func installedRead(raw json.RawMessage, stdlib bool) (*coreRead, error) {
 		}
 	}
 	return read, nil
+}
+
+// compatibleSignature checks a member of an already verified package revision.
+// Parameter metadata describes the UI, and Model defines creates as informational.
+// Keep order, requiredness, result types, faults and every other wire guarantee.
+// Only the pinned inputs below also accept the structural Model expression
+// when the native client produces a subset of its accepted values.
+func compatibleSignature(member string, expected, offered json.RawMessage) bool {
+	decode := func(raw json.RawMessage) (map[string]any, []any, bool) {
+		var sig map[string]any
+		if json.Unmarshal(raw, &sig) != nil {
+			return nil, nil, false
+		}
+		if v, ok := sig["creates"]; ok {
+			if _, ok := v.(bool); !ok {
+				return nil, nil, false
+			}
+			delete(sig, "creates")
+		}
+		params, ok := sig["parameters"].([]any)
+		delete(sig, "parameters")
+		return sig, params, ok
+	}
+	want, wp, ok := decode(expected)
+	if !ok {
+		return false
+	}
+	got, gp, ok := decode(offered)
+	if !ok || len(wp) != len(gp) || !reflect.DeepEqual(want, got) {
+		return false
+	}
+	for i, raw := range wp {
+		w, wok := raw.(map[string]any)
+		g, gok := gp[i].(map[string]any)
+		if !wok || !gok {
+			return false
+		}
+		delete(w, "metadata")
+		delete(g, "metadata")
+		if reflect.DeepEqual(w, g) {
+			continue
+		}
+		name, _ := w["name"].(string)
+		alternative := structuralInput(member + "/" + name)
+		if alternative == nil || !reflect.DeepEqual(g["type"], alternative) {
+			return false
+		}
+		delete(g, "type")
+		delete(w, "type")
+		if !reflect.DeepEqual(w, g) {
+			return false
+		}
+	}
+	return true
+}
+
+func structuralInput(parameter string) map[string]any {
+	scalar := func(of string) map[string]any { return map[string]any{"kind": "scalar", "of": of} }
+	switch parameter {
+	case "core/update/upsert", "core/delete/dryRun", "core/delete/cascade":
+		return scalar("bool")
+	case "stdlib/search/text", "stdlib/search/mode", "stdlib/graph/direction":
+		return scalar("string")
+	case "stdlib/graph/roots":
+		return map[string]any{"kind": "array", "element": map[string]any{"kind": "ref"}}
+	case "stdlib/graph/edgeTypes":
+		return map[string]any{"kind": "array", "element": scalar("string")}
+	}
+	return nil
 }
 
 func parseCoreLimits(raw json.RawMessage) (*coreListLimits, error) {
