@@ -5,17 +5,17 @@ Beads was built to track work. A BDP package can define other kinds of data, suc
 Our first attempt, `--graph-mode link`, kept a parallel graph. Keeping native Issues in sync with that graph proved too expensive and fragile. This time we will:
 
 - Leave native Issues and dependencies where they are.
-- Store each generic bead in a durable Issue row marked `issue_type = 'bdp'`. Keep its type and extra properties in `metadata.$bdp`.
+- Store each generic bead in a durable Issue row marked `issue_type = 'bdp'`. Keep its stable public ID, type and extra properties in `metadata.$bdp`.
 - Build the graph from existing dependencies and references in stored values. Index them only where needed.
 
-**Beads 1.5 / RC7** uses the existing schema. **Beads 2.0** proposes small, backward-compatible changes to speed up queries and support path IDs, aliases and stronger integrity checks.
+**Beads 1.5 / RC7** leaves the store unchanged. **Beads 2.0** adds three columns to make type checks, public ID lookups and body reads cheap.
 
 ## RC7 implementation order
 
 Prove each step on PostgreSQL, then exercise the same cases through the Beads 1.5 adapter.
 
 1. Build the type hierarchy from package declarations. Share it across reads and guarded writes.
-2. Resolve the bead's TypeRef against that hierarchy. Round-trip the authority URI, relative type name and extra properties through `$bdp`.
+2. Resolve the bead's TypeRef against that hierarchy. Round-trip the public ID, authority URI, relative type name and extra properties through `$bdp`.
 3. Use the package's title and body designations to project a bead to Markdown. CLI clients can reuse those hints.
 
 Defer reference indexing and dependency changes until those three work. At the end of RC7, compare both stores on fidelity, native client isolation, query cost and concurrent writes. Decide then which 2.0 changes to take.
@@ -26,8 +26,8 @@ Defer reference indexing and dependency changes until those three work. At the e
 | --- | --- | --- |
 | Issue types are flat. Packages add types and subtypes. | Derive the hierarchy from package files. Index ancestor membership if needed. | Build the hierarchy in memory. |
 | An Issue type string cannot identify a particular package definition. | Add an indexed type key derived from the full TypeRef. | Keep the authority URI and type name in `$bdp`. |
-| Native IDs cannot express `policy/build`. | Map a canonical path to the native ID. | Require a native ID. |
-| A resource can have several public names. | Resolve aliases through `bead_names`. | Decline aliases. |
+| Native IDs cannot express `policy/build`. | Index the public path in `issues.bdp_id`. | Scan `metadata.$bdp.id`. |
+| A resource can have several public names. | Resolve alternate names through `bead_aliases`. | Decline aliases. |
 | A reference can pin an older revision of B. | Keep the pin in the body and index it separately. | Preserve the pin. Refuse resolution if that revision is unavailable. |
 | Two different fields can point to B. A dependency row allows one link per pair. | Index each reference occurrence in `bead_refs`. | Scan the stored fields. |
 | Two concurrent writes can jointly create a cycle. | Coordinate writers and recheck on retry. | Decline guarantees the store cannot enforce. |
@@ -41,10 +41,17 @@ Defer reference indexing and dependency changes until those three work. At the e
 | Field | Change | Purpose |
 | --- | --- | --- |
 | `issue_type` | Existing column, reserved value `bdp` | Select the generic adapter. Native Issues keep their existing types. |
-| `metadata.$bdp` | Private key in existing JSON | Store the encoding version, complete TypeRef, presence flags and remaining properties. Protect it when replacing user metadata. |
-| `bead_type_id` | **Only new column**, nullable indexed BIGINT | Speed up type checks. Leave NULL on native Issues. Rebuild it from the stored TypeRef. |
+| `bdp_type_id` | New indexed BIGINT | Filter by type. Verify against the complete TypeRef before a write. |
+| `bdp_id` | New unique, case-sensitive path within the scope | Read the stable public ID directly from the row. |
+| `bdp_body` | New JSON column | Store the complete logical body, including designated title and text. |
 
-A separate properties column is an option for the RC7 checkpoint if metadata proves too costly or too easy for old writers to damage. The current design keeps the 1.5 encoding. See the [Memory example](#memory-and-its-projection) for the physical row.
+All three columns are nullable for existing native Issues. A generic row requires all three. Keep the full TypeRef in private metadata so the type key is rebuildable. Derive native title and description from `bdp_body` in the same write. Only the JSON body is authoritative in 2.0.
+
+### Names and aliases
+
+For a generic row, return `bdp_id` even when the caller used an alias. For a native Issue with no override, return `issues.id`. Never expose a generic row's internal key as a fallback. Keep the public name stable across updates, moves between package bindings and type changes.
+
+Look up an alternate spelling in `bead_aliases(scope, name, issue_id)`. Point directly to the native key. No canonical row, alias chain or join on a normal read. Enforce one collision domain across public IDs, legacy Issue names, aliases and reserved system paths. Serialize claims in the scope and check all sources before commit. Reserve retired names against reuse.
 
 Use the existing label, comment and history paths. A body edit preserves user metadata. A metadata edit preserves the body. A changed owner gets one revision per transaction. A no-op, preview or refused write gets none.
 
@@ -65,10 +72,10 @@ For a clone-stable key, hash the canonical UTF-8 JSON array `["bdp-type-v1",auth
 ### What to build, in order
 
 1. **Fix concurrent writes.** Have every writer touching a graph constraint update a shared scope row in the same transaction. On conflict, retry from a fresh snapshot and recheck guards and the final graph. Revalidate merges separately.
-2. **Add the type key.** Follow the [migration guide](../../internal/storage/schema/migrations/README.md). Read old rows first, backfill the index without changing logical revisions and compare indexed results with a scan.
+2. **Add the three columns.** Follow the [migration guide](../../internal/storage/schema/migrations/README.md). Decode each 1.5 row once. Backfill the canonical ID, type key and full body without changing logical revisions. Reject collisions. Compare both readers before switching. Keep the old decoder for historical snapshots.
 3. **Index references.** Walk declared fields, collections and the active union arm. Ignore computed fields and ordinary JSON that happens to contain an `id`. Replace all rows for the changed owner in the same transaction, even when none remain. Keep native dependencies out of this index.
 4. **Extend revision history.** Add actor and agent evidence basis, inception and JSON for additional principals, roles and metadata. Preserve inception across edits. Leave missing historical evidence unknown.
-5. **Add names.** Use `bead_names(scope, name, issue_id, canonical)`. Enforce one owner per name and at most one canonical override per owner. Fall back to the native ID for legacy rows. Point aliases directly to the owner. Reserve retired names so a pinned reference cannot change owners.
+5. **Add alternate names.** Create the alias table and test collisions with canonical IDs, including concurrent claims.
 6. **Enforce package constraints.** Check endpoint types, unique keys, cardinality, cycles and delete rules across the whole proposed change. Roll back everything on failure.
 
 ### Later work: what the reference index stores
@@ -97,8 +104,9 @@ Key current rows by owner and escaped pointer. Give sets a deterministic seriali
 Ship the adapter on the existing schema. No migration is required for RC7.
 
 1. Register `bdp` as a custom durable type. Refuse activation if already taken. Keep it out of [infrastructure routing](../../internal/storage/issueops/execution.go), which sends rows to wisps.
-2. Use the 2.0 mapping without `bead_type_id`. Resolve the pair in metadata against packages in memory. Filter generic rows out of native work queues, counts, Issue guards and automation.
-3. Check that each value survives a write and a historical read. Test missing, null, empty, Unicode, oversized titles and `9007199254740993`. Refuse values the store would change.
+2. Write the stable public name once in `metadata.$bdp.id`. Keep the existing native key internal. Resolve public names by scanning current rows. Serialize name allocation, reject duplicate public names and refuse ambiguous reads. Decline aliases. A missing private ID is damage.
+3. Resolve the TypeRef against packages in memory. Filter generic rows out of native work queues, counts, Issue guards and automation.
+4. Test missing, null, empty, Unicode, oversized titles and `9007199254740993`. Refuse values the store would change. The current native AsOf reader omits metadata. Decline pinned reads of generic beads without a complete snapshot. Never fill in missing history from the current row.
 
 ### What stops an old CLI from deleting `$bdp`?
 
@@ -216,7 +224,7 @@ The [Memory package](https://github.com/gastownhall/bdp/blob/f08e13b474abb4eeb5d
 **BDP read**
 
 ```yaml
-id: {id: bd-123}
+id: {id: policy/build}
 type: Memory
 authority: https://example.org/packages/memory/1.0.0
 body:
@@ -227,7 +235,7 @@ metadata:
   importance: high
 ```
 
-**Stored row**
+**Beads 1.5 stored row**
 
 ```yaml
 id: bd-123
@@ -240,6 +248,7 @@ metadata:
   importance: high
   $bdp:
     v: 1
+    id: policy/build
     authority: https://example.org/packages/memory/1.0.0
     type: Memory
     titleState: column
@@ -248,12 +257,14 @@ metadata:
       status: ratified
 ```
 
-2.0 adds `bead_type_id = -1472762389087430531` for this example. Both models return `ratified`. Neither returns the filler status `open`.
+**Beads 2.0 stored row** keeps the native key `bd-123`. Set `bdp_id` to `policy/build`, `bdp_type_id` to `-1472762389087430531` and `bdp_body` to the whole body shown above. No alias row is needed. Both stores return `ratified` even though the workflow column contains `open`.
+
+In 1.5 store a state for each field selected by [Markdown Projection](https://github.com/gastownhall/bdp/pull/996).
 
 | Slot state | Write | Read |
 | --- | --- | --- |
 | column | Store the string in title or description | Return it verbatim, including an empty body |
-| missing | Use the ID for title or empty description | Omit the property |
+| missing | Use the native key for title or empty description | Omit the property |
 | null | Use the same filler | Return null only where allowed |
 | overflow | Store the actual value in private properties and use filler | Return the original value |
 
