@@ -280,3 +280,44 @@ func TestCoreReadDeletePreviewWithoutHints(t *testing.T) {
 		}
 	}
 }
+
+func TestCoreReadNativeQueryDomain(t *testing.T) {
+	task := bdproute.Expr{Kind: "test", Field: "type", Op: "=", Value: "task"}
+	priority := bdproute.Expr{Kind: "test", Field: "priority", Op: "=", Value: "1"}
+	for _, tc := range []struct {
+		name     string
+		expr     bdproute.Expr
+		keepRoot bool
+	}{
+		{"explicit", task, false},
+		{"conjunction", bdproute.Expr{Kind: "and", Of: []bdproute.Expr{priority, task}}, false},
+		{"disjunction", bdproute.Expr{Kind: "or", Of: []bdproute.Expr{priority, task}}, true},
+		{"negative", bdproute.Expr{Kind: "not", Of: []bdproute.Expr{task}}, true},
+		{"untyped", priority, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := bdproute.Lower(bdproute.Input{Command: "query", Query: &tc.expr}, stdlibReadProfile())
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := req.Query["of"].([]bdproute.Node)
+			want := before
+			if !tc.keepRoot {
+				want = before[1:]
+			}
+			guard, err := json.Marshal(want)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stdlibQueryFrame(&req)
+			got, err := json.Marshal(req.Query["of"])
+			if err != nil {
+				t.Fatal(err)
+			}
+			guard = bytes.Replace(guard, []byte(`"type":"issue"`), []byte(`"type":"issue/issue"`), 1)
+			if !bytes.Equal(guard, got) {
+				t.Fatalf("want %s, got %s", guard, got)
+			}
+		})
+	}
+}

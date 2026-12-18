@@ -539,6 +539,37 @@ func stdlibIssueFrame(req *bdproute.Request) {
 	}
 }
 
+// A positive, mandatory issue subtype already supplies the domain of the
+// native query, as it does for list --type. A provider can store issue/task
+// without installing the Issue package's inheritance graph. Never infer the
+// domain from a negation or one arm of a disjunction.
+func requiresIssueSubtype(n bdproute.Node) bool {
+	switch n["kind"] {
+	case "all":
+		terms, _ := n["of"].([]bdproute.Node)
+		return slices.ContainsFunc(terms, requiresIssueSubtype)
+	case "cond":
+		cond, _ := n["condition"].(bdproute.Condition)
+		typ, _ := cond["type"].(map[string]any)
+		name, _ := typ["type"].(string)
+		return cond["kind"] == "is-type" && strings.HasPrefix(name, "issue/") && name != "issue/issue"
+	}
+	return false
+}
+
+func stdlibQueryFrame(req *bdproute.Request) {
+	stdlibIssueFrame(req)
+	terms, _ := req.Query["of"].([]bdproute.Node)
+	if len(terms) < 2 || req.Query["kind"] != "all" || !requiresIssueSubtype(terms[len(terms)-1]) {
+		return
+	}
+	c, _ := terms[0]["condition"].(bdproute.Condition)
+	typ, _ := c["type"].(map[string]any)
+	if c["kind"] == "is-type" && typ["type"] == "issue/issue" {
+		req.Query["of"] = terms[1:]
+	}
+}
+
 func runStdlibQuery(ctx context.Context, conn *httpclient.Conn, mode, service, path string, in bdproute.Input) error {
 	if _, ok := in.Flags["cursor"]; ok {
 		return bdpLocalError("Stdlib query returns a complete array and has no cursor")
@@ -547,7 +578,7 @@ func runStdlibQuery(ctx context.Context, conn *httpclient.Conn, mode, service, p
 	if err != nil {
 		return bdpLocalError("%v", err)
 	}
-	stdlibIssueFrame(&req)
+	stdlibQueryFrame(&req)
 	args := []wire.CallArgument{arg("where", req.Query), arg("sort", sortArgument(req.Sort))}
 	if req.Limit > 0 {
 		args = append(args, arg("limit", req.Limit))
