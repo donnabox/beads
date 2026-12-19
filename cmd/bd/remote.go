@@ -384,7 +384,7 @@ func runRemoteProjection(cmd *cobra.Command, args []string) error {
 	if t.Protocol != string(wire.ProtocolBDP) {
 		return HandleErrorRespectJSON("remote %q uses v0, projection requires a BDP endpoint", name)
 	}
-	tree, err := liveOperationTreeFor(t, false)
+	tree, err := liveOperationTreeFor(t, false, true)
 	if err != nil {
 		return HandleErrorRespectJSON("remote %q: %v", name, err)
 	}

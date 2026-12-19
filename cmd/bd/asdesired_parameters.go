@@ -298,6 +298,8 @@ type liveParamHints struct {
 
 type liveMode struct{ Of, Flag string }
 type liveMember struct {
+	// Only the named remote tree inherits the client global flags.
+	namedRemote bool
 	read        *coreRead
 	conn        *httpclient.Conn
 	mode        liveMode
@@ -329,10 +331,10 @@ func liveOperationTree(qualified bool) (*cobra.Command, error) {
 	if !ok {
 		return nil, fmt.Errorf("connect a workspace with bd connect --protocol bdp first")
 	}
-	return liveOperationTreeFor(t, qualified)
+	return liveOperationTreeFor(t, qualified, false)
 }
 
-func liveOperationTreeFor(t httpclient.Target, qualified bool) (*cobra.Command, error) {
+func liveOperationTreeFor(t httpclient.Target, qualified, namedRemote bool) (*cobra.Command, error) {
 	conn, err := httpclient.Dial(t, httpclient.DialOptions{UserAgent: "bd/" + Version + " " + httpclient.WireUserAgentSuffix})
 	if err != nil {
 		return nil, err
@@ -363,6 +365,7 @@ func liveOperationTreeFor(t httpclient.Target, qualified bool) (*cobra.Command, 
 			targets[members[i].route] = id
 		}
 		members[i].conn = conn
+		members[i].namedRemote = namedRemote
 	}
 	tree, err := buildLiveTree(members, func(member string, args []wire.CallArgument, safe bool) (*wire.CallResult, error) {
 		actor := ""
@@ -880,7 +883,7 @@ func liveParameters(leaf *cobra.Command, m liveMember) (func([]string) ([]wire.C
 			flag = p.Name
 		}
 
-		if slices.Contains(serviceGlobals, flag) && !asbuiltReservedFlags[flag] && flag != "output-mode" {
+		if m.namedRemote && slices.Contains(serviceGlobals, flag) && !asbuiltReservedFlags[flag] && flag != "output-mode" {
 			flag = "param-" + flag
 		}
 		if ui.SanitizeForTerminal(p.Name) != p.Name {
@@ -954,10 +957,10 @@ func liveParameters(leaf *cobra.Command, m liveMember) (func([]string) ([]wire.C
 			short := ""
 			// Preserve client shorthands even when a service advertises the
 			// same spelling. The parameter remains available by long name.
-			if j > 0 && slices.Contains(serviceGlobals, name) {
+			if m.namedRemote && j > 0 && slices.Contains(serviceGlobals, name) {
 				continue
 			}
-			if j == 0 && !strings.Contains("CRVqv", hint.Short) {
+			if j == 0 && (!m.namedRemote || !strings.Contains("CRVqv", hint.Short)) {
 				short = hint.Short
 			}
 			leaf.Flags().VarP(i.flag, name, short, usage)
