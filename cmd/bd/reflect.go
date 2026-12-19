@@ -88,7 +88,7 @@ Examples:
 			if len(members) == 0 {
 				return HandleError("the connected service does not publish a reflected CLI")
 			}
-			if mode != "text" {
+			if mode == "json" || mode == "raw" {
 				// Preserve exact declarations and signatures in machine-readable output.
 				var selected []json.RawMessage
 				for _, raw := range reply.Value {

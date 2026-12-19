@@ -17,6 +17,7 @@ type TypeRef struct {
 }
 
 type Field struct {
+	Declaration                      string
 	Name                             string
 	Stored, Text, Nullable, Required bool
 	Title, Body                      bool

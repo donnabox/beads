@@ -109,3 +109,38 @@ the result with an exact type filter.
 bd package core update policy/build --authority "$STDLIB_URI" --body '{"kind":"replace","value":{"value":"edited"}}'
 bd reflected list --where "[{\"kind\":\"is-type\",\"type\":{\"authority\":\"$STDLIB_URI\",\"type\":\"KvEntry\"},\"match\":\"exact\"}]"
 ```
+
+## RC7 Memory reads
+
+Each traversal builds one private index from the visible workspace in the
+same transaction as hydration. The index is discarded after the request.
+Stored references use public IDs in `metadata.$bdp.properties`. Computed
+values do not create native dependency records or change target revisions.
+
+The isolated Memory fixture from BDP source `6d13c422` and compiler
+`54736b36` uses the pinned manifest
+`b6d4645c377851429aadc8a3ada26105e86f304165af2dc92900df475e2b79b3`.
+Its three succession operations are bound using verified installed IDs.
+Read mode omits the writer. Use JSON with local, unpinned references.
+The read budget is 256 hops. Core GET and Core list compute current,
+and list still scans the full inventory before filtering and paging.
+Core edits cannot write successor links directly. This profile does not
+implement Memory retirement, keyed replay or the other Memory operations.
+
+The compiled bundle is included in the binary. For a **new disposable**
+server-mode Dolt workspace, run the following once after initializing it.
+
+```sh
+BD_EXPERIMENTAL_CORE_WRITES=1 BD_EXPERIMENTAL_GENERIC_SNAPSHOT=builtin:rc7 \
+BD_EXPERIMENTAL_GENERIC_MODE=provision bd serve --protocol bdp --addr 127.0.0.1:18427
+```
+
+Use `write` or `read` instead of `provision` to reopen the same workspace.
+Do not use an existing native workspace. Discovery at `GET /-/operations`
+returns the installed operation IDs. Use the ID as published for each Call.
+
+To reproduce the embedded Memory bundle, follow the Memory snapshot steps
+in scripts/set1/README.md at BDP compiler revision `54736b36` with Lumen
+`aa4f9a25` and PyYAML 6.0.5. Check the manifest and all payload hashes
+before refreshing internal/httpapi/rc7. Changing the marker digest requires
+a fresh workspace or a separately reviewed migration.

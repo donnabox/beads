@@ -1,0 +1,32 @@
+{
+  "profile": "rc7-model-experiment",
+  "sources": {
+    "specs/src/protocol.lumen.md": "0dc2da79b8fa63c121f787249cfe1feb514245b0f1d3d42fec605f124380cb56",
+    "specs/src/packages/model/model.lumen.md": "8db7a6f1fc7df6136c35894ccf612c1a49f2cadddcb895138583d69ee1cbcdbb",
+    "specs/src/packages/model/values.lumen.md": "a4737bb792c951ad9be0f2fd53832ea73f69a7cd9e9116caff2930b2d5e4f70f",
+    "specs/src/packages/model/expressions.lumen.md": "b728572805a9d0813ffab0d3d3f72cce4d8f557efa235233a76501e81ddb951b",
+    "specs/src/packages/model/distribution.lumen.md": "a05a194eae34936e9a20b9f92f035ff2e058886359ab7bc3368cf066ef26fb58",
+    "specs/src/packages/core/core.lumen.md": "2db2ff5755f9a96571ecac835c4780ec5ccd0df4973941ccf6abd7606fad252f",
+    "specs/src/packages/core/wire.lumen.md": "7bd5c86d4f719c3c275b66c23451c927ad3d3a35a155b5a9fcee959bcf14fc5e",
+    "specs/src/packages/stdlib/stdlib.lumen.md": "aabc18261ff227c7d45932adcbb0a0b4b39d535852793db0b5a481892bb24886",
+    "specs/src/packages/memory/rc7/memory.lumen.md": "47dc9962ee33aed81eb520c6e501cf4a54be425e25375a5cb679ac2d1de0e274",
+    "specs/src/packages/memory/rc7/operations.lumen.md": "5f43a9a9f9a1db04564a4b4d6801550559b0795ed0456f39b5a28750d1f2807a"
+  },
+  "authorities": {
+    "model": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:model",
+    "core": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:core",
+    "stdlib": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:stdlib",
+    "memory": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory"
+  },
+  "sha256": {
+    "model.yaml": "a608120abfce69d57bd3492a89117fdc4cdb681ee13c46e9e666626b647d1a62",
+    "core.yaml": "b549842c7a133457c45e8522465624e6c66152bbb29e18638d6de99bf3510660",
+    "stdlib.yaml": "f7b48890de8005f54cd2d21c819634fae241ed6acd0c81a4abbe213aeb3a0005",
+    "memory.yaml": "28d32232c47a488f097d84126f5f8a887ecbacdbe953eed4635a0dd1ea985041",
+    "memory.members.json": "af3665b19787e8e02bb79cd1c8ce128a0f309e575fc9d2907b0173cc16247b05",
+    "set1.schema.json": "14a8f5688080e4752967a1e24b4d6980608cab384a75bad4247065515f5f5478",
+    "operations.json": "688037197200f4ee2986a5c8f0e9f90fd7438d5bc88b36518135725b4ef71235",
+    "closure.json": "4a67e7c0cbf0314080d3a488445d9ac900c3c9677b9ee69270029e11c31ce91f",
+    "schema-refs.json": "d31145baeed1fc1fd75a901a1d26ff7978ef5f207d79b44bc5e7f7317c525537"
+  }
+}

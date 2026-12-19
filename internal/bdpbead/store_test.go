@@ -343,3 +343,112 @@ func TestEmbeddedWorkspace(t *testing.T) {
 		t.Fatal("write after ownership loss")
 	}
 }
+
+type inventoryRows struct {
+	Tx
+	rows []*types.Issue
+}
+
+func (f inventoryRows) SearchIssues(_ context.Context, _ string, filter types.IssueFilter) ([]*types.Issue, error) {
+	if !filter.Lite {
+		panic("expected one Lite scan")
+	}
+	return f.rows, nil
+}
+
+func TestGenericIndexDeclaredOnly(t *testing.T) {
+	defs := definitions()
+	defs[1].Fields = append(defs[1].Fields, Field{Name: "supersededBy", Stored: true, Declaration: "ref<Memory>"}, Field{Name: "links", Stored: true, Declaration: "set<ResourceRef>"})
+	r, err := Compile(defs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := r.Encode("bd-a", Bead{"memo/old", memory, object(t, `{"heading":"A","text":"a","supersededBy":{"id":"memo/new"},"links":[{"scope":"elsewhere","id":"memo/new"},{"id":"memo/new","rev":"r"}],"decoy":{"id":"ignored"}}`), nil})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := r.Encode("bd-b", Bead{"memo/new", memory, object(t, `{"heading":"B","text":"b"}`), nil})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := inventoryRows{rows: []*types.Issue{a, b}}
+	v, err := r.inventory(t.Context(), rows)
+	if err != nil || len(v.ids) != 2 || len(v.edges) != 3 || v.ids["memo/new"] != "bd-b" {
+		t.Fatalf("%+v %v", v, err)
+	}
+	for _, edge := range v.edges {
+		if edge.owner != "bd-a" || edge.target != "memo/new" || (edge.path == "/supersededBy") != (edge.scope == "" && edge.rev == "") {
+			t.Fatal(edge)
+		}
+	}
+	rows.rows = append(rows.rows, a)
+	if _, err = r.inventory(t.Context(), rows); err == nil {
+		t.Fatal("accepted duplicate")
+	}
+}
+
+func TestEmbeddedGenericSuccession(t *testing.T) {
+	ctx := t.Context()
+	db, err := embeddeddolt.Open(ctx, filepath.Join(t.TempDir(), ".beads"), "bd", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err = db.SetConfig(ctx, "issue_prefix", "bd"); err != nil {
+		t.Fatal(err)
+	}
+	defs := definitions()
+	defs[0].Fields = append(defs[0].Fields, Field{Name: "supersededBy", Stored: true, Declaration: "ref<Memory>"})
+	r, err := Compile(defs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := Open(ctx, db, r, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"aaa", "bbb", "ccc", "ddd", "eee", "fff", "ggg"} {
+		body := object(t, `{"heading":"A","text":"body"}`)
+		if key == "fff" {
+			body["supersededBy"] = json.RawMessage(`{"id":"missing"}`)
+		}
+		if key == "ggg" {
+			body["supersededBy"] = json.RawMessage(`{"id":"mem/ccc","scope":"foreign"}`)
+		}
+		if err = w.Create(ctx, "bd-"+key, "test", Bead{"mem/" + key, memory, body, nil}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := func(a, b string, want error) {
+		t.Helper()
+		old, err := w.SupersedeMemory(ctx, memory, "tester", "mem/"+a, "mem/"+b, 10)
+		if !errors.Is(err, want) || err == nil && old.ID != "mem/"+a {
+			t.Fatalf("%s -> %s: %v, want %v", a, b, err, want)
+		}
+	}
+	link("aaa", "bbb", nil)
+	link("bbb", "ccc", nil)
+	link("ddd", "ccc", nil)
+	link("aaa", "bbb", ErrExistingSuccessor)
+	link("aaa", "ddd", ErrExistingSuccessor)
+	link("ccc", "aaa", ErrCycle)
+	link("eee", "eee", ErrCycle)
+	link("eee", "zzz", ErrEndpoint)
+	ids, err := w.Current(ctx, memory, []string{"mem/aaa", "mem/eee", "mem/ccc"}, 2)
+	if err != nil || strings.Join(ids, ",") != "mem/ccc,mem/eee,mem/ccc" {
+		t.Fatal(ids, err)
+	}
+	for _, key := range []string{"mem/aaa", "mem/fff", "mem/ggg"} {
+		if part, err := w.Current(ctx, memory, []string{"mem/eee", key}, 1); err == nil || part != nil {
+			t.Fatal(key, part, err)
+		}
+	}
+	chain, err := w.SuccessorChain(ctx, memory, "mem/aaa", 2)
+	if err != nil || len(chain) != 2 || chain[0].ID != "mem/bbb" || chain[1].ID != "mem/ccc" {
+		t.Fatal(chain, err)
+	}
+	inverse, err := w.Supersedes(ctx, memory, "mem/ccc")
+	if err != nil || len(inverse) != 2 || inverse[0].ID != "mem/bbb" || inverse[1].ID != "mem/ddd" {
+		t.Fatal(inverse, err)
+	}
+}

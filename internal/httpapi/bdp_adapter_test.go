@@ -160,3 +160,51 @@ func TestEmbeddedGenericHTTP(t *testing.T) {
 		t.Fatalf("GET after delete: %d", status)
 	}
 }
+
+func TestEmbeddedRC7Memory(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_CORE_WRITES", "1")
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	db, err := embeddeddolt.Open(ctx, filepath.Join(t.TempDir(), ".beads"), "bd", "main")
+	must(err)
+	defer db.Close()
+	must(db.SetConfig(ctx, "issue_prefix", "bd"))
+	files, pin, err := RC7Snapshot()
+	must(err)
+	registry, err := LoadGenericRegistry(files, pin, nil)
+	must(err)
+	ws, err := bdpbead.OpenPinned(ctx, db, registry, true, pin)
+	must(err)
+	m := newBDPMemStore(bdpSampleIssues()...)
+	cfg := rolesConfig(Config{Protocol: ServeProtocolBDP, GenericReads: ws, GenericWrites: true, Reader: m, BatchGetter: m, Lifecycle: m, Deleter: m, Importer: m})
+	must(cfg.InstallMemory(files, pin, true))
+	if len(cfg.memoryOps) != 3 {
+		t.Fatal("expected three Memory bindings")
+	}
+	ts := newTestServer(t, cfg)
+	call := func(path, args string, want int) {
+		t.Helper()
+		code, _, raw := ts.bdpSend(t, "POST", "/sys/packages/"+path+"/-/call", `{"arguments":`+args+`}`, map[string]string{"Content-Type": "application/json"})
+		if code != want {
+			t.Fatalf("%s %d %.400s", path, code, raw)
+		}
+	}
+	for _, id := range []string{"first", "next"} {
+		call("core/create", `{"type":"Memory","authority":"`+cfg.memoryOps[0].base.Authority+`","requestedId":{"kind":"exact","value":"`+id+`"},"body":{"body":"content","title":"Memo"}}`, 200)
+	}
+	args := `{"old":{"id":"first"},"new":{"id":"next"}}`
+	call("memory/supersede", args, 200)
+	call("memory/supersede", args, 409)
+	call("memory/supersede", `{"old":{"id":"next"},"new":{"id":"first"}}`, 409)
+	call("memory/successor", `{"root":{"id":"first"}}`, 200)
+	call("memory/supersedes", `{"root":{"id":"next"}}`, 200)
+	code, _, raw := ts.bdpSend(t, "GET", "/first", "", nil)
+	if code != 200 || !strings.Contains(string(raw), `"current":{"id":"next"}`) {
+		t.Fatal(string(raw))
+	}
+}

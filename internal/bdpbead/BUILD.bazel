@@ -4,8 +4,10 @@ go_library(
     name = "bdpbead",
     srcs = [
         "adapter.go",
+        "index.go",
         "registry.go",
         "row.go",
+        "succession.go",
         "workspace.go",
     ],
     importpath = "github.com/steveyegge/beads/internal/bdpbead",
@@ -19,13 +21,16 @@ go_library(
 go_test(
     name = "bdpbead_test",
     srcs = [
+        "index_server_test.go",
         "registry_test.go",
         "store_test.go",
     ],
     embed = [":bdpbead"],
     deps = [
         "//internal/storage",
+        "//internal/storage/dolt",
         "//internal/storage/embeddeddolt",
+        "//internal/testutil",
         "//internal/types",
     ],
 )

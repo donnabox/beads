@@ -261,6 +261,7 @@ type Config struct {
 	// combine with v0, a journal, or legacy package operations.
 	genericCore   *bdpcatalog.Catalog
 	GenericReads  *bdpbead.Workspace
+	memoryOps     []memoryOp
 	GenericWrites bool // additionally allow exact create, guarded replacement and delete
 
 	// ReflectedCommands is an optional, immutable snapshot of the serving

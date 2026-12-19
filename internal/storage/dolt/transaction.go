@@ -1589,3 +1589,50 @@ func (t *doltTransaction) IsBlockedBatch(ctx context.Context, ids []string) (map
 func (t *doltTransaction) EventsSince(ctx context.Context, cursor storage.EventCursor, issueID string, limit int) ([]*types.Event, error) {
 	return issueops.EventsSinceInTx(ctx, t.regularTx, cursor.CreatedAt, cursor.ID, issueID, limit)
 }
+
+// GenericInventory reads only authoritative identity and reference data.
+// SearchIssues in a server transaction hydrates every row even with Lite.
+func (t *doltTransaction) GenericInventory(ctx context.Context) ([]*types.Issue, error) {
+	if !storage.IsGenericScan(ctx) {
+		return nil, errors.New("generic scan required")
+	}
+	rows, err := t.regularTx.QueryContext(ctx, "SELECT id, issue_type, metadata FROM issues")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*types.Issue
+	for rows.Next() {
+		row := new(types.Issue)
+		var raw []byte
+		if err := rows.Scan(&row.ID, &row.IssueType, &raw); err != nil {
+			return nil, err
+		}
+		row.Metadata = raw
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+// GenericBodies reads the complete adapter projection in one statement.
+func (t *doltTransaction) GenericBodies(ctx context.Context) ([]*types.Issue, error) {
+	if !storage.IsGenericScan(ctx) {
+		return nil, errors.New("generic scan required")
+	}
+	rows, err := t.regularTx.QueryContext(ctx, "SELECT id, issue_type, metadata, title, description FROM issues")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*types.Issue
+	for rows.Next() {
+		row := new(types.Issue)
+		var raw []byte
+		if err := rows.Scan(&row.ID, &row.IssueType, &raw, &row.Title, &row.Description); err != nil {
+			return nil, err
+		}
+		row.Metadata = raw
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}

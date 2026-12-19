@@ -49,7 +49,13 @@ func (s *Server) bdpCoreShow(w http.ResponseWriter, r *http.Request, intrinsic a
 		id := strings.TrimPrefix(r.URL.Path, BDPMountPath+"/")
 		// Scan public IDs, then hydrate only the matching row. In particular,
 		// never hand the supplied path to the native issue-key resolver.
-		bead, readErr := ws.Read(r.Context(), id, "")
+		var bead bdpbead.Bead
+		var readErr error
+		if len(s.cfg.memoryOps) > 0 {
+			bead, readErr = ws.ReadCurrent(r.Context(), s.cfg.memoryOps[0].base, id, 256)
+		} else {
+			bead, readErr = ws.Read(r.Context(), id, "")
+		}
 		if errors.Is(readErr, bdpbead.ErrMissing) || errors.Is(readErr, bdpbead.ErrInvalidValue) {
 			s.failBDP(w, r, "resource-not-found", "GET /"+id)
 			return
@@ -466,6 +472,9 @@ func (s *Server) bdpOrderedResources(r *http.Request, c *bdpPkgCall, match bdpRe
 func (s *Server) bdpVisitResources(r *http.Request, add func(string, any) error) error {
 	if ws := s.cfg.GenericReads; ws != nil {
 		beads, err := ws.Snapshot(r.Context())
+		if err == nil && len(s.cfg.memoryOps) > 0 {
+			err = ws.ProjectCurrent(beads, s.cfg.memoryOps[0].base, 256)
+		}
 		if err != nil {
 			return fmt.Errorf("generic inventory unavailable")
 		}
@@ -512,6 +521,11 @@ func (s *Server) bdpVisitResources(r *http.Request, add func(string, any) error)
 			return err
 		}
 	}
+	for _, m := range s.cfg.memoryOps {
+		if err := add(m.id, m.member); err != nil {
+			return err
+		}
+	}
 	for _, op := range s.operationCatalog().Ops() {
 		if !s.ossTrackerInstalled(op.Path) {
 			continue
@@ -528,6 +542,9 @@ func (s *Server) bdpVisitResources(r *http.Request, add func(string, any) error)
 func (s *Server) bdpInstalledItems(kind string) []json.RawMessage {
 	items := make([]json.RawMessage, 0)
 	if cat := s.operationCatalog(); kind == "operations" && cat.Pack == "core" {
+		for _, m := range s.cfg.memoryOps {
+			items = append(items, m.member)
+		}
 		for _, op := range cat.Ops() {
 			if !s.ossTrackerInstalled(op.Path) {
 				continue

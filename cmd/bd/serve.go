@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"time"
 
@@ -746,16 +747,35 @@ func configureGenericServe(ctx context.Context, cfg *httpapi.Config, src storage
 	if src == nil || cfg.Protocol != httpapi.ServeProtocolBDP || cfg.AllowNonLoopback || cfg.EventsJournalEnabled || os.Getenv("BD_EXPERIMENTAL_CORE_WRITES") != "1" || os.Getenv("BD_EXPERIMENTAL_STDLIB_READS") == "1" || os.Getenv("BD_EXPERIMENTAL_BEADS_OSS") == "1" {
 		return errors.New("generic adapter requires a dedicated local Core-only BDP store with the journal off")
 	}
-	if dir == "" || pin == "" || (mode != "provision" && mode != "read" && mode != "write") {
-		return errors.New("generic adapter requires a snapshot directory, SHA256 and mode provision, read or write")
+	if dir == "" || (mode != "provision" && mode != "read" && mode != "write") {
+		return errors.New("generic adapter requires a snapshot and mode provision, read or write")
 	}
-	root, err := os.OpenRoot(dir)
+	var files fs.FS
+	if dir == "builtin:rc7" {
+		bundle, digest, err := httpapi.RC7Snapshot()
+		if err != nil {
+			return err
+		}
+		if pin != "" && pin != digest {
+			return errors.New("wrong built-in RC7 digest")
+		}
+		files, pin = bundle, digest
+	} else {
+		if pin == "" {
+			return errors.New("external snapshot requires SHA256")
+		}
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = root.Close() }()
+		files = root.FS()
+	}
+	reg, err := httpapi.LoadGenericRegistry(files, pin, nil)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = root.Close() }()
-	reg, err := httpapi.LoadGenericRegistry(root.FS(), pin, nil)
-	if err != nil {
+	if err := cfg.InstallMemory(files, pin, mode != "read"); err != nil {
 		return err
 	}
 	if hooked, ok := src.(*storage.HookFiringStore); ok {

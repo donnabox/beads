@@ -133,6 +133,12 @@ func (w *Workspace) Read(ctx context.Context, id, revision string) (Bead, error)
 	if revision != "" {
 		return Bead{}, ErrHistoryUnavailable
 	}
+	return w.ReadForWrite(ctx, id)
+}
+
+// ReadForWrite bypasses every cache. Mutations still compare the complete
+// prior value inside the actual write transaction.
+func (w *Workspace) ReadForWrite(ctx context.Context, id string) (Bead, error) {
 	var b Bead
 	err := w.run(ctx, "read generic bead", func(tx storage.Transaction) error {
 		var err error
@@ -180,7 +186,15 @@ func (w *Workspace) ReplaceAs(ctx context.Context, actor string, before Bead, gu
 func (w *Workspace) Snapshot(ctx context.Context) ([]Bead, error) {
 	var out []Bead
 	err := w.run(ctx, "read generic bead inventory", func(tx storage.Transaction) error {
-		rows, err := tx.SearchIssues(storage.WithGenericScan(ctx), "", types.IssueFilter{})
+		var rows []*types.Issue
+		var err error
+		if fast, ok := tx.(interface {
+			GenericBodies(context.Context) ([]*types.Issue, error)
+		}); ok {
+			rows, err = fast.GenericBodies(storage.WithGenericScan(ctx))
+		} else {
+			rows, err = tx.SearchIssues(storage.WithGenericScan(ctx), "", types.IssueFilter{})
+		}
 		if err != nil {
 			return err
 		}

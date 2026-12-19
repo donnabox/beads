@@ -26,7 +26,7 @@ func (r *Registry) lookup(ctx context.Context, tx Tx, public string) (*types.Iss
 	if !publicPath(public) {
 		return nil, fmt.Errorf("%w: invalid public ID", ErrInvalidValue)
 	}
-	rows, err := tx.SearchIssues(storage.WithGenericScan(ctx), "", types.IssueFilter{Lite: true})
+	rows, err := identityRows(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
@@ -218,4 +218,14 @@ func (r *Registry) Match(row *types.Issue, want TypeRef, where func(Bead) bool) 
 		return false, err
 	}
 	return r.Is(b.TypeRef, want) && (where == nil || where(b)), nil
+}
+
+func identityRows(ctx context.Context, tx Tx) ([]*types.Issue, error) {
+	ctx = storage.WithGenericScan(ctx)
+	if fast, ok := tx.(interface {
+		GenericInventory(context.Context) ([]*types.Issue, error)
+	}); ok {
+		return fast.GenericInventory(ctx)
+	}
+	return tx.SearchIssues(ctx, "", types.IssueFilter{Lite: true})
 }

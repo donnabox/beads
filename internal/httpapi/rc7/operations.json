@@ -1,0 +1,2068 @@
+{
+  "core/show": {
+    "packageAuthority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:core",
+    "memberName": "show",
+    "transport": "GET",
+    "memberPointer": "/body/members/show",
+    "declaration": "core.yaml#/operations/show",
+    "responseFormat": [
+      "markdown",
+      "json"
+    ],
+    "arguments": "#/$defs/core.show.arguments",
+    "argumentsClosure": [
+      "core.JsonPointer",
+      "core.ref__any",
+      "core.selector",
+      "core.show.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.LocalName",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "success": "#/$defs/core.show.success",
+    "successClosure": [
+      "core.IdentityBasis",
+      "core.Principal",
+      "core.ProjectedResource",
+      "core.Provenance",
+      "core.StorageClass",
+      "core.Timestamp",
+      "core.show.success",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.BdpScope",
+      "model.Metadata",
+      "model.PathString",
+      "model.ResourceId",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "argumentsSchemaClosure": [
+      "core.JsonPointer",
+      "core.ref__any",
+      "core.selector",
+      "core.show.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.LocalName",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "successSchemaClosure": [
+      "core.IdentityBasis",
+      "core.Principal",
+      "core.ProjectedResource",
+      "core.Provenance",
+      "core.StorageClass",
+      "core.Timestamp",
+      "core.show.success",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.BdpScope",
+      "model.Metadata",
+      "model.PathString",
+      "model.ResourceId",
+      "model.Rev",
+      "model.Scope"
+    ]
+  },
+  "core/list": {
+    "packageAuthority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:core",
+    "memberName": "list",
+    "transport": "Call",
+    "memberPointer": "/body/members/list",
+    "declaration": "core.yaml#/operations/list",
+    "responseFormat": [
+      "json",
+      "markdown"
+    ],
+    "requestFormat": [
+      "json"
+    ],
+    "arguments": "#/$defs/core.list.arguments",
+    "argumentsClosure": [
+      "core.FieldPath",
+      "core.Filter",
+      "core.JsonPointer",
+      "core.SortKey",
+      "core.list.arguments",
+      "core.listCondition",
+      "core.selector",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.LocalName",
+      "model.PathString",
+      "model.TypeRef",
+      "model.integer"
+    ],
+    "success": "#/$defs/core.list.success",
+    "successClosure": [
+      "core.IdentityBasis",
+      "core.Principal",
+      "core.ProjectedResource",
+      "core.Provenance",
+      "core.StorageClass",
+      "core.Timestamp",
+      "core.list.success",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.BdpScope",
+      "model.Metadata",
+      "model.PathString",
+      "model.ResourceId",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "limits": "#/$defs/core.list.limits",
+    "limitsClosure": [
+      "core.ConditionKind",
+      "core.ListLimits",
+      "core.list.limits",
+      "model.integer"
+    ],
+    "argumentsSchemaClosure": [
+      "core.FieldPath",
+      "core.Filter",
+      "core.JsonPointer",
+      "core.SortKey",
+      "core.list.arguments",
+      "core.listCondition",
+      "core.selector",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.LocalName",
+      "model.PathString",
+      "model.TypeRef",
+      "model.integer"
+    ],
+    "successSchemaClosure": [
+      "core.IdentityBasis",
+      "core.Principal",
+      "core.ProjectedResource",
+      "core.Provenance",
+      "core.StorageClass",
+      "core.Timestamp",
+      "core.list.success",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.BdpScope",
+      "model.Metadata",
+      "model.PathString",
+      "model.ResourceId",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "limitsSchemaClosure": [
+      "core.ConditionKind",
+      "core.ListLimits",
+      "core.list.limits",
+      "model.integer"
+    ]
+  },
+  "core/create": {
+    "packageAuthority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:core",
+    "memberName": "create",
+    "transport": "Call",
+    "memberPointer": "/body/members/create",
+    "declaration": "core.yaml#/operations/create",
+    "responseFormat": [
+      "json",
+      "markdown"
+    ],
+    "requestFormat": [
+      "json"
+    ],
+    "arguments": "#/$defs/core.create.arguments",
+    "argumentsClosure": [
+      "core.RequestedId",
+      "core.create.arguments",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.Metadata",
+      "model.PathString"
+    ],
+    "success": "#/$defs/core.create.success",
+    "successClosure": [
+      "core.IdentityBasis",
+      "core.Principal",
+      "core.Provenance",
+      "core.StorageClass",
+      "core.Timestamp",
+      "core.create.success",
+      "core.rep__any",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.BdpScope",
+      "model.Metadata",
+      "model.PathString",
+      "model.ResourceId",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "argumentsSchemaClosure": [
+      "core.RequestedId",
+      "core.create.arguments",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.Metadata",
+      "model.PathString"
+    ],
+    "successSchemaClosure": [
+      "core.IdentityBasis",
+      "core.Principal",
+      "core.Provenance",
+      "core.StorageClass",
+      "core.Timestamp",
+      "core.create.success",
+      "core.rep__any",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.BdpScope",
+      "model.Metadata",
+      "model.PathString",
+      "model.ResourceId",
+      "model.Rev",
+      "model.Scope"
+    ]
+  },
+  "core/update": {
+    "packageAuthority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:core",
+    "memberName": "update",
+    "transport": "Call",
+    "memberPointer": "/body/members/update",
+    "declaration": "core.yaml#/operations/update",
+    "responseFormat": [
+      "json",
+      "markdown"
+    ],
+    "requestFormat": [
+      "json"
+    ],
+    "arguments": "#/$defs/core.update.arguments",
+    "argumentsClosure": [
+      "core.Edit__any",
+      "core.Edit__model.Metadata",
+      "core.FieldPath",
+      "core.Filter",
+      "core.JsonPatch",
+      "core.JsonPatchOp",
+      "core.listCondition",
+      "core.ref__any",
+      "core.unpinned__any",
+      "core.update.arguments",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.BdpScope",
+      "model.Metadata",
+      "model.PathString",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope",
+      "model.TypeRef"
+    ],
+    "success": "#/$defs/core.update.success",
+    "successClosure": [
+      "core.IdentityBasis",
+      "core.Principal",
+      "core.Provenance",
+      "core.StorageClass",
+      "core.Timestamp",
+      "core.rep__any",
+      "core.update.success",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.BdpScope",
+      "model.Metadata",
+      "model.PathString",
+      "model.ResourceId",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "limits": "#/$defs/core.update.limits",
+    "limitsClosure": [
+      "core.UpdateLimits",
+      "core.update.limits"
+    ],
+    "argumentsSchemaClosure": [
+      "core.Edit__any",
+      "core.Edit__model.Metadata",
+      "core.FieldPath",
+      "core.Filter",
+      "core.JsonPatch",
+      "core.JsonPatchOp",
+      "core.listCondition",
+      "core.unpinned__any",
+      "core.update.arguments",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.BdpScope",
+      "model.Metadata",
+      "model.PathString",
+      "model.Rev",
+      "model.Scope",
+      "model.TypeRef"
+    ],
+    "successSchemaClosure": [
+      "core.IdentityBasis",
+      "core.Principal",
+      "core.Provenance",
+      "core.StorageClass",
+      "core.Timestamp",
+      "core.rep__any",
+      "core.update.success",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.BdpScope",
+      "model.Metadata",
+      "model.PathString",
+      "model.ResourceId",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "limitsSchemaClosure": [
+      "core.UpdateLimits",
+      "core.update.limits"
+    ]
+  },
+  "core/delete": {
+    "packageAuthority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:core",
+    "memberName": "delete",
+    "transport": "Call",
+    "memberPointer": "/body/members/delete",
+    "declaration": "core.yaml#/operations/delete",
+    "responseFormat": [
+      "json",
+      "markdown"
+    ],
+    "requestFormat": [
+      "json"
+    ],
+    "arguments": "#/$defs/core.delete.arguments",
+    "argumentsClosure": [
+      "core.FieldPath",
+      "core.Filter",
+      "core.delete.arguments",
+      "core.listCondition",
+      "core.ref__any",
+      "core.unpinned__any",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.BdpScope",
+      "model.PathString",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope",
+      "model.TypeRef"
+    ],
+    "success": "#/$defs/core.delete.success",
+    "successClosure": [
+      "core.DeleteResult",
+      "core.delete.success",
+      "core.ref__any",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "limits": "#/$defs/core.delete.limits",
+    "limitsClosure": [
+      "core.DeleteLimits",
+      "core.delete.limits"
+    ],
+    "argumentsSchemaClosure": [
+      "core.FieldPath",
+      "core.Filter",
+      "core.delete.arguments",
+      "core.listCondition",
+      "core.unpinned__any",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.BdpScope",
+      "model.PathString",
+      "model.Rev",
+      "model.Scope",
+      "model.TypeRef"
+    ],
+    "successSchemaClosure": [
+      "core.DeleteResult",
+      "core.delete.success",
+      "core.ref__any",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "limitsSchemaClosure": [
+      "core.DeleteLimits",
+      "core.delete.limits"
+    ]
+  },
+  "stdlib/query": {
+    "packageAuthority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:stdlib",
+    "memberName": "query",
+    "transport": "Call",
+    "memberPointer": "/body/members/query",
+    "declaration": "stdlib.yaml#/operations/query",
+    "responseFormat": [
+      "json",
+      "markdown",
+      "jsonl",
+      "sse"
+    ],
+    "requestFormat": [
+      "json"
+    ],
+    "responseItemField": null,
+    "arguments": "#/$defs/stdlib.query.arguments",
+    "argumentsClosure": [
+      "core.FieldPath",
+      "core.JsonPointer",
+      "core.SortKey",
+      "core.listCondition",
+      "core.selector",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.LocalName",
+      "model.PathString",
+      "model.TypeRef",
+      "model.integer",
+      "stdlib.QueryExpr",
+      "stdlib.query.arguments"
+    ],
+    "success": "#/$defs/stdlib.query.success",
+    "successClosure": [
+      "core.IdentityBasis",
+      "core.Principal",
+      "core.ProjectedResource",
+      "core.Provenance",
+      "core.StorageClass",
+      "core.Timestamp",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.BdpScope",
+      "model.Metadata",
+      "model.PathString",
+      "model.ResourceId",
+      "model.Rev",
+      "model.Scope",
+      "stdlib.query.success"
+    ],
+    "responseItem": "#/$defs/stdlib.query.responseItem",
+    "responseItemClosure": [
+      "core.IdentityBasis",
+      "core.Principal",
+      "core.ProjectedResource",
+      "core.Provenance",
+      "core.StorageClass",
+      "core.Timestamp",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.BdpScope",
+      "model.Metadata",
+      "model.PathString",
+      "model.ResourceId",
+      "model.Rev",
+      "model.Scope",
+      "stdlib.query.responseItem"
+    ],
+    "argumentsSchemaClosure": [
+      "core.FieldPath",
+      "core.JsonPointer",
+      "core.SortKey",
+      "core.listCondition",
+      "core.selector",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.LocalName",
+      "model.PathString",
+      "model.TypeRef",
+      "model.integer",
+      "stdlib.QueryExpr",
+      "stdlib.query.arguments"
+    ],
+    "successSchemaClosure": [
+      "core.IdentityBasis",
+      "core.Principal",
+      "core.ProjectedResource",
+      "core.Provenance",
+      "core.StorageClass",
+      "core.Timestamp",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.BdpScope",
+      "model.Metadata",
+      "model.PathString",
+      "model.ResourceId",
+      "model.Rev",
+      "model.Scope",
+      "stdlib.query.success"
+    ],
+    "responseItemSchemaClosure": [
+      "core.IdentityBasis",
+      "core.Principal",
+      "core.ProjectedResource",
+      "core.Provenance",
+      "core.StorageClass",
+      "core.Timestamp",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.BdpScope",
+      "model.Metadata",
+      "model.PathString",
+      "model.ResourceId",
+      "model.Rev",
+      "model.Scope",
+      "stdlib.query.responseItem"
+    ]
+  },
+  "stdlib/search": {
+    "packageAuthority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:stdlib",
+    "memberName": "search",
+    "transport": "Call",
+    "memberPointer": "/body/members/search",
+    "declaration": "stdlib.yaml#/operations/search",
+    "responseFormat": [
+      "json",
+      "markdown"
+    ],
+    "requestFormat": [
+      "json"
+    ],
+    "arguments": "#/$defs/stdlib.search.arguments",
+    "argumentsClosure": [
+      "core.FieldPath",
+      "core.JsonPointer",
+      "core.listCondition",
+      "core.selector",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.LocalName",
+      "model.PathString",
+      "model.TypeRef",
+      "model.integer",
+      "stdlib.QueryExpr",
+      "stdlib.SearchMode",
+      "stdlib.search.arguments"
+    ],
+    "success": "#/$defs/stdlib.search.success",
+    "successClosure": [
+      "core.IdentityBasis",
+      "core.Principal",
+      "core.Provenance",
+      "core.Resource",
+      "core.StorageClass",
+      "core.Timestamp",
+      "core.ref__core.Resource",
+      "core.rep__any",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.BdpScope",
+      "model.Metadata",
+      "model.PathString",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope",
+      "stdlib.SearchHit",
+      "stdlib.search.success"
+    ],
+    "argumentsSchemaClosure": [
+      "core.FieldPath",
+      "core.JsonPointer",
+      "core.listCondition",
+      "core.selector",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.LocalName",
+      "model.PathString",
+      "model.TypeRef",
+      "model.integer",
+      "stdlib.QueryExpr",
+      "stdlib.SearchMode",
+      "stdlib.search.arguments"
+    ],
+    "successSchemaClosure": [
+      "core.ref__core.Resource",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope",
+      "stdlib.SearchHit",
+      "stdlib.search.success"
+    ]
+  },
+  "stdlib/graph": {
+    "packageAuthority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:stdlib",
+    "memberName": "graph",
+    "transport": "Call",
+    "memberPointer": "/body/members/graph",
+    "declaration": "stdlib.yaml#/operations/graph",
+    "responseFormat": [
+      "json",
+      "markdown"
+    ],
+    "requestFormat": [
+      "json"
+    ],
+    "arguments": "#/$defs/stdlib.graph.arguments",
+    "argumentsClosure": [
+      "core.IdentityBasis",
+      "core.JsonPointer",
+      "core.Principal",
+      "core.Provenance",
+      "core.Resource",
+      "core.StorageClass",
+      "core.Timestamp",
+      "core.ref__core.Resource",
+      "core.rep__any",
+      "core.selector",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.BdpScope",
+      "model.LocalName",
+      "model.Metadata",
+      "model.PathString",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope",
+      "model.integer",
+      "stdlib.graph.arguments"
+    ],
+    "success": "#/$defs/stdlib.graph.success",
+    "successClosure": [
+      "core.IdentityBasis",
+      "core.Principal",
+      "core.Provenance",
+      "core.Resource",
+      "core.StorageClass",
+      "core.Timestamp",
+      "core.ref__core.Resource",
+      "core.rep__any",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.BdpScope",
+      "model.Metadata",
+      "model.PathString",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope",
+      "model.integer",
+      "stdlib.GraphEdge",
+      "stdlib.GraphNode",
+      "stdlib.Subgraph",
+      "stdlib.graph.success"
+    ],
+    "argumentsSchemaClosure": [
+      "core.JsonPointer",
+      "core.ref__core.Resource",
+      "core.selector",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.LocalName",
+      "model.PathString",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope",
+      "model.integer",
+      "stdlib.graph.arguments"
+    ],
+    "successSchemaClosure": [
+      "core.ref__core.Resource",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.PathString",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope",
+      "model.integer",
+      "stdlib.GraphEdge",
+      "stdlib.GraphNode",
+      "stdlib.Subgraph",
+      "stdlib.graph.success"
+    ]
+  },
+  "stdlib/count": {
+    "packageAuthority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:stdlib",
+    "memberName": "count",
+    "transport": "Call",
+    "memberPointer": "/body/members/count",
+    "declaration": "stdlib.yaml#/operations/count",
+    "responseFormat": [
+      "json",
+      "markdown"
+    ],
+    "requestFormat": [
+      "json"
+    ],
+    "arguments": "#/$defs/stdlib.count.arguments",
+    "argumentsClosure": [
+      "core.FieldPath",
+      "core.listCondition",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.PathString",
+      "model.TypeRef",
+      "stdlib.QueryExpr",
+      "stdlib.count.arguments"
+    ],
+    "success": "#/$defs/stdlib.count.success",
+    "successClosure": [
+      "model.integer",
+      "stdlib.count.success"
+    ],
+    "argumentsSchemaClosure": [
+      "core.FieldPath",
+      "core.listCondition",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.PathString",
+      "model.TypeRef",
+      "stdlib.QueryExpr",
+      "stdlib.count.arguments"
+    ],
+    "successSchemaClosure": [
+      "model.integer",
+      "stdlib.count.success"
+    ]
+  },
+  "memory/createReference": {
+    "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+    "memberName": "createReference",
+    "transport": "Call",
+    "memberPointer": "/body/members/createReference",
+    "declaration": "memory.yaml#/operations/createReference",
+    "responseFormat": [
+      "json",
+      "markdown"
+    ],
+    "requestFormat": [
+      "json"
+    ],
+    "arguments": "#/$defs/memory.createReference.arguments",
+    "argumentsClosure": [
+      "memory.createReference.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "success": "#/$defs/memory.createReference.success",
+    "successClosure": [
+      "core.IdentityBasis",
+      "core.Principal",
+      "core.Provenance",
+      "core.StorageClass",
+      "core.Timestamp",
+      "core.ref__memory.Constraint",
+      "core.ref__memory.Memory",
+      "core.rep__memory.Memory__read",
+      "memory.Constraint",
+      "memory.Memory",
+      "memory.Memory__read",
+      "memory.createReference.success",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.BdpScope",
+      "model.Bead",
+      "model.Markdown",
+      "model.Metadata",
+      "model.PathString",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "argumentsSchemaClosure": [
+      "memory.createReference.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "successSchemaClosure": [
+      "core.IdentityBasis",
+      "core.Principal",
+      "core.Provenance",
+      "core.StorageClass",
+      "core.Timestamp",
+      "core.ref__memory.Constraint",
+      "core.ref__memory.Memory",
+      "core.rep__memory.Memory__read",
+      "memory.Memory__read",
+      "memory.createReference.success",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.BdpScope",
+      "model.Markdown",
+      "model.Metadata",
+      "model.PathString",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "failure": "#/$defs/memory.ReferenceError",
+    "failureClosure": [
+      "memory.ReferenceError"
+    ],
+    "failureSchemaClosure": [
+      "memory.ReferenceError"
+    ],
+    "installedId": "sys/packages/memory/reference"
+  },
+  "memory/supersedeMemory": {
+    "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+    "memberName": "supersedeMemory",
+    "transport": "Call",
+    "memberPointer": "/body/members/supersedeMemory",
+    "declaration": "memory.yaml#/operations/supersedeMemory",
+    "responseFormat": [
+      "json",
+      "markdown"
+    ],
+    "requestFormat": [
+      "json"
+    ],
+    "arguments": "#/$defs/memory.supersedeMemory.arguments",
+    "argumentsClosure": [
+      "core.ref__memory.Constraint",
+      "core.ref__memory.Memory",
+      "memory.Constraint",
+      "memory.Memory",
+      "memory.supersedeMemory.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.Bead",
+      "model.Markdown",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "success": "#/$defs/memory.supersedeMemory.success",
+    "successClosure": [
+      "core.IdentityBasis",
+      "core.Principal",
+      "core.Provenance",
+      "core.StorageClass",
+      "core.Timestamp",
+      "core.ref__memory.Constraint",
+      "core.ref__memory.Memory",
+      "core.rep__memory.Memory__read",
+      "memory.Constraint",
+      "memory.Memory",
+      "memory.Memory__read",
+      "memory.supersedeMemory.success",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.BdpScope",
+      "model.Bead",
+      "model.Markdown",
+      "model.Metadata",
+      "model.PathString",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "argumentsSchemaClosure": [
+      "core.ref__memory.Memory",
+      "memory.supersedeMemory.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "successSchemaClosure": [
+      "core.IdentityBasis",
+      "core.Principal",
+      "core.Provenance",
+      "core.StorageClass",
+      "core.Timestamp",
+      "core.ref__memory.Constraint",
+      "core.ref__memory.Memory",
+      "core.rep__memory.Memory__read",
+      "memory.Memory__read",
+      "memory.supersedeMemory.success",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.BdpScope",
+      "model.Markdown",
+      "model.Metadata",
+      "model.PathString",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "failure": "#/$defs/memory.SupersedeError",
+    "failureClosure": [
+      "memory.SupersedeError"
+    ],
+    "failureSchemaClosure": [
+      "memory.SupersedeError"
+    ],
+    "installedId": "sys/packages/memory/supersede"
+  },
+  "memory/createRequires": {
+    "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+    "memberName": "createRequires",
+    "transport": "Call",
+    "memberPointer": "/body/members/createRequires",
+    "declaration": "memory.yaml#/operations/createRequires",
+    "responseFormat": [
+      "json",
+      "markdown"
+    ],
+    "requestFormat": [
+      "json"
+    ],
+    "arguments": "#/$defs/memory.createRequires.arguments",
+    "argumentsClosure": [
+      "core.ref__memory.Constraint",
+      "core.ref__memory.Memory",
+      "memory.Constraint",
+      "memory.Memory",
+      "memory.createRequires.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.Bead",
+      "model.Markdown",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "success": "#/$defs/memory.createRequires.success",
+    "successClosure": [
+      "core.IdentityBasis",
+      "core.Principal",
+      "core.Provenance",
+      "core.StorageClass",
+      "core.Timestamp",
+      "core.ref__memory.Constraint",
+      "core.ref__memory.Memory",
+      "core.rep__memory.Constraint__read",
+      "memory.Constraint",
+      "memory.Constraint__read",
+      "memory.Memory",
+      "memory.createRequires.success",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.BdpScope",
+      "model.Bead",
+      "model.Markdown",
+      "model.Metadata",
+      "model.PathString",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "argumentsSchemaClosure": [
+      "core.ref__memory.Constraint",
+      "memory.createRequires.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "successSchemaClosure": [
+      "core.IdentityBasis",
+      "core.Principal",
+      "core.Provenance",
+      "core.StorageClass",
+      "core.Timestamp",
+      "core.ref__memory.Constraint",
+      "core.ref__memory.Memory",
+      "core.rep__memory.Constraint__read",
+      "memory.Constraint__read",
+      "memory.createRequires.success",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.BdpScope",
+      "model.Markdown",
+      "model.Metadata",
+      "model.PathString",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "failure": "#/$defs/memory.RequiresError",
+    "failureClosure": [
+      "memory.RequiresError"
+    ],
+    "failureSchemaClosure": [
+      "memory.RequiresError"
+    ],
+    "installedId": "sys/packages/memory/requires"
+  },
+  "memory/createSubrequirement": {
+    "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+    "memberName": "createSubrequirement",
+    "transport": "Call",
+    "memberPointer": "/body/members/createSubrequirement",
+    "declaration": "memory.yaml#/operations/createSubrequirement",
+    "responseFormat": [
+      "json",
+      "markdown"
+    ],
+    "requestFormat": [
+      "json"
+    ],
+    "arguments": "#/$defs/memory.createSubrequirement.arguments",
+    "argumentsClosure": [
+      "core.ref__memory.Constraint",
+      "core.ref__memory.Memory",
+      "memory.Constraint",
+      "memory.Memory",
+      "memory.createSubrequirement.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.Bead",
+      "model.Markdown",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "success": "#/$defs/memory.createSubrequirement.success",
+    "successClosure": [
+      "core.IdentityBasis",
+      "core.Principal",
+      "core.Provenance",
+      "core.StorageClass",
+      "core.Timestamp",
+      "core.ref__memory.Constraint",
+      "core.ref__memory.Memory",
+      "core.rep__memory.Constraint__read",
+      "memory.Constraint",
+      "memory.Constraint__read",
+      "memory.Memory",
+      "memory.createSubrequirement.success",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.BdpScope",
+      "model.Bead",
+      "model.Markdown",
+      "model.Metadata",
+      "model.PathString",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "argumentsSchemaClosure": [
+      "core.ref__memory.Constraint",
+      "memory.createSubrequirement.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "successSchemaClosure": [
+      "core.IdentityBasis",
+      "core.Principal",
+      "core.Provenance",
+      "core.StorageClass",
+      "core.Timestamp",
+      "core.ref__memory.Constraint",
+      "core.ref__memory.Memory",
+      "core.rep__memory.Constraint__read",
+      "memory.Constraint__read",
+      "memory.createSubrequirement.success",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.BdpScope",
+      "model.Markdown",
+      "model.Metadata",
+      "model.PathString",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "failure": "#/$defs/memory.SubrequirementError",
+    "failureClosure": [
+      "memory.SubrequirementError"
+    ],
+    "failureSchemaClosure": [
+      "memory.SubrequirementError"
+    ],
+    "installedId": "sys/packages/memory/subrequirement"
+  },
+  "memory/createSubjectTo": {
+    "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+    "memberName": "createSubjectTo",
+    "transport": "Call",
+    "memberPointer": "/body/members/createSubjectTo",
+    "declaration": "memory.yaml#/operations/createSubjectTo",
+    "responseFormat": [
+      "json",
+      "markdown"
+    ],
+    "requestFormat": [
+      "json"
+    ],
+    "arguments": "#/$defs/memory.createSubjectTo.arguments",
+    "argumentsClosure": [
+      "core.ref__memory.Constraint",
+      "core.ref__memory.Memory",
+      "core.ref__model.Bead",
+      "memory.Constraint",
+      "memory.Memory",
+      "memory.createSubjectTo.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.Bead",
+      "model.Markdown",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "success": "#/$defs/memory.createSubjectTo.success",
+    "successClosure": [
+      "core.IdentityBasis",
+      "core.Principal",
+      "core.Provenance",
+      "core.StorageClass",
+      "core.Timestamp",
+      "core.rep__memory.__openBead",
+      "memory.__openBead",
+      "memory.createSubjectTo.success",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.BdpScope",
+      "model.Bead",
+      "model.Metadata",
+      "model.PathString",
+      "model.ResourceId",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "argumentsSchemaClosure": [
+      "core.ref__memory.Constraint",
+      "core.ref__model.Bead",
+      "memory.createSubjectTo.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "successSchemaClosure": [
+      "core.IdentityBasis",
+      "core.Principal",
+      "core.Provenance",
+      "core.StorageClass",
+      "core.Timestamp",
+      "core.rep__memory.__openBead",
+      "memory.__openBead",
+      "memory.createSubjectTo.success",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.BdpScope",
+      "model.Metadata",
+      "model.PathString",
+      "model.ResourceId",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "failure": "#/$defs/memory.SubjectToError",
+    "failureClosure": [
+      "memory.SubjectToError"
+    ],
+    "failureSchemaClosure": [
+      "memory.SubjectToError"
+    ],
+    "installedId": "sys/packages/memory/subject-to"
+  },
+  "memory/listReferences": {
+    "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+    "memberName": "listReferences",
+    "transport": "Call",
+    "memberPointer": "/body/members/listReferences",
+    "declaration": "memory.yaml#/operations/listReferences",
+    "responseFormat": [
+      "json",
+      "markdown"
+    ],
+    "requestFormat": [
+      "json"
+    ],
+    "arguments": "#/$defs/memory.listReferences.arguments",
+    "argumentsClosure": [
+      "memory.listReferences.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope",
+      "model.integer"
+    ],
+    "success": "#/$defs/memory.listReferences.success",
+    "successClosure": [
+      "core.IdentityBasis",
+      "core.Principal",
+      "core.Provenance",
+      "core.Resource",
+      "core.StorageClass",
+      "core.Timestamp",
+      "core.rep__any",
+      "memory.listReferences.success",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.BdpScope",
+      "model.Metadata",
+      "model.PathString",
+      "model.ResourceId",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "argumentsSchemaClosure": [
+      "memory.listReferences.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope",
+      "model.integer"
+    ],
+    "successSchemaClosure": [
+      "core.IdentityBasis",
+      "core.Principal",
+      "core.Provenance",
+      "core.Resource",
+      "core.StorageClass",
+      "core.Timestamp",
+      "core.rep__any",
+      "memory.listReferences.success",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.BdpScope",
+      "model.Metadata",
+      "model.PathString",
+      "model.ResourceId",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "installedId": "sys/packages/memory/references"
+  },
+  "memory/listReferencedBy": {
+    "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+    "memberName": "listReferencedBy",
+    "transport": "Call",
+    "memberPointer": "/body/members/listReferencedBy",
+    "declaration": "memory.yaml#/operations/listReferencedBy",
+    "responseFormat": [
+      "json",
+      "markdown"
+    ],
+    "requestFormat": [
+      "json"
+    ],
+    "arguments": "#/$defs/memory.listReferencedBy.arguments",
+    "argumentsClosure": [
+      "memory.listReferencedBy.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "success": "#/$defs/memory.listReferencedBy.success",
+    "successClosure": [
+      "core.IdentityBasis",
+      "core.Principal",
+      "core.Provenance",
+      "core.Resource",
+      "core.StorageClass",
+      "core.Timestamp",
+      "core.rep__any",
+      "memory.listReferencedBy.success",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.BdpScope",
+      "model.Metadata",
+      "model.PathString",
+      "model.ResourceId",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "argumentsSchemaClosure": [
+      "memory.listReferencedBy.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "successSchemaClosure": [
+      "core.IdentityBasis",
+      "core.Principal",
+      "core.Provenance",
+      "core.Resource",
+      "core.StorageClass",
+      "core.Timestamp",
+      "core.rep__any",
+      "memory.listReferencedBy.success",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.BdpScope",
+      "model.Metadata",
+      "model.PathString",
+      "model.ResourceId",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "installedId": "sys/packages/memory/referenced-by"
+  },
+  "memory/getSuccessorChain": {
+    "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+    "memberName": "getSuccessorChain",
+    "transport": "Call",
+    "memberPointer": "/body/members/getSuccessorChain",
+    "declaration": "memory.yaml#/operations/getSuccessorChain",
+    "responseFormat": [
+      "json",
+      "markdown"
+    ],
+    "requestFormat": [
+      "json"
+    ],
+    "arguments": "#/$defs/memory.getSuccessorChain.arguments",
+    "argumentsClosure": [
+      "core.ref__memory.Constraint",
+      "core.ref__memory.Memory",
+      "memory.Constraint",
+      "memory.Memory",
+      "memory.getSuccessorChain.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.Bead",
+      "model.Markdown",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope",
+      "model.integer"
+    ],
+    "success": "#/$defs/memory.getSuccessorChain.success",
+    "successClosure": [
+      "memory.MemorySummary",
+      "memory.getSuccessorChain.success",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "argumentsSchemaClosure": [
+      "core.ref__memory.Memory",
+      "memory.getSuccessorChain.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope",
+      "model.integer"
+    ],
+    "successSchemaClosure": [
+      "memory.MemorySummary",
+      "memory.getSuccessorChain.success",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "installedId": "sys/packages/memory/successor"
+  },
+  "memory/listSupersedes": {
+    "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+    "memberName": "listSupersedes",
+    "transport": "Call",
+    "memberPointer": "/body/members/listSupersedes",
+    "declaration": "memory.yaml#/operations/listSupersedes",
+    "responseFormat": [
+      "json",
+      "markdown"
+    ],
+    "requestFormat": [
+      "json"
+    ],
+    "arguments": "#/$defs/memory.listSupersedes.arguments",
+    "argumentsClosure": [
+      "core.ref__memory.Constraint",
+      "core.ref__memory.Memory",
+      "memory.Constraint",
+      "memory.Memory",
+      "memory.listSupersedes.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.Bead",
+      "model.Markdown",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "success": "#/$defs/memory.listSupersedes.success",
+    "successClosure": [
+      "memory.MemorySummary",
+      "memory.listSupersedes.success",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "argumentsSchemaClosure": [
+      "core.ref__memory.Memory",
+      "memory.listSupersedes.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "successSchemaClosure": [
+      "memory.MemorySummary",
+      "memory.listSupersedes.success",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "installedId": "sys/packages/memory/supersedes"
+  },
+  "memory/listRequirements": {
+    "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+    "memberName": "listRequirements",
+    "transport": "Call",
+    "memberPointer": "/body/members/listRequirements",
+    "declaration": "memory.yaml#/operations/listRequirements",
+    "responseFormat": [
+      "json",
+      "markdown"
+    ],
+    "requestFormat": [
+      "json"
+    ],
+    "arguments": "#/$defs/memory.listRequirements.arguments",
+    "argumentsClosure": [
+      "core.ref__memory.Constraint",
+      "core.ref__memory.Memory",
+      "memory.Constraint",
+      "memory.Memory",
+      "memory.listRequirements.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.Bead",
+      "model.Markdown",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope",
+      "model.integer"
+    ],
+    "success": "#/$defs/memory.listRequirements.success",
+    "successClosure": [
+      "memory.MemorySummary",
+      "memory.listRequirements.success",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "argumentsSchemaClosure": [
+      "core.ref__memory.Constraint",
+      "memory.listRequirements.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope",
+      "model.integer"
+    ],
+    "successSchemaClosure": [
+      "memory.MemorySummary",
+      "memory.listRequirements.success",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "installedId": "sys/packages/memory/requirements"
+  },
+  "memory/listRequiredBy": {
+    "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+    "memberName": "listRequiredBy",
+    "transport": "Call",
+    "memberPointer": "/body/members/listRequiredBy",
+    "declaration": "memory.yaml#/operations/listRequiredBy",
+    "responseFormat": [
+      "json",
+      "markdown"
+    ],
+    "requestFormat": [
+      "json"
+    ],
+    "arguments": "#/$defs/memory.listRequiredBy.arguments",
+    "argumentsClosure": [
+      "core.ref__memory.Constraint",
+      "core.ref__memory.Memory",
+      "memory.Constraint",
+      "memory.Memory",
+      "memory.listRequiredBy.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.Bead",
+      "model.Markdown",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "success": "#/$defs/memory.listRequiredBy.success",
+    "successClosure": [
+      "memory.MemorySummary",
+      "memory.listRequiredBy.success",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "argumentsSchemaClosure": [
+      "core.ref__memory.Constraint",
+      "memory.listRequiredBy.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "successSchemaClosure": [
+      "memory.MemorySummary",
+      "memory.listRequiredBy.success",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "installedId": "sys/packages/memory/required-by"
+  },
+  "memory/getSubrequirements": {
+    "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+    "memberName": "getSubrequirements",
+    "transport": "Call",
+    "memberPointer": "/body/members/getSubrequirements",
+    "declaration": "memory.yaml#/operations/getSubrequirements",
+    "responseFormat": [
+      "json",
+      "markdown"
+    ],
+    "requestFormat": [
+      "json"
+    ],
+    "arguments": "#/$defs/memory.getSubrequirements.arguments",
+    "argumentsClosure": [
+      "core.ref__memory.Constraint",
+      "core.ref__memory.Memory",
+      "memory.Constraint",
+      "memory.Memory",
+      "memory.getSubrequirements.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.Bead",
+      "model.Markdown",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope",
+      "model.integer"
+    ],
+    "success": "#/$defs/memory.getSubrequirements.success",
+    "successClosure": [
+      "memory.MemorySummary",
+      "memory.getSubrequirements.success",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "argumentsSchemaClosure": [
+      "core.ref__memory.Constraint",
+      "memory.getSubrequirements.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope",
+      "model.integer"
+    ],
+    "successSchemaClosure": [
+      "memory.MemorySummary",
+      "memory.getSubrequirements.success",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "installedId": "sys/packages/memory/subrequirements"
+  },
+  "memory/getParent": {
+    "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+    "memberName": "getParent",
+    "transport": "Call",
+    "memberPointer": "/body/members/getParent",
+    "declaration": "memory.yaml#/operations/getParent",
+    "responseFormat": [
+      "json",
+      "markdown"
+    ],
+    "requestFormat": [
+      "json"
+    ],
+    "arguments": "#/$defs/memory.getParent.arguments",
+    "argumentsClosure": [
+      "core.ref__memory.Constraint",
+      "core.ref__memory.Memory",
+      "memory.Constraint",
+      "memory.Memory",
+      "memory.getParent.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.Bead",
+      "model.Markdown",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "success": "#/$defs/memory.getParent.success",
+    "successClosure": [
+      "memory.MemorySummary",
+      "memory.getParent.success",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "argumentsSchemaClosure": [
+      "core.ref__memory.Constraint",
+      "memory.getParent.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "successSchemaClosure": [
+      "memory.MemorySummary",
+      "memory.getParent.success",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "installedId": "sys/packages/memory/parent"
+  },
+  "memory/listConstraints": {
+    "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+    "memberName": "listConstraints",
+    "transport": "Call",
+    "memberPointer": "/body/members/listConstraints",
+    "declaration": "memory.yaml#/operations/listConstraints",
+    "responseFormat": [
+      "json",
+      "markdown"
+    ],
+    "requestFormat": [
+      "json"
+    ],
+    "arguments": "#/$defs/memory.listConstraints.arguments",
+    "argumentsClosure": [
+      "core.ref__model.Bead",
+      "memory.listConstraints.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.Bead",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "success": "#/$defs/memory.listConstraints.success",
+    "successClosure": [
+      "memory.MemorySummary",
+      "memory.listConstraints.success",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "argumentsSchemaClosure": [
+      "core.ref__model.Bead",
+      "memory.listConstraints.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "successSchemaClosure": [
+      "memory.MemorySummary",
+      "memory.listConstraints.success",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "installedId": "sys/packages/memory/constraints"
+  },
+  "memory/listSubjects": {
+    "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+    "memberName": "listSubjects",
+    "transport": "Call",
+    "memberPointer": "/body/members/listSubjects",
+    "declaration": "memory.yaml#/operations/listSubjects",
+    "responseFormat": [
+      "json",
+      "markdown"
+    ],
+    "requestFormat": [
+      "json"
+    ],
+    "arguments": "#/$defs/memory.listSubjects.arguments",
+    "argumentsClosure": [
+      "core.ref__memory.Constraint",
+      "core.ref__memory.Memory",
+      "memory.Constraint",
+      "memory.Memory",
+      "memory.listSubjects.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.Bead",
+      "model.Markdown",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "success": "#/$defs/memory.listSubjects.success",
+    "successClosure": [
+      "core.IdentityBasis",
+      "core.Principal",
+      "core.Provenance",
+      "core.StorageClass",
+      "core.Timestamp",
+      "core.rep__memory.__openBead",
+      "memory.__openBead",
+      "memory.listSubjects.success",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.BdpScope",
+      "model.Bead",
+      "model.Metadata",
+      "model.PathString",
+      "model.ResourceId",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "argumentsSchemaClosure": [
+      "core.ref__memory.Constraint",
+      "memory.listSubjects.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "successSchemaClosure": [
+      "core.IdentityBasis",
+      "core.Principal",
+      "core.Provenance",
+      "core.StorageClass",
+      "core.Timestamp",
+      "core.rep__memory.__openBead",
+      "memory.__openBead",
+      "memory.listSubjects.success",
+      "model.AbsoluteUri",
+      "model.Authority",
+      "model.BdpScope",
+      "model.Metadata",
+      "model.PathString",
+      "model.ResourceId",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "installedId": "sys/packages/memory/subjects"
+  },
+  "memory/remember": {
+    "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+    "memberName": "remember",
+    "transport": "Call",
+    "memberPointer": "/body/members/remember",
+    "declaration": "memory.yaml#/operations/remember",
+    "responseFormat": [
+      "json",
+      "markdown"
+    ],
+    "requestFormat": [
+      "json"
+    ],
+    "arguments": "#/$defs/memory.remember.arguments",
+    "argumentsClosure": [
+      "core.ref__memory.Constraint",
+      "core.ref__memory.Memory",
+      "memory.Constraint",
+      "memory.Memory",
+      "memory.remember.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.Bead",
+      "model.Markdown",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "success": "#/$defs/memory.remember.success",
+    "successClosure": [
+      "memory.MemoryView",
+      "memory.remember.success",
+      "model.Markdown"
+    ],
+    "argumentsSchemaClosure": [
+      "core.ref__memory.Memory",
+      "memory.remember.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.Markdown",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "successSchemaClosure": [
+      "memory.MemoryView",
+      "memory.remember.success",
+      "model.Markdown"
+    ],
+    "installedId": "sys/packages/memory/remember"
+  },
+  "memory/recall": {
+    "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+    "memberName": "recall",
+    "transport": "Call",
+    "memberPointer": "/body/members/recall",
+    "declaration": "memory.yaml#/operations/recall",
+    "responseFormat": [
+      "json",
+      "markdown"
+    ],
+    "requestFormat": [
+      "json"
+    ],
+    "arguments": "#/$defs/memory.recall.arguments",
+    "argumentsClosure": [
+      "core.ref__memory.Constraint",
+      "core.ref__memory.Memory",
+      "memory.Constraint",
+      "memory.Memory",
+      "memory.recall.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.Bead",
+      "model.Markdown",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "success": "#/$defs/memory.recall.success",
+    "successClosure": [
+      "memory.MemoryView",
+      "memory.recall.success",
+      "model.Markdown"
+    ],
+    "argumentsSchemaClosure": [
+      "core.ref__memory.Memory",
+      "memory.recall.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "successSchemaClosure": [
+      "memory.MemoryView",
+      "memory.recall.success",
+      "model.Markdown"
+    ],
+    "installedId": "sys/packages/memory/recall"
+  },
+  "memory/forget": {
+    "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+    "memberName": "forget",
+    "transport": "Call",
+    "memberPointer": "/body/members/forget",
+    "declaration": "memory.yaml#/operations/forget",
+    "responseFormat": [
+      "json",
+      "markdown"
+    ],
+    "requestFormat": [
+      "json"
+    ],
+    "arguments": "#/$defs/memory.forget.arguments",
+    "argumentsClosure": [
+      "core.ref__memory.Constraint",
+      "core.ref__memory.Memory",
+      "memory.Constraint",
+      "memory.Memory",
+      "memory.forget.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.Bead",
+      "model.Markdown",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "success": "#/$defs/memory.forget.success",
+    "successClosure": [
+      "memory.forget.success",
+      "model.Rev"
+    ],
+    "argumentsSchemaClosure": [
+      "core.ref__memory.Memory",
+      "memory.forget.arguments",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "successSchemaClosure": [
+      "memory.forget.success",
+      "model.Rev"
+    ],
+    "installedId": "sys/packages/memory/forget"
+  },
+  "memory/memories": {
+    "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+    "memberName": "memories",
+    "transport": "Call",
+    "memberPointer": "/body/members/memories",
+    "declaration": "memory.yaml#/operations/memories",
+    "responseFormat": [
+      "json",
+      "markdown"
+    ],
+    "requestFormat": [
+      "json"
+    ],
+    "arguments": "#/$defs/memory.memories.arguments",
+    "argumentsClosure": [
+      "memory.memories.arguments"
+    ],
+    "success": "#/$defs/memory.memories.success",
+    "successClosure": [
+      "memory.MemorySummary",
+      "memory.memories.success",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "argumentsSchemaClosure": [
+      "memory.memories.arguments"
+    ],
+    "successSchemaClosure": [
+      "memory.MemorySummary",
+      "memory.memories.success",
+      "model.AbsoluteUri",
+      "model.BdpScope",
+      "model.ResourceId",
+      "model.ResourceRef",
+      "model.Rev",
+      "model.Scope"
+    ],
+    "installedId": "sys/packages/memory/memories"
+  }
+}

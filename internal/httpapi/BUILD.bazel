@@ -65,6 +65,18 @@ go_library(
         "update.go",
         "wire_revision.go",
     ],
+    embedsrcs = [
+        "rc7/closure.json",
+        "rc7/core.yaml",
+        "rc7/manifest.json",
+        "rc7/memory.members.json",
+        "rc7/memory.yaml",
+        "rc7/model.yaml",
+        "rc7/operations.json",
+        "rc7/schema-refs.json",
+        "rc7/set1.schema.json",
+        "rc7/stdlib.yaml",
+    ],
     importpath = "github.com/steveyegge/beads/internal/httpapi",
     visibility = ["//:__subpackages__"],
     deps = [

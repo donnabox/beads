@@ -139,6 +139,9 @@ func (s *Server) bdpGenericWrite(r *http.Request, c *bdpPkgCall, actor string) (
 				return nil, err
 			}
 		}
+		if len(s.cfg.memoryOps) > 0 && ws.MatchesType(b.TypeRef, s.cfg.memoryOps[0].base, false) && b.Body["supersededBy"] != nil {
+			return nil, bdpInvalid("body", "use supersedeMemory")
+		}
 		created, err := ws.Insert(r.Context(), actor, b)
 		if err != nil {
 			return nil, genericWriteError(err)
@@ -156,7 +159,7 @@ func (s *Server) bdpGenericWrite(r *http.Request, c *bdpPkgCall, actor string) (
 	if target.Rev != "" || !target.local(c.base) {
 		return nil, bdpInvalid("target", "expected local unpinned ID")
 	}
-	before, err := ws.Read(r.Context(), target.ID, "")
+	before, err := ws.ReadForWrite(r.Context(), target.ID)
 	if err != nil {
 		return nil, genericWriteError(err)
 	}
@@ -177,6 +180,9 @@ func (s *Server) bdpGenericWrite(r *http.Request, c *bdpPkgCall, actor string) (
 		}
 	}
 	if deleting {
+		if len(s.cfg.memoryOps) > 0 && ws.MatchesType(before.TypeRef, s.cfg.memoryOps[0].base, false) {
+			return nil, bdpFail("capability-not-supported", "Memory retirement not installed")
+		}
 		var preview bool
 		if err := c.decode("dryRun", &preview); err != nil {
 			return nil, err
@@ -214,8 +220,108 @@ func (s *Server) bdpGenericWrite(r *http.Request, c *bdpPkgCall, actor string) (
 	}
 	// Fence against the complete snapshot used for guard evaluation and return
 	// precisely the state verified inside the write transaction.
+	if len(s.cfg.memoryOps) > 0 && (ws.MatchesType(before.TypeRef, s.cfg.memoryOps[0].base, false) || ws.MatchesType(after.TypeRef, s.cfg.memoryOps[0].base, false)) && (string(before.Body["supersededBy"]) != string(after.Body["supersededBy"]) || before.TypeRef != after.TypeRef) {
+		return nil, bdpInvalid("body", "cannot retype or edit managed succession")
+	}
 	if err := ws.ReplaceAs(r.Context(), actor, before, before.TypeRef, after.TypeRef, after.Body, after.Metadata); err != nil {
 		return nil, genericWriteError(err)
 	}
 	return bdpGenericResource(after)
+}
+
+func (s *Server) memoryCall(op memoryOp) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		req, ok := s.bdpReadCallRequest(w, r, maxBDPCallBodyBytes)
+		if !ok {
+			return
+		}
+		raw, err := json.Marshal(req.Arguments)
+		if err != nil || op.args(raw) != nil {
+			s.failBDP(w, r, "invalid-parameter", "invalid Memory arguments")
+			return
+		}
+		if req.IdempotencyKey != "" {
+			s.failBDPUnsupported(w, r, "keyed requests unavailable")
+			return
+		}
+		if bdpCollectionFormat(r.Header.Values("Accept"), "application/json") == "" {
+			s.failBDP(w, r, "not-acceptable", "Memory Calls offer JSON")
+			return
+		}
+		refs := map[string]string{}
+		for _, name := range []string{"old", "new", "root"} {
+			if data, ok := req.Arguments[name]; ok {
+				var ref bdpRef
+				if json.Unmarshal(data, &ref) != nil || ref.ID == "" || ref.Rev != "" || !ref.local(bdpBase(r)) {
+					s.failBDP(w, r, "invalid-parameter", "expected a local floating reference")
+					return
+				}
+				refs[name] = ref.ID
+			}
+		}
+		depth := 256
+		if data, ok := req.Arguments["depth"]; ok {
+			if json.Unmarshal(data, &depth) != nil || depth < 0 || depth > 256 {
+				s.failBDP(w, r, "invalid-parameter", "unsupported depth")
+				return
+			}
+		}
+		ws := s.cfg.GenericReads
+		var value any
+		if op.name == "supersedeMemory" {
+			actor, actorErr := bdpActorOr(req.attach(r), "bdp")
+			if actorErr != nil {
+				s.bdpWriteProblem(w, r, actorErr)
+				return
+			}
+			var b bdpbead.Bead
+			b, err = ws.SupersedeMemory(r.Context(), op.base, actor, refs["old"], refs["new"], 256)
+			if err == nil {
+				value, err = bdpGenericResource(b)
+			} else if errors.Is(err, bdpbead.ErrCycle) || errors.Is(err, bdpbead.ErrExistingSuccessor) || errors.Is(err, bdpbead.ErrEndpoint) {
+				code, _ := json.Marshal(err.Error())
+				if op.failure(code) == nil {
+					callID := bdpNewCallID()
+					cause := req.CausedBy
+					if cause == "" {
+						cause = callID
+					}
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusConflict)
+					_ = json.NewEncoder(w).Encode(bdpReply{CallID: callID, Cause: cause, Outcome: bdpFailure{Kind: "failure", Error: code}})
+					return
+				}
+			}
+		} else {
+			var rows []bdpbead.Bead
+			if op.name == "listSupersedes" {
+				rows, err = ws.Supersedes(r.Context(), op.base, refs["root"])
+			} else {
+				rows, err = ws.SuccessorChain(r.Context(), op.base, refs["root"], 256)
+				if len(rows) > depth {
+					rows = rows[:depth]
+				}
+			}
+			result := make([]map[string]any, 0, len(rows))
+			for _, b := range rows {
+				row := map[string]any{"ref": bdpRef{ID: b.ID}}
+				for _, k := range []string{"title", "status"} {
+					if data, ok := b.Body[k]; ok {
+						row[k] = data
+					}
+				}
+				result = append(result, row)
+			}
+			value = result
+		}
+		if err == nil {
+			raw, marshalErr := json.Marshal(value)
+			if marshalErr != nil || op.success(raw) != nil {
+				err = bdpFail("temporarily-unavailable", "invalid Memory result")
+			}
+		} else {
+			err = bdpFail("temporarily-unavailable", "Memory traversal unavailable")
+		}
+		s.bdpAnswer(w, r, req, value, err)
+	}
 }

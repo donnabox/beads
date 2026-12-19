@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"crypto/sha256"
+	"embed"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -22,6 +23,8 @@ type genericDocument struct {
 		Abstract   bool
 		Refines    string
 		Title      string `yaml:"titleProperty"`
+		NewTitle   string `yaml:"title"`
+		NewBody    string `yaml:"body"`
 		Body       string `yaml:"bodyProperty"`
 		Properties map[string]struct {
 			Type, Access       string
@@ -94,6 +97,10 @@ func LoadGenericRegistry(root fs.FS, pin string, prior *bdpbead.Registry) (*bdpb
 			}
 		}
 		for name, decl := range doc.Types {
+			if pin == memoryPin {
+				decl.Title = decl.NewTitle
+				decl.Body = decl.NewBody
+			}
 			d := bdpbead.Definition{TypeRef: bdpbead.TypeRef{Authority: doc.Authority, Type: name}, Closure: pin, Abstract: decl.Abstract, TitleProperty: decl.Title, BodyProperty: decl.Body}
 			if decl.Refines != "" {
 				d.Parent = bdpbead.TypeRef{Authority: doc.Authority, Type: decl.Refines}
@@ -105,7 +112,7 @@ func LoadGenericRegistry(root fs.FS, pin string, prior *bdpbead.Registry) (*bdpb
 				}
 			}
 			for field, p := range decl.Properties {
-				d.Fields = append(d.Fields, bdpbead.Field{Name: field, Text: p.Type == "string" || p.Type == "Markdown" || p.Type == "model.Markdown", Stored: p.Access != "computed", Required: !p.Optional, Nullable: p.Nullable})
+				d.Fields = append(d.Fields, bdpbead.Field{Name: field, Declaration: p.Type, Text: p.Type == "string" || p.Type == "Markdown" || p.Type == "model.Markdown", Stored: p.Access != "computed", Required: !p.Optional, Nullable: p.Nullable})
 			}
 			validate := validators[pkg+"."+name]
 			if validate == nil {
@@ -140,4 +147,111 @@ func LoadGenericRegistry(root fs.FS, pin string, prior *bdpbead.Registry) (*bdpb
 		return nil, err
 	}
 	return registry.Bind(addresses, prefixes)
+}
+
+// Only the reviewed offline fixture enables the staged Memory operations.
+const memoryPin = "b6d4645c377851429aadc8a3ada26105e86f304165af2dc92900df475e2b79b3"
+
+type memoryOp struct {
+	name, id               string
+	base                   bdpbead.TypeRef
+	member                 json.RawMessage
+	args, success, failure func([]byte) error
+}
+
+func (c *Config) InstallMemory(root fs.FS, pin string, writable bool) error {
+	if pin != memoryPin {
+		return nil
+	}
+	read := func(name, hash string) ([]byte, error) {
+		raw, err := fs.ReadFile(root, name)
+		if err != nil {
+			return nil, err
+		}
+		if fmt.Sprintf("%x", sha256.Sum256(raw)) != hash {
+			return nil, fmt.Errorf("invalid digest for %s", name)
+		}
+		return raw, nil
+	}
+	raw, err := read("manifest.json", pin)
+	if err != nil {
+		return err
+	}
+	var manifest struct{ SHA256, Authorities map[string]string }
+	if err = json.Unmarshal(raw, &manifest); err != nil {
+		return err
+	}
+	raw, err = read("memory.members.json", manifest.SHA256["memory.members.json"])
+	if err != nil {
+		return err
+	}
+	var members []json.RawMessage
+	if err = json.Unmarshal(raw, &members); err != nil {
+		return err
+	}
+	raw, err = read("operations.json", manifest.SHA256["operations.json"])
+	if err != nil {
+		return err
+	}
+	var ops map[string]struct{ MemberName, InstalledID, PackageAuthority, Arguments, Success, Failure, Transport string }
+	if err = json.Unmarshal(raw, &ops); err != nil {
+		return err
+	}
+	raw, err = read("set1.schema.json", manifest.SHA256["set1.schema.json"])
+	if err != nil {
+		return err
+	}
+	validators, err := bdpcatalog.BodyValidators(raw)
+	if err != nil {
+		return err
+	}
+	var pkg struct {
+		Body struct {
+			Members map[string]struct{ ID string }
+		}
+	}
+	if len(members) == 0 || json.Unmarshal(members[0], &pkg) != nil {
+		return fmt.Errorf("missing Memory package")
+	}
+	base := bdpbead.TypeRef{Authority: manifest.Authorities["memory"], Type: "Memory"}
+	var installed []memoryOp
+	for _, name := range []string{"getSuccessorChain", "listSupersedes", "supersedeMemory"} {
+		if !writable && name == "supersedeMemory" {
+			continue
+		}
+		op := ops["memory/"+name]
+		id := pkg.Body.Members[name].ID
+		if op.InstalledID != id || id == "" || op.MemberName != name || op.PackageAuthority != base.Authority || op.Transport != "Call" {
+			return fmt.Errorf("invalid binding %s", name)
+		}
+		m := memoryOp{name: name, id: id, base: base, args: validators[strings.TrimPrefix(op.Arguments, "#/$defs/")], success: validators[strings.TrimPrefix(op.Success, "#/$defs/")], failure: validators[strings.TrimPrefix(op.Failure, "#/$defs/")]}
+		for _, entry := range members {
+			var d struct {
+				ID   struct{ ID string }
+				Type string
+				Body struct{ MemberName, PackageAuthority string }
+			}
+			if err = json.Unmarshal(entry, &d); err != nil {
+				return err
+			}
+			if d.ID.ID == id && d.Type == "Operation" && d.Body.MemberName == name && d.Body.PackageAuthority == base.Authority {
+				m.member = entry
+			}
+		}
+		if m.member == nil || m.args == nil || m.success == nil || name == "supersedeMemory" && m.failure == nil {
+			return fmt.Errorf("incomplete Memory operation %s", name)
+		}
+		installed = append(installed, m)
+	}
+	c.memoryOps = installed
+	return nil
+}
+
+//go:embed rc7/*.json rc7/*.yaml
+var rc7Files embed.FS
+
+// RC7Snapshot returns the offline bundle packaged with this build.
+func RC7Snapshot() (fs.FS, string, error) {
+	files, err := fs.Sub(rc7Files, "rc7")
+	return files, memoryPin, err
 }
