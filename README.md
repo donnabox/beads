@@ -90,6 +90,77 @@ that a duration is unsigned and counts back from now (`updated>7d` means
 updated in the last 7 days). Any other input that starts with a dashed date
 (`2025-1-15`, `01-15-2025`, `2025-01-15 10:00 PM`) is rejected.
 
+## Named services (experimental)
+
+Use a personal name for a service without running `bd init`. Names and the
+default live in your user-level bd config. Registering a name leaves your
+workspace, Dolt remotes and federation peers alone.
+
+```sh
+bd remote add east https://east.example.com/v-bdp
+bd connect https://west.example.com/v-bdp --name west --default
+bd remote list
+bd remote show east
+bd -R east --help
+bd show //east/id1@r7
+bd -R east show id1 --output-mode json
+bd remote east show id1    # if east projects a show command
+bd remote default east
+bd remote remove west
+bd remote default --clear
+```
+
+`remote add` is offline. Use `bd remote add NAME URL --default` to register
+a name and set the fallback together. First use verifies the endpoint and remembers the
+protocol. Supply `--protocol bdp` or `--protocol v0` to choose one explicitly.
+`connect URL --name NAME` verifies before saving a new name. Add `--default`
+to use it where no workspace is selected. Plain `connect URL` still attaches
+the current workspace.
+
+To use built-in commands against an existing workspace or live Dolt database,
+register a direct address. Use an absolute workspace path and an explicit SQL
+port. Keep passwords out of URLs.
+
+```sh
+bd remote add work workspace:///Users/me/project
+bd remote add sql dolt://127.0.0.1:13307/tasks
+bd -R work list
+bd remote sql show tasks-123
+bd show //work/local-456
+```
+
+These names select live data. Writes affect that workspace or database.
+Direct addresses stay local to the client and cannot be passed as BDP scope
+URLs. Dolt sync destinations such as `file://` remain under `bd dolt remote`.
+
+When a BDP service advertises Core list without issue-type filtering,
+plain `bd list` returns its unfiltered inventory. Explicit filters still
+require service support. A missing pinned revision fails the read without
+retrying against the current version.
+
+Set `BD_REMOTE` to a saved name to route built-in commands for a script or
+shell session. For example, `BD_REMOTE=west bd list` uses west for one command
+without changing the directory connection or user default. A qualified
+`//NAME/ID` selects that read. Explicit selectors such as `-R` or `-C` take
+precedence over `BD_REMOTE`, which in turn wins over workspace environment
+settings, directory discovery and the user fallback. An unknown name stops
+the command. Use `unset BD_REMOTE` to resume normal discovery.
+
+For BDP, `bd -R NAME …` and `bd --remote NAME …` are shortcuts for
+`bd remote NAME …`, including projected help. For v0, `-R` selects the
+endpoint for a built-in command. Relative IDs belong to the selected service.
+In `bd show //east/id1 //west/id2@r7` each prefix selects just that read.
+In other projected reference arguments, `//NAME/ID` supplies a scope URL
+without changing where the operation runs. Projected commands support
+`--output-mode text|json|raw|markdown`. For multiple qualified reads,
+JSON and raw output are arrays in operand order. The client handles its
+global flags locally. For example, if the service declares an operation
+parameter named `actor`, use `--param-actor` for that parameter and
+`--actor` for the client actor.
+Use `bd remote default` to inspect the fallback. Use `bd remote remove NAME --force`
+to remove the current default and clear the fallback in one step. Removing a
+name leaves the service and its data intact. Existing clone and sync flags retain their own meanings.
+
 ## 🔗 Hierarchy & Workflow
 
 Beads supports hierarchical IDs for epics:

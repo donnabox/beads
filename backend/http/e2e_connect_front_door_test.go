@@ -1474,6 +1474,12 @@ func (m *frontDoorMatrix) runCase(t *testing.T, r frontDoorRun) []string {
 			if c.ExpectStdout != "" && !regexp.MustCompile(c.ExpectStdout).MatchString(sr.stdout) {
 				failf("served stdout does not match expect_stdout %q: %s", c.ExpectStdout, sr)
 			}
+			if m.asdesired != "" && (c.ID == "dep-bare" || c.ID == "mol-wisp") {
+				// These invocations print help. Only the applicable globals
+				// and their column padding differ between BDP and local.
+				sr.stdout = frontDoorHelp(t, sr.stdout, true)
+				lr.stdout = frontDoorHelp(t, lr.stdout, false)
+			}
 			if d := frontDoorCompare(c, sr.stdout, lr.stdout); d != "" {
 				failf("output parity with the embedded twin (%s): %s", c.compareMode(), d)
 			}
@@ -1770,6 +1776,39 @@ var frontDoorDeadlineKeys = map[string]bool{"defer_until": true, "due_at": true}
 // <zero-ts> for the zero time a shallow row carries instead of a real stamp.
 func frontDoorScrubTimes(s string) string {
 	return frontDoorTimestamp.ReplaceAllString(frontDoorZeroTimestamp.ReplaceAllString(s, "<zero-ts>"), "<ts>")
+}
+
+// frontDoorHelp compares all command text and the exact shared flag rows.
+// Only the embedded twin may have additional global flags.
+func frontDoorHelp(t *testing.T, help string, served bool) string {
+	t.Helper()
+	const header = "\nGlobal Flags:\n"
+	before, rest, ok := strings.Cut(help, header)
+	if !ok {
+		t.Fatalf("missing global flags in %s", help)
+	}
+	flags, tail, _ := strings.Cut(rest, "\n\n")
+	const want = "--actor --directory --json --no-color --quiet --readonly --remote --verbose"
+	var names, rows []string
+	for _, row := range strings.Split(strings.TrimSpace(flags), "\n") {
+		fields := strings.Fields(row)
+		if len(fields) == 0 {
+			t.Fatal("empty global flag")
+		}
+		name := fields[0]
+		if strings.HasSuffix(name, ",") && len(fields) > 1 {
+			name = fields[1]
+		}
+		if !served && !strings.Contains(" "+want+" ", " "+name+" ") {
+			continue
+		}
+		names = append(names, name)
+		rows = append(rows, strings.Join(fields, " "))
+	}
+	if got := strings.Join(names, " "); got != want {
+		t.Fatalf("served=%t global flags %q, want %q", served, got, want)
+	}
+	return before + header + strings.Join(rows, "\n") + "\n\n" + tail
 }
 
 // frontDoorCompareErr falsifies the works comparator: parity must see a

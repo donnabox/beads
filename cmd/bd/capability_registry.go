@@ -604,7 +604,7 @@ var proxyPermittedPaths = []string{
 }
 
 func init() {
-	proxyPermittedPaths = append(proxyPermittedPaths, "package", "operations")
+	proxyPermittedPaths = append(proxyPermittedPaths, "package", "operations", "remote", "remote add", "remote list", "remote show", "remote remove", "remote default")
 	if asdesiredEnabled() {
 		proxyPermittedPaths = append(proxyPermittedPaths, "reflected")
 	}
