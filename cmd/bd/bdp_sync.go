@@ -182,7 +182,7 @@ type ossTrackerRequest func(context.Context) (any, error)
 
 func ossTrackerReads(snapshot func(context.Context, ossTrackerQuery) (any, error)) map[string]func(context.Context) (any, error) {
 	reads := map[string]func(context.Context) (any, error){}
-	for _, p := range splitCSV(os.Getenv("BD_EXPERIMENTAL_OSS_TRACKERS")) {
+	for _, p := range splitCSV(config.PrivateGetenv("BD_EXPERIMENTAL_OSS_TRACKERS")) {
 		verbs, ok := map[string][]string{"ado": {"status", "projects"}, "github": {"status", "repos"}, "gitlab": {"status", "projects"}, "jira": {"status"}, "linear": {"status", "teams"}, "notion": {"status"}}[p]
 		if !ok {
 			continue

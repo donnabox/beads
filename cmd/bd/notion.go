@@ -104,7 +104,7 @@ var notionInitCmd = &cobra.Command{
 	Short:         "Create a dedicated Beads database in Notion",
 	SilenceUsage:  true,
 	SilenceErrors: true,
-	RunE:          runNotionInit,
+	RunE:          ossTrackerRoute(runNotionInit),
 }
 
 var notionConnectCmd = &cobra.Command{
@@ -112,7 +112,7 @@ var notionConnectCmd = &cobra.Command{
 	Short:         "Connect bd to an existing Notion database or data source",
 	SilenceUsage:  true,
 	SilenceErrors: true,
-	RunE:          runNotionConnect,
+	RunE:          ossTrackerRoute(runNotionConnect),
 }
 
 var notionSyncCmd = &cobra.Command{
@@ -122,7 +122,7 @@ var notionSyncCmd = &cobra.Command{
 		"By default this performs bidirectional sync. Use --pull or --push to limit direction.",
 	SilenceUsage:  true,
 	SilenceErrors: true,
-	RunE:          runNotionSync,
+	RunE:          ossTrackerRoute(runNotionSync),
 }
 
 func init() {

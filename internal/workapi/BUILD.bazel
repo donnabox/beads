@@ -11,6 +11,7 @@ go_library(
         "list.go",
         "list_comments.go",
         "metadata.go",
+        "oss_workflow.go",
         "page.go",
         "query.go",
         "ready.go",

@@ -211,6 +211,7 @@
         "status"
       ]
     },
+    "oss_integer": {"$ref":"#/$defs/beads-oss.Integer"},
     "oss_priority": {
       "$ref": "#/$defs/beads-oss.Integer"
     },
@@ -2998,6 +2999,3769 @@
       "required": [
         "epicId"
       ],
+      "additionalProperties": false
+    },
+    "beads-oss.config.setMany.success": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/beads-oss.Setting"
+      }
+    },
+    "beads-oss.Setting": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        },
+        "location": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "value",
+        "location"
+      ]
+    },
+    "oss_config_setMany_success": {
+      "$ref": "#/$defs/beads-oss.config.setMany.success"
+    },
+    "Args_config/setMany": {
+      "type": "object",
+      "properties": {
+        "pairs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "pairs"
+      ],
+      "additionalProperties": false
+    },
+    "beads-oss.branch.success": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/beads-oss.BranchList"
+        },
+        {
+          "$ref": "#/$defs/beads-oss.NewBranch"
+        }
+      ]
+    },
+    "beads-oss.BranchList": {
+      "type": "object",
+      "properties": {
+        "current": {
+          "type": "string"
+        },
+        "branches": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "current",
+        "branches"
+      ]
+    },
+    "beads-oss.NewBranch": {
+      "type": "object",
+      "properties": {
+        "created": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "created"
+      ]
+    },
+    "oss_branch_success": {
+      "$ref": "#/$defs/beads-oss.branch.success"
+    },
+    "Args_branch": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.admin.cleanup.success": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/beads-oss.Cleanup"
+        },
+        {
+          "$ref": "#/$defs/beads-oss.CleanupPreview"
+        }
+      ]
+    },
+    "beads-oss.Cleanup": {
+      "type": "object",
+      "properties": {
+        "deleted_count": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "message": {
+          "type": "string"
+        },
+        "retention_required": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        }
+      },
+      "additionalProperties": {},
+      "required": [
+        "deleted_count"
+      ]
+    },
+    "beads-oss.CleanupPreview": {
+      "type": "object",
+      "properties": {
+        "preview": {
+          "type": "boolean"
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "issue_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "cascade": {
+          "type": "boolean"
+        },
+        "would_delete": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "would_delete_ids": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": {},
+      "required": [
+        "preview",
+        "dry_run",
+        "issue_ids",
+        "cascade"
+      ]
+    },
+    "oss_admin_cleanup_success": {
+      "$ref": "#/$defs/beads-oss.admin.cleanup.success"
+    },
+    "Args_admin/cleanup": {
+      "type": "object",
+      "properties": {
+        "cascade": {
+          "type": "boolean"
+        },
+        "dryRun": {
+          "type": "boolean"
+        },
+        "ephemeral": {
+          "type": "boolean"
+        },
+        "force": {
+          "type": "boolean"
+        },
+        "olderThan": {
+          "$ref": "#/$defs/beads-oss.Integer"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.admin.compact.success": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/beads-oss.CompactionCandidates"
+        },
+        {
+          "$ref": "#/$defs/beads-oss.CompactionStats"
+        },
+        {
+          "$ref": "#/$defs/beads-oss.CompactionDone"
+        },
+        {
+          "$ref": "#/$defs/beads-oss.CompactionEmpty"
+        },
+        {
+          "$ref": "#/$defs/beads-oss.HistoryPreview"
+        },
+        {
+          "$ref": "#/$defs/beads-oss.HistoryRewrite"
+        }
+      ]
+    },
+    "beads-oss.CompactionCandidates": {
+      "type": "object",
+      "properties": {
+        "candidates": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/beads-oss.CompactCandidate"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "summary": {
+          "$ref": "#/$defs/beads-oss.CandidateSummary"
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "tier": {
+          "$ref": "#/$defs/beads-oss.Integer"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "candidates",
+        "summary"
+      ]
+    },
+    "beads-oss.CompactCandidate": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": {},
+      "required": [
+        "id",
+        "title"
+      ]
+    },
+    "beads-oss.CandidateSummary": {
+      "type": "object",
+      "properties": {
+        "total_candidates": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "total_content_bytes": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        }
+      },
+      "additionalProperties": {},
+      "required": [
+        "total_candidates",
+        "total_content_bytes"
+      ]
+    },
+    "beads-oss.CompactionStats": {
+      "type": "object",
+      "properties": {
+        "tier1": {
+          "$ref": "#/$defs/beads-oss.CompactionTier"
+        },
+        "tier2": {
+          "$ref": "#/$defs/beads-oss.CompactionTier"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "tier1",
+        "tier2"
+      ]
+    },
+    "beads-oss.CompactionTier": {
+      "type": "object",
+      "properties": {
+        "candidates": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "total_size": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "implemented": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "candidates",
+        "total_size"
+      ]
+    },
+    "beads-oss.CompactionDone": {
+      "type": "object",
+      "properties": {
+        "success": {
+          "type": "boolean"
+        },
+        "tier": {
+          "$ref": "#/$defs/beads-oss.Integer"
+        },
+        "issue_id": {
+          "type": "string"
+        },
+        "saved_bytes": {
+          "$ref": "#/$defs/beads-oss.Integer"
+        }
+      },
+      "additionalProperties": {},
+      "required": [
+        "success"
+      ]
+    },
+    "beads-oss.CompactionEmpty": {
+      "type": "object",
+      "properties": {
+        "message": {
+          "type": "string"
+        },
+        "count": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "message",
+        "count"
+      ]
+    },
+    "beads-oss.HistoryPreview": {
+      "type": "object",
+      "properties": {
+        "dry_run": {
+          "const": true
+        }
+      },
+      "additionalProperties": {},
+      "required": [
+        "dry_run"
+      ]
+    },
+    "beads-oss.HistoryRewrite": {
+      "type": "object",
+      "properties": {
+        "success": {
+          "type": "boolean"
+        },
+        "commits_before": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "commits_after": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": {},
+      "required": [
+        "success"
+      ]
+    },
+    "oss_admin_compact_success": {
+      "$ref": "#/$defs/beads-oss.admin.compact.success"
+    },
+    "Args_admin/compact": {
+      "type": "object",
+      "properties": {
+        "actor": {
+          "type": "string"
+        },
+        "all": {
+          "type": "boolean"
+        },
+        "analyze": {
+          "type": "boolean"
+        },
+        "apply": {
+          "type": "boolean"
+        },
+        "auto": {
+          "type": "boolean"
+        },
+        "batchSize": {
+          "$ref": "#/$defs/beads-oss.Integer"
+        },
+        "dolt": {
+          "type": "boolean"
+        },
+        "dryRun": {
+          "type": "boolean"
+        },
+        "force": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "limit": {
+          "$ref": "#/$defs/beads-oss.Integer"
+        },
+        "stats": {
+          "type": "boolean"
+        },
+        "summaryText": {
+          "type": "string"
+        },
+        "tier": {
+          "$ref": "#/$defs/beads-oss.Integer"
+        },
+        "workers": {
+          "$ref": "#/$defs/beads-oss.Integer"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.backup.init.success": {
+      "$ref": "#/$defs/beads-oss.BackupDestination"
+    },
+    "beads-oss.BackupDestination": {
+      "type": "object",
+      "properties": {
+        "backup_url": {
+          "type": "string"
+        },
+        "backup_name": {
+          "type": "string"
+        },
+        "initialized": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "backup_url",
+        "backup_name",
+        "initialized"
+      ]
+    },
+    "oss_backup_init_success": {
+      "$ref": "#/$defs/beads-oss.backup.init.success"
+    },
+    "Args_backup/init": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "beads-oss.backup.remove.success": {
+      "$ref": "#/$defs/beads-oss.BackupRemoved"
+    },
+    "beads-oss.BackupRemoved": {
+      "type": "object",
+      "properties": {
+        "removed": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "removed"
+      ]
+    },
+    "oss_backup_remove_success": {
+      "$ref": "#/$defs/beads-oss.backup.remove.success"
+    },
+    "Args_backup/remove": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.backup.restore.success": {
+      "$ref": "#/$defs/beads-oss.BackupRestore"
+    },
+    "beads-oss.BackupRestore": {
+      "type": "object",
+      "properties": {
+        "restored": {
+          "type": "boolean"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "restored",
+        "source"
+      ]
+    },
+    "oss_backup_restore_success": {
+      "$ref": "#/$defs/beads-oss.backup.restore.success"
+    },
+    "Args_backup/restore": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "force": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.backup.sync.success": {
+      "$ref": "#/$defs/beads-oss.BackupSync"
+    },
+    "beads-oss.BackupSync": {
+      "type": "object",
+      "properties": {
+        "synced": {
+          "type": "boolean"
+        },
+        "duration": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "synced",
+        "duration"
+      ]
+    },
+    "oss_backup_sync_success": {
+      "$ref": "#/$defs/beads-oss.backup.sync.success"
+    },
+    "Args_backup/sync": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.compact.success": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/beads-oss.HistoryPreview"
+        },
+        {
+          "$ref": "#/$defs/beads-oss.HistoryRewrite"
+        }
+      ]
+    },
+    "oss_compact_success": {
+      "$ref": "#/$defs/beads-oss.compact.success"
+    },
+    "Args_compact": {
+      "type": "object",
+      "properties": {
+        "days": {
+          "$ref": "#/$defs/beads-oss.Integer"
+        },
+        "dryRun": {
+          "type": "boolean"
+        },
+        "force": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.conflicts.resolve.success": {
+      "$ref": "#/$defs/beads-oss.Resolution"
+    },
+    "beads-oss.Resolution": {
+      "type": "object",
+      "properties": {
+        "remaining": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "committed": {
+          "type": "boolean"
+        },
+        "resolved": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "strategy": {
+          "type": "string"
+        },
+        "merging": {
+          "type": "boolean"
+        },
+        "blockers": {
+          "$ref": "#/$defs/beads-oss.MergeBlockers"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "remaining",
+        "committed",
+        "blockers"
+      ]
+    },
+    "oss_conflicts_resolve_success": {
+      "$ref": "#/$defs/beads-oss.conflicts.resolve.success"
+    },
+    "Args_conflicts/resolve": {
+      "type": "object",
+      "properties": {
+        "issueIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "all": {
+          "type": "boolean"
+        },
+        "conclude": {
+          "type": "boolean"
+        },
+        "noCommit": {
+          "type": "boolean"
+        },
+        "ours": {
+          "type": "boolean"
+        },
+        "strategy": {
+          "type": "string"
+        },
+        "table": {
+          "type": "string"
+        },
+        "theirs": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.dolt.commit.success": {
+      "type": "boolean"
+    },
+    "oss_dolt_commit_success": {
+      "$ref": "#/$defs/beads-oss.dolt.commit.success"
+    },
+    "Args_dolt/commit": {
+      "type": "object",
+      "properties": {
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.dolt.pull.success": {
+      "$ref": "#/$defs/beads-oss.DoltTransfer"
+    },
+    "beads-oss.DoltTransfer": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "status"
+      ]
+    },
+    "oss_dolt_pull_success": {
+      "$ref": "#/$defs/beads-oss.dolt.pull.success"
+    },
+    "Args_dolt/pull": {
+      "type": "object",
+      "properties": {
+        "remote": {
+          "type": "string"
+        },
+        "strategy": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.dolt.push.success": {
+      "$ref": "#/$defs/beads-oss.DoltTransfer"
+    },
+    "oss_dolt_push_success": {
+      "$ref": "#/$defs/beads-oss.dolt.push.success"
+    },
+    "Args_dolt/push": {
+      "type": "object",
+      "properties": {
+        "force": {
+          "type": "boolean"
+        },
+        "noAdopt": {
+          "type": "boolean"
+        },
+        "remote": {
+          "type": "string"
+        },
+        "yes": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.dolt.remote.add.success": {
+      "$ref": "#/$defs/beads-oss.RemoteAdded"
+    },
+    "beads-oss.RemoteAdded": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "url"
+      ]
+    },
+    "oss_dolt_remote_add_success": {
+      "$ref": "#/$defs/beads-oss.dolt.remote.add.success"
+    },
+    "Args_dolt/remote/add": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "allowGitOrigin": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "url"
+      ],
+      "additionalProperties": false
+    },
+    "beads-oss.dolt.remote.remove.success": {
+      "$ref": "#/$defs/beads-oss.RemoteRemoved"
+    },
+    "beads-oss.RemoteRemoved": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "removed": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "removed"
+      ]
+    },
+    "oss_dolt_remote_remove_success": {
+      "$ref": "#/$defs/beads-oss.dolt.remote.remove.success"
+    },
+    "Args_dolt/remote/remove": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "beads-oss.events.prune.success": {
+      "$ref": "#/$defs/beads-oss.PrunedEvents"
+    },
+    "beads-oss.PrunedEvents": {
+      "type": "object",
+      "properties": {
+        "pruned": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "pruned"
+      ]
+    },
+    "oss_events_prune_success": {
+      "$ref": "#/$defs/beads-oss.events.prune.success"
+    },
+    "Args_events/prune": {
+      "type": "object",
+      "properties": {
+        "before": {
+          "$ref": "#/$defs/beads-oss.Integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "before"
+      ],
+      "additionalProperties": false
+    },
+    "beads-oss.federation.addPeer.success": {
+      "$ref": "#/$defs/beads-oss.PeerAdded"
+    },
+    "beads-oss.PeerAdded": {
+      "type": "object",
+      "properties": {
+        "added": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "has_auth": {
+          "type": "boolean"
+        },
+        "sovereignty": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "added",
+        "url",
+        "has_auth",
+        "sovereignty"
+      ]
+    },
+    "oss_federation_addPeer_success": {
+      "$ref": "#/$defs/beads-oss.federation.addPeer.success"
+    },
+    "Args_federation/addPeer": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "sovereignty": {
+          "type": "string"
+        },
+        "user": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "url"
+      ],
+      "additionalProperties": false
+    },
+    "beads-oss.federation.removePeer.success": {
+      "$ref": "#/$defs/beads-oss.PeerRemoved"
+    },
+    "beads-oss.PeerRemoved": {
+      "type": "object",
+      "properties": {
+        "removed": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "removed"
+      ]
+    },
+    "oss_federation_removePeer_success": {
+      "$ref": "#/$defs/beads-oss.federation.removePeer.success"
+    },
+    "Args_federation/removePeer": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "beads-oss.federation.status.success": {
+      "$ref": "#/$defs/beads-oss.PeerReport"
+    },
+    "beads-oss.PeerReport": {
+      "type": "object",
+      "properties": {
+        "peers": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/beads-oss.PeerState"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pendingChanges": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "peers",
+        "pendingChanges"
+      ]
+    },
+    "beads-oss.PeerState": {
+      "type": "object",
+      "properties": {
+        "Status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/beads-oss.PeerPosition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "URL": {
+          "type": "string"
+        },
+        "Reachable": {
+          "type": "boolean"
+        },
+        "ReachError": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "Status",
+        "URL",
+        "Reachable",
+        "ReachError"
+      ]
+    },
+    "beads-oss.PeerPosition": {
+      "type": "object",
+      "properties": {
+        "Peer": {
+          "type": "string"
+        },
+        "LastSync": {
+          "$ref": "#/$defs/beads-oss.EventTime"
+        },
+        "LocalAhead": {
+          "$ref": "#/$defs/beads-oss.Integer"
+        },
+        "LocalBehind": {
+          "$ref": "#/$defs/beads-oss.Integer"
+        },
+        "HasConflicts": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "Peer",
+        "LastSync",
+        "LocalAhead",
+        "LocalBehind",
+        "HasConflicts"
+      ]
+    },
+    "oss_federation_status_success": {
+      "$ref": "#/$defs/beads-oss.federation.status.success"
+    },
+    "Args_federation/status": {
+      "type": "object",
+      "properties": {
+        "peer": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.federation.sync.success": {
+      "$ref": "#/$defs/beads-oss.PeerSync"
+    },
+    "beads-oss.PeerSync": {
+      "type": "object",
+      "properties": {
+        "peers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "results": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/beads-oss.SyncPeer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "peers",
+        "results"
+      ]
+    },
+    "beads-oss.SyncPeer": {
+      "type": "object",
+      "properties": {
+        "Peer": {
+          "type": "string"
+        },
+        "StartTime": {
+          "$ref": "#/$defs/beads-oss.EventTime"
+        },
+        "EndTime": {
+          "$ref": "#/$defs/beads-oss.EventTime"
+        },
+        "Fetched": {
+          "type": "boolean"
+        },
+        "Merged": {
+          "type": "boolean"
+        },
+        "Pushed": {
+          "type": "boolean"
+        },
+        "PulledCommits": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "PushedCommits": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        }
+      },
+      "additionalProperties": {},
+      "required": [
+        "Peer",
+        "StartTime",
+        "EndTime",
+        "Fetched",
+        "Merged",
+        "Pushed",
+        "PulledCommits",
+        "PushedCommits"
+      ]
+    },
+    "oss_federation_sync_success": {
+      "$ref": "#/$defs/beads-oss.federation.sync.success"
+    },
+    "Args_federation/sync": {
+      "type": "object",
+      "properties": {
+        "peer": {
+          "type": "string"
+        },
+        "strategy": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.flatten.success": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/beads-oss.HistoryPreview"
+        },
+        {
+          "$ref": "#/$defs/beads-oss.HistoryRewrite"
+        }
+      ]
+    },
+    "oss_flatten_success": {
+      "$ref": "#/$defs/beads-oss.flatten.success"
+    },
+    "Args_flatten": {
+      "type": "object",
+      "properties": {
+        "dryRun": {
+          "type": "boolean"
+        },
+        "force": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.gc.success": {
+      "$ref": "#/$defs/beads-oss.GcResult"
+    },
+    "beads-oss.GcResult": {
+      "type": "object",
+      "properties": {
+        "dry_run": {
+          "type": "boolean"
+        },
+        "elapsed_ms": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "phases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/beads-oss.GcPhase"
+          }
+        },
+        "retention_required": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "dolt_gc": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {}
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "dry_run",
+        "elapsed_ms",
+        "phases"
+      ]
+    },
+    "beads-oss.GcPhase": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "skipped": {
+          "type": "boolean"
+        },
+        "detail": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "skipped"
+      ]
+    },
+    "oss_gc_success": {
+      "$ref": "#/$defs/beads-oss.gc.success"
+    },
+    "Args_gc": {
+      "type": "object",
+      "properties": {
+        "dryRun": {
+          "type": "boolean"
+        },
+        "force": {
+          "type": "boolean"
+        },
+        "full": {
+          "type": "boolean"
+        },
+        "olderThan": {
+          "$ref": "#/$defs/beads-oss.Integer"
+        },
+        "skipDecay": {
+          "type": "boolean"
+        },
+        "skipDolt": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.migrate.issues.success": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/beads-oss.Migration"
+        },
+        {
+          "$ref": "#/$defs/beads-oss.NoMatches"
+        }
+      ]
+    },
+    "beads-oss.Migration": {
+      "type": "object",
+      "properties": {
+        "plan": {
+          "$ref": "#/$defs/beads-oss.MigrationPlan"
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "message": {
+          "type": "string"
+        },
+        "success": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "plan"
+      ]
+    },
+    "beads-oss.MigrationPlan": {
+      "type": "object",
+      "properties": {
+        "total_selected": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "added_by_dependency": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "incoming_edges": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "outgoing_edges": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "orphans": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "orphan_samples": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "issue_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "total_selected",
+        "added_by_dependency",
+        "incoming_edges",
+        "outgoing_edges",
+        "orphans",
+        "issue_ids",
+        "from",
+        "to"
+      ]
+    },
+    "beads-oss.NoMatches": {
+      "type": "object",
+      "properties": {
+        "message": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "message"
+      ]
+    },
+    "oss_migrate_issues_success": {
+      "$ref": "#/$defs/beads-oss.migrate.issues.success"
+    },
+    "Args_migrate/issues": {
+      "type": "object",
+      "properties": {
+        "dryRun": {
+          "type": "boolean"
+        },
+        "fromRepo": {
+          "type": "string"
+        },
+        "id": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "include": {
+          "type": "string"
+        },
+        "label": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "priority": {
+          "$ref": "#/$defs/beads-oss.Integer"
+        },
+        "status": {
+          "type": "string"
+        },
+        "strict": {
+          "type": "boolean"
+        },
+        "toRepo": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "withinFromOnly": {
+          "type": "boolean"
+        },
+        "yes": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "fromRepo",
+        "toRepo"
+      ],
+      "additionalProperties": false
+    },
+    "beads-oss.migrate.schema.success": {
+      "$ref": "#/$defs/beads-oss.SchemaMigration"
+    },
+    "beads-oss.SchemaMigration": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string"
+        },
+        "latest_version": {
+          "$ref": "#/$defs/beads-oss.Integer"
+        },
+        "applied": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "latest_version"
+      ]
+    },
+    "oss_migrate_schema_success": {
+      "$ref": "#/$defs/beads-oss.migrate.schema.success"
+    },
+    "Args_migrate/schema": {
+      "type": "object",
+      "properties": {
+        "force": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.migrate.sync.success": {
+      "$ref": "#/$defs/beads-oss.SyncBranch"
+    },
+    "beads-oss.SyncBranch": {
+      "type": "object",
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "previous": {
+          "type": "string"
+        },
+        "changed": {
+          "type": "boolean"
+        },
+        "dry_run": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "branch"
+      ]
+    },
+    "oss_migrate_sync_success": {
+      "$ref": "#/$defs/beads-oss.migrate.sync.success"
+    },
+    "Args_migrate/sync": {
+      "type": "object",
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "dryRun": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "branch"
+      ],
+      "additionalProperties": false
+    },
+    "beads-oss.prune.success": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/beads-oss.PrunePreview"
+        },
+        {
+          "$ref": "#/$defs/beads-oss.Pruned"
+        }
+      ]
+    },
+    "beads-oss.PrunePreview": {
+      "type": "object",
+      "properties": {
+        "dry_run": {
+          "const": true
+        },
+        "prune_count": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        }
+      },
+      "additionalProperties": {},
+      "required": [
+        "dry_run",
+        "prune_count"
+      ]
+    },
+    "beads-oss.Pruned": {
+      "type": "object",
+      "properties": {
+        "pruned_count": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": {},
+      "required": [
+        "pruned_count"
+      ]
+    },
+    "oss_prune_success": {
+      "$ref": "#/$defs/beads-oss.prune.success"
+    },
+    "Args_prune": {
+      "type": "object",
+      "properties": {
+        "dryRun": {
+          "type": "boolean"
+        },
+        "force": {
+          "type": "boolean"
+        },
+        "ignoreReferences": {
+          "type": "boolean"
+        },
+        "olderThan": {
+          "type": "string"
+        },
+        "pattern": {
+          "type": "string"
+        },
+        "retainIds": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.repo.add.success": {
+      "$ref": "#/$defs/beads-oss.RepoAdded"
+    },
+    "beads-oss.RepoAdded": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "added": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "added"
+      ]
+    },
+    "oss_repo_add_success": {
+      "$ref": "#/$defs/beads-oss.repo.add.success"
+    },
+    "Args_repo/add": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "beads-oss.repo.remove.success": {
+      "$ref": "#/$defs/beads-oss.RepoRemoved"
+    },
+    "beads-oss.RepoRemoved": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "removed": {
+          "type": "boolean"
+        },
+        "issues_deleted": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "removed",
+        "issues_deleted"
+      ]
+    },
+    "oss_repo_remove_success": {
+      "$ref": "#/$defs/beads-oss.repo.remove.success"
+    },
+    "Args_repo/remove": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "beads-oss.repo.sync.success": {
+      "$ref": "#/$defs/beads-oss.RepositoriesSynced"
+    },
+    "beads-oss.RepositoriesSynced": {
+      "type": "object",
+      "properties": {
+        "synced": {
+          "type": "boolean"
+        },
+        "repos_synced": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "repos_skipped": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "issues_imported": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "synced",
+        "repos_synced",
+        "repos_skipped",
+        "issues_imported"
+      ]
+    },
+    "oss_repo_sync_success": {
+      "$ref": "#/$defs/beads-oss.repo.sync.success"
+    },
+    "Args_repo/sync": {
+      "type": "object",
+      "properties": {
+        "verbose": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.restore.success": {
+      "$ref": "#/$defs/beads-oss.IssueView"
+    },
+    "oss_restore_success": {
+      "$ref": "#/$defs/beads-oss.restore.success"
+    },
+    "Args_restore": {
+      "type": "object",
+      "properties": {
+        "issueId": {
+          "type": "string"
+        },
+        "apply": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "issueId"
+      ],
+      "additionalProperties": false
+    },
+    "beads-oss.sql.success": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/beads-oss.SqlRow"
+          }
+        },
+        {
+          "$ref": "#/$defs/beads-oss.AffectedRows"
+        },
+        {
+          "$ref": "#/$defs/beads-oss.SqlAcknowledgement"
+        }
+      ]
+    },
+    "beads-oss.SqlRow": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "number"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "beads-oss.AffectedRows": {
+      "type": "object",
+      "properties": {
+        "rows_affected": {
+          "$ref": "#/$defs/beads-oss.Integer"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "rows_affected"
+      ]
+    },
+    "beads-oss.SqlAcknowledgement": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "const": "ok"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "status"
+      ]
+    },
+    "oss_sql_success": {
+      "$ref": "#/$defs/beads-oss.sql.success"
+    },
+    "Args_sql": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "additionalProperties": false
+    },
+    "beads-oss.sync.success": {
+      "$ref": "#/$defs/beads-oss.RepoSync"
+    },
+    "beads-oss.RepoSync": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string"
+        },
+        "attempts": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "rows_corrected": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "pushed": {
+          "type": "boolean"
+        },
+        "pulled": {
+          "type": "boolean"
+        },
+        "push_skipped": {
+          "type": "boolean"
+        },
+        "conflicts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "conflicts_preexisting": {
+          "type": "boolean"
+        },
+        "conflicts_live": {
+          "type": "boolean"
+        },
+        "last_push_error": {
+          "type": "string"
+        },
+        "last_recompute_error": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": {},
+      "required": [
+        "status",
+        "attempts",
+        "rows_corrected",
+        "pushed"
+      ]
+    },
+    "oss_sync_success": {
+      "$ref": "#/$defs/beads-oss.sync.success"
+    },
+    "Args_sync": {
+      "type": "object",
+      "properties": {
+        "attempts": {
+          "$ref": "#/$defs/beads-oss.Integer"
+        },
+        "noAdopt": {
+          "type": "boolean"
+        },
+        "remote": {
+          "type": "string"
+        },
+        "yes": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.vc.commit.success": {
+      "$ref": "#/$defs/beads-oss.Commit"
+    },
+    "beads-oss.Commit": {
+      "type": "object",
+      "properties": {
+        "committed": {
+          "type": "boolean"
+        },
+        "message": {
+          "type": "string"
+        },
+        "hash": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "committed",
+        "message"
+      ]
+    },
+    "oss_vc_commit_success": {
+      "$ref": "#/$defs/beads-oss.vc.commit.success"
+    },
+    "Args_vc/commit": {
+      "type": "object",
+      "properties": {
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "beads-oss.vc.merge.success": {
+      "$ref": "#/$defs/beads-oss.Merge"
+    },
+    "beads-oss.Merge": {
+      "type": "object",
+      "properties": {
+        "merged": {
+          "type": "string"
+        },
+        "conflicts": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/beads-oss.RowCount"
+            },
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/beads-oss.MergeConflict"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resolved_with": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "merged",
+        "conflicts"
+      ]
+    },
+    "beads-oss.MergeConflict": {
+      "type": "object",
+      "properties": {
+        "IssueID": {
+          "type": "string"
+        },
+        "Field": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": {},
+      "required": [
+        "IssueID",
+        "Field"
+      ]
+    },
+    "oss_vc_merge_success": {
+      "$ref": "#/$defs/beads-oss.vc.merge.success"
+    },
+    "Args_vc/merge": {
+      "type": "object",
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "strategy": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "branch"
+      ],
+      "additionalProperties": false
+    },
+    "beads-oss.audit.label.success": {
+      "$ref": "#/$defs/beads-oss.AuditLabel"
+    },
+    "beads-oss.AuditLabel": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "parent_id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "parent_id",
+        "label"
+      ]
+    },
+    "oss_audit_label_success": {
+      "$ref": "#/$defs/beads-oss.audit.label.success"
+    },
+    "Args_audit/label": {
+      "type": "object",
+      "properties": {
+        "entryId": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "entryId",
+        "label"
+      ],
+      "additionalProperties": false
+    },
+    "beads-oss.audit.record.success": {
+      "$ref": "#/$defs/beads-oss.AuditRecord"
+    },
+    "beads-oss.AuditRecord": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind"
+      ]
+    },
+    "oss_audit_record_success": {
+      "$ref": "#/$defs/beads-oss.audit.record.success"
+    },
+    "Args_audit/record": {
+      "type": "object",
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "exitCode": {
+          "$ref": "#/$defs/beads-oss.Integer"
+        },
+        "issueId": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "response": {
+          "type": "string"
+        },
+        "toolName": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "beads-oss.synchronization.ado.pull.success": {
+      "$ref": "#/$defs/beads-oss.SyncResult"
+    },
+    "beads-oss.SyncResult": {
+      "type": "object",
+      "properties": {
+        "success": {
+          "type": "boolean"
+        },
+        "stats": {
+          "$ref": "#/$defs/beads-oss.TrackerCounts"
+        },
+        "last_sync": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "success",
+        "stats"
+      ]
+    },
+    "beads-oss.TrackerCounts": {
+      "type": "object",
+      "properties": {
+        "pulled": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "pushed": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "created": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "updated": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "skipped": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "conflicts": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "errors": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "pulled",
+        "pushed",
+        "created",
+        "updated",
+        "skipped",
+        "conflicts",
+        "errors"
+      ]
+    },
+    "oss_synchronization_ado_pull_success": {
+      "$ref": "#/$defs/beads-oss.synchronization.ado.pull.success"
+    },
+    "Args_synchronization/ado/pull": {
+      "type": "object",
+      "properties": {
+        "refs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "dryRun": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.synchronization.ado.push.success": {
+      "$ref": "#/$defs/beads-oss.SyncResult"
+    },
+    "oss_synchronization_ado_push_success": {
+      "$ref": "#/$defs/beads-oss.synchronization.ado.push.success"
+    },
+    "Args_synchronization/ado/push": {
+      "type": "object",
+      "properties": {
+        "beadIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "dryRun": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.synchronization.ado.sync.success": {
+      "$ref": "#/$defs/beads-oss.AzureSync"
+    },
+    "beads-oss.AzureSync": {
+      "type": "object",
+      "properties": {
+        "pulled": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "pushed": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "created": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "updated": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "skipped": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "conflicts": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "errors": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "links_pushed": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "bootstrap_matched": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "reconciled": {
+          "type": "boolean"
+        },
+        "reconcile_checked": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "reconcile_deleted": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "reconcile_denied": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "pulled",
+        "pushed",
+        "created",
+        "updated",
+        "skipped",
+        "conflicts",
+        "errors",
+        "dry_run"
+      ]
+    },
+    "oss_synchronization_ado_sync_success": {
+      "$ref": "#/$defs/beads-oss.synchronization.ado.sync.success"
+    },
+    "Args_synchronization/ado/sync": {
+      "type": "object",
+      "properties": {
+        "areaPath": {
+          "type": "string"
+        },
+        "bootstrapMatch": {
+          "type": "boolean"
+        },
+        "dryRun": {
+          "type": "boolean"
+        },
+        "issues": {
+          "type": "string"
+        },
+        "iterationPath": {
+          "type": "string"
+        },
+        "noCreate": {
+          "type": "boolean"
+        },
+        "parent": {
+          "type": "string"
+        },
+        "preferAdo": {
+          "type": "boolean"
+        },
+        "preferLocal": {
+          "type": "boolean"
+        },
+        "preferNewer": {
+          "type": "boolean"
+        },
+        "project": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "pullOnly": {
+          "type": "boolean"
+        },
+        "pushOnly": {
+          "type": "boolean"
+        },
+        "reconcile": {
+          "type": "boolean"
+        },
+        "states": {
+          "type": "string"
+        },
+        "types": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.synchronization.github.pull.success": {
+      "$ref": "#/$defs/beads-oss.SyncResult"
+    },
+    "oss_synchronization_github_pull_success": {
+      "$ref": "#/$defs/beads-oss.synchronization.github.pull.success"
+    },
+    "Args_synchronization/github/pull": {
+      "type": "object",
+      "properties": {
+        "refs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "dryRun": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.synchronization.github.push.success": {
+      "$ref": "#/$defs/beads-oss.SyncResult"
+    },
+    "oss_synchronization_github_push_success": {
+      "$ref": "#/$defs/beads-oss.synchronization.github.push.success"
+    },
+    "Args_synchronization/github/push": {
+      "type": "object",
+      "properties": {
+        "beadIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "dryRun": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.synchronization.github.sync.success": {
+      "$ref": "#/$defs/beads-oss.SyncResult"
+    },
+    "oss_synchronization_github_sync_success": {
+      "$ref": "#/$defs/beads-oss.synchronization.github.sync.success"
+    },
+    "Args_synchronization/github/sync": {
+      "type": "object",
+      "properties": {
+        "dryRun": {
+          "type": "boolean"
+        },
+        "issues": {
+          "type": "string"
+        },
+        "parent": {
+          "type": "string"
+        },
+        "preferGithub": {
+          "type": "boolean"
+        },
+        "preferLocal": {
+          "type": "boolean"
+        },
+        "preferNewer": {
+          "type": "boolean"
+        },
+        "pullOnly": {
+          "type": "boolean"
+        },
+        "pushOnly": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.synchronization.gitlab.pull.success": {
+      "$ref": "#/$defs/beads-oss.SyncResult"
+    },
+    "oss_synchronization_gitlab_pull_success": {
+      "$ref": "#/$defs/beads-oss.synchronization.gitlab.pull.success"
+    },
+    "Args_synchronization/gitlab/pull": {
+      "type": "object",
+      "properties": {
+        "refs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "dryRun": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.synchronization.gitlab.push.success": {
+      "$ref": "#/$defs/beads-oss.GitLabSync"
+    },
+    "beads-oss.GitLabSync": {
+      "type": "object",
+      "properties": {
+        "pulled": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "pushed": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "created": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "updated": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "skipped": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "conflicts": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "errors": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "links_pushed": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "links_license_skipped": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "milestones_updated": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "pulled",
+        "pushed",
+        "created",
+        "updated",
+        "skipped",
+        "conflicts",
+        "errors",
+        "dry_run",
+        "links_pushed"
+      ]
+    },
+    "oss_synchronization_gitlab_push_success": {
+      "$ref": "#/$defs/beads-oss.synchronization.gitlab.push.success"
+    },
+    "Args_synchronization/gitlab/push": {
+      "type": "object",
+      "properties": {
+        "beadIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "dryRun": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.synchronization.gitlab.sync.success": {
+      "$ref": "#/$defs/beads-oss.GitLabSync"
+    },
+    "oss_synchronization_gitlab_sync_success": {
+      "$ref": "#/$defs/beads-oss.synchronization.gitlab.sync.success"
+    },
+    "Args_synchronization/gitlab/sync": {
+      "type": "object",
+      "properties": {
+        "assignee": {
+          "type": "string"
+        },
+        "dryRun": {
+          "type": "boolean"
+        },
+        "excludeType": {
+          "type": "string"
+        },
+        "issues": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "milestone": {
+          "type": "string"
+        },
+        "noEphemeral": {
+          "type": "boolean"
+        },
+        "parent": {
+          "type": "string"
+        },
+        "preferGitlab": {
+          "type": "boolean"
+        },
+        "preferLocal": {
+          "type": "boolean"
+        },
+        "preferNewer": {
+          "type": "boolean"
+        },
+        "project": {
+          "type": "string"
+        },
+        "pullOnly": {
+          "type": "boolean"
+        },
+        "pushOnly": {
+          "type": "boolean"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.synchronization.jira.pull.success": {
+      "$ref": "#/$defs/beads-oss.SyncResult"
+    },
+    "oss_synchronization_jira_pull_success": {
+      "$ref": "#/$defs/beads-oss.synchronization.jira.pull.success"
+    },
+    "Args_synchronization/jira/pull": {
+      "type": "object",
+      "properties": {
+        "refs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "dryRun": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.synchronization.jira.push.success": {
+      "$ref": "#/$defs/beads-oss.SyncResult"
+    },
+    "oss_synchronization_jira_push_success": {
+      "$ref": "#/$defs/beads-oss.synchronization.jira.push.success"
+    },
+    "Args_synchronization/jira/push": {
+      "type": "object",
+      "properties": {
+        "beadIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "dryRun": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.synchronization.jira.sync.success": {
+      "$ref": "#/$defs/beads-oss.SyncResult"
+    },
+    "oss_synchronization_jira_sync_success": {
+      "$ref": "#/$defs/beads-oss.synchronization.jira.sync.success"
+    },
+    "Args_synchronization/jira/sync": {
+      "type": "object",
+      "properties": {
+        "createOnly": {
+          "type": "boolean"
+        },
+        "dryRun": {
+          "type": "boolean"
+        },
+        "issues": {
+          "type": "string"
+        },
+        "parent": {
+          "type": "string"
+        },
+        "preferJira": {
+          "type": "boolean"
+        },
+        "preferLocal": {
+          "type": "boolean"
+        },
+        "project": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "pull": {
+          "type": "boolean"
+        },
+        "push": {
+          "type": "boolean"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.synchronization.linear.pull.success": {
+      "$ref": "#/$defs/beads-oss.SyncResult"
+    },
+    "oss_synchronization_linear_pull_success": {
+      "$ref": "#/$defs/beads-oss.synchronization.linear.pull.success"
+    },
+    "Args_synchronization/linear/pull": {
+      "type": "object",
+      "properties": {
+        "refs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "dryRun": {
+          "type": "boolean"
+        },
+        "relations": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.synchronization.linear.push.success": {
+      "$ref": "#/$defs/beads-oss.SyncResult"
+    },
+    "oss_synchronization_linear_push_success": {
+      "$ref": "#/$defs/beads-oss.synchronization.linear.push.success"
+    },
+    "Args_synchronization/linear/push": {
+      "type": "object",
+      "properties": {
+        "beadIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "dryRun": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.synchronization.linear.sync.success": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/beads-oss.SyncResult"
+        },
+        {
+          "$ref": "#/$defs/beads-oss.LinearFresh"
+        }
+      ]
+    },
+    "beads-oss.LinearFresh": {
+      "type": "object",
+      "properties": {
+        "is_fresh": {
+          "const": true
+        },
+        "skipped": {
+          "type": "boolean"
+        },
+        "age": {
+          "type": "string"
+        },
+        "last_pull": {
+          "type": "string"
+        },
+        "stats": {
+          "$ref": "#/$defs/beads-oss.TrackerCounts"
+        },
+        "warnings": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "is_fresh",
+        "skipped"
+      ]
+    },
+    "oss_synchronization_linear_sync_success": {
+      "$ref": "#/$defs/beads-oss.synchronization.linear.sync.success"
+    },
+    "Args_synchronization/linear/sync": {
+      "type": "object",
+      "properties": {
+        "createOnly": {
+          "type": "boolean"
+        },
+        "dryRun": {
+          "type": "boolean"
+        },
+        "excludeType": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "includeEphemeral": {
+          "type": "boolean"
+        },
+        "issues": {
+          "type": "string"
+        },
+        "milestones": {
+          "type": "boolean"
+        },
+        "noWait": {
+          "type": "boolean"
+        },
+        "parent": {
+          "type": "string"
+        },
+        "preferLinear": {
+          "type": "boolean"
+        },
+        "preferLocal": {
+          "type": "boolean"
+        },
+        "pull": {
+          "type": "boolean"
+        },
+        "pullIfStale": {
+          "type": "boolean"
+        },
+        "push": {
+          "type": "boolean"
+        },
+        "relations": {
+          "type": "boolean"
+        },
+        "state": {
+          "type": "string"
+        },
+        "team": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "threshold": {
+          "type": "string"
+        },
+        "type": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "updateRefs": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.synchronization.notion.connect.success": {
+      "$ref": "#/$defs/beads-oss.NotionSetup"
+    },
+    "beads-oss.NotionSetup": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "database_id": {
+          "type": "string"
+        },
+        "data_source_id": {
+          "type": "string"
+        },
+        "view_url": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "action"
+      ]
+    },
+    "oss_synchronization_notion_connect_success": {
+      "$ref": "#/$defs/beads-oss.synchronization.notion.connect.success"
+    },
+    "Args_synchronization/notion/connect": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "additionalProperties": false
+    },
+    "beads-oss.synchronization.notion.init.success": {
+      "$ref": "#/$defs/beads-oss.NotionSetup"
+    },
+    "oss_synchronization_notion_init_success": {
+      "$ref": "#/$defs/beads-oss.synchronization.notion.init.success"
+    },
+    "Args_synchronization/notion/init": {
+      "type": "object",
+      "properties": {
+        "parent": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "parent"
+      ],
+      "additionalProperties": false
+    },
+    "beads-oss.synchronization.notion.pull.success": {
+      "$ref": "#/$defs/beads-oss.SyncResult"
+    },
+    "oss_synchronization_notion_pull_success": {
+      "$ref": "#/$defs/beads-oss.synchronization.notion.pull.success"
+    },
+    "Args_synchronization/notion/pull": {
+      "type": "object",
+      "properties": {
+        "refs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "dryRun": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.synchronization.notion.push.success": {
+      "$ref": "#/$defs/beads-oss.SyncResult"
+    },
+    "oss_synchronization_notion_push_success": {
+      "$ref": "#/$defs/beads-oss.synchronization.notion.push.success"
+    },
+    "Args_synchronization/notion/push": {
+      "type": "object",
+      "properties": {
+        "beadIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "dryRun": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.synchronization.notion.sync.success": {
+      "$ref": "#/$defs/beads-oss.SyncResult"
+    },
+    "oss_synchronization_notion_sync_success": {
+      "$ref": "#/$defs/beads-oss.synchronization.notion.sync.success"
+    },
+    "Args_synchronization/notion/sync": {
+      "type": "object",
+      "properties": {
+        "createOnly": {
+          "type": "boolean"
+        },
+        "dryRun": {
+          "type": "boolean"
+        },
+        "issues": {
+          "type": "string"
+        },
+        "parent": {
+          "type": "string"
+        },
+        "preferLocal": {
+          "type": "boolean"
+        },
+        "preferNotion": {
+          "type": "boolean"
+        },
+        "pull": {
+          "type": "boolean"
+        },
+        "push": {
+          "type": "boolean"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.epic.closeEligible.success": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/beads-oss.ClosedEpics"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/beads-oss.EpicStatus"
+          }
+        }
+      ]
+    },
+    "beads-oss.ClosedEpics": {
+      "type": "object",
+      "properties": {
+        "closed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "count": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "closed",
+        "count",
+        "reason"
+      ]
+    },
+    "beads-oss.EpicStatus": {
+      "type": "object",
+      "properties": {
+        "epic": {
+          "$ref": "#/$defs/beads-oss.IssueView"
+        },
+        "total_children": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "closed_children": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "eligible_for_close": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "epic",
+        "total_children",
+        "closed_children",
+        "eligible_for_close"
+      ]
+    },
+    "oss_epic_closeEligible_success": {
+      "$ref": "#/$defs/beads-oss.epic.closeEligible.success"
+    },
+    "Args_epic/closeEligible": {
+      "type": "object",
+      "properties": {
+        "dryRun": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.gate.discover.success": {
+      "$ref": "#/$defs/beads-oss.GateDiscovery"
+    },
+    "beads-oss.GateDiscovery": {
+      "type": "object",
+      "properties": {
+        "matched": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "matched"
+      ]
+    },
+    "oss_gate_discover_success": {
+      "$ref": "#/$defs/beads-oss.gate.discover.success"
+    },
+    "Args_gate/discover": {
+      "type": "object",
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "dryRun": {
+          "type": "boolean"
+        },
+        "limit": {
+          "$ref": "#/$defs/beads-oss.Integer"
+        },
+        "maxAge": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.mol.bond.success": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/beads-oss.BondResult"
+        },
+        {
+          "$ref": "#/$defs/beads-oss.BondPreview"
+        }
+      ]
+    },
+    "beads-oss.BondResult": {
+      "type": "object",
+      "properties": {
+        "result_id": {
+          "type": "string"
+        },
+        "result_type": {
+          "type": "string"
+        },
+        "bond_type": {
+          "type": "string"
+        },
+        "spawned": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "id_mapping": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "result_id",
+        "result_type",
+        "bond_type"
+      ]
+    },
+    "beads-oss.BondPreview": {
+      "type": "object",
+      "properties": {
+        "dry_run": {
+          "const": true
+        },
+        "a": {
+          "type": "string"
+        },
+        "b": {
+          "type": "string"
+        },
+        "bond_type": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "dry_run",
+        "a",
+        "b",
+        "bond_type"
+      ]
+    },
+    "oss_mol_bond_success": {
+      "$ref": "#/$defs/beads-oss.mol.bond.success"
+    },
+    "Args_mol/bond": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "string"
+        },
+        "b": {
+          "type": "string"
+        },
+        "alias": {
+          "type": "string"
+        },
+        "dryRun": {
+          "type": "boolean"
+        },
+        "ephemeral": {
+          "type": "boolean"
+        },
+        "pour": {
+          "type": "boolean"
+        },
+        "ref": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "variables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "a",
+        "b"
+      ],
+      "additionalProperties": false
+    },
+    "beads-oss.mol.pour.success": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/beads-oss.Spawned"
+        },
+        {
+          "$ref": "#/$defs/beads-oss.SpawnPreview"
+        }
+      ]
+    },
+    "beads-oss.Spawned": {
+      "type": "object",
+      "properties": {
+        "new_epic_id": {
+          "type": "string"
+        },
+        "id_mapping": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "created": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "phase": {
+          "type": "string"
+        },
+        "attached": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "new_epic_id",
+        "id_mapping",
+        "created",
+        "phase"
+      ]
+    },
+    "beads-oss.SpawnPreview": {
+      "type": "object",
+      "properties": {
+        "dry_run": {
+          "const": true
+        },
+        "titles": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "dry_run",
+        "titles"
+      ]
+    },
+    "oss_mol_pour_success": {
+      "$ref": "#/$defs/beads-oss.mol.pour.success"
+    },
+    "Args_mol/pour": {
+      "type": "object",
+      "properties": {
+        "protoId": {
+          "type": "string"
+        },
+        "assignee": {
+          "type": "string"
+        },
+        "attach": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "attachType": {
+          "type": "string"
+        },
+        "dryRun": {
+          "type": "boolean"
+        },
+        "variables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "protoId"
+      ],
+      "additionalProperties": false
+    },
+    "beads-oss.mol.ready.success": {
+      "$ref": "#/$defs/beads-oss.ReadyGated"
+    },
+    "beads-oss.ReadyGated": {
+      "type": "object",
+      "properties": {
+        "molecules": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/beads-oss.Gated"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "count": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "molecules",
+        "count"
+      ]
+    },
+    "beads-oss.Gated": {
+      "type": "object",
+      "properties": {
+        "molecule_id": {
+          "type": "string"
+        },
+        "molecule_title": {
+          "type": "string"
+        },
+        "closed_gate": {
+          "$ref": "#/$defs/beads-oss.IssueView"
+        },
+        "ready_step": {
+          "$ref": "#/$defs/beads-oss.IssueView"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "molecule_id",
+        "molecule_title",
+        "closed_gate",
+        "ready_step"
+      ]
+    },
+    "oss_mol_ready_success": {
+      "$ref": "#/$defs/beads-oss.mol.ready.success"
+    },
+    "Args_mol/ready": {
+      "type": "object",
+      "properties": {
+        "gated": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.mol.wisp.create.success": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/beads-oss.Spawned"
+        },
+        {
+          "$ref": "#/$defs/beads-oss.SpawnPreview"
+        }
+      ]
+    },
+    "oss_mol_wisp_create_success": {
+      "$ref": "#/$defs/beads-oss.mol.wisp.create.success"
+    },
+    "Args_mol/wisp/create": {
+      "type": "object",
+      "properties": {
+        "protoId": {
+          "type": "string"
+        },
+        "dryRun": {
+          "type": "boolean"
+        },
+        "rootOnly": {
+          "type": "boolean"
+        },
+        "variables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "protoId"
+      ],
+      "additionalProperties": false
+    },
+    "beads-oss.mol.wisp.gc.success": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/beads-oss.WispCleanup"
+        },
+        {
+          "$ref": "#/$defs/beads-oss.ClosedWispCleanup"
+        },
+        {
+          "$ref": "#/$defs/beads-oss.ClosedWispPreview"
+        },
+        {
+          "$ref": "#/$defs/beads-oss.CleanupPreview"
+        }
+      ]
+    },
+    "beads-oss.WispCleanup": {
+      "type": "object",
+      "properties": {
+        "cleaned_ids": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cleaned_count": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "candidates": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "dry_run": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "cleaned_ids",
+        "cleaned_count"
+      ]
+    },
+    "beads-oss.ClosedWispCleanup": {
+      "type": "object",
+      "properties": {
+        "deleted_count": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "deleted": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": {},
+      "required": [
+        "deleted_count"
+      ]
+    },
+    "beads-oss.ClosedWispPreview": {
+      "type": "object",
+      "properties": {
+        "candidates": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "dry_run": {
+          "const": true
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "candidates",
+        "dry_run"
+      ]
+    },
+    "oss_mol_wisp_gc_success": {
+      "$ref": "#/$defs/beads-oss.mol.wisp.gc.success"
+    },
+    "Args_mol/wisp/gc": {
+      "type": "object",
+      "properties": {
+        "age": {
+          "type": "string"
+        },
+        "all": {
+          "type": "boolean"
+        },
+        "closed": {
+          "type": "boolean"
+        },
+        "dryRun": {
+          "type": "boolean"
+        },
+        "excludeType": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "force": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.rename.success": {
+      "type": "string"
+    },
+    "oss_rename_success": {
+      "$ref": "#/$defs/beads-oss.rename.success"
+    },
+    "Args_rename": {
+      "type": "object",
+      "properties": {
+        "oldId": {
+          "type": "string"
+        },
+        "newId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "oldId",
+        "newId"
+      ],
+      "additionalProperties": false
+    },
+    "beads-oss.renamePrefix.success": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/beads-oss.PrefixChange"
+        },
+        {
+          "$ref": "#/$defs/beads-oss.PrefixRepair"
+        }
+      ]
+    },
+    "beads-oss.PrefixChange": {
+      "type": "object",
+      "properties": {
+        "old_prefix": {
+          "type": "string"
+        },
+        "new_prefix": {
+          "type": "string"
+        },
+        "issues_count": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "config_repaired": {
+          "type": "boolean"
+        },
+        "mint_only": {
+          "type": "boolean"
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "allowed_prefixes_added": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "old_prefix",
+        "new_prefix"
+      ]
+    },
+    "beads-oss.PrefixRepair": {
+      "type": "object",
+      "properties": {
+        "target_prefix": {
+          "type": "string"
+        },
+        "prefixes_found": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "issues_repaired": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "issues_unchanged": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "renames": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/beads-oss.PrefixRename"
+          }
+        },
+        "collisions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/beads-oss.PrefixCollision"
+          }
+        },
+        "unrepointed_edges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/beads-oss.UnrepointedEdge"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "target_prefix",
+        "prefixes_found",
+        "issues_repaired",
+        "issues_unchanged",
+        "dry_run",
+        "renames",
+        "collisions",
+        "unrepointed_edges"
+      ]
+    },
+    "beads-oss.PrefixRename": {
+      "type": "object",
+      "properties": {
+        "old_id": {
+          "type": "string"
+        },
+        "new_id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "old_id",
+        "new_id"
+      ]
+    },
+    "beads-oss.PrefixCollision": {
+      "type": "object",
+      "properties": {
+        "old_root": {
+          "type": "string"
+        },
+        "wanted_root": {
+          "type": "string"
+        },
+        "assigned_root": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "conflict_id": {
+          "type": "string"
+        },
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "old_root",
+        "wanted_root",
+        "assigned_root",
+        "reason",
+        "ids"
+      ]
+    },
+    "beads-oss.UnrepointedEdge": {
+      "type": "object",
+      "properties": {
+        "issue_id": {
+          "type": "string"
+        },
+        "depends_on_id": {
+          "type": "string"
+        },
+        "wanted_depends_on_id": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "issue_id",
+        "depends_on_id",
+        "wanted_depends_on_id",
+        "type",
+        "error"
+      ]
+    },
+    "oss_renamePrefix_success": {
+      "$ref": "#/$defs/beads-oss.renamePrefix.success"
+    },
+    "Args_renamePrefix": {
+      "type": "object",
+      "properties": {
+        "newPrefix": {
+          "type": "string"
+        },
+        "dryRun": {
+          "type": "boolean"
+        },
+        "mintOnly": {
+          "type": "boolean"
+        },
+        "repair": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "newPrefix"
+      ],
+      "additionalProperties": false
+    },
+    "beads-oss.orphans.success": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/beads-oss.Orphan"
+      }
+    },
+    "beads-oss.Orphan": {
+      "type": "object",
+      "properties": {
+        "issue_id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "latest_commit": {
+          "type": "string"
+        },
+        "latest_commit_message": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "issue_id",
+        "title",
+        "status"
+      ]
+    },
+    "oss_orphans_success": {
+      "$ref": "#/$defs/beads-oss.orphans.success"
+    },
+    "Args_orphans": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "labelAny": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "details": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.recomputeBlocked.success": {
+      "$ref": "#/$defs/beads-oss.RecomputeReport"
+    },
+    "beads-oss.RecomputeReport": {
+      "type": "object",
+      "properties": {
+        "rows_corrected": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "rows_abstained": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        },
+        "maintained_by": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "rows_corrected",
+        "rows_abstained"
+      ]
+    },
+    "oss_recomputeBlocked_success": {
+      "$ref": "#/$defs/beads-oss.recomputeBlocked.success"
+    },
+    "Args_recomputeBlocked": {
+      "type": "object",
+      "properties": {},
+      "required": [],
       "additionalProperties": false
     }
   }

@@ -13,7 +13,6 @@ import (
 	"github.com/steveyegge/beads/internal/config"
 	"github.com/steveyegge/beads/internal/endpointtrust"
 	"github.com/steveyegge/beads/internal/metrics"
-	"github.com/steveyegge/beads/internal/storage"
 	"github.com/steveyegge/beads/internal/storage/dolt"
 	"github.com/steveyegge/beads/internal/tracker"
 	"github.com/steveyegge/beads/internal/types"
@@ -62,7 +61,7 @@ existing linked items). Filters can also be persisted via config:
   ado.filter.area_path, ado.filter.iteration_path,
   ado.filter.types, ado.filter.states
 CLI flags override config values when both are set.`,
-	RunE: runADOSync,
+	RunE: ossTrackerRoute(runADOSync),
 }
 
 // adoStatusCmd displays Azure DevOps configuration and sync status.
@@ -786,7 +785,7 @@ func collectADOWorkItemMap(ctx context.Context, at *ado.Tracker) map[int]string 
 // pushADOLinks syncs beads dependencies to ADO work item relations for all
 // local issues with ADO external refs. Returns the number of links synced
 // and any warnings.
-func pushADOLinks(ctx context.Context, resolver *ado.LinkResolver, at *ado.Tracker, st storage.Storage, warn func(string)) (int, []string) {
+func pushADOLinks(ctx context.Context, resolver *ado.LinkResolver, at *ado.Tracker, st tracker.Store, warn func(string)) (int, []string) {
 	allIssues, err := st.SearchIssues(ctx, "", types.IssueFilter{})
 	if err != nil {
 		return 0, []string{fmt.Sprintf("Link sync skipped: %v", err)}

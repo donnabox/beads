@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/steveyegge/beads/internal/config"
 	"github.com/steveyegge/beads/internal/storage"
 	"github.com/steveyegge/beads/internal/storage/uow"
 	"github.com/steveyegge/beads/internal/types"
@@ -1601,4 +1602,168 @@ func TestOSSSwarmCreateInstalledCalls(t *testing.T) {
 		t.Fatal(items)
 	}
 
+}
+
+func TestOSSSetManyInstalled(t *testing.T) {
+	for _, flag := range []string{"BD_EXPERIMENTAL_CORE_WRITES", "BD_EXPERIMENTAL_STDLIB_READS", "BD_EXPERIMENTAL_BEADS_OSS"} {
+		t.Setenv(flag, "1")
+	}
+	m := newBDPMemStore(bdpSampleIssues()...)
+	var applied [][]config.PublicSetting
+	cfg := Config{Protocol: ServeProtocolBDP, Reader: m, BatchGetter: m, Lifecycle: m, Deleter: m, Importer: m,
+		ProvenanceByRef: func(context.Context, string) ([]types.ProvenanceEvent, error) { return nil, nil }}
+	disabled := newTestServer(t, rolesConfig(cfg))
+	const call = "/actions/309/-/call"
+	const prefix = `{"provenance":{"principals":[{"id":"urn:beads:actor:pilot"}]},"arguments":{"pairs":`
+	const valid = prefix + `["types.custom=pilot","status.custom=triage"]}}`
+	if code, _, _ := disabled.bdpSend(t, "POST", call, valid, nil); code != 404 {
+		t.Fatalf("disabled %d", code)
+	}
+	cfg.OSSSetPublicConfig = func(_ context.Context, actor string, rows []config.PublicSetting) error {
+		if actor == "" {
+			t.Fatal("empty principal")
+		}
+		applied = append(applied, rows)
+		return nil
+	}
+	ts := newTestServer(t, rolesConfig(cfg))
+	for _, other := range []string{"jira.token=sensitive", "plugin.unknown=sensitive", "issue_prefix=changed", "versioned-history.enabled=false", "types.custom=again", "status.custom=BDP", "status.custom=open", "status.custom=0invalid", "status.custom=bad/name", "status.custom=one,One", "status.custom="} {
+		code, _, body := ts.bdpSend(t, "POST", call, prefix+`["types.custom=pilot","`+other+`"]}}`, nil)
+		if code != 400 || strings.Contains(string(body), "sensitive") {
+			t.Fatalf("refusal %d %s", code, body)
+		}
+	}
+	if code, _, _ := ts.bdpSend(t, "POST", call, `{"arguments":{"pairs":["types.custom=pilot"]}}`, nil); code != 400 || len(applied) > 0 {
+		t.Fatalf("missing actor %d writes %d", code, len(applied))
+	}
+	code, _, body := ts.bdpSend(t, "POST", call, valid, nil)
+	if code != 200 || len(applied) != 1 || len(applied[0]) != 2 || applied[0][0].Key != "types.custom" || applied[0][1].Value != "triage" {
+		t.Fatalf("batch %d %s", code, body)
+	}
+	got, _ := json.Marshal(bdpSuccessValue(t, code, bdpJSON(t, body)))
+	if string(got) != `[{"key":"types.custom","location":"database","value":"pilot"},{"key":"status.custom","location":"database","value":"triage"}]` {
+		t.Fatal(string(got))
+	}
+}
+
+func TestOSSBranchInstalled(t *testing.T) {
+	for _, flag := range []string{"BD_EXPERIMENTAL_CORE_WRITES", "BD_EXPERIMENTAL_STDLIB_READS", "BD_EXPERIMENTAL_BEADS_OSS"} {
+		t.Setenv(flag, "1")
+	}
+	m := newBDPMemStore(bdpSampleIssues()...)
+	cfg := Config{Protocol: ServeProtocolBDP, Reader: m, BatchGetter: m, Lifecycle: m, Deleter: m, Importer: m,
+		ProvenanceByRef: func(context.Context, string) ([]types.ProvenanceEvent, error) { return nil, nil }}
+	disabled := newTestServer(t, rolesConfig(cfg))
+	const call = "/actions/310/-/call"
+	const prefix = `{"provenance":{"principals":[{"id":"urn:beads:actor:pilot"}]},"arguments":`
+	if code, _, _ := disabled.bdpSend(t, "POST", call, prefix+`{}}`, nil); code != 404 {
+		t.Fatalf("disabled %d", code)
+	}
+	current := "main"
+	names := []string{"main"}
+	writes := 0
+	frozen := false
+	cfg.OSSWriteFrozen = func() bool { return frozen }
+	cfg.OSSBranchPolicy = []string{"main", "review"}
+	cfg.OSSBranchState = func(context.Context) (string, []string, error) { return current, names, nil }
+	cfg.OSSBranchCreate = func(_ context.Context, name string) error { writes++; names = append(names, name); return nil }
+	ts := newTestServer(t, rolesConfig(cfg))
+	invoke := func(args string, want int) string {
+		t.Helper()
+		code, _, body := ts.bdpSend(t, "POST", call, prefix+args+"}", nil)
+		if code != want || strings.Contains(string(body), "private-branch") {
+			t.Fatalf("branch %d %s", code, body)
+		}
+		if code == 200 {
+			v, _ := json.Marshal(bdpSuccessValue(t, code, bdpJSON(t, body)))
+			return string(v)
+		}
+		return ""
+	}
+	if code, _, _ := ts.bdpSend(t, "POST", call, `{"arguments":{"name":"review"}}`, nil); code != 400 {
+		t.Fatal(code)
+	}
+	frozen = true
+	invoke(`{"name":"review"}`, 403)
+	if writes != 0 {
+		t.Fatal("wrote while frozen")
+	}
+	frozen = false
+	invoke(`{"name":"-D"}`, 403)
+	invoke(`{"name":"main"}`, 403)
+	invoke(`{"name":"other"}`, 403)
+	invoke(`{"name":""}`, 400)
+	current = "review"
+	invoke(`{"name":"review"}`, 403)
+	current = "main"
+	names = append(names, "private-branch")
+	invoke(`{}`, 403)
+	invoke(`{"name":"review"}`, 403)
+	names = names[:1]
+	if got := invoke(`{}`, 200); got != `{"branches":["main"],"current":"main"}` || writes != 0 {
+		t.Fatal(got, writes)
+	}
+	if got := invoke(`{"name":"review"}`, 200); got != `{"created":"review"}` {
+		t.Fatal(got)
+	}
+	invoke(`{"name":"review"}`, 412)
+	if got := invoke(`{}`, 200); got != `{"branches":["main","review"],"current":"main"}` || writes != 1 {
+		t.Fatal(got, writes)
+	}
+}
+
+// This checks routing, including conditional installation. Service effect tests
+// use actual implementations separately.
+func TestOSSCompleteInstallation(t *testing.T) {
+	for _, flag := range []string{"BD_EXPERIMENTAL_CORE_WRITES", "BD_EXPERIMENTAL_STDLIB_READS", "BD_EXPERIMENTAL_BEADS_OSS"} {
+		t.Setenv(flag, "1")
+	}
+	s := &Server{}
+	cfg := &s.cfg
+	cfg.OSSBranchPolicy = []string{"main", "next"}
+	cfg.OSSBranchState = func(context.Context) (string, []string, error) { panic("unexpected branch read") }
+	cfg.OSSBranchCreate = func(context.Context, string) error { panic("unexpected branch write") }
+	cfg.OSSRepoList = func() (string, []string, error) { panic("unexpected repo read") }
+	cfg.OSSBackupStatus = func(context.Context) (any, error) { panic("unexpected backup read") }
+	cfg.OSSSetPublicConfig = func(context.Context, string, []config.PublicSetting) error { panic("unexpected config write") }
+	cfg.OSSConfigShow = true
+	cfg.OSSTrackerReads = map[string]func(context.Context) (any, error){}
+	cfg.OSSTrackerWrites = map[string]func(context.Context, map[string]json.RawMessage, string) (any, error){}
+	cfg.OSSMaintenance = map[string]func(context.Context, map[string]json.RawMessage, string) (any, error){}
+	cfg.OSSWorkflowOps = map[string]OSSWorkflowOp{}
+	cfg.OSSAdministration = map[string]OSSAdministrationCall{}
+	unused := func(context.Context, map[string]json.RawMessage, string) (any, error) { panic("unexpected call") }
+	var paths []string
+	for _, op := range bdpCatalog().Ops() {
+		member, ok := strings.CutPrefix(op.Path, "beads-oss/")
+		if !ok {
+			continue
+		}
+		paths = append(paths, op.Path)
+		_, admin := s.ossAdministrationInstalled(op.Path)
+		switch {
+		case admin:
+			cfg.OSSAdministration[op.Path] = func(context.Context, OSSAdministrationArgs) (any, error) { panic("unexpected admin call") }
+		case s.isOSSWorkflowOp(op.Path):
+			cfg.OSSWorkflowOps[member] = func(context.Context, string, json.RawMessage) (any, error) { panic("unexpected workflow call") }
+		case maintenanceMember(op.Path):
+			cfg.OSSMaintenance[member] = unused
+		case strings.HasPrefix(member, "synchronization/"):
+			key := strings.TrimPrefix(member, "synchronization/")
+			if op.Safe {
+				cfg.OSSTrackerReads[key] = func(context.Context) (any, error) { panic("unexpected read") }
+			} else {
+				cfg.OSSTrackerWrites[key] = unused
+			}
+		}
+	}
+	if len(paths) != 119 || len(cfg.OSSTrackerWrites) != 20 || len(cfg.OSSWorkflowOps) != 11 || len(cfg.OSSMaintenance) != 15 || len(cfg.OSSAdministration) != 19 {
+		t.Fatalf("paths=%d tracker=%d workflow=%d maintenance=%d admin=%d", len(paths), len(cfg.OSSTrackerWrites), len(cfg.OSSWorkflowOps), len(cfg.OSSMaintenance), len(cfg.OSSAdministration))
+	}
+	ops := s.bdpPackageOps()
+	for _, path := range paths {
+		if !s.ossTrackerInstalled(path) || ops[path] == nil {
+			t.Errorf("no handler for %s", path)
+		}
+	}
 }

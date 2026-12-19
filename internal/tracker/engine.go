@@ -163,6 +163,8 @@ type Engine struct {
 	// pushesAfterPull is set by Sync: whether this run pushes once its pull
 	// ends, so a pull warning can say whether its advice comes before a push.
 	pushesAfterPull bool
+	// selectedPull requires a complete fetch before applying any selected row.
+	selectedPull bool
 }
 
 // NewEngine creates a new sync engine for the given tracker and storage.
@@ -382,13 +384,19 @@ func (e *Engine) doPull(ctx context.Context, opts SyncOptions, allowOverwriteIDs
 	fetchOpts := FetchOptions{State: opts.State}
 	var lastSync *time.Time
 	key := e.Tracker.ConfigPrefix() + ".last_sync"
-	if lastSyncStr, err := e.Store.GetLocalMetadata(ctx, key); err == nil && lastSyncStr != "" {
+	lastSyncStr, readErr := e.Store.GetLocalMetadata(ctx, key)
+	if e.selectedPull && readErr != nil {
+		return nil, readErr
+	}
+	if readErr == nil && lastSyncStr != "" {
 		if t, err := parseSyncTime(lastSyncStr); err == nil {
 			fetchSince := t.Add(-pullFetchOverlap)
 			fetchOpts.Since = &fetchSince
 			lastSync = &t
 			stats.Incremental = true
 			stats.SyncedSince = lastSyncStr
+		} else if e.selectedPull {
+			return nil, err
 		}
 	}
 
@@ -414,7 +422,16 @@ func (e *Engine) doPull(ctx context.Context, opts SyncOptions, allowOverwriteIDs
 	bulkRows := 0
 	if len(opts.IssueIDs) > 0 {
 		// Selective pull: fetch only requested issues via FetchIssue()
-		prefix, _ := e.Store.GetConfig(ctx, "issue_prefix")
+		prefix, err := e.Store.GetConfig(ctx, "issue_prefix")
+		if e.selectedPull && err != nil {
+			return nil, err
+		}
+		// A linked bead ID and its external key can name the same issue.
+		// Reject aliases before any row can be applied or counted twice.
+		var selected map[string]bool
+		if e.selectedPull {
+			selected = make(map[string]bool, len(opts.IssueIDs))
+		}
 		for _, id := range opts.IssueIDs {
 			var identifier string
 			if isBeadID(id, prefix) {
@@ -425,6 +442,12 @@ func (e *Engine) doPull(ctx context.Context, opts SyncOptions, allowOverwriteIDs
 				}
 			} else {
 				identifier = id
+			}
+			if e.selectedPull {
+				if selected[identifier] {
+					return nil, errors.New("duplicate tracker selection")
+				}
+				selected[identifier] = true
 			}
 			extIssue, err := e.Tracker.FetchIssue(ctx, identifier)
 			if err != nil {
@@ -440,6 +463,9 @@ func (e *Engine) doPull(ctx context.Context, opts SyncOptions, allowOverwriteIDs
 			extIssues = append(extIssues, *extIssue)
 		}
 		stats.Candidates = len(extIssues)
+		if e.selectedPull && len(extIssues) != len(opts.IssueIDs) {
+			return nil, errors.New("incomplete tracker selection")
+		}
 	} else {
 		// Bulk pull: fetch all issues matching filters
 		extIssues, err = e.Tracker.FetchIssues(ctx, fetchOpts)
@@ -480,12 +506,20 @@ func (e *Engine) doPull(ctx context.Context, opts SyncOptions, allowOverwriteIDs
 		// Check if we already have this issue before dry-run so preview stats
 		// distinguish creates from updates.
 		ref := e.Tracker.BuildExternalRef(&extIssue)
-		existing, _ := e.Store.GetIssueByExternalRef(ctx, ref)
+		existing, lookupErr := e.Store.GetIssueByExternalRef(ctx, ref)
+		if e.selectedPull && lookupErr != nil && !errors.Is(lookupErr, storage.ErrNotFound) {
+			e.warn("selected issue lookup failed")
+			stats.Errors++
+			continue
+		}
 		if existing == nil && ref != "" {
 			existing = fallback.match(&extIssue, ref)
 		}
 		conv := mapper.IssueToBeads(&extIssue)
 		if conv == nil || conv.Issue == nil {
+			if e.selectedPull {
+				stats.Errors++
+			}
 			stats.Skipped++
 			continue
 		}
@@ -640,6 +674,9 @@ func (e *Engine) doPull(ctx context.Context, opts SyncOptions, allowOverwriteIDs
 			}
 			if err := e.Store.CreateIssue(ctx, conv.Issue, e.Actor); err != nil {
 				e.warn("Failed to create issue for %s: %v", extIssue.Identifier, err)
+				if e.selectedPull {
+					stats.Errors++
+				}
 				continue
 			}
 			stats.Created++
@@ -2214,4 +2251,51 @@ func (e *Engine) warn(format string, args ...interface{}) {
 	if e.OnWarning != nil {
 		e.OnWarning(msg)
 	}
+}
+
+// PullSelected runs a hook-free, pull-only selection. The provider must
+// constrain FetchIssue to its authorized project. The completion timestamp
+// records the last successful selection. It must never advance last_sync,
+// which would discard unseen updates to issues outside this selection.
+//
+// Storage commits per issue. A failed apply may have imported earlier rows.
+// Report that possibility and never return a checkpoint for that attempt.
+func (e *Engine) PullSelected(ctx context.Context, refs []string, dry bool) (*SyncResult, error) {
+	if e == nil || e.Store == nil || e.Tracker == nil || len(refs) == 0 || e.PullHooks != nil || e.PushHooks != nil || strings.TrimSpace(e.Actor) == "" {
+		return nil, errors.New("selected pull requires explicit references, an actor and a hook-free engine")
+	}
+	run := *e
+	run.selectedPull = true
+	run.warnings = nil
+	run.OnWarning = nil
+	run.OnMessage = nil
+	run.pushesAfterPull = false
+	stats, err := run.doPull(ctx, SyncOptions{Pull: true, DryRun: dry, IssueIDs: refs}, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	result := &SyncResult{PullStats: *stats, Stats: SyncStats{
+		Pulled: stats.Created + stats.Updated, Created: stats.Created, Updated: stats.Updated, Skipped: stats.Skipped, Errors: stats.Errors,
+	}}
+	if len(run.warnings) > 0 || stats.Errors > 0 || stats.Candidates != len(refs) || stats.Created+stats.Updated+stats.Skipped != len(refs) {
+		result.Error = "selected pull incomplete; some issues may have been applied"
+		if dry {
+			result.Error = "selected pull preview incomplete"
+		}
+		if result.Stats.Errors == 0 {
+			result.Stats.Errors = 1
+		}
+		return result, nil
+	}
+	if !dry {
+		stamp := time.Now().UTC().Format(time.RFC3339Nano)
+		if err := run.Store.SetLocalMetadata(ctx, run.Tracker.ConfigPrefix()+".last_selected_pull", stamp); err != nil {
+			result.Error = "issues applied but the selected pull checkpoint could not be saved"
+			result.Stats.Errors++
+			return result, nil
+		}
+		result.LastSync = stamp
+	}
+	result.Success = true
+	return result, nil
 }

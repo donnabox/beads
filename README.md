@@ -262,7 +262,57 @@ on the service to allow those two providers. The available names are `ado`,
 where available (`bd ado projects`, `bd github repos`, `bd gitlab projects` or
 `bd linear teams`). Inventory and Notion readiness checks can contact the
 tracker using the service account. Enable only accounts whose results may
-be shared with all callers. Connected tracker writes are unavailable.
+be shared with all callers.
+
+The pilot catalog has 119 declarations. A service installs a subset, depending
+on storage, credentials and explicit policy. Inspect the connected service with
+`bd package beads-oss --help`. For example, the same operation appears as
+`bd admin cleanup --dry-run`, `bd reflected admin cleanup --dry-run` and
+`bd package beads-oss admin cleanup --dry-run` when enabled. Refused calls do
+not retry against a local database. The CI checks for catalog installation and
+projection are separate from provider-specific tests and external accounts.
+
+Tracker writes require a trusted loopback server with `--auth-token-file`,
+the provider list above, and an exact comma-separated list such as
+`BD_EXPERIMENTAL_OSS_TRACKER_WRITES=github/pull,jira/pull`. Start with
+`bd github pull 42 --dry-run` on a disposable repository. The service uses
+its own credentials. A pull selects IDs, never arbitrary URLs. A parent
+filter applies to pushes only. Azure bootstrap matching requires a pull-only
+bulk operation. Azure reconciliation is refused because it can close
+unselected issues. Notion setup needs a transactional provider,
+`NOTION_TOKEN` and an exact `BD_EXPERIMENTAL_OSS_NOTION_TARGET`.
+
+Use the following opt-ins only on isolated loopback workspaces. These grant
+authority to callers on the service. A principal name alone does not
+authenticate a person. Set the switches in the service process environment.
+
+* `BD_EXPERIMENTAL_OSS_MAINTENANCE=admin/cleanup,prune,restore` selects
+  individual operations. Prune requires a pattern or age. Restore previews
+  archived content unless given `--apply`. Other choices include
+  `events/prune`, `admin/compact`, `gc`, `flatten`, `compact`, `conflicts/resolve`,
+  `migrate/issues`, `migrate/schema`, `migrate/sync`, `audit/record`,
+  `audit/label` and `sql`. Audit requires the local audit sidecar enabled.
+  SQL accepts only `SELECT 1 AS ok` and `SELECT count(*) AS total FROM issues`.
+  Journaled workspaces permit only journal pruning from this list.
+* History rewrites require an explicit `--force`, a clean single main branch,
+  no remote refs or tags and a separate exact operator policy
+  `BD_EXPERIMENTAL_OSS_HISTORY_APPLY=flatten@HEAD_HASH`,
+  `compact/DAYS@HEAD_HASH`, `gc@HEAD_HASH` or `gc/full@HEAD_HASH`.
+  Substitute the actual commit hash. GC also requires `--skip-decay`.
+  Keep non-atomic text compaction offline.
+* `BD_EXPERIMENTAL_OSS_ADMIN='{"branch":"main","operations":["vc/commit"]}'`
+  selects version control, federation, backup and repository operations.
+  Authorize individual member names, such as `dolt/commit`, `vc/merge`,
+  `federation/status`, `sync`, `backup/sync` or `repo/sync`.
+  The operator supplies `mergeFrom`, `remote`, `backup` or `repo` as appropriate.
+  Use a dedicated local file remote and existing canonical directories.
+  Backup restore requires `restoreInto` naming a new database. It leaves
+  the live database connected and refuses overwrites.
+* `BD_EXPERIMENTAL_OSS_WORKFLOW_MAINTENANCE=1` enables rename, prefix and
+  blocked-state repair. Use `BD_EXPERIMENTAL_OSS_ORPHANS=1` with a standalone
+  Git checkout and `BD_EXPERIMENTAL_OSS_GATE_REPO=OWNER/REPO` for gate
+  discovery. Molecule writes require a transactional service.
+
 
 Use `bd vc status` to read the active branch and HEAD, then
 `bd diff FROM TO` to compare issues at two branch names or commit hashes.
@@ -270,6 +320,19 @@ Use `bd vc status` to read the active branch and HEAD, then
 and schema details. The service only includes the issue prefix from
 configuration and omits local paths. `bd federation list-peers` uses the
 same remote disclosure rule as the Dolt list below.
+
+On a trusted loopback OSS service, `BD_EXPERIMENTAL_OSS_CONFIG_SET_MANY=1`
+also enables `bd config set-many types.custom=review status.custom=triage`.
+This replaces the supplied lists in one transaction. Only these two database
+keys accept comma-separated simple names. Duplicate keys, repeated names,
+the reserved name `bdp` and `--force-git-tracked` are refused. Every writer
+requires a principal. Keep this disabled on shared machines.
+
+Set `BD_EXPERIMENTAL_OSS_BRANCHES=main,review` only on a trusted local
+direct BDP service. The first name must be the active branch. Further names
+authorize creation from current HEAD. An unlisted branch blocks the whole
+request. `bd branch` and `bd branch review` both require a principal and
+write access. Creation never checks out a branch.
 
 Set `BD_EXPERIMENTAL_OSS_CONFIG_SHOW=1` on the service to enable
 `bd config show --source database`. The public view is limited to the

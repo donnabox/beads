@@ -1522,3 +1522,103 @@ func TestGetConfig_YamlOnlyKeyReadsFromYaml(t *testing.T) {
 		t.Errorf("getConfig(jira.api_token) = %q, want %q (yaml value)", got, wantToken)
 	}
 }
+
+func TestLoopbackPullScope(t *testing.T) {
+	t.Setenv("JIRA_API_TOKEN", "unused")
+	t.Setenv("JIRA_URL", "https://example.invalid")
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" || r.Method != "GET" {
+			t.Error("unexpected authorization or method")
+		}
+		switch r.URL.Path {
+		case "/rest/api/3/issue/TEST-1":
+			_, _ = io.WriteString(w, `{"id":"1","key":"TEST-1","fields":{"summary":"one"}}`)
+		case "/rest/api/3/issue/TEST-2":
+			http.Redirect(w, r, "/rest/api/3/issue/TEST-1", http.StatusFound)
+		case "/rest/api/3/issue/TEST-3":
+			_, _ = io.WriteString(w, `{"id":"1","key":"OTHER-1","fields":{"summary":"wrong"}}`)
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+		}
+	}))
+	defer ts.Close()
+	if _, err := NewLoopbackPull("80/path", "TEST"); err == nil {
+		t.Fatal("accepted a path as a port")
+	}
+	tr, err := NewLoopbackPull(strings.TrimPrefix(ts.URL, "http://127.0.0.1:"), "TEST")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	issue, err := tr.FetchIssue(ctx, "TEST-1")
+	if err != nil || issue.Title != "one" || tr.BuildExternalRef(issue) != ts.URL+"/browse/TEST-1" {
+		t.Fatalf("unexpected response %v %v", issue, err)
+	}
+	for _, key := range []string{"OTHER-1", "TEST-2", "TEST-3", "TEST-1?other", "../TEST-1", ts.URL + "/browse/TEST-1"} {
+		if _, err := tr.FetchIssue(ctx, key); err == nil {
+			t.Errorf("accepted %s", key)
+		}
+	}
+	if tr.ExtractIdentifier("https://example.invalid/browse/TEST-1") != "" || tr.ExtractIdentifier(ts.URL+"/browse/TEST-1") != "TEST-1" {
+		t.Fatal("unexpected issue reference scope")
+	}
+}
+
+type selectedTransport func(*http.Request) (*http.Response, error)
+
+func (f selectedTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestConfiguredPullScope(t *testing.T) {
+	setupEndpointTrustWorkspace(t)
+	for key, val := range map[string]string{"JIRA_PROJECT": "DEMO", "JIRA_USERNAME": "user", "JIRA_API_TOKEN": "synthetic", "JIRA_PROJECTS": "", "JIRA_API_VERSION": "", "JIRA_PULL_JQL": ""} {
+		t.Setenv(key, val)
+	}
+	for _, origin := range []string{"http://demo.atlassian.net", "https://demo.atlassian.net.invalid", "https://demo.atlassian.net/base", "https://a@demo.atlassian.net", "https://demo.atlassian.net:8443"} {
+		t.Setenv("JIRA_URL", origin)
+		if _, err := NewConfiguredPull("DEMO"); err == nil {
+			t.Fatal("accepted unapproved endpoint")
+		}
+	}
+	t.Setenv("JIRA_URL", "https://demo.atlassian.net/")
+	provider, err := NewConfiguredPull("DEMO")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := provider.(*selectedPull)
+	if tr.client.HTTPClient.Transport.(*http.Transport).Proxy != nil {
+		t.Fatal("ambient proxy enabled")
+	}
+	requests := 0
+	tr.client.HTTPClient.Transport = selectedTransport(func(r *http.Request) (*http.Response, error) {
+		requests++
+		u, p, ok := r.BasicAuth()
+		if !ok || u != "user" || p != "synthetic" || r.URL.Scheme != "https" || r.URL.Host != "demo.atlassian.net" || r.Method != "GET" {
+			t.Fatal("wrong origin, method or authentication")
+		}
+		status, body, headers := http.StatusOK, `{"key":"DEMO-1","fields":{"summary":"one","project":{"key":"DEMO"}}}`, make(http.Header)
+		switch r.URL.Path {
+		case "/rest/api/3/issue/DEMO-1":
+		case "/rest/api/3/issue/DEMO-2":
+			status = http.StatusFound
+			headers.Set("Location", "https://other.atlassian.net/issue/DEMO-2")
+		case "/rest/api/3/issue/DEMO-3":
+			status, body = http.StatusForbidden, "synthetic private error"
+		case "/rest/api/3/issue/DEMO-4":
+			body = `{"key":"DEMO-4","fields":{"summary":"unexpected","project":{"key":"OTHER"}}}`
+		default:
+			t.Fatal("out-of-scope request")
+		}
+		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: headers, Request: r}, nil
+	})
+	if _, err := provider.FetchIssue(context.Background(), "DEMO-1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"OTHER-1", "DEMO-1?fields=all", "DEMO-2", "DEMO-3", "DEMO-4"} {
+		if _, err := provider.FetchIssue(context.Background(), id); err == nil || strings.Contains(err.Error(), "synthetic") {
+			t.Fatal("invalid result or leaked details")
+		}
+	}
+	if requests != 4 {
+		t.Fatalf("got %d requests", requests)
+	}
+}

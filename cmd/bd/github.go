@@ -57,7 +57,7 @@ By default, performs bidirectional sync:
 Use --pull-only or --push-only to limit direction.`,
 	SilenceUsage:  true,
 	SilenceErrors: true,
-	RunE:          runGitHubSync,
+	RunE:          ossTrackerRoute(runGitHubSync),
 }
 
 // githubStatusCmd displays GitHub configuration and sync status.
@@ -562,6 +562,11 @@ func collectGitHubLinkSyncData(ctx context.Context, st storage.Storage, scope gi
 		allIssues = append(allIssues, item.Issue)
 	}
 
+	return collectGitHubLinksForIssues(ctx, st, scope, opts, allIssues)
+}
+
+func collectGitHubLinksForIssues(ctx context.Context, st tracker.Store, scope github.RefScope, opts tracker.SyncOptions, allIssues []*types.Issue) (githubLinkSyncData, []string) {
+	var err error
 	// --parent scopes the content push to a subtree; the relationship pass has
 	// to honor the same subtree or it writes GitHub links for issues the user
 	// excluded from the sync.

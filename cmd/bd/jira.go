@@ -63,7 +63,7 @@ Examples:
   bd jira sync --prefer-local        # Bidirectional, local wins`,
 	SilenceUsage:  true,
 	SilenceErrors: true,
-	RunE:          runJiraSync,
+	RunE:          ossTrackerRoute(runJiraSync),
 }
 
 var jiraStatusCmd = &cobra.Command{

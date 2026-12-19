@@ -33,7 +33,7 @@ Accepts bead IDs as positional arguments.
 Equivalent to: bd ado sync --push-only --issues <ids>`,
 	SilenceUsage:  true,
 	SilenceErrors: true,
-	RunE:          runADOPush,
+	RunE:          ossTrackerRoute(runADOPush),
 }
 
 var adoPullCmd = &cobra.Command{
@@ -45,7 +45,7 @@ Accepts bead IDs or external references as positional arguments.
 Equivalent to: bd ado sync --pull-only --issues <refs>`,
 	SilenceUsage:  true,
 	SilenceErrors: true,
-	RunE:          runADOPull,
+	RunE:          ossTrackerRoute(runADOPull),
 }
 
 // --- Jira push/pull ---
@@ -59,7 +59,7 @@ Accepts bead IDs as positional arguments.
 Equivalent to: bd jira sync --push --issues <ids>`,
 	SilenceUsage:  true,
 	SilenceErrors: true,
-	RunE:          runJiraPush,
+	RunE:          ossTrackerRoute(runJiraPush),
 }
 
 var jiraPullCmd = &cobra.Command{
@@ -71,7 +71,7 @@ Accepts bead IDs or external references as positional arguments.
 Equivalent to: bd jira sync --pull --issues <refs>`,
 	SilenceUsage:  true,
 	SilenceErrors: true,
-	RunE:          runJiraPull,
+	RunE:          ossTrackerRoute(runJiraPull),
 }
 
 // --- Linear push/pull ---
@@ -85,7 +85,7 @@ Accepts bead IDs as positional arguments.
 Equivalent to: bd linear sync --push --issues <ids>`,
 	SilenceUsage:  true,
 	SilenceErrors: true,
-	RunE:          runLinearPush,
+	RunE:          ossTrackerRoute(runLinearPush),
 }
 
 var linearPullCmd = &cobra.Command{
@@ -97,7 +97,7 @@ Accepts bead IDs or external references as positional arguments.
 Equivalent to: bd linear sync --pull --issues <refs>`,
 	SilenceUsage:  true,
 	SilenceErrors: true,
-	RunE:          runLinearPull,
+	RunE:          ossTrackerRoute(runLinearPull),
 }
 
 // --- GitHub push/pull ---
@@ -111,7 +111,7 @@ Accepts bead IDs as positional arguments.
 Equivalent to: bd github sync --push-only --issues <ids>`,
 	SilenceUsage:  true,
 	SilenceErrors: true,
-	RunE:          runGitHubPush,
+	RunE:          ossTrackerRoute(runGitHubPush),
 }
 
 var githubPullCmd = &cobra.Command{
@@ -123,7 +123,7 @@ Accepts bead IDs or external references as positional arguments.
 Equivalent to: bd github sync --pull-only --issues <refs>`,
 	SilenceUsage:  true,
 	SilenceErrors: true,
-	RunE:          runGitHubPull,
+	RunE:          ossTrackerRoute(runGitHubPull),
 }
 
 // --- GitLab push/pull ---
@@ -137,7 +137,7 @@ Accepts bead IDs as positional arguments.
 Equivalent to: bd gitlab sync --push-only --issues <ids>`,
 	SilenceUsage:  true,
 	SilenceErrors: true,
-	RunE:          runGitLabPush,
+	RunE:          ossTrackerRoute(runGitLabPush),
 }
 
 var gitlabPullCmd = &cobra.Command{
@@ -149,7 +149,7 @@ Accepts bead IDs or external references as positional arguments.
 Equivalent to: bd gitlab sync --pull-only --issues <refs>`,
 	SilenceUsage:  true,
 	SilenceErrors: true,
-	RunE:          runGitLabPull,
+	RunE:          ossTrackerRoute(runGitLabPull),
 }
 
 // --- Notion push/pull ---
@@ -163,7 +163,7 @@ Accepts bead IDs as positional arguments.
 Equivalent to: bd notion sync --push --issues <ids>`,
 	SilenceUsage:  true,
 	SilenceErrors: true,
-	RunE:          runNotionPush,
+	RunE:          ossTrackerRoute(runNotionPush),
 }
 
 var notionPullCmd = &cobra.Command{
@@ -175,7 +175,7 @@ Accepts bead IDs or external references as positional arguments.
 Equivalent to: bd notion sync --pull --issues <refs>`,
 	SilenceUsage:  true,
 	SilenceErrors: true,
-	RunE:          runNotionPull,
+	RunE:          ossTrackerRoute(runNotionPull),
 }
 
 func init() {

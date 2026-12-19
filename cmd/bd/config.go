@@ -1213,6 +1213,34 @@ Examples:
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	RunE: func(_ *cobra.Command, args []string) error {
+
+		if target, ok := ossDetailTarget(); ok {
+			CheckReadonly("config set-many")
+			expected, valid := config.PublicSettingBatch(args)
+			if !valid || forceGitTracked {
+				return fmt.Errorf("expected unique public database settings without --force-git-tracked")
+			}
+			rows, err := ossWriteWorkflow[[]config.PublicSetting](target, "config/setMany", ossArg("pairs", args))
+			if err != nil {
+				return ossCallFailure(err)
+			}
+			if len(rows) != len(expected) {
+				return fmt.Errorf("invalid settings receipt")
+			}
+			for i, row := range rows {
+				if row != expected[i] {
+					return fmt.Errorf("invalid settings receipt")
+				}
+			}
+			commandDidWrite.Store(true)
+			if jsonOutput {
+				return outputJSON(rows)
+			}
+			for _, row := range rows {
+				fmt.Printf("Set %s = %s\n", row.Key, row.Value)
+			}
+			return nil
+		}
 		evt := metrics.NewCommandEvent("config-set-many")
 		defer func() {
 			if c := metrics.Global(); c != nil {

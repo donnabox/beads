@@ -106,6 +106,8 @@ type Client struct {
 	APIToken   string
 	APIVersion string // "2" or "3" (default: "3")
 	HTTPClient *http.Client
+	// Only set on the private, fixed-origin loopback pull client.
+	anonymousPull bool
 }
 
 // NewClient creates a new Jira client.
@@ -340,7 +342,10 @@ func (c *Client) doRequest(ctx context.Context, method, apiURL string, body []by
 	if c.URL == "" {
 		return nil, fmt.Errorf("jira URL not configured")
 	}
-	if c.APIToken == "" {
+	if c.anonymousPull && (method != http.MethodGet || !strings.HasPrefix(apiURL, c.apiBase()+"/issue/")) {
+		return nil, fmt.Errorf("loopback pull permits only issue reads")
+	}
+	if !c.anonymousPull && c.APIToken == "" {
 		return nil, fmt.Errorf("jira API token not configured")
 	}
 
@@ -362,7 +367,9 @@ func (c *Client) doRequest(ctx context.Context, method, apiURL string, body []by
 			return nil, fmt.Errorf("create request: %w", err)
 		}
 
-		c.setAuth(req)
+		if !c.anonymousPull {
+			c.setAuth(req)
+		}
 		req.Header.Set("Accept", "application/json")
 		req.Header.Set("User-Agent", "bd-jira-sync/1.0")
 		if body != nil {

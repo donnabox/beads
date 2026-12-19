@@ -145,7 +145,12 @@ func bdpAnswers(path string) bool {
 func bdpClassGate(cmd *cobra.Command) error {
 	path := commandRegistryPath(cmd)
 	row, ok := bdpClassOf(path)
-	if (path == "backup status" || path == "config show") && os.Getenv("BD_EXPERIMENTAL_BEADS_OSS") == "1" {
+	if path == "branch" {
+		if _, connected := ossDetailTarget(); connected {
+			return bdpFlagGate(cmd, path)
+		}
+	}
+	if (path == "backup status" || path == "config show" || path == "config set-many") && os.Getenv("BD_EXPERIMENTAL_BEADS_OSS") == "1" {
 		return bdpFlagGate(cmd, path)
 	}
 	if !ok || bdpAnswers(path) {
@@ -166,8 +171,12 @@ func bdpClassGate(cmd *cobra.Command) error {
 	why := row.Why
 	switch row.Class {
 	case bdpClassIntegration:
-		// Only tracker reads have service implementations. Never run the
-		// local sync engine or resolve client credentials for a connected write.
+		if ossTrackerWriteMember(path) != "" {
+			if _, ok := ossDetailTarget(); ok {
+				return bdpFlagGate(cmd, path)
+			}
+		}
+		// Never run the local sync engine for a connected write.
 		switch cmd.Name() {
 		case "pull", "push", "sync", "init", "connect":
 			why = "tracker writes are unavailable over BDP"
@@ -252,7 +261,10 @@ func bdpFlagGate(cmd *cobra.Command, path string) error {
 		}
 		return nil
 	}
-	if given("actor") && bdpWritingCommands[path] {
+	// Pilot writes are available only on an opted-in connection. Keep
+	// them separate from the unconditional routed command inventory.
+	pilotWrite := os.Getenv("BD_EXPERIMENTAL_BEADS_OSS") == "1" && (path == "branch" || path == "config set-many" || ossTrackerWriteMember(path) != "")
+	if given("actor") && (bdpWritingCommands[path] || pilotWrite) {
 		if target, native := bdpNativeTarget(); native {
 			return refuse(target, "actor", "the service decides who the caller is, and BDP has no way for a caller to name another actor yet (gastownhall/bdp#810, gap 6). Leave --actor out")
 		}

@@ -2399,3 +2399,37 @@ func PublicDatabaseSetting(key, value string) bool {
 	}
 	return false
 }
+
+// PublicSetting is a receipt for a public database setting.
+type PublicSetting struct {
+	Key      string `json:"key"`
+	Value    string `json:"value"`
+	Location string `json:"location"`
+}
+
+// PublicSettingBatch validates the entire OSS write before a transaction opens.
+// Keep the write allowlist narrower than the database display policy.
+func PublicSettingBatch(pairs []string) ([]PublicSetting, bool) {
+	if len(pairs) == 0 || len(pairs) > 2 {
+		return nil, false
+	}
+	seen := map[string]bool{}
+	rows := make([]PublicSetting, 0, len(pairs))
+	for _, pair := range pairs {
+		k, v, ok := strings.Cut(pair, "=")
+		if !ok || seen[k] || (k != "types.custom" && k != "status.custom") || !PublicDatabaseSetting(k, v) {
+			return nil, false
+		}
+		seen[k] = true
+		names := map[string]bool{"bdp": true}
+		for _, part := range strings.Split(v, ",") {
+			name := strings.ToLower(strings.TrimSpace(part))
+			if names[name] {
+				return nil, false
+			}
+			names[name] = true
+		}
+		rows = append(rows, PublicSetting{Key: k, Value: v, Location: "database"})
+	}
+	return rows, true
+}

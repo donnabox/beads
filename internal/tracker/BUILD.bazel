@@ -8,6 +8,7 @@ go_library(
         "engine_unaddressable.go",
         "errors.go",
         "multiproject.go",
+        "oss_sync.go",
         "registry.go",
         "store.go",
         "tracker.go",

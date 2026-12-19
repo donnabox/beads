@@ -639,3 +639,77 @@ func TestEnginePullWritesRemoteLabelsUnlessOnlyLocalChanged(t *testing.T) {
 		})
 	}
 }
+
+type selectedStore struct {
+	*pullHashStore
+	failTitle      string
+	failCheckpoint bool
+}
+
+func (s *selectedStore) GetConfig(context.Context, string) (string, error) { return "bd", nil }
+func (s *selectedStore) CreateIssue(ctx context.Context, i *types.Issue, actor string) error {
+	if i.Title == s.failTitle {
+		return errors.New("sensitive detail")
+	}
+	return s.pullHashStore.CreateIssue(ctx, i, actor)
+}
+func (s *selectedStore) SetLocalMetadata(ctx context.Context, key, value string) error {
+	if s.failCheckpoint && key == "test.last_selected_pull" {
+		return errors.New("cannot checkpoint")
+	}
+	return s.pullHashStore.SetLocalMetadata(ctx, key, value)
+}
+
+func TestSelectedPullCompletion(t *testing.T) {
+	for _, tc := range []string{"dry", "fetch", "apply", "checkpoint", "success", "hooks", "empty", "duplicate"} {
+		t.Run(tc, func(t *testing.T) {
+			st := &selectedStore{pullHashStore: &pullHashStore{pullFailureStore: &pullFailureStore{pureTestStore: newPureTestStore()}}}
+			st.localMetadata["test.last_sync"] = "2024-01-01T00:00:00Z"
+			st.localMetadata["test.last_selected_pull"] = "before"
+			tr := newMockTracker("test")
+			tr.issues = []TrackerIssue{{ID: "1", Identifier: "X-1", Title: "first"}, {ID: "2", Identifier: "X-2", Title: "second"}}
+			refs := []string{"X-2", "X-1"}
+			engine := NewEngine(tr, st, "pilot")
+			switch tc {
+			case "empty":
+				refs = nil
+			case "hooks":
+				engine.PullHooks = &PullHooks{}
+			case "apply":
+				st.failTitle = "first"
+			case "duplicate":
+				refs[1] = refs[0]
+			case "fetch":
+				refs[1] = "X-3"
+			case "checkpoint":
+				st.failCheckpoint = true
+			}
+			result, err := engine.PullSelected(context.Background(), refs, tc == "dry" || tc == "hooks")
+			if st.localMetadata["test.last_sync"] != "2024-01-01T00:00:00Z" {
+				t.Fatal("advanced global cursor")
+			}
+			checkpoint := st.localMetadata["test.last_selected_pull"]
+			if tc != "success" && checkpoint != "before" {
+				t.Fatal("advanced checkpoint on failed or preview pull")
+			}
+			switch tc {
+			case "hooks", "empty", "fetch", "duplicate":
+				if err == nil || len(st.issues) != 0 {
+					t.Fatal("selection must fail before applying")
+				}
+			case "dry":
+				if err != nil || !result.Success || result.Stats.Created != 2 || len(st.issues) != 0 || st.pushHashWrites != 0 || result.LastSync != "" {
+					t.Fatalf("dry run: %+v %v", result, err)
+				}
+			case "apply", "checkpoint":
+				if err != nil || result.Success || result.Stats.Errors == 0 || result.LastSync != "" || strings.Contains(result.Error, "sensitive detail") || len(st.issues) == 0 {
+					t.Fatalf("partial failure: %+v %v", result, err)
+				}
+			case "success":
+				if err != nil || !result.Success || result.LastSync == "" || checkpoint != result.LastSync || len(st.issues) != 2 || st.issues[0].Title != "second" {
+					t.Fatalf("completion: %+v %v", result, err)
+				}
+			}
+		})
+	}
+}

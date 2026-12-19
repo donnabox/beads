@@ -935,7 +935,8 @@ func liveParameters(leaf *cobra.Command, m liveMember) (func([]string) ([]wire.C
 		}
 		if name := hint.Source.File; name != "" {
 			// Remote metadata must not reinterpret arbitrary string flags as local files.
-			if name != "file" && name != "input" && name != "graph" && !strings.HasSuffix(name, "-file") {
+			summary := m.route == "beads-oss/admin/compact" && p.Name == "summaryText" && name == "summary" && os.Getenv("BD_EXPERIMENTAL_BEADS_OSS") == "1"
+			if !summary && name != "file" && name != "input" && name != "graph" && !strings.HasSuffix(name, "-file") {
 				return nil, fmt.Errorf("unsupported file input flag %q", name)
 			}
 			if !liveName.MatchString(name) || asbuiltReservedFlags[name] || name == "output-mode" || leaf.Flags().Lookup(name) != nil {

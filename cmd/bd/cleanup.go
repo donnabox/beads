@@ -88,26 +88,7 @@ SEE ALSO:
 		ctx := rootCtx
 		warnIgnoredYAMLRetainedTypes()
 
-		// Build filter for closed issues. Cleanup is a scripted sweep — opt out
-		// of BEADS_MAX_ROWS (designer §4.1) so a misconfigured env doesn't abort
-		// cleanup mid-run and leave the database in an unswept state.
-		statusClosed := types.StatusClosed
-		filter := types.IssueFilter{
-			Status:        &statusClosed,
-			MaxRows:       0,
-			MaxRowsSource: "",
-		}
-
-		if olderThanDays > 0 {
-			cutoffTime := time.Now().AddDate(0, 0, -olderThanDays)
-			filter.ClosedBefore = &cutoffTime
-		}
-
-		if wispOnly {
-			wispTrue := true
-			filter.Ephemeral = &wispTrue
-		}
-
+		filter := cleanupFilter(olderThanDays, wispOnly)
 		// The closed issues and types.retained come from one snapshot, so the
 		// hold-back and the --cascade refusal use the setting it held.
 		closedIssues, retainedSetting, err := storage.SearchIssuesWithConfig(ctx, store, "", filter, issueops.SettingKeyTypesRetained)
@@ -238,4 +219,28 @@ func selectCleanupCandidates(closed []*types.Issue, retainedSetting string, casc
 		selection.IDs[i] = issue.ID
 	}
 	return selection, nil
+}
+
+func cleanupFilter(olderThanDays int, wispOnly bool) types.IssueFilter {
+	// Build filter for closed issues. Cleanup is a scripted sweep — opt out
+	// of BEADS_MAX_ROWS (designer §4.1) so a misconfigured env doesn't abort
+	// cleanup mid-run and leave the database in an unswept state.
+	statusClosed := types.StatusClosed
+	filter := types.IssueFilter{
+		Status:        &statusClosed,
+		MaxRows:       0,
+		MaxRowsSource: "",
+	}
+
+	if olderThanDays > 0 {
+		cutoffTime := time.Now().AddDate(0, 0, -olderThanDays)
+		filter.ClosedBefore = &cutoffTime
+	}
+
+	if wispOnly {
+		wispTrue := true
+		filter.Ephemeral = &wispTrue
+	}
+
+	return filter
 }

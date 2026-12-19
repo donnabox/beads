@@ -973,6 +973,24 @@ func (s *Server) bdpPackageOps() map[string]bdpPackageOp {
 				ops[path] = (*Server).bdpOSSDetails
 			}
 		}
+		s.installOSSAdministration(ops)
+		for member := range s.cfg.OSSWorkflowOps {
+			if path := "beads-oss/" + member; cat.Op(path) != nil {
+				ops[path] = (*Server).bdpOSSWorkflowOp
+			}
+		}
+		for member, write := range s.cfg.OSSTrackerWrites {
+			path := "beads-oss/synchronization/" + member
+			if op := cat.Op(path); op != nil && !op.Safe && write != nil {
+				ops[path] = (*Server).bdpOSSTrackerWrite
+			}
+		}
+		for member, run := range s.cfg.OSSMaintenance {
+			path := "beads-oss/" + member
+			if op := cat.Op(path); op != nil && maintenanceMember(path) && run != nil {
+				ops[path] = (*Server).bdpOSSMaintenance
+			}
+		}
 		for member, read := range s.cfg.OSSTrackerReads {
 			path := "beads-oss/synchronization/" + member
 			if op := cat.Op(path); op != nil && op.Safe && read != nil {
@@ -1006,6 +1024,12 @@ func (s *Server) bdpPackageOps() map[string]bdpPackageOp {
 			if cat.Op(path) != nil {
 				ops[path] = (*Server).bdpOSSAnswerHuman
 			}
+		}
+		if cat.Op("beads-oss/branch") != nil {
+			ops["beads-oss/branch"] = (*Server).bdpOSSBranch
+		}
+		if cat.Op("beads-oss/config/setMany") != nil {
+			ops["beads-oss/config/setMany"] = (*Server).bdpOSSSetMany
 		}
 		for _, path := range []string{"beads-oss/todo/add", "beads-oss/todo/done"} {
 			if cat.Op(path) != nil {
@@ -1270,6 +1294,10 @@ func (s *Server) bdpPackageCall(op *bdpcatalog.Operation) http.HandlerFunc {
 		call, problem := bdpBind(op, req, bdpBase(r))
 		if problem != "" {
 			s.failBDP(w, r, "invalid-parameter", problem)
+			return
+		}
+		if !op.Safe && strings.HasPrefix(op.Path, "beads-oss/") && s.cfg.OSSWriteFrozen != nil && s.cfg.OSSWriteFrozen() {
+			s.failBDP(w, r, "forbidden", "workspace migration freeze")
 			return
 		}
 		// Bind before checking replay support so an invalid argument is
@@ -3513,4 +3541,83 @@ func (s *Server) bdpOSSSwarmCreate(r *http.Request, c *bdpPkgCall) (any, error) 
 		return nil, fmt.Errorf("missing committed swarm IDs")
 	}
 	return map[string]any{"swarm_id": swarmID, "epic_id": epic.ID, "coordinator": coordinator, "analysis": plan.Analysis}, nil
+}
+
+func (s *Server) bdpOSSSetMany(r *http.Request, c *bdpPkgCall) (any, error) {
+	if s.cfg.OSSSetPublicConfig == nil {
+		return nil, bdpFail("capability-not-supported", "public configuration writes disabled")
+	}
+	actor, err := bdpActorOr(r, "")
+	if err != nil {
+		return nil, err
+	}
+	var pairs []string
+	if err := c.decode("pairs", &pairs); err != nil {
+		return nil, bdpInvalid("pairs", "expected setting pairs")
+	}
+	rows, ok := config.PublicSettingBatch(pairs)
+	if !ok {
+		return nil, bdpInvalid("pairs", "expected unique public database settings")
+	}
+	for _, row := range rows {
+		if row.Key == "status.custom" {
+			if _, err := types.ParseCustomStatusConfig(row.Value); err != nil {
+				return nil, bdpInvalid("pairs", "expected valid custom statuses")
+			}
+		}
+	}
+	if err := s.cfg.OSSSetPublicConfig(r.Context(), actor, rows); err != nil {
+		return nil, bdpFail("temporarily-unavailable", "public settings transaction failed")
+	}
+	return rows, nil
+}
+
+func (s *Server) bdpOSSBranch(r *http.Request, c *bdpPkgCall) (any, error) {
+	if !s.ossTrackerInstalled("beads-oss/branch") {
+		return nil, bdpFail("capability-not-supported", "branch unavailable")
+	}
+	if _, err := bdpActorOr(r, ""); err != nil {
+		return nil, err
+	}
+	allowed := make(map[string]bool)
+	for _, name := range s.cfg.OSSBranchPolicy {
+		allowed[name] = true
+	}
+	var requested string
+	if c.has("name") {
+		if err := c.decode("name", &requested); err != nil || requested == "" {
+			return nil, bdpInvalid("name", "expected a branch name")
+		}
+		if !allowed[requested] || requested == s.cfg.OSSBranchPolicy[0] {
+			return nil, bdpFail("forbidden", "branch name not authorized")
+		}
+	}
+	current, branches, err := s.cfg.OSSBranchState(r.Context())
+	if err != nil {
+		return nil, bdpFail("temporarily-unavailable", "cannot read branch inventory")
+	}
+	deny := bdpFail("forbidden", "branch inventory outside approved scope")
+	if current != s.cfg.OSSBranchPolicy[0] {
+		return nil, deny
+	}
+	seen := map[string]bool{}
+	for _, name := range branches {
+		if !allowed[name] || seen[name] {
+			return nil, deny
+		}
+		seen[name] = true
+	}
+	if !seen[current] {
+		return nil, deny
+	}
+	if requested == "" {
+		return map[string]any{"current": current, "branches": branches}, nil
+	}
+	if seen[requested] {
+		return nil, bdpFail("precondition-failed", "branch already exists")
+	}
+	if err := s.cfg.OSSBranchCreate(r.Context(), requested); err != nil {
+		return nil, bdpFail("temporarily-unavailable", "branch creation could not be confirmed")
+	}
+	return map[string]string{"created": requested}, nil
 }

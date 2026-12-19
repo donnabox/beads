@@ -159,7 +159,7 @@ Examples:
   bd linear sync --prefer-local                 # Bidirectional, local wins`,
 	SilenceUsage:  true,
 	SilenceErrors: true,
-	RunE:          runLinearSync,
+	RunE:          ossTrackerRoute(runLinearSync),
 }
 
 // linearStatusCmd shows the current sync status.

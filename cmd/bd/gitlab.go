@@ -18,7 +18,6 @@ import (
 	"github.com/steveyegge/beads/internal/endpointtrust"
 	"github.com/steveyegge/beads/internal/gitlab"
 	"github.com/steveyegge/beads/internal/metrics"
-	"github.com/steveyegge/beads/internal/storage"
 	"github.com/steveyegge/beads/internal/tracker"
 	"github.com/steveyegge/beads/internal/types"
 )
@@ -60,7 +59,7 @@ By default, performs bidirectional sync:
 Use --pull-only or --push-only to limit direction.`,
 	SilenceUsage:  true,
 	SilenceErrors: true,
-	RunE:          runGitLabSync,
+	RunE:          ossTrackerRoute(runGitLabSync),
 }
 
 // gitlabStatusCmd displays GitLab configuration and sync status.
@@ -673,7 +672,7 @@ func gitLabLicenseSkipMessage(n int) string {
 // reach the same link parity. Dry-run plan lines are written to out (unless
 // --json); warnings are delivered via warn. Returns the number of links created,
 // license-skipped, and milestones updated.
-func pushGitLabDependencyLinks(ctx context.Context, gt *gitlab.Tracker, st storage.Storage, opts tracker.SyncOptions, dryRun bool, out io.Writer, warn func(string)) (linksPushed, linksLicenseSkipped, milestonesUpdated int) {
+func pushGitLabDependencyLinks(ctx context.Context, gt *gitlab.Tracker, st tracker.Store, opts tracker.SyncOptions, dryRun bool, out io.Writer, warn func(string)) (linksPushed, linksLicenseSkipped, milestonesUpdated int) {
 	scope := gt.ProjectScope()
 	linkData, collectWarnings := collectGitLabLinkSyncData(ctx, st, opts, func(issue *types.Issue) bool {
 		return scope.Contains(ctx, issue)
@@ -761,7 +760,7 @@ type gitlabLinkSyncData struct {
 // dependencies on each other map to. A link is desired only when inProject
 // holds for both of its issues: links are pushed by IID into the configured
 // project.
-func collectGitLabLinkSyncData(ctx context.Context, st storage.Storage, opts tracker.SyncOptions, inProject func(*types.Issue) bool) (gitlabLinkSyncData, []string) {
+func collectGitLabLinkSyncData(ctx context.Context, st tracker.Store, opts tracker.SyncOptions, inProject func(*types.Issue) bool) (gitlabLinkSyncData, []string) {
 	if st == nil {
 		return gitlabLinkSyncData{}, []string{"GitLab dependency link sync skipped: database not available"}
 	}

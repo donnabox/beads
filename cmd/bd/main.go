@@ -1751,6 +1751,10 @@ var rootCmd = &cobra.Command{
 			}
 		}
 
+		if routed, err := bindOSSNative(cmd); routed || err != nil {
+			return err
+		}
+
 		if skipsStoreInit {
 			return nil
 		}

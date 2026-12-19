@@ -1,6 +1,10 @@
 package main
 
 import (
+	"github.com/spf13/cobra"
+
+	"github.com/spf13/pflag"
+
 	"bytes"
 	"context"
 	"encoding/json"
@@ -860,7 +864,7 @@ func ossCall[T any](ctx context.Context, target httpclient.Target, member string
 		}
 	}
 	if path == "" {
-		return zero, fmt.Errorf("missing installed %s", member)
+		return zero, ossMissingInstallation(member)
 	}
 	cat, err := bdpcatalog.OSSPilot()
 	if err != nil {
@@ -986,8 +990,20 @@ func ossRecord(ctx context.Context, target httpclient.Target, ev types.Provenanc
 // rendering, but give scripts the same transport status as the projection.
 type ossCallTransportError struct{ error }
 
+type ossMissingInstallation string
+
+func (e ossMissingInstallation) Error() string {
+	if strings.HasPrefix(string(e), "synchronization/") && ossTrackerWriteMember(strings.ReplaceAll(strings.TrimPrefix(string(e), "synchronization/"), "/", " ")) != "" {
+		return fmt.Sprintf("tracker writes are unavailable for %s on this service", string(e))
+	}
+	return "missing installed " + string(e)
+}
+
 func ossCallFailure(err error) error {
 	reported := HandleErrorRespectJSON("%v", err)
+	if _, ok := err.(ossMissingInstallation); ok {
+		return &exitError{Code: bdpExitNotSupported}
+	}
 	if _, ok := err.(ossCallTransportError); ok {
 		return &exitError{Code: bdpExitLocal}
 	}
@@ -999,4 +1015,227 @@ type ossVoid struct{}
 
 func ossWriteWorkflow[T any](target httpclient.Target, member string, params ...wire.CallArgument) (T, error) {
 	return ossCall[T](rootCtx, target, member, params, true)
+}
+
+// Only explicit native commands may use these routes. Discovery verifies the
+// installed address, never decides which native command gets replaced.
+var ossNativeMembers = map[string]string{
+	"admin cleanup":          "admin/cleanup",
+	"admin compact":          "admin/compact",
+	"backup init":            "backup/init",
+	"backup remove":          "backup/remove",
+	"backup restore":         "backup/restore",
+	"backup sync":            "backup/sync",
+	"compact":                "compact",
+	"conflicts resolve":      "conflicts/resolve",
+	"dolt commit":            "dolt/commit",
+	"dolt pull":              "dolt/pull",
+	"dolt push":              "dolt/push",
+	"dolt remote add":        "dolt/remote/add",
+	"dolt remote remove":     "dolt/remote/remove",
+	"events prune":           "events/prune",
+	"federation add-peer":    "federation/addPeer",
+	"federation remove-peer": "federation/removePeer",
+	"federation status":      "federation/status",
+	"federation sync":        "federation/sync",
+	"flatten":                "flatten",
+	"gc":                     "gc",
+	"migrate issues":         "migrate/issues",
+	"migrate schema":         "migrate/schema",
+	"migrate sync":           "migrate/sync",
+	"prune":                  "prune",
+	"repo add":               "repo/add",
+	"repo remove":            "repo/remove",
+	"repo sync":              "repo/sync",
+	"restore":                "restore",
+	"sql":                    "sql",
+	"sync":                   "sync",
+	"vc commit":              "vc/commit",
+	"vc merge":               "vc/merge",
+	"audit label":            "audit/label",
+	"audit record":           "audit/record",
+	"epic close-eligible":    "epic/closeEligible",
+	"gate discover":          "gate/discover",
+	"mol bond":               "mol/bond",
+	"mol pour":               "mol/pour",
+	"mol ready":              "mol/ready",
+	"mol wisp create":        "mol/wisp/create",
+	"mol wisp gc":            "mol/wisp/gc",
+	"rename":                 "rename",
+	"rename-prefix":          "renamePrefix",
+	"orphans":                "orphans",
+	"recompute-blocked":      "recomputeBlocked",
+}
+
+// Bind after workspace selection and before opening a local store. The pinned
+// client declaration handles positionals, defaults and file hints. A missing
+// installation or rejected call ends this invocation.
+func bindOSSNative(cmd *cobra.Command) (bool, error) {
+	path := commandRegistryPath(cmd)
+	member, ok := ossNativeMembers[path]
+	if !ok {
+		return false, nil
+	}
+	target, ok := ossDetailTarget()
+	if !ok {
+		return false, nil
+	}
+	if err := bdpFlagGate(cmd, path); err != nil {
+		return true, err
+	}
+	cat, err := bdpcatalog.OSSPilot()
+	if err != nil {
+		return true, err
+	}
+	op := cat.Op("beads-oss/" + member)
+	if op == nil {
+		return true, fmt.Errorf("missing beads-oss declaration for %s", path)
+	}
+	if !op.Safe && (readonlyMode || cmd.Flags().Changed("actor")) {
+		return true, fmt.Errorf("bd %s requires write access and a service principal", path)
+	}
+	rows, err := operationDeclarations([]json.RawMessage{op.Member}, false)
+	if err != nil {
+		return true, err
+	}
+	for _, row := range rows {
+		if row.route != op.Path || row.Metadata.Extern.CLI.Path != "bd "+path {
+			continue
+		}
+		// Validate before binding a target. Cobra otherwise performs these
+		// checks only after the persistent hook returns.
+		if err := cmd.ValidateRequiredFlags(); err != nil {
+			return true, err
+		}
+		if err := cmd.ValidateFlagGroups(); err != nil {
+			return true, err
+		}
+		if !op.Safe {
+			if err := migrationFreezeGateFor(cmd, path); err != nil {
+				return true, err
+			}
+		}
+		previous := cmd.RunE
+		cmd.RunE = func(c *cobra.Command, args []string) error {
+			defer func() { c.RunE = previous }()
+			params, err := ossNativeParameters(c, row, args)
+			if err != nil {
+				return HandleErrorRespectJSON("%v", err)
+			}
+			raw, err := ossCall[json.RawMessage](rootCtx, target, member, params, !op.Safe)
+			if err != nil {
+				return ossCallFailure(err)
+			}
+			if op.ValidateResult(raw) != nil {
+				return HandleErrorRespectJSON("invalid result for %s", path)
+			}
+			if jsonOutput {
+				err = outputJSON(raw)
+			} else {
+				err = bdpPrint(c.OutOrStdout(), "text", raw, false)
+			}
+			if err != nil {
+				return err
+			}
+			if member == "sync" {
+				var result struct{ Status string }
+				if err := json.Unmarshal(raw, &result); err != nil {
+					return err
+				}
+				return syncStatusExit(result.Status)
+			}
+			return nil
+		}
+		return true, nil
+	}
+	return true, fmt.Errorf("no matching beads-oss binding for %s", path)
+}
+
+func ossNativeParameters(cmd *cobra.Command, row liveMember, args []string) ([]wire.CallArgument, error) {
+	leaf := &cobra.Command{Use: cmd.Name()}
+	leaf.SetIn(cmd.InOrStdin())
+	bind, err := liveParameters(leaf, row)
+	if err != nil {
+		return nil, err
+	}
+	if err := leaf.Args(leaf, args); err != nil {
+		return nil, err
+	}
+	stdin := false
+	cmd.LocalNonPersistentFlags().VisitAll(func(f *pflag.Flag) {
+		if err != nil || !f.Changed {
+			return
+		}
+		if f.Name == "stdin" && (row.route == "beads-oss/vc/commit" || row.route == "beads-oss/audit/record") {
+			stdin, err = cmd.Flags().GetBool(f.Name)
+			return
+		}
+		if leaf.Flags().Lookup(f.Name) == nil {
+			err = fmt.Errorf("unsupported --%s on %s", f.Name, row.route)
+			return
+		}
+		if values, ok := f.Value.(pflag.SliceValue); ok {
+			b, e := json.Marshal(values.GetSlice())
+			if e != nil {
+				err = e
+				return
+			}
+			err = leaf.Flags().Set(f.Name, string(b))
+			return
+		}
+		err = leaf.Flags().Set(f.Name, f.Value.String())
+	})
+	if err != nil {
+		return nil, err
+	}
+	if row.route == "beads-oss/audit/record" && !stdin && leaf.Flags().NFlag() == 0 {
+		if f, ok := cmd.InOrStdin().(*os.File); ok {
+			if info, e := f.Stat(); e == nil && info.Mode()&os.ModeCharDevice == 0 {
+				stdin = true
+			}
+		}
+	}
+	if stdin {
+		if leaf.Flags().NFlag() != 0 {
+			return nil, fmt.Errorf("cannot combine --stdin with inline fields")
+		}
+		b, err := liveFile(leaf, "-", true)
+		if err != nil {
+			return nil, err
+		}
+		if row.route == "beads-oss/vc/commit" {
+			msg := strings.TrimRight(string(b), "\n")
+			if msg == "" {
+				return nil, fmt.Errorf("commit message is required")
+			}
+			if err := leaf.Flags().Set("message", msg); err != nil {
+				return nil, err
+			}
+		} else {
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(b, &fields); err != nil {
+				return nil, err
+			}
+			for key, value := range fields {
+				flag := strings.ReplaceAll(key, "_", "-")
+				if flag != "kind" && flag != "model" && flag != "prompt" && flag != "response" && flag != "error" && flag != "issue-id" && flag != "tool-name" && flag != "exit-code" {
+					return nil, fmt.Errorf("unsupported audit input field")
+				}
+				var text string
+				if flag == "exit-code" {
+					var n int
+					if err := json.Unmarshal(value, &n); err != nil {
+						return nil, err
+					}
+					text = strconv.Itoa(n)
+				} else if err := json.Unmarshal(value, &text); err != nil {
+					return nil, err
+				}
+				if err := leaf.Flags().Set(flag, text); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	return bind(args)
 }

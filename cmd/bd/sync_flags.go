@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
-	"github.com/steveyegge/beads/internal/storage"
 	"github.com/steveyegge/beads/internal/tracker"
 	"github.com/steveyegge/beads/internal/types"
 )
@@ -60,7 +59,7 @@ func applySelectiveSyncFlags(cmd *cobra.Command, opts *tracker.SyncOptions, push
 // internal/tracker/engine.go); these two must stay in agreement. The ADO
 // relationship pass is not converted: pushADOLinks (ado.go) takes no sync
 // options, so --parent and --issues do not narrow the ADO relations it writes.
-func buildSyncDescendantSet(ctx context.Context, st storage.Storage, parentID string) (map[string]bool, error) {
+func buildSyncDescendantSet(ctx context.Context, st tracker.Store, parentID string) (map[string]bool, error) {
 	result := map[string]bool{parentID: true}
 	queue := []string{parentID}
 	for len(queue) > 0 {

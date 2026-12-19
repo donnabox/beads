@@ -25,6 +25,7 @@ import (
 	"golang.org/x/net/netutil"
 
 	"github.com/steveyegge/beads/internal/bdpbead"
+	"github.com/steveyegge/beads/internal/config"
 	"github.com/steveyegge/beads/internal/httpapi/apigen"
 	"github.com/steveyegge/beads/internal/httpapi/bdpcatalog"
 	"github.com/steveyegge/beads/internal/storage"
@@ -153,15 +154,28 @@ const (
 // Config is everything the server needs to answer. It is assembled by the
 // caller — the package resolves no workspace state of its own.
 type Config struct {
-	OSSWorkflow     *OSSWorkflowReads
-	OSSTrackerReads map[string]func(context.Context) (any, error)
+	OSSWorkflow *OSSWorkflowReads
+	// OSSWriteFrozen is checked at call time so an operator can freeze
+	// an already running service during workspace migration.
+	OSSWriteFrozen    func() bool
+	OSSWorkflowOps    map[string]OSSWorkflowOp
+	OSSAdministration map[string]OSSAdministrationCall
+	OSSTrackerWrites  map[string]func(context.Context, map[string]json.RawMessage, string) (any, error)
+	OSSMaintenance    map[string]func(context.Context, map[string]json.RawMessage, string) (any, error)
+	OSSTrackerReads   map[string]func(context.Context) (any, error)
 
 	// OSSConfigShow enables only the public database settings projection.
 	OSSConfigShow bool
+	// OSSSetPublicConfig commits all rows atomically. Nil leaves the writer uninstalled.
+	OSSSetPublicConfig func(context.Context, string, []config.PublicSetting) error
 
 	// OSSBackupStatus is explicitly enabled by the service operator.
 	OSSBackupStatus func(context.Context) (any, error)
 
+	// OSSBranchPolicy authorizes the current branch followed by permitted new names.
+	OSSBranchPolicy []string
+	OSSBranchState  func(context.Context) (string, []string, error)
+	OSSBranchCreate func(context.Context, string) error
 	// OSSRepoList returns only names approved by the workspace operator.
 	OSSRepoList func() (string, []string, error)
 

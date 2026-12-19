@@ -22,6 +22,7 @@ import (
 	"github.com/steveyegge/beads/internal/storage/domain"
 	"github.com/steveyegge/beads/internal/storage/externaldeps"
 	"github.com/steveyegge/beads/internal/storage/uow"
+	"github.com/steveyegge/beads/internal/tracker"
 	"github.com/steveyegge/beads/internal/types"
 	"github.com/steveyegge/beads/internal/utils"
 	"github.com/steveyegge/beads/internal/workapi"
@@ -326,6 +327,21 @@ func runServe() error {
 		}
 		defer startServeEventsJournalMaintenance(info.BeadsDir, store)()
 		return serveListen(opts, httpapi.Config{
+			OSSSetPublicConfig: func(ctx context.Context, actor string, rows []config.PublicSetting) error {
+				_, msg, err := publicSettingsCommit(rows, actor)
+				if err != nil {
+					return err
+				}
+				return store.RunInTransaction(ctx, msg, func(tx storage.Transaction) error {
+					for _, r := range rows {
+						if err := tx.SetConfig(ctx, r.Key, r.Value); err != nil {
+							return err
+						}
+					}
+					return nil
+				})
+			},
+			OSSTrackerWrites: ossTrackerWrites(opts, tracker.NewStore(store), nil),
 			OSSTrackerReads: ossTrackerReads(func(ctx context.Context, read ossTrackerQuery) (any, error) {
 				return read(ctx, store.GetConfig, store.SearchIssues)
 			}),
@@ -504,8 +520,8 @@ func runServe() error {
 		// builds a DoltStore for those and no unit-of-work provider, so serve
 		// builds its own from the same connection settings the store used.
 		//
-		// On this arm that store stays open for the life of the process and
-		// serve never touches it. It is not free either: its pool holds an idle
+		// The store stays open for the life of the process. Only explicitly
+		// enabled local OSS maintenance uses it. It is not free either: its pool holds an idle
 		// connection or two against the very server this process is about to
 		// pool twenty more on. Worth knowing when sizing a shared Dolt server's
 		// max_connections.
@@ -550,7 +566,23 @@ func runServe() error {
 	defer startServeEventsJournalMaintenance(info.BeadsDir, provider)()
 
 	return serveListen(opts, httpapi.Config{
-		Provider: provider,
+		OSSSetPublicConfig: func(ctx context.Context, actor string, rows []config.PublicSetting) error {
+			tables, msg, err := publicSettingsCommit(rows, actor)
+			if err != nil {
+				return err
+			}
+			_, err = uow.RunTxScoped(ctx, provider, func(ctx context.Context, uw uow.UnitOfWork) (struct{}, []string, string, error) {
+				for _, r := range rows {
+					if err := uw.ConfigUseCase().SetConfig(ctx, r.Key, r.Value); err != nil {
+						return struct{}{}, nil, "", err
+					}
+				}
+				return struct{}{}, tables, msg, nil
+			})
+			return err
+		},
+		Provider:         provider,
+		OSSTrackerWrites: ossTrackerWrites(opts, tracker.NewUOWStore(provider), provider),
 		OSSTrackerReads: ossTrackerReads(func(ctx context.Context, read ossTrackerQuery) (any, error) {
 			return uow.RunTxRead(ctx, provider, func(ctx context.Context, uw uow.UnitOfWork) (any, error) {
 				return read(ctx, uw.ConfigUseCase().GetConfig, uowMolReader{uw: uw}.SearchIssues)
@@ -744,7 +776,7 @@ func configureGenericServe(ctx context.Context, cfg *httpapi.Config, src storage
 	if dir == "" && mode == "" && pin == "" {
 		return nil
 	}
-	if src == nil || cfg.Protocol != httpapi.ServeProtocolBDP || cfg.AllowNonLoopback || cfg.EventsJournalEnabled || os.Getenv("BD_EXPERIMENTAL_CORE_WRITES") != "1" || os.Getenv("BD_EXPERIMENTAL_STDLIB_READS") == "1" || os.Getenv("BD_EXPERIMENTAL_BEADS_OSS") == "1" {
+	if src == nil || cfg.Protocol != httpapi.ServeProtocolBDP || cfg.AllowNonLoopback || cfg.EventsJournalEnabled || os.Getenv("BD_EXPERIMENTAL_CORE_WRITES") != "1" || os.Getenv("BD_EXPERIMENTAL_STDLIB_READS") == "1" || config.PrivateGetenv("BD_EXPERIMENTAL_BEADS_OSS") == "1" {
 		return errors.New("generic adapter requires a dedicated local Core-only BDP store with the journal off")
 	}
 	if dir == "" || (mode != "provision" && mode != "read" && mode != "write") {
@@ -808,9 +840,9 @@ func configureGenericServe(ctx context.Context, cfg *httpapi.Config, src storage
 // from it by name (runsPostCommandMaintenance, cmd/bd/main.go).
 func serveListen(opts serveOptions, cfg httpapi.Config) error {
 	cfg.OSSBuiltinStatuses = localStatuses(nil).BuiltInStatuses
-	cfg.OSSAllowedRemote = os.Getenv("BD_EXPERIMENTAL_OSS_REMOTE_URL")
-	cfg.OSSConfigShow = os.Getenv("BD_EXPERIMENTAL_OSS_CONFIG_SHOW") == "1"
-	if ids := os.Getenv("BD_EXPERIMENTAL_OSS_REPO_IDS"); ids != "" && os.Getenv("BD_EXPERIMENTAL_BEADS_OSS") == "1" {
+	cfg.OSSAllowedRemote = config.PrivateGetenv("BD_EXPERIMENTAL_OSS_REMOTE_URL")
+	cfg.OSSConfigShow = config.PrivateGetenv("BD_EXPERIMENTAL_OSS_CONFIG_SHOW") == "1"
+	if ids := config.PrivateGetenv("BD_EXPERIMENTAL_OSS_REPO_IDS"); ids != "" && config.PrivateGetenv("BD_EXPERIMENTAL_BEADS_OSS") == "1" {
 		root, err := os.OpenRoot(cfg.Workspace.BeadsDir)
 		if err != nil {
 			return errors.New("cannot open repository inventory workspace")
@@ -824,7 +856,7 @@ func serveListen(opts serveOptions, cfg httpapi.Config) error {
 			return repos.Primary, repos.Additional, nil
 		}
 	}
-	if os.Getenv("BD_EXPERIMENTAL_BEADS_OSS") == "1" && os.Getenv("BD_EXPERIMENTAL_OSS_BACKUP_STATUS") == "1" {
+	if config.PrivateGetenv("BD_EXPERIMENTAL_BEADS_OSS") == "1" && config.PrivateGetenv("BD_EXPERIMENTAL_OSS_BACKUP_STATUS") == "1" {
 		if config.GetString("backup.git-repo") != "" {
 			return errors.New("service backup status requires workspace-local backup storage")
 		}
@@ -842,6 +874,39 @@ func serveListen(opts serveOptions, cfg httpapi.Config) error {
 		cfg.OSSBackupStatus = func(ctx context.Context) (any, error) { return serviceBackupStatus(ctx, root, capMB) }
 	}
 	opts.applyTo(&cfg)
+	cfg.OSSWriteFrozen = func() bool { return migrationFreezeActiveFor(cfg.Workspace.BeadsDir) }
+	installOSSWorkflowOps(&cfg)
+	// Store-backed maintenance is unavailable on a proxy. Server-mode Dolt
+	// keeps the original store open alongside its SQL unit-of-work provider.
+	direct := storage.UnwrapStore(store)
+	if err := configureOSSAdministration(&cfg, direct); err != nil {
+		return err
+	}
+	if err := configureOSSMaintenance(&cfg, direct); err != nil {
+		return err
+	}
+	if config.PrivateGetenv("BD_EXPERIMENTAL_BEADS_OSS") != "1" || config.PrivateGetenv("BD_EXPERIMENTAL_OSS_CONFIG_SET_MANY") != "1" || cfg.Protocol != httpapi.ServeProtocolBDP || cfg.AllowNonLoopback {
+		cfg.OSSSetPublicConfig = nil
+	}
+	if raw := config.PrivateGetenv("BD_EXPERIMENTAL_OSS_BRANCHES"); raw != "" && config.PrivateGetenv("BD_EXPERIMENTAL_BEADS_OSS") == "1" {
+		if cfg.Protocol != httpapi.ServeProtocolBDP || cfg.AllowNonLoopback || direct == nil || usesProxiedServer() {
+			return errors.New("branch requires direct loopback BDP")
+		}
+		policy, err := ossBranchPolicy(raw)
+		if err != nil {
+			return err
+		}
+		cfg.OSSBranchPolicy = policy
+		cfg.OSSBranchCreate = direct.Branch
+		cfg.OSSBranchState = func(ctx context.Context) (string, []string, error) {
+			current, err := direct.CurrentBranch(ctx)
+			if err != nil {
+				return "", nil, err
+			}
+			rows, err := direct.ListBranches(ctx)
+			return current, rows, err
+		}
+	}
 	if err := configureGenericServe(rootCtx, &cfg, store); err != nil {
 		return HandleError("bd serve: %v", err)
 	}
@@ -1463,4 +1528,22 @@ func ossServiceInfo(ctx context.Context, mode string, schema bool, reader molRea
 		out["schema"] = buildInfoSchema(version, prefix, issues)
 	}
 	return out, nil
+}
+
+func publicSettingsCommit(rows []config.PublicSetting, actor string) ([]string, string, error) {
+	tables := []string{"config"}
+	for _, r := range rows {
+		if _, err := workapi.ValidateSettingWrite(r.Key, r.Value); err != nil {
+			return nil, "", err
+		}
+		switch r.Key {
+		case "types.custom":
+			tables = append(tables, "custom_types")
+		case "status.custom":
+			tables = append(tables, "custom_statuses")
+		default:
+			return nil, "", errors.New("unsupported public setting")
+		}
+	}
+	return tables, fmt.Sprintf("bd: config set-many (%d keys) by %q", len(rows), actor), nil
 }

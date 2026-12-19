@@ -720,14 +720,27 @@ func bdpGenericResource(b bdpbead.Bead) (map[string]any, error) {
 }
 
 func (s *Server) ossTrackerInstalled(path string) bool {
+	if s.isOSSWorkflowOp(path) {
+		return s.cfg.OSSWorkflowOps[strings.TrimPrefix(path, "beads-oss/")] != nil
+	}
+	if installed, admin := s.ossAdministrationInstalled(path); admin {
+		return installed
+	}
+	if maintenanceMember(path) {
+		return s.cfg.OSSMaintenance[strings.TrimPrefix(path, "beads-oss/")] != nil
+	}
 	switch path {
+	case "beads-oss/config/setMany":
+		return s.cfg.OSSSetPublicConfig != nil
 	case "beads-oss/config/show":
 		return s.cfg.OSSConfigShow
+	case "beads-oss/branch":
+		return len(s.cfg.OSSBranchPolicy) >= 2 && s.cfg.OSSBranchState != nil && s.cfg.OSSBranchCreate != nil
 	case "beads-oss/repo/list":
 		return s.cfg.OSSRepoList != nil
 	case "beads-oss/backup/status":
 		return s.cfg.OSSBackupStatus != nil
 	}
 	member, tracker := strings.CutPrefix(path, "beads-oss/synchronization/")
-	return !tracker || s.cfg.OSSTrackerReads[member] != nil
+	return !tracker || s.cfg.OSSTrackerReads[member] != nil || s.cfg.OSSTrackerWrites[member] != nil
 }

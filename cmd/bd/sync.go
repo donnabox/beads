@@ -896,7 +896,11 @@ func runSyncCommand(cmd *cobra.Command, _ []string) error {
 		printSyncOutcome(out, noPush)
 	}
 
-	switch out.Status {
+	return syncStatusExit(out.Status)
+}
+
+func syncStatusExit(status string) error {
+	switch status {
 	case syncStatusConflict:
 		return &exitError{Code: ExitSyncConflict}
 	case syncStatusRetriesExhausted:

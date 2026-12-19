@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -488,4 +490,98 @@ func projectKeyFromIssue(ji *Issue) string {
 		return ji.Key[:idx]
 	}
 	return ""
+}
+
+// NewLoopbackPull is an isolated Jira REST v3 reader for disposable
+// workspaces. Only the service operator supplies the port and project.
+// It never resolves host configuration, credentials, proxies or redirects.
+func NewLoopbackPull(port, project string) (tracker.IssueTracker, error) {
+	n, err := strconv.ParseUint(port, 10, 16)
+	if err != nil || n == 0 || !selectedProject.MatchString(project) {
+		return nil, fmt.Errorf("invalid Jira pull settings")
+	}
+	origin := fmt.Sprintf("http://127.0.0.1:%d", n)
+	client := NewClient(origin, "", "")
+	client.anonymousPull = true
+	return newSelectedPull(client, project), nil
+}
+
+var selectedCloudOrigin = regexp.MustCompile(`^https://[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.atlassian\.net$`)
+
+// NewConfiguredPull uses only the service process's private Jira Cloud
+// environment. The authorized project must be explicitly selected and
+// cannot widen an existing account's project or JQL restrictions.
+func NewConfiguredPull(project string) (tracker.IssueTracker, error) {
+	get := config.PrivateGetenv
+	origin := strings.TrimSuffix(get("JIRA_URL"), "/")
+	username, token := get("JIRA_USERNAME"), get("JIRA_API_TOKEN")
+	projects, version := get("JIRA_PROJECTS"), get("JIRA_API_VERSION")
+	if !selectedCloudOrigin.MatchString(origin) || !selectedProject.MatchString(project) ||
+		get("JIRA_PROJECT") != project || (projects != "" && projects != project) ||
+		(version != "" && version != "3") || get("JIRA_PULL_JQL") != "" ||
+		strings.TrimSpace(username) == "" || strings.ContainsAny(username, ":\r\n") || strings.TrimSpace(token) == "" ||
+		!endpointtrust.PrivateMatch("jira.url", "JIRA_URL", origin) {
+		return nil, fmt.Errorf("invalid Jira Cloud pull settings")
+	}
+	if err := endpointtrust.Check(endpointtrust.WorkspaceKey(), "jira", origin, true); err != nil {
+		return nil, fmt.Errorf("Jira Cloud pull endpoint is not trusted")
+	}
+	return newSelectedPull(NewClient(origin, username, token), project), nil
+}
+
+func newSelectedPull(client *Client, project string) tracker.IssueTracker {
+	client.HTTPClient.Transport = &http.Transport{DisableKeepAlives: true}
+	client.HTTPClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &selectedPull{Tracker: &Tracker{client: client, jiraURL: client.URL, projectKeys: []string{project}, apiVersion: "3"}, project: project}
+}
+
+var selectedProject = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
+var selectedNumber = regexp.MustCompile(`^[1-9][0-9]{0,17}$`)
+
+type selectedPull struct {
+	*Tracker
+	project string
+}
+
+func (t *selectedPull) allowed(key string) bool {
+	num, ok := strings.CutPrefix(key, t.project+"-")
+	return ok && selectedNumber.MatchString(num)
+}
+
+func (t *selectedPull) ExtractIdentifier(ref string) string {
+	key, ok := strings.CutPrefix(ref, t.jiraURL+"/browse/")
+	if !ok || !t.allowed(key) {
+		return ""
+	}
+	return key
+}
+func (t *selectedPull) IsExternalRef(ref string) bool { return t.ExtractIdentifier(ref) != "" }
+
+func (t *selectedPull) FetchIssue(ctx context.Context, key string) (*tracker.TrackerIssue, error) {
+	if !t.allowed(key) {
+		return nil, fmt.Errorf("issue outside the configured Jira project")
+	}
+	issue, err := t.client.GetIssue(ctx, key)
+	if err != nil {
+		return nil, fmt.Errorf("Jira issue unavailable")
+	}
+	if issue == nil || issue.Key != key || projectKeyFromIssue(issue) != t.project || strings.TrimSpace(issue.Fields.Summary) == "" {
+		return nil, fmt.Errorf("unexpected Jira issue")
+	}
+	// Remote self links are not authoritative and never become a destination.
+	issue.Self = t.jiraURL + "/rest/api/3/issue/" + key
+	value := jiraToTrackerIssue(issue, nil)
+	return &value, nil
+}
+func (t *selectedPull) Init(context.Context, tracker.Store) error {
+	return fmt.Errorf("selected pull has fixed settings")
+}
+func (t *selectedPull) FetchIssues(context.Context, tracker.FetchOptions) ([]tracker.TrackerIssue, error) {
+	return nil, fmt.Errorf("explicit selection required")
+}
+func (t *selectedPull) CreateIssue(context.Context, *types.Issue) (*tracker.TrackerIssue, error) {
+	return nil, fmt.Errorf("selected pull is read-only")
+}
+func (t *selectedPull) UpdateIssue(context.Context, string, *types.Issue) (*tracker.TrackerIssue, error) {
+	return nil, fmt.Errorf("selected pull is read-only")
 }

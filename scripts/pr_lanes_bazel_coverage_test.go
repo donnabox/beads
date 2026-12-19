@@ -110,10 +110,12 @@ done`,
 		"Verify generic bead mapping and TypeRef": `set -euo pipefail
 log="$RUNNER_TEMP/generic-beads.log"
 tests=(
-  EmbeddedGenericHTTP BDPCoreShowGET BDPCoreListOrderAndSelection BDPCoreWriteCalls GenericSnapshot
+  RC7DomainProjection EmbeddedRC7Memory EmbeddedRC7Dependencies EmbeddedGenericSuccession GenericIndexDeclaredOnly EmbeddedGenericHTTP BDPCoreShowGET BDPCoreListOrderAndSelection BDPCoreWriteCalls GenericSnapshot
   Resolution BoundTypeRef InvalidDefinitions Projection ImmutableRebinding Presentation PublicNames
   RejectAmbiguousPrivateData RejectComputedWrite EmbeddedGenericMemory EmbeddedWorkspace GenericOwnerFence
   TypeRefURIFlag CompatibleSignature TypeRefWriterPin CoreModelBinding
+  OSSCompleteInstallation OSSCompleteProjection OSSNativeCommands OSSWorkflowNewInstalledCalls
+  OSSAdministrativeDispatch OSSTrackerWritesOverHTTP OSSHistoryApplyGuards OSSMaintenancePolicy
 )
 pattern=$(IFS='|'; echo "${tests[*]}")
 bazel test //internal/bdpbead:bdpbead_test //internal/httpapi:httpapi_test //cmd/bd:bd_test --config=ci ${BAZEL_SOLE_RUN:+"$BAZEL_SOLE_RUN"} ${BAZEL_FRESH:+"$BAZEL_FRESH"} \

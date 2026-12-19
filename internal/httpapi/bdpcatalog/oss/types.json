@@ -298,5 +298,592 @@
       "force": "bool"
     },
     "returns": "oss_swarm_create_success"
+  },
+  "beads-oss/config/setMany": {
+    "parameters": {
+      "pairs": "[string]"
+    },
+    "returns": "oss_config_setMany_success"
+  },
+  "beads-oss/branch": {
+    "parameters": {
+      "name": "string"
+    },
+    "returns": "oss_branch_success"
+  },
+  "beads-oss/admin/cleanup": {
+    "parameters": {
+      "cascade": "bool",
+      "dryRun": "bool",
+      "ephemeral": "bool",
+      "force": "bool",
+      "olderThan": "oss_integer"
+    },
+    "returns": "oss_admin_cleanup_success"
+  },
+  "beads-oss/admin/compact": {
+    "parameters": {
+      "actor": "string",
+      "all": "bool",
+      "analyze": "bool",
+      "apply": "bool",
+      "auto": "bool",
+      "batchSize": "oss_integer",
+      "dolt": "bool",
+      "dryRun": "bool",
+      "force": "bool",
+      "id": "string",
+      "limit": "oss_integer",
+      "stats": "bool",
+      "summaryText": "string",
+      "tier": "oss_integer",
+      "workers": "oss_integer"
+    },
+    "returns": "oss_admin_compact_success"
+  },
+  "beads-oss/backup/init": {
+    "parameters": {
+      "path": "string"
+    },
+    "returns": "oss_backup_init_success"
+  },
+  "beads-oss/backup/remove": {
+    "parameters": {},
+    "returns": "oss_backup_remove_success"
+  },
+  "beads-oss/backup/restore": {
+    "parameters": {
+      "path": "string",
+      "force": "bool"
+    },
+    "returns": "oss_backup_restore_success"
+  },
+  "beads-oss/backup/sync": {
+    "parameters": {},
+    "returns": "oss_backup_sync_success"
+  },
+  "beads-oss/compact": {
+    "parameters": {
+      "days": "oss_integer",
+      "dryRun": "bool",
+      "force": "bool"
+    },
+    "returns": "oss_compact_success"
+  },
+  "beads-oss/conflicts/resolve": {
+    "parameters": {
+      "issueIds": "[string]",
+      "all": "bool",
+      "conclude": "bool",
+      "noCommit": "bool",
+      "ours": "bool",
+      "strategy": "string",
+      "table": "string",
+      "theirs": "bool"
+    },
+    "returns": "oss_conflicts_resolve_success"
+  },
+  "beads-oss/dolt/commit": {
+    "parameters": {
+      "message": "string"
+    },
+    "returns": "oss_dolt_commit_success"
+  },
+  "beads-oss/dolt/pull": {
+    "parameters": {
+      "remote": "string",
+      "strategy": "string"
+    },
+    "returns": "oss_dolt_pull_success"
+  },
+  "beads-oss/dolt/push": {
+    "parameters": {
+      "force": "bool",
+      "noAdopt": "bool",
+      "remote": "string",
+      "yes": "bool"
+    },
+    "returns": "oss_dolt_push_success"
+  },
+  "beads-oss/dolt/remote/add": {
+    "parameters": {
+      "name": "string",
+      "url": "string",
+      "allowGitOrigin": "bool"
+    },
+    "returns": "oss_dolt_remote_add_success"
+  },
+  "beads-oss/dolt/remote/remove": {
+    "parameters": {
+      "name": "string"
+    },
+    "returns": "oss_dolt_remote_remove_success"
+  },
+  "beads-oss/events/prune": {
+    "parameters": {
+      "before": "oss_integer"
+    },
+    "returns": "oss_events_prune_success"
+  },
+  "beads-oss/federation/addPeer": {
+    "parameters": {
+      "name": "string",
+      "url": "string",
+      "sovereignty": "string",
+      "user": "string"
+    },
+    "returns": "oss_federation_addPeer_success"
+  },
+  "beads-oss/federation/removePeer": {
+    "parameters": {
+      "name": "string"
+    },
+    "returns": "oss_federation_removePeer_success"
+  },
+  "beads-oss/federation/status": {
+    "parameters": {
+      "peer": "string"
+    },
+    "returns": "oss_federation_status_success"
+  },
+  "beads-oss/federation/sync": {
+    "parameters": {
+      "peer": "string",
+      "strategy": "string"
+    },
+    "returns": "oss_federation_sync_success"
+  },
+  "beads-oss/flatten": {
+    "parameters": {
+      "dryRun": "bool",
+      "force": "bool"
+    },
+    "returns": "oss_flatten_success"
+  },
+  "beads-oss/gc": {
+    "parameters": {
+      "dryRun": "bool",
+      "force": "bool",
+      "full": "bool",
+      "olderThan": "oss_integer",
+      "skipDecay": "bool",
+      "skipDolt": "bool"
+    },
+    "returns": "oss_gc_success"
+  },
+  "beads-oss/migrate/issues": {
+    "parameters": {
+      "dryRun": "bool",
+      "fromRepo": "string",
+      "id": "[string]",
+      "include": "string",
+      "label": "[string]",
+      "priority": "oss_integer",
+      "status": "string",
+      "strict": "bool",
+      "toRepo": "string",
+      "type": "string",
+      "withinFromOnly": "bool",
+      "yes": "bool"
+    },
+    "returns": "oss_migrate_issues_success"
+  },
+  "beads-oss/migrate/schema": {
+    "parameters": {
+      "force": "bool"
+    },
+    "returns": "oss_migrate_schema_success"
+  },
+  "beads-oss/migrate/sync": {
+    "parameters": {
+      "branch": "string",
+      "dryRun": "bool"
+    },
+    "returns": "oss_migrate_sync_success"
+  },
+  "beads-oss/prune": {
+    "parameters": {
+      "dryRun": "bool",
+      "force": "bool",
+      "ignoreReferences": "bool",
+      "olderThan": "string",
+      "pattern": "string",
+      "retainIds": "bool"
+    },
+    "returns": "oss_prune_success"
+  },
+  "beads-oss/repo/add": {
+    "parameters": {
+      "path": "string"
+    },
+    "returns": "oss_repo_add_success"
+  },
+  "beads-oss/repo/remove": {
+    "parameters": {
+      "path": "string"
+    },
+    "returns": "oss_repo_remove_success"
+  },
+  "beads-oss/repo/sync": {
+    "parameters": {
+      "verbose": "bool"
+    },
+    "returns": "oss_repo_sync_success"
+  },
+  "beads-oss/restore": {
+    "parameters": {
+      "issueId": "string",
+      "apply": "bool"
+    },
+    "returns": "oss_restore_success"
+  },
+  "beads-oss/sql": {
+    "parameters": {
+      "query": "string"
+    },
+    "returns": "oss_sql_success"
+  },
+  "beads-oss/sync": {
+    "parameters": {
+      "attempts": "oss_integer",
+      "noAdopt": "bool",
+      "remote": "string",
+      "yes": "bool"
+    },
+    "returns": "oss_sync_success"
+  },
+  "beads-oss/vc/commit": {
+    "parameters": {
+      "message": "string"
+    },
+    "returns": "oss_vc_commit_success"
+  },
+  "beads-oss/vc/merge": {
+    "parameters": {
+      "branch": "string",
+      "strategy": "string"
+    },
+    "returns": "oss_vc_merge_success"
+  },
+  "beads-oss/audit/label": {
+    "parameters": {
+      "entryId": "string",
+      "label": "string",
+      "reason": "string"
+    },
+    "returns": "oss_audit_label_success"
+  },
+  "beads-oss/audit/record": {
+    "parameters": {
+      "error": "string",
+      "exitCode": "oss_integer",
+      "issueId": "string",
+      "kind": "string",
+      "model": "string",
+      "prompt": "string",
+      "response": "string",
+      "toolName": "string"
+    },
+    "returns": "oss_audit_record_success"
+  },
+  "beads-oss/synchronization/ado/pull": {
+    "parameters": {
+      "refs": "[string]",
+      "dryRun": "bool"
+    },
+    "returns": "oss_synchronization_ado_pull_success"
+  },
+  "beads-oss/synchronization/ado/push": {
+    "parameters": {
+      "beadIds": "[string]",
+      "dryRun": "bool"
+    },
+    "returns": "oss_synchronization_ado_push_success"
+  },
+  "beads-oss/synchronization/ado/sync": {
+    "parameters": {
+      "areaPath": "string",
+      "bootstrapMatch": "bool",
+      "dryRun": "bool",
+      "issues": "string",
+      "iterationPath": "string",
+      "noCreate": "bool",
+      "parent": "string",
+      "preferAdo": "bool",
+      "preferLocal": "bool",
+      "preferNewer": "bool",
+      "project": "[string]",
+      "pullOnly": "bool",
+      "pushOnly": "bool",
+      "reconcile": "bool",
+      "states": "string",
+      "types": "string"
+    },
+    "returns": "oss_synchronization_ado_sync_success"
+  },
+  "beads-oss/synchronization/github/pull": {
+    "parameters": {
+      "refs": "[string]",
+      "dryRun": "bool"
+    },
+    "returns": "oss_synchronization_github_pull_success"
+  },
+  "beads-oss/synchronization/github/push": {
+    "parameters": {
+      "beadIds": "[string]",
+      "dryRun": "bool"
+    },
+    "returns": "oss_synchronization_github_push_success"
+  },
+  "beads-oss/synchronization/github/sync": {
+    "parameters": {
+      "dryRun": "bool",
+      "issues": "string",
+      "parent": "string",
+      "preferGithub": "bool",
+      "preferLocal": "bool",
+      "preferNewer": "bool",
+      "pullOnly": "bool",
+      "pushOnly": "bool"
+    },
+    "returns": "oss_synchronization_github_sync_success"
+  },
+  "beads-oss/synchronization/gitlab/pull": {
+    "parameters": {
+      "refs": "[string]",
+      "dryRun": "bool"
+    },
+    "returns": "oss_synchronization_gitlab_pull_success"
+  },
+  "beads-oss/synchronization/gitlab/push": {
+    "parameters": {
+      "beadIds": "[string]",
+      "dryRun": "bool"
+    },
+    "returns": "oss_synchronization_gitlab_push_success"
+  },
+  "beads-oss/synchronization/gitlab/sync": {
+    "parameters": {
+      "assignee": "string",
+      "dryRun": "bool",
+      "excludeType": "string",
+      "issues": "string",
+      "label": "string",
+      "milestone": "string",
+      "noEphemeral": "bool",
+      "parent": "string",
+      "preferGitlab": "bool",
+      "preferLocal": "bool",
+      "preferNewer": "bool",
+      "project": "string",
+      "pullOnly": "bool",
+      "pushOnly": "bool",
+      "type": "string"
+    },
+    "returns": "oss_synchronization_gitlab_sync_success"
+  },
+  "beads-oss/synchronization/jira/pull": {
+    "parameters": {
+      "refs": "[string]",
+      "dryRun": "bool"
+    },
+    "returns": "oss_synchronization_jira_pull_success"
+  },
+  "beads-oss/synchronization/jira/push": {
+    "parameters": {
+      "beadIds": "[string]",
+      "dryRun": "bool"
+    },
+    "returns": "oss_synchronization_jira_push_success"
+  },
+  "beads-oss/synchronization/jira/sync": {
+    "parameters": {
+      "createOnly": "bool",
+      "dryRun": "bool",
+      "issues": "string",
+      "parent": "string",
+      "preferJira": "bool",
+      "preferLocal": "bool",
+      "project": "[string]",
+      "pull": "bool",
+      "push": "bool",
+      "state": "string"
+    },
+    "returns": "oss_synchronization_jira_sync_success"
+  },
+  "beads-oss/synchronization/linear/pull": {
+    "parameters": {
+      "refs": "[string]",
+      "dryRun": "bool",
+      "relations": "bool"
+    },
+    "returns": "oss_synchronization_linear_pull_success"
+  },
+  "beads-oss/synchronization/linear/push": {
+    "parameters": {
+      "beadIds": "[string]",
+      "dryRun": "bool"
+    },
+    "returns": "oss_synchronization_linear_push_success"
+  },
+  "beads-oss/synchronization/linear/sync": {
+    "parameters": {
+      "createOnly": "bool",
+      "dryRun": "bool",
+      "excludeType": "[string]",
+      "includeEphemeral": "bool",
+      "issues": "string",
+      "milestones": "bool",
+      "noWait": "bool",
+      "parent": "string",
+      "preferLinear": "bool",
+      "preferLocal": "bool",
+      "pull": "bool",
+      "pullIfStale": "bool",
+      "push": "bool",
+      "relations": "bool",
+      "state": "string",
+      "team": "[string]",
+      "threshold": "string",
+      "type": "[string]",
+      "updateRefs": "bool"
+    },
+    "returns": "oss_synchronization_linear_sync_success"
+  },
+  "beads-oss/synchronization/notion/connect": {
+    "parameters": {
+      "url": "string"
+    },
+    "returns": "oss_synchronization_notion_connect_success"
+  },
+  "beads-oss/synchronization/notion/init": {
+    "parameters": {
+      "parent": "string",
+      "title": "string"
+    },
+    "returns": "oss_synchronization_notion_init_success"
+  },
+  "beads-oss/synchronization/notion/pull": {
+    "parameters": {
+      "refs": "[string]",
+      "dryRun": "bool"
+    },
+    "returns": "oss_synchronization_notion_pull_success"
+  },
+  "beads-oss/synchronization/notion/push": {
+    "parameters": {
+      "beadIds": "[string]",
+      "dryRun": "bool"
+    },
+    "returns": "oss_synchronization_notion_push_success"
+  },
+  "beads-oss/synchronization/notion/sync": {
+    "parameters": {
+      "createOnly": "bool",
+      "dryRun": "bool",
+      "issues": "string",
+      "parent": "string",
+      "preferLocal": "bool",
+      "preferNotion": "bool",
+      "pull": "bool",
+      "push": "bool",
+      "state": "string"
+    },
+    "returns": "oss_synchronization_notion_sync_success"
+  },
+  "beads-oss/epic/closeEligible": {
+    "parameters": {
+      "dryRun": "bool",
+      "reason": "string"
+    },
+    "returns": "oss_epic_closeEligible_success"
+  },
+  "beads-oss/gate/discover": {
+    "parameters": {
+      "branch": "string",
+      "dryRun": "bool",
+      "limit": "oss_integer",
+      "maxAge": "string"
+    },
+    "returns": "oss_gate_discover_success"
+  },
+  "beads-oss/mol/bond": {
+    "parameters": {
+      "a": "string",
+      "b": "string",
+      "alias": "string",
+      "dryRun": "bool",
+      "ephemeral": "bool",
+      "pour": "bool",
+      "ref": "string",
+      "type": "string",
+      "variables": "[string]"
+    },
+    "returns": "oss_mol_bond_success"
+  },
+  "beads-oss/mol/pour": {
+    "parameters": {
+      "protoId": "string",
+      "assignee": "string",
+      "attach": "[string]",
+      "attachType": "string",
+      "dryRun": "bool",
+      "variables": "[string]"
+    },
+    "returns": "oss_mol_pour_success"
+  },
+  "beads-oss/mol/ready": {
+    "parameters": {
+      "gated": "bool"
+    },
+    "returns": "oss_mol_ready_success"
+  },
+  "beads-oss/mol/wisp/create": {
+    "parameters": {
+      "protoId": "string",
+      "dryRun": "bool",
+      "rootOnly": "bool",
+      "variables": "[string]"
+    },
+    "returns": "oss_mol_wisp_create_success"
+  },
+  "beads-oss/mol/wisp/gc": {
+    "parameters": {
+      "age": "string",
+      "all": "bool",
+      "closed": "bool",
+      "dryRun": "bool",
+      "excludeType": "[string]",
+      "force": "bool"
+    },
+    "returns": "oss_mol_wisp_gc_success"
+  },
+  "beads-oss/rename": {
+    "parameters": {
+      "oldId": "string",
+      "newId": "string"
+    },
+    "returns": "oss_rename_success"
+  },
+  "beads-oss/renamePrefix": {
+    "parameters": {
+      "newPrefix": "string",
+      "dryRun": "bool",
+      "mintOnly": "bool",
+      "repair": "bool"
+    },
+    "returns": "oss_renamePrefix_success"
+  },
+  "beads-oss/orphans": {
+    "parameters": {
+      "label": "[string]",
+      "labelAny": "[string]",
+      "details": "bool"
+    },
+    "returns": "oss_orphans_success"
+  },
+  "beads-oss/recomputeBlocked": {
+    "parameters": {},
+    "returns": "oss_recomputeBlocked_success"
   }
 }
