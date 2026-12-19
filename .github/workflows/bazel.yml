@@ -983,7 +983,7 @@ jobs:
       # Fork dispatches have no shared repository cache. Prefetch into
       # runner-local storage only. Bazel rechecks MODULE.bazel's hashes.
       - name: Prefetch hook timeout fixtures from their pinned URLs
-        if: ${{ github.event_name == 'workflow_dispatch' && github.event.repository.fork }}
+        if: ${{ github.event.repository.fork && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/brianna/adapter-15')) }}
         run: |
           set -euo pipefail
           dist="$RUNNER_TEMP/hook-dist"
@@ -1110,6 +1110,26 @@ jobs:
               grep -Fq -- "--- PASS: TestE2E_CoreWrites/$surface/$proof (" "$log"
             done
           done
+
+      - name: Verify generic bead mapping and TypeRef
+        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/generic-beads.log"
+          tests=(
+            EmbeddedGenericHTTP BDPCoreShowGET BDPCoreListOrderAndSelection BDPCoreWriteCalls GenericSnapshot
+            Resolution BoundTypeRef InvalidDefinitions Projection ImmutableRebinding Presentation PublicNames
+            RejectAmbiguousPrivateData RejectComputedWrite EmbeddedGenericMemory EmbeddedWorkspace GenericOwnerFence
+            TypeRefURIFlag CompatibleSignature TypeRefWriterPin CoreModelBinding
+          )
+          pattern=$(IFS='|'; echo "${tests[*]}")
+          bazel test //internal/bdpbead:bdpbead_test //internal/httpapi:httpapi_test //cmd/bd:bd_test --config=ci ${BAZEL_SOLE_RUN:+"$BAZEL_SOLE_RUN"} ${BAZEL_FRESH:+"$BAZEL_FRESH"} \
+            --test_filter="^Test($pattern)$" --test_arg=-test.skip= --test_arg=-test.short=false --test_output=all 2>&1 | tee "$log"
+          if grep -Eq -- "--- SKIP: Test($pattern)(/| )" "$log"; then exit 1; fi
+          for test in "${tests[@]}"; do
+            grep -Fq -- "--- PASS: Test$test (" "$log"
+          done
+          echo "Verified ${#tests[@]} named adapter checks"
 
       # Run the native v0 control independently of the BDP proof above.
       # The matrix includes expected refusals and pending behavior observations.

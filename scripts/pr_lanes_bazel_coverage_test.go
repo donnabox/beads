@@ -107,6 +107,22 @@ for surface in native reflected package; do
     grep -Fq -- "--- PASS: TestE2E_CoreWrites/$surface/$proof (" "$log"
   done
 done`,
+		"Verify generic bead mapping and TypeRef": `set -euo pipefail
+log="$RUNNER_TEMP/generic-beads.log"
+tests=(
+  EmbeddedGenericHTTP BDPCoreShowGET BDPCoreListOrderAndSelection BDPCoreWriteCalls GenericSnapshot
+  Resolution BoundTypeRef InvalidDefinitions Projection ImmutableRebinding Presentation PublicNames
+  RejectAmbiguousPrivateData RejectComputedWrite EmbeddedGenericMemory EmbeddedWorkspace GenericOwnerFence
+  TypeRefURIFlag CompatibleSignature TypeRefWriterPin CoreModelBinding
+)
+pattern=$(IFS='|'; echo "${tests[*]}")
+bazel test //internal/bdpbead:bdpbead_test //internal/httpapi:httpapi_test //cmd/bd:bd_test --config=ci ${BAZEL_SOLE_RUN:+"$BAZEL_SOLE_RUN"} ${BAZEL_FRESH:+"$BAZEL_FRESH"} \
+  --test_filter="^Test($pattern)$" --test_arg=-test.skip= --test_arg=-test.short=false --test_output=all 2>&1 | tee "$log"
+if grep -Eq -- "--- SKIP: Test($pattern)(/| )" "$log"; then exit 1; fi
+for test in "${tests[@]}"; do
+  grep -Fq -- "--- PASS: Test$test (" "$log"
+done
+echo "Verified ${#tests[@]} named adapter checks"`,
 		"Verify the native v0 HTTP front door": `set -euo pipefail
 log="$RUNNER_TEMP/native-v0.log"
 bazel test //backend/http:http_test --config=ci ${BAZEL_SOLE_RUN:+"$BAZEL_SOLE_RUN"} ${BAZEL_FRESH:+"$BAZEL_FRESH"} \
@@ -715,6 +731,7 @@ func TestBazelPRLanesArePinned(t *testing.T) {
 			step := job.step(t, name)
 			switch name {
 			case "Verify native and projected Core and Stdlib reads and writes without proposed",
+				"Verify generic bead mapping and TypeRef",
 				"Verify the native v0 HTTP front door",
 				"Check live reflected operations against the pinned proposed package",
 				"Compare live reflected and native requests on independent stores",
