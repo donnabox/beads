@@ -472,11 +472,11 @@ func buildLiveTree(members []liveMember, invoke liveInvoke) (*cobra.Command, err
 	top.CompletionOptions.DisableDefaultCmd = true
 	top.Annotations = map[string]string{"bd:live": "true", cobra.CommandDisplayNameAnnotation: "bd reflected"}
 	top.SetHelpFunc(reflectedHelp(top, top.HelpFunc()))
-	mode := "text"
+	mode := bdpDefaultOutputMode
 	jsonMode, readOnly := jsonOutput, readonlyMode
 	top.PersistentFlags().BoolVar(&jsonMode, "json", jsonMode, "Return the operation value as JSON")
 	top.PersistentFlags().BoolVar(&readOnly, "readonly", readOnly, "Refuse calls not marked safe")
-	top.PersistentFlags().StringVar(&mode, "output-mode", mode, "text, json, raw or markdown")
+	top.PersistentFlags().StringVar(&mode, "output-mode", mode, "markdown (source), text (alias), json or raw")
 	seen := map[string]bool{}
 	for _, m := range members {
 		c := m.Metadata.Extern.CLI
@@ -547,11 +547,18 @@ func buildLiveTree(members []liveMember, invoke liveInvoke) (*cobra.Command, err
 				return fmt.Errorf("read-only mode refuses %s", m.MemberName)
 			}
 			format := mode
-			if jsonMode {
+			out := cmd.OutOrStdout()
+			if cmd.Flags().Changed("output-mode") {
+				if format == "markdown" {
+					out = markdownSource{out}
+				}
+			} else if jsonMode {
 				format = "json"
 			}
 			switch format {
-			case "text", "raw", "json", "markdown":
+			case "text":
+				format = "markdown"
+			case "raw", "json", "markdown":
 			default:
 				return fmt.Errorf("unknown output mode %q", format)
 			}
@@ -571,7 +578,7 @@ func buildLiveTree(members []liveMember, invoke liveInvoke) (*cobra.Command, err
 					if m.conn == nil {
 						return fmt.Errorf("core/show requires a GET transport")
 					}
-					return coreShow(cmd.Context(), m.conn, cmd.OutOrStdout(), format, "connected service", []wire.Ref{ref}, sel)
+					return coreShow(cmd.Context(), m.conn, out, format, "connected service", []wire.Ref{ref}, sel)
 				}
 				if err := m.read.Limits.check(args); err != nil {
 					return err
@@ -596,36 +603,14 @@ func buildLiveTree(members []liveMember, invoke liveInvoke) (*cobra.Command, err
 			if len(outcome.Value) == 0 {
 				return fmt.Errorf("%s returned no value", m.MemberName)
 			}
-			if format == "text" && outcome.Value[0] == '[' {
-				var items []json.RawMessage
-				if err := json.Unmarshal(outcome.Value, &items); err != nil {
+			if format == "markdown" && m.read != nil && m.read.Name == "list" {
+				page, err := json.Marshal(map[string]any{"items": outcome.Value})
+				if err != nil {
 					return err
 				}
-				if len(items) > 0 {
-					if bdpIsResource(items[0]) {
-						page, _ := json.Marshal(map[string]any{"items": items})
-						return bdpPrint(cmd.OutOrStdout(), format, page, true)
-					}
-					return bdpSanitized(cmd.OutOrStdout(), func(w io.Writer) error { return bdpPrintItemsTable(w, items) })
-				}
+				return bdpPrint(out, format, page, true)
 			}
-			if format == "text" && outcome.Value[0] == '{' {
-				var page struct{ Items []json.RawMessage }
-				if json.Unmarshal(outcome.Value, &page) == nil && page.Items != nil {
-					return bdpPrint(cmd.OutOrStdout(), format, outcome.Value, true)
-				}
-				// Nested collections are hard to read as a single property line.
-				var props map[string]json.RawMessage
-				if json.Unmarshal(outcome.Value, &props) == nil {
-					for _, val := range props {
-						if len(val) > 2 && val[0] == '[' {
-							format = "json"
-							break
-						}
-					}
-				}
-			}
-			return bdpPrint(cmd.OutOrStdout(), format, outcome.Value, false)
+			return bdpPrint(out, format, outcome.Value, false)
 		}
 	}
 	// A file-backed mode selects its own operation, never the parent writer.

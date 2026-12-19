@@ -361,9 +361,12 @@ func coreShow(ctx context.Context, conn *httpclient.Conn, out io.Writer, mode, s
 	}
 	var rows []json.RawMessage
 	for _, ref := range refs {
-		res, err := conn.GetSelect(ctx, ref, sel)
+		res, err := conn.GetDocument(ctx, ref, sel, mode == "markdown" && len(refs) == 1)
 		if err != nil {
 			return bdpLocalError("%v", err)
+		}
+		if res.Markdown != nil {
+			return bdpWriteMarkdown(out, res.Markdown)
 		}
 		if res.Representation == nil {
 			if len(refs) == 1 || (res.Status != 404 && res.Status != 410) {

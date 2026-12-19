@@ -343,6 +343,18 @@ In a fresh client directory, run `bd connect http://127.0.0.1:12345`.
 Use native commands, `bd package core`, or set
 `BD_EXPERIMENTAL_CORE_WRITES=1` on the client to use `bd reflected`.
 
+Connected Core reads default to Markdown on the native, `bd package core`
+and `bd reflected` command trees. Try `bd show ID` for a rendered terminal
+view, `bd show ID > issue.md` to save the source, or `bd list --output-mode
+markdown` to see the table source. The `text` alias uses automatic terminal
+rendering. Use `--output-mode json` or `--output-mode raw` for scripts.
+
+Single current reads request the service’s Markdown after field selection.
+If the service answers with JSON, the client renders that response directly.
+Pinned reads, multi-item reads and local field selection use structured data
+so the client can check revisions, preserve individual errors and apply
+the selection before rendering.
+
 On this connection, `bd types` and `bd operations` read the installed
 descriptors through `GET /-/types` and `GET /-/operations`. These reads
 also appear under `bd package core` and `bd reflected`. Local and v0

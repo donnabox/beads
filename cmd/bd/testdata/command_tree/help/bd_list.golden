@@ -51,7 +51,7 @@ Flags:
       --no-pinned                    Exclude pinned issues
       --notes-contains string        Filter by notes substring (case-insensitive)
       --offset int                   Skip the first N matching results (0-based). Only supported under --proxied-server.
-      --output-mode string           How a BDP service's answer is printed: text (shape-aware), markdown (experimental), json (pretty) or raw (compact); default: the bdp.output-mode setting, else text
+      --output-mode string           How a BDP service's answer is printed: markdown (source), text (alias), json (pretty) or raw (compact). Defaults to bdp.output-mode or Markdown rendered on terminals
       --overdue                      Show only issues with due_at in the past (not closed)
       --parent string                Filter by parent issue ID (shows children of specified issue)
       --pinned                       Show only pinned issues

@@ -34,9 +34,8 @@ import (
 // `list` and `get` are here so far; the rest of the primitive table
 // (bdp-cli.md §3) follows.
 //
-// The output mode defaults to text, not bdp-cli.md's json (Donna's call for
-// bd): --output-mode wins, then --json (raw), then the workspace or user
-// setting bdp.output-mode (BD_BDP_OUTPUT_MODE), then text.
+// --output-mode wins, then --json (raw), then the workspace or user
+// setting bdp.output-mode (BD_BDP_OUTPUT_MODE), then Markdown.
 
 // Exit statuses, bdp-cli.md §10. bdpExitLocal is a refusal that never
 // reached the scope, so it carries no Problem.
@@ -47,8 +46,7 @@ const (
 	bdpExitLocal        = 5
 )
 
-// bdpOutputModes are the --output-mode values bdp-cli.md §2 defines, and
-// markdown, which it does not: an experiment (internal/bdpmd).
+// bdpOutputModes lists the formats available on every BDP command.
 var bdpOutputModes = []string{"json", "raw", "text", "markdown"}
 
 // bdpAnswerScope is the URL of the scope the command dialed. The markdown
@@ -72,11 +70,10 @@ itself). Writes: create, put, update (alias patch), delete. Operations and
 channels: call and pull, which bd call and bd pull are the top-level aliases
 of.
 
-Output (--output-mode): text (the default: a table for a list, a property
-view for one resource), json (pretty) or raw (compact JSON). --json is raw.
-markdown is an experiment: the answer as markdown, nested values and mixed
-lists included, derived from the answer alone. A terminal shows it rendered;
-a pipe, a file and an agent (BD_AGENT_MODE=1) get the markdown itself.
+Output defaults to Markdown. Terminals render it, while pipes, files and
+agents (BD_AGENT_MODE=1) receive the source. Use --output-mode markdown
+to see source on a terminal. The text alias keeps automatic rendering.
+For data use --output-mode json (pretty) or raw (compact). --json is raw.
 Change the default with the bdp.output-mode setting: for every workspace,
 'output-mode: json' under 'bdp:' in ~/.config/bd/config.yaml; for one
 workspace that has a config.yaml, 'bd config set bdp.output-mode json'; or
@@ -205,7 +202,7 @@ Examples:
 
 func init() {
 	bdpCmd.PersistentFlags().StringVar(&bdpScopeFlag, "scope", "", "the BDP scope, by URL (default: the BDP service this workspace is connected to)")
-	bdpCmd.PersistentFlags().StringVar(&bdpOutputModeFlag, "output-mode", "", "text (shape-aware), markdown (experimental), json (pretty) or raw (compact); default: the bdp.output-mode setting, else text")
+	bdpCmd.PersistentFlags().StringVar(&bdpOutputModeFlag, "output-mode", "", "markdown (source), text (alias), json (pretty) or raw (compact). Defaults to bdp.output-mode or Markdown rendered on terminals")
 
 	bdpListCmd.Flags().StringVar(&bdpListWhere, "where", "", "a Filter as JSON: a list of conditions, all of which must hold")
 	bdpListCmd.Flags().IntVarP(&bdpListLimit, "limit", "n", 0, "cap the page at this many resources")
@@ -224,10 +221,10 @@ func init() {
 const bdpOutputModeKey = "bdp.output-mode"
 
 // bdpDefaultOutputMode is the output mode when nothing else picks one.
-const bdpDefaultOutputMode = "text"
+const bdpDefaultOutputMode = "markdown"
 
 // bdpOutputMode is the command's output mode: --output-mode when given, raw
-// under --json, then the bdp.output-mode setting, then text.
+// under --json, then the bdp.output-mode setting, then Markdown.
 func bdpOutputMode(cmd *cobra.Command) (string, error) {
 	mode, from := bdpOutputModeFlag, "--output-mode"
 	// cmd.Flag finds the persistent flag on bd bdp too, before cobra has
@@ -241,6 +238,14 @@ func bdpOutputMode(cmd *cobra.Command) (string, error) {
 		mode, from = strings.TrimSpace(config.GetString(bdpOutputModeKey)), bdpOutputModeKey
 		if mode == "" {
 			mode = bdpDefaultOutputMode
+		}
+	}
+	// Preserve explicit text for diagnostics such as scope, which has
+	// its own descriptor and capability layout.
+	if mode == "text" {
+		switch cmd.Name() {
+		case "get", "show", "list", "query", "search", "count":
+			return "markdown", nil
 		}
 	}
 	for _, m := range bdpOutputModes {
@@ -466,13 +471,23 @@ func bdpPrint(w io.Writer, mode string, v json.RawMessage, isPage bool) error {
 	return err
 }
 
+// Projected commands own their flags independently of the native tree.
+type markdownSource struct{ io.Writer }
+
 // bdpWriteMarkdown writes md. The markdown itself is the output: a pipe, a
 // file and an agent get it as it is. On a terminal a person gets it
 // rendered, by the renderer native bd show uses for a description.
 func bdpWriteMarkdown(w io.Writer, md []byte) error {
-	if w == io.Writer(os.Stdout) && ui.IsTerminal() && !ui.IsAgentMode() {
-		_, err := io.WriteString(w, uimd.RenderMarkdown(string(md))) //nolint:gosec // G705: a terminal, not a browser context
-		return err
+	source, explicit := w.(markdownSource)
+	if explicit {
+		w = source.Writer
+	}
+	if w == io.Writer(os.Stdout) && ui.IsTerminal() {
+		md = []byte(ui.SanitizeForTerminal(string(md)))
+		if !explicit && bdpOutputModeFlag != "markdown" && !ui.IsAgentMode() {
+			_, err := io.WriteString(w, uimd.RenderMarkdown(string(md))) //nolint:gosec // G705: a terminal, not a browser context
+			return err
+		}
 	}
 	_, err := w.Write(md)
 	return err

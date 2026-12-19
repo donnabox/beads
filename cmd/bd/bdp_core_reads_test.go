@@ -357,3 +357,42 @@ func TestCoreReadNativeQueryDomain(t *testing.T) {
 		})
 	}
 }
+
+func TestCoreMarkdownGET(t *testing.T) {
+	const doc = "# Service title\n\n  1. exact spacing\n\n"
+	const selector = `{"include":["/body/title"]}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.URL.Query().Get("select") != selector {
+			t.Errorf("unexpected %s %s", r.Method, r.URL)
+		}
+		wants := strings.Contains(r.Header.Get("Accept"), "text/markdown")
+		if wants != (r.URL.Query().Get("revision") == "") {
+			t.Errorf("unexpected Accept %s for %s", r.Header.Get("Accept"), r.URL)
+		}
+		if r.URL.Path == "/doc" {
+			w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+			_, _ = fmt.Fprint(w, doc)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"id":{"id":"other","rev":"r1"},"type":"issue/task","body":{"title":"Fallback"}}`)
+	}))
+	defer server.Close()
+	base, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := httpclient.Dial(httpclient.Target{BaseURL: base, Protocol: "bdp", V0NotOffered: true}, httpclient.DialOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range []wire.Ref{{ID: "doc"}, {ID: "other"}, {ID: "other", Rev: "r1"}} {
+		var out bytes.Buffer
+		if err := coreShow(t.Context(), conn, &out, "markdown", "test", []wire.Ref{ref}, json.RawMessage(selector)); err != nil {
+			t.Fatal(err)
+		}
+		if ref.ID == "doc" && out.String() != doc || ref.ID == "other" && !strings.Contains(out.String(), "Fallback") {
+			t.Fatalf("%v: %q", ref, out.String())
+		}
+	}
+}

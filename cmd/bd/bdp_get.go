@@ -82,12 +82,15 @@ Examples:
 			}
 		}
 
-		res, err := conn.GetSelect(ctx, ref, send)
+		res, err := conn.GetDocument(ctx, ref, send, mode == "markdown" && local == nil)
 		if err != nil {
 			if errors.Is(err, wire.ErrGetNotPinned) || errors.Is(err, wire.ErrGetNotJSON) {
 				return bdpLocalError("the BDP service at %s: %v", serverURL, err)
 			}
 			return bdpLocalError("%v", err)
+		}
+		if res.Markdown != nil {
+			return bdpWriteMarkdown(os.Stdout, res.Markdown)
 		}
 		if res.Representation == nil {
 			return bdpReportProblem(os.Stdout, mode, "get", serverURL, res.Status, res.Problem)

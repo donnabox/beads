@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mime"
 	"net/http"
 	"net/url"
 	"strings"
@@ -82,6 +83,7 @@ func idPath(id string) (string, error) {
 // GetResult is the service's answer to a BDP `get`: the representation on a
 // 2xx, otherwise the Problem it answered with.
 type GetResult struct {
+	Markdown       []byte // Non-nil only for a negotiated Markdown document.
 	Status         int
 	Representation json.RawMessage
 	Problem        json.RawMessage
@@ -94,8 +96,7 @@ var ErrGetNotJSON = errors.New("the BDP service answered get with something that
 // answer the service gives is a GetResult; an error is returned only when no
 // answer could be read. It is meaningful only for a ProtocolBDP client.
 func (c *Client) Get(ctx context.Context, id string) (*GetResult, error) {
-	res, err := c.get(ctx, Ref{ID: id}, nil)
-	return res, c.relabel(err)
+	return c.GetRef(ctx, Ref{ID: id})
 }
 
 // ErrGetNotPinned reports a 2xx answer to a pinned `get` whose
@@ -109,18 +110,23 @@ var ErrGetNotPinned = errors.New("the BDP service did not answer the pinned revi
 // representation must name the pinned revision, or the answer is
 // ErrGetNotPinned rather than a representation of another revision.
 func (c *Client) GetRef(ctx context.Context, ref Ref) (*GetResult, error) {
-	res, err := c.get(ctx, ref, nil)
-	return res, c.relabel(err)
+	return c.GetSelect(ctx, ref, nil)
 }
 
 // GetSelect is GetRef with a selector (core.lumen#selector), sent as the
 // `select` query parameter, its JSON verbatim, when it is not empty.
 func (c *Client) GetSelect(ctx context.Context, ref Ref, sel json.RawMessage) (*GetResult, error) {
-	res, err := c.get(ctx, ref, sel)
+	return c.GetDocument(ctx, ref, sel, false)
+}
+
+// GetDocument negotiates Markdown for display. Pins always require a
+// structured representation so the returned revision can be verified.
+func (c *Client) GetDocument(ctx context.Context, ref Ref, sel json.RawMessage, preferMarkdown bool) (*GetResult, error) {
+	res, err := c.getRepresentation(ctx, ref, sel, preferMarkdown && !ref.Pinned())
 	return res, c.relabel(err)
 }
 
-func (c *Client) get(ctx context.Context, ref Ref, sel json.RawMessage) (*GetResult, error) {
+func (c *Client) getRepresentation(ctx context.Context, ref Ref, sel json.RawMessage, markdown bool) (*GetResult, error) {
 	if c.protocol != ProtocolBDP {
 		return nil, fmt.Errorf("get %s: the client speaks %s, not %s", ref, c.Protocol(), ProtocolBDP)
 	}
@@ -139,6 +145,9 @@ func (c *Client) get(ctx context.Context, ref Ref, sel json.RawMessage) (*GetRes
 		query.Set("select", string(sel))
 	}
 	var r Request
+	if markdown {
+		r.Header = http.Header{"Accept": {"text/markdown, application/json;q=0.9, application/problem+json"}}
+	}
 	r.Op = "get"
 	r.Method = http.MethodGet
 	r.Path = id
@@ -166,6 +175,12 @@ func (c *Client) get(ctx context.Context, ref Ref, sel json.RawMessage) (*GetRes
 	out := &GetResult{Status: res.status}
 	body := bytes.TrimSpace(res.body)
 	if res.status >= 200 && res.status < 300 {
+		if markdown {
+			if media, _, _ := mime.ParseMediaType(res.header.Get("Content-Type")); media == "text/markdown" {
+				out.Markdown = append([]byte{}, res.body...)
+				return out, nil
+			}
+		}
 		if !bytes.HasPrefix(body, []byte("{")) || !json.Valid(body) {
 			return nil, fmt.Errorf("get %s: %w (status %d)", ref, ErrGetNotJSON, res.status)
 		}

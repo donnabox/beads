@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/steveyegge/beads/internal/bdpbead"
+	"github.com/steveyegge/beads/internal/bdpmd"
 	"github.com/steveyegge/beads/internal/httpapi/bdpcatalog"
 	"github.com/steveyegge/beads/issueops"
 )
@@ -81,17 +82,15 @@ func (s *Server) bdpCoreShow(w http.ResponseWriter, r *http.Request, intrinsic a
 		return
 	}
 	selected := sel.project(rep)
-	format := "application/json"
-	if genericType.Type != "" {
-		w.Header().Add("Vary", "Accept")
-		format = bdpCollectionFormat(r.Header.Values("Accept"), "application/json", "text/markdown")
-		if format == "" {
-			s.failBDP(w, r, "not-acceptable", "expected JSON or Markdown")
-			return
-		}
+
+	w.Header().Add("Vary", "Accept")
+	format := bdpCollectionFormat(r.Header.Values("Accept"), "application/json", "text/markdown")
+	if format == "" {
+		s.failBDP(w, r, "not-acceptable", "expected JSON or Markdown")
+		return
 	}
 	var raw []byte
-	if format == "text/markdown" {
+	if format == "text/markdown" && genericType.Type != "" {
 		var visible bdpbead.Object
 		body, err := json.Marshal(selected["body"])
 		if err != nil || json.Unmarshal(body, &visible) != nil {
@@ -110,7 +109,15 @@ func (s *Server) bdpCoreShow(w http.ResponseWriter, r *http.Request, intrinsic a
 			s.bdpWriteProblem(w, r, err)
 			return
 		}
-		raw = append(raw, '\n')
+		if format == "text/markdown" {
+			raw, err = bdpmd.Render(raw, bdpmd.Options{})
+			if err != nil {
+				s.bdpWriteProblem(w, r, err)
+				return
+			}
+		} else {
+			raw = append(raw, '\n')
+		}
 	}
 	// The validator covers only the selected bytes. It does not confer a
 	// resource revision or allow pinning an unversioned issue.

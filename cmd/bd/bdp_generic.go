@@ -92,7 +92,7 @@ func bdpGenericOutputMode() (string, error) {
 		// The setting is the routed commands' too, where markdown is a
 		// mode. Here it is the default it replaces.
 		if mode == "markdown" {
-			mode = bdpDefaultOutputMode
+			mode = "text"
 		}
 	}
 	switch mode {

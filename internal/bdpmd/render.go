@@ -578,6 +578,11 @@ func (r *renderer) list(items []node) {
 			r.add(strings.Join(r.numbered(items), "\n"))
 			break
 		}
+		// A one-column table collapses to bullets. Keep the field name
+		// so an unfamiliar operation's result remains self-describing.
+		if len(cols) == 1 && len(r.blocks) == 0 {
+			r.add(heading(1, code(strings.ToUpper(cols[0]))))
+		}
 		r.add(table(cols, rows, true))
 	case lines:
 		out := make([]string, len(items))

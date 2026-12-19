@@ -38,11 +38,11 @@ func TestBDPPropertyView(t *testing.T) {
 }
 
 // TestBDPOutputModePrecedence: --output-mode wins, then --json (raw), then
-// the bdp.output-mode setting, then text; a bad value names its source.
+// the bdp.output-mode setting, then Markdown; a bad value names its source.
 func TestBDPOutputModePrecedence(t *testing.T) {
 	initConfigForTest(t)
 	mk := func(flag string) *cobra.Command {
-		c := &cobra.Command{Use: "x"}
+		c := &cobra.Command{Use: "show"}
 		c.Flags().StringVar(&bdpOutputModeFlag, "output-mode", "", "")
 		if flag != "" {
 			if err := c.Flags().Set("output-mode", flag); err != nil {
@@ -58,10 +58,10 @@ func TestBDPOutputModePrecedence(t *testing.T) {
 		json          bool
 		want          string
 	}{
-		{"", "", false, "text"},
+		{"", "", false, "markdown"},
 		{"", "json", false, "json"},
 		{"", "json", true, "raw"},
-		{"text", "json", true, "text"},
+		{"text", "json", true, "markdown"},
 		{"raw", "", false, "raw"},
 		{"markdown", "", false, "markdown"},
 		{"", "markdown", false, "markdown"},

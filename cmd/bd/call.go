@@ -53,10 +53,10 @@ The outcome is printed as BDP Core encodes it: {"kind": "success", "value":
 it (bad arguments, no credential, no such operation) has no outcome: bd prints
 {"problem": ...} and names the problem on stderr.
 
-Output (--output-mode): text (the default: the success value as a table or
-property view, a refusal's problem as a property view), json (the outcome,
-pretty) or raw (the outcome, compact; --json is raw). The bdp.output-mode
-setting changes the default (see bd bdp --help).
+Markdown shows the success value or the returned problem by default.
+Use --output-mode markdown for source, text for the legacy layout, json
+for the pretty outcome or raw for compact JSON. --json selects raw.
+The bdp.output-mode setting changes the default (see bd bdp --help).
 
 Exit status, by the Outcome: 0 success or canceled; 4 failure; a fault
 exits as its problem does. By the problem, for a fault or a refusal: 3
@@ -95,7 +95,7 @@ func newCallCommand(top bool) *cobra.Command {
 // addOutputModeFlag gives a top-level alias of a bd bdp command bd bdp's
 // --output-mode.
 func addOutputModeFlag(cmd *cobra.Command) {
-	cmd.Flags().StringVar(&bdpOutputModeFlag, "output-mode", "", "text (shape-aware), markdown (experimental), json (pretty) or raw (compact); default: the bdp.output-mode setting, else text")
+	cmd.Flags().StringVar(&bdpOutputModeFlag, "output-mode", "", "markdown (source), text (legacy layout), json (pretty) or raw (compact). Defaults to bdp.output-mode or Markdown rendered on terminals")
 }
 
 func runCallCommand(cmd *cobra.Command, args []string) error {

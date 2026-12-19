@@ -69,6 +69,7 @@ go_library(
     visibility = ["//:__subpackages__"],
     deps = [
         "//internal/bdpbead",
+        "//internal/bdpmd",
         "//internal/config",
         "//internal/eventsjournal",
         "//internal/httpapi/apigen",

@@ -51,7 +51,7 @@ the value is a page, and whether the page is one resource's history.
    The columns are the keys in the order they first appear. Columns are padded to one width,
    counted in code points, so the table also reads as plain text. A table that would be
    wider than 120 columns prints as numbered items instead (rule 10), each member labeled.
-   A table with one column prints as bullets.
+   A table with one column prints as bullets. For top-level object rows without a heading, keep the column name as a heading.
 9. **A list of resources is the summary table:** `id`, `type`, then the title (or name),
    status and priority, with a column for each that some row fills. The other members are
    not shown. This is `bdp-cli.md` §5.1's table, with `type` added so a mixed list reads.

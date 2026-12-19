@@ -38,7 +38,7 @@ Flags:
       --no-history                Skip Dolt commit history without making GC-eligible (for permanent agent beads)
       --no-inherit-labels         Don't inherit labels from parent issue
       --notes string              Notes
-      --output-mode string        How a BDP service's answer is printed: text (shape-aware), markdown (experimental), json (pretty) or raw (compact); default: the bdp.output-mode setting, else text
+      --output-mode string        How a BDP service's answer is printed: markdown (source), text (alias), json (pretty) or raw (compact). Defaults to bdp.output-mode or Markdown rendered on terminals
       --parent string             Parent issue ID for hierarchical child (e.g., 'bd-a3f8e9')
   -p, --priority string           Priority (0-4 or P0-P4, 0=highest) (default "2")
       --repo string               Target repository for issue (overrides auto-routing)

@@ -26,6 +26,10 @@ func TestBDPCoreShowGET(t *testing.T) {
 	if status != 200 || tag == "" || got["id"].(map[string]any)["id"] != "bd-2" || got["type"] == nil || !reflect.DeepEqual(got["body"], want) {
 		t.Fatalf("projected show %d %v %s", status, h, raw)
 	}
+	status, h, raw = ts.bdpSend(t, "GET", path, "", map[string]string{"Accept": "text/markdown, application/json;q=0.9", "If-None-Match": tag})
+	if status != 200 || !strings.HasPrefix(h.Get("Content-Type"), "text/markdown") || h.Get("ETag") == tag || h.Get("ETag") == "" || !strings.Contains(string(raw), "two") || strings.Contains(strings.ToLower(string(raw)), "status") {
+		t.Fatalf("selected Markdown %d %v %s", status, h, raw)
+	}
 	conditional := map[string]string{"If-None-Match": "W/" + tag}
 	if status, _, raw = ts.bdpSend(t, "GET", path, "", conditional); status != 304 || len(raw) != 0 {
 		t.Fatalf("conditional show %d %s", status, raw)

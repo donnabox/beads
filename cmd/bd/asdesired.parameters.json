@@ -1054,7 +1054,7 @@
       "name": "output-mode",
       "short": "",
       "type": "string",
-      "usage": "How a BDP service's answer is printed: text (shape-aware), markdown (experimental), json (pretty) or raw (compact); default: the bdp.output-mode setting, else text"
+      "usage": "How a BDP service's answer is printed: markdown (source), text (alias), json (pretty) or raw (compact). Defaults to bdp.output-mode or Markdown rendered on terminals"
     },
     {
       "annotations": null,
@@ -1254,7 +1254,7 @@
       "name": "output-mode",
       "short": "",
       "type": "string",
-      "usage": "How a BDP service's answer is printed: text (shape-aware), markdown (experimental), json (pretty) or raw (compact); default: the bdp.output-mode setting, else text"
+      "usage": "How a BDP service's answer is printed: markdown (source), text (alias), json (pretty) or raw (compact). Defaults to bdp.output-mode or Markdown rendered on terminals"
     }
   ],
   "dep": [
@@ -2241,7 +2241,7 @@
       "name": "output-mode",
       "short": "",
       "type": "string",
-      "usage": "How a BDP service's answer is printed: text (shape-aware), markdown (experimental), json (pretty) or raw (compact); default: the bdp.output-mode setting, else text"
+      "usage": "How a BDP service's answer is printed: markdown (source), text (alias), json (pretty) or raw (compact). Defaults to bdp.output-mode or Markdown rendered on terminals"
     },
     {
       "annotations": null,
@@ -3006,7 +3006,7 @@
       "name": "output-mode",
       "short": "",
       "type": "string",
-      "usage": "How a BDP service's answer is printed: text (shape-aware), markdown (experimental), json (pretty) or raw (compact); default: the bdp.output-mode setting, else text"
+      "usage": "How a BDP service's answer is printed: markdown (source), text (alias), json (pretty) or raw (compact). Defaults to bdp.output-mode or Markdown rendered on terminals"
     },
     {
       "annotations": null,
@@ -3902,7 +3902,7 @@
       "name": "output-mode",
       "short": "",
       "type": "string",
-      "usage": "How a BDP service's answer is printed: text (shape-aware), markdown (experimental), json (pretty) or raw (compact); default: the bdp.output-mode setting, else text"
+      "usage": "How a BDP service's answer is printed: markdown (source), text (alias), json (pretty) or raw (compact). Defaults to bdp.output-mode or Markdown rendered on terminals"
     },
     {
       "annotations": null,
@@ -4275,7 +4275,7 @@
       "name": "output-mode",
       "short": "",
       "type": "string",
-      "usage": "How a BDP service's answer is printed: text (shape-aware), markdown (experimental), json (pretty) or raw (compact); default: the bdp.output-mode setting, else text"
+      "usage": "How a BDP service's answer is printed: markdown (source), text (alias), json (pretty) or raw (compact). Defaults to bdp.output-mode or Markdown rendered on terminals"
     },
     {
       "annotations": null,

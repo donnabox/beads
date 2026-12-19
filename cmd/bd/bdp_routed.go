@@ -256,7 +256,7 @@ func recordRoutedProfile(ctx context.Context, target httpclient.Target) {
 // refused in any other workspace, where it would be ignored.
 func init() {
 	for _, cmd := range []*cobra.Command{showCmd, listCmd, createCmd, updateCmd, deleteCmd, historyCmd} {
-		cmd.Flags().StringVar(&bdpOutputModeFlag, "output-mode", "", "How a BDP service's answer is printed: text (shape-aware), markdown (experimental), json (pretty) or raw (compact); default: the bdp.output-mode setting, else text")
+		cmd.Flags().StringVar(&bdpOutputModeFlag, "output-mode", "", "How a BDP service's answer is printed: markdown (source), text (alias), json (pretty) or raw (compact). Defaults to bdp.output-mode or Markdown rendered on terminals")
 	}
 	listCmd.Flags().String("cursor", "", "Continue an earlier list on a BDP service after this cursor, the one its last page printed. The filter, order and selector are not given again")
 }
