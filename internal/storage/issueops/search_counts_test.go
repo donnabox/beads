@@ -17,7 +17,7 @@ func TestSearchIssuesWithCountsAppliesLimitToEachSourceQuery(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"1"}).AddRow(1))
 	// A bounded page is answered ids-first (#7635), so the bound and the order
 	// land on each table's id scan.
-	mock.ExpectQuery(`^SELECT issues\.id FROM issues\s+ORDER BY priority ASC, created_at DESC, id ASC\s+LIMIT 3$`).
+	mock.ExpectQuery(`^SELECT issues\.id FROM issues\s+WHERE ` + reservedWorkspaceSQL + `\s+ORDER BY priority ASC, created_at DESC, id ASC\s+LIMIT 3$`).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}))
 	// An empty id scan still runs one by-IDs statement (a sentinel id).
 	mock.ExpectQuery(`(?s)FROM issues i\s.*WHERE i\.id IN \(\?\)`).
@@ -52,7 +52,7 @@ func TestSearchIssuesWithCountsHonorsSkipWisps(t *testing.T) {
 	_, mock, tx := beginMockTx(t)
 	mock.ExpectQuery(`SELECT 1 FROM wisp_dependencies LIMIT 1`).
 		WillReturnRows(sqlmock.NewRows([]string{"1"}).AddRow(1))
-	mock.ExpectQuery(`^SELECT issues\.id FROM issues\s+ORDER BY priority ASC, created_at DESC, id ASC\s+LIMIT 201$`).
+	mock.ExpectQuery(`^SELECT issues\.id FROM issues\s+WHERE ` + reservedWorkspaceSQL + `\s+ORDER BY priority ASC, created_at DESC, id ASC\s+LIMIT 201$`).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}))
 	mock.ExpectQuery(`(?s)FROM issues i\s.*WHERE i\.id IN \(\?\)`).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}))
@@ -79,7 +79,7 @@ func TestSearchIssuesWithCountsPushesSortIntoSQL(t *testing.T) {
 	mock.ExpectQuery(`SELECT 1 FROM wisp_dependencies LIMIT 1`).
 		WillReturnRows(sqlmock.NewRows([]string{"1"}).AddRow(1))
 	// The page's order lands on the id scan that cuts it (ids-first, #7635).
-	mock.ExpectQuery(`^SELECT issues\.id FROM issues\s+ORDER BY created_at DESC, id ASC\s+LIMIT 2$`).
+	mock.ExpectQuery(`^SELECT issues\.id FROM issues\s+WHERE ` + reservedWorkspaceSQL + `\s+ORDER BY created_at DESC, id ASC\s+LIMIT 2$`).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}))
 	// An empty id scan still runs one by-IDs statement (a sentinel id).
 	mock.ExpectQuery(`(?s)FROM issues i\s.*WHERE i\.id IN \(\?\)`).

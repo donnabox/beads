@@ -178,6 +178,11 @@ func runFilterSearchQueryInTx(ctx context.Context, tx *sql.Tx, query string, fil
 	if err != nil {
 		return nil, err
 	}
+	// The unbounded search may abandon the ID-first plan. The same
+	// workspace restriction must also hold on its fallback predicate.
+	if tables.Main == "issues" {
+		whereClauses = append(whereClauses, nativeWorkspacePredicate)
+	}
 	whereSQL := ""
 	if len(whereClauses) > 0 {
 		whereSQL = "WHERE " + joinAnd(whereClauses)

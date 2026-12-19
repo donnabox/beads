@@ -526,3 +526,20 @@ func TestStdlibReadsCatalog(t *testing.T) {
 		}
 	}
 }
+
+func TestOSSTrackerResultSchema(t *testing.T) {
+	c, err := OSSPilot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	op := c.Op("beads-oss/synchronization/ado/status")
+	if op == nil {
+		t.Fatal("missing Azure status")
+	}
+	if err := op.ValidateResult([]byte(`{"org":"example","project":"one","projects":["one","two"],"has_token":true,"configured":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := op.ValidateResult([]byte(`{"org":"example","project":"one","has_token":true,"configured":true,"token":"bad"}`)); err == nil {
+		t.Fatal("accepted undeclared field")
+	}
+}

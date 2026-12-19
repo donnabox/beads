@@ -1,0 +1,226 @@
+{
+  "beads-oss/provenance/byRef": {
+    "parameters": {
+      "ref": "string"
+    },
+    "returns": "oss_byRef_success"
+  },
+  "beads-oss/dolt/remote/list": {
+    "parameters": {},
+    "returns": "oss_remote_list_success"
+  },
+  "beads-oss/provenance/log": {
+    "parameters": {
+      "issue": "string",
+      "kind": "string"
+    },
+    "returns": "oss_log_success"
+  },
+  "beads-oss/human/list": {
+    "parameters": {
+      "status": "string"
+    },
+    "returns": "oss_human_list_success"
+  },
+  "beads-oss/human/stats": {
+    "parameters": {},
+    "returns": "oss_human_stats_success"
+  },
+  "beads-oss/todo/list": {
+    "parameters": {
+      "all": "bool"
+    },
+    "returns": "oss_todo_list_success"
+  },
+  "beads-oss/graph/check": {
+    "parameters": {},
+    "returns": "oss_graph_check_success"
+  },
+  "beads-oss/state/list": {
+    "parameters": {
+      "issueId": "string"
+    },
+    "returns": "oss_state_list_success"
+  },
+  "beads-oss/statuses": {
+    "parameters": {},
+    "returns": "oss_statuses_success"
+  },
+  "beads-oss/mergeSlot/check": {
+    "parameters": {},
+    "returns": "oss_mergeSlot_check_success"
+  },
+  "beads-oss/gate/show": {
+    "parameters": {
+      "gateId": "string"
+    },
+    "returns": "oss_gate_show_success"
+  },
+  "beads-oss/mol/lastActivity": {
+    "parameters": {
+      "moleculeId": "string"
+    },
+    "returns": "oss_mol_lastActivity_success"
+  },
+  "beads-oss/mol/stale": {
+    "parameters": {
+      "all": "bool",
+      "blocking": "bool",
+      "unassigned": "bool"
+    },
+    "returns": "oss_mol_stale_success"
+  },
+  "beads-oss/mol/wisp/list": {
+    "parameters": {
+      "all": "bool",
+      "type": "string"
+    },
+    "returns": "oss_mol_wisp_list_success"
+  },
+  "beads-oss/swarm/list": {
+    "parameters": {},
+    "returns": "oss_swarm_list_success"
+  },
+  "beads-oss/swarm/status": {
+    "parameters": {
+      "epicOrSwarmId": "string"
+    },
+    "returns": "oss_swarm_status_success"
+  },
+  "beads-oss/swarm/validate": {
+    "parameters": {
+      "epicId": "string",
+      "verbose": "bool"
+    },
+    "returns": "oss_swarm_validate_success"
+  },
+  "beads-oss/provenance/record": {
+    "parameters": {
+      "issue": "string",
+      "kind": "string",
+      "source": "string",
+      "actor": "string",
+      "ref": "string",
+      "refKind": "string",
+      "at": "string",
+      "payload": "string"
+    },
+    "returns": "oss_provenance_record_success"
+  },
+  "beads-oss/synchronization/ado/status": {
+    "parameters": {},
+    "returns": "oss_synchronization_ado_status_success"
+  },
+  "beads-oss/synchronization/github/status": {
+    "parameters": {},
+    "returns": "oss_synchronization_github_status_success"
+  },
+  "beads-oss/synchronization/gitlab/status": {
+    "parameters": {},
+    "returns": "oss_synchronization_gitlab_status_success"
+  },
+  "beads-oss/synchronization/jira/status": {
+    "parameters": {},
+    "returns": "oss_synchronization_jira_status_success"
+  },
+  "beads-oss/synchronization/linear/status": {
+    "parameters": {},
+    "returns": "oss_synchronization_linear_status_success"
+  },
+  "beads-oss/synchronization/ado/projects": {
+    "parameters": {},
+    "returns": "oss_synchronization_ado_projects_success"
+  },
+  "beads-oss/synchronization/github/repos": {
+    "parameters": {},
+    "returns": "oss_synchronization_github_repos_success"
+  },
+  "beads-oss/synchronization/gitlab/projects": {
+    "parameters": {},
+    "returns": "oss_synchronization_gitlab_projects_success"
+  },
+  "beads-oss/synchronization/linear/teams": {
+    "parameters": {},
+    "returns": "oss_synchronization_linear_teams_success"
+  },
+  "beads-oss/synchronization/notion/status": {
+    "parameters": {},
+    "returns": "oss_synchronization_notion_status_success"
+  },
+  "beads-oss/vc/status": {
+    "parameters": {},
+    "returns": "oss_vc_status_success"
+  },
+  "beads-oss/diff": {
+    "parameters": {
+      "fromRef": "string",
+      "toRef": "string"
+    },
+    "returns": "oss_diff_success"
+  },
+  "beads-oss/info": {
+    "parameters": {
+      "schema": "bool"
+    },
+    "returns": "oss_info_success"
+  },
+  "beads-oss/federation/listPeers": {
+    "parameters": {},
+    "returns": "oss_federation_listPeers_success"
+  },
+  "beads-oss/gate/resolve": {
+    "parameters": {
+      "gateId": "string",
+      "reason": "string"
+    },
+    "returns": "oss_gate_resolve_success"
+  },
+  "beads-oss/mol/show": {
+    "parameters": {
+      "moleculeId": "string",
+      "parallel": "bool"
+    },
+    "returns": "oss_mol_show_success"
+  },
+  "beads-oss/conflicts/list": {
+    "parameters": {},
+    "returns": "oss_conflicts_list_success"
+  },
+  "beads-oss/conflicts/show": {
+    "parameters": {
+      "issueId": "string",
+      "allFields": "bool",
+      "table": "string"
+    },
+    "returns": "oss_conflicts_show_success"
+  },
+  "beads-oss/label/propagate": {
+    "parameters": {
+      "parentId": "string",
+      "label": "string"
+    },
+    "returns": "oss_label_propagate_success"
+  },
+  "beads-oss/label/rename": {
+    "parameters": {
+      "oldLabel": "string",
+      "newLabel": "string",
+      "dryRun": "bool"
+    },
+    "returns": "oss_label_rename_success"
+  },
+  "beads-oss/human/dismiss": {
+    "parameters": {
+      "issueId": "string",
+      "reason": "string"
+    },
+    "returns": "oss_human_dismiss_success"
+  },
+  "beads-oss/human/respond": {
+    "parameters": {
+      "issueId": "string",
+      "response": "string"
+    },
+    "returns": "oss_human_respond_success"
+  }
+}

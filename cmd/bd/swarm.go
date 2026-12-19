@@ -157,6 +157,17 @@ Examples:
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if target, ok := ossDetailTarget(); ok {
+			verbose, _ := cmd.Flags().GetBool("verbose")
+			a, err := ossWorkflowRead[SwarmAnalysis](target, "swarm/validate", ossArg("epicId", args[0]), ossArg("verbose", verbose))
+			if err != nil {
+				return HandleErrorRespectJSON("%v", err)
+			}
+			if a.EpicID == "" {
+				return HandleErrorRespectJSON("invalid swarm analysis")
+			}
+			return finishSwarmAnalysis(&a)
+		}
 		if usesProxiedServer() {
 			return runSwarmValidateProxiedServer(cmd, rootCtx, args)
 		}
@@ -200,22 +211,7 @@ Examples:
 			analysis.Issues = nil
 		}
 
-		if jsonOutput {
-			if jerr := outputJSON(analysis); jerr != nil {
-				return jerr
-			}
-			if !analysis.Swarmable {
-				return SilentExit()
-			}
-			return nil
-		}
-
-		renderSwarmAnalysis(analysis)
-
-		if !analysis.Swarmable {
-			return SilentExit()
-		}
-		return nil
+		return finishSwarmAnalysis(analysis)
 	},
 }
 
@@ -559,7 +555,7 @@ func computeReadyFronts(analysis *SwarmAnalysis) {
 
 // renderSwarmAnalysis outputs human-readable analysis.
 func renderSwarmAnalysis(analysis *SwarmAnalysis) {
-	fmt.Printf("\n%s Swarm Analysis: %s\n", ui.RenderAccent("🐝"), analysis.EpicTitle)
+	fmt.Printf("\n%s Swarm Analysis: %s\n", ui.RenderAccent("○"), analysis.EpicTitle)
 	fmt.Printf("   Epic ID: %s\n", analysis.EpicID)
 	fmt.Printf("   Total issues: %d (%d closed)\n", analysis.TotalIssues, analysis.ClosedIssues)
 
@@ -664,6 +660,20 @@ Examples:
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if target, ok := ossDetailTarget(); ok {
+			status, err := ossWorkflowRead[SwarmStatus](target, "swarm/status", ossArg("epicOrSwarmId", args[0]))
+			if err != nil {
+				return HandleErrorRespectJSON("%v", err)
+			}
+			if status.EpicID == "" {
+				return HandleErrorRespectJSON("invalid swarm status")
+			}
+			if jsonOutput {
+				return outputJSON(&status)
+			}
+			renderSwarmStatus(&status)
+			return nil
+		}
 		if usesProxiedServer() {
 			return runSwarmStatusProxiedServer(cmd, rootCtx, args)
 		}
@@ -847,7 +857,7 @@ func getSwarmStatus(ctx context.Context, s SwarmStorage, epic *types.Issue) (*Sw
 
 // renderSwarmStatus outputs human-readable swarm status.
 func renderSwarmStatus(status *SwarmStatus) {
-	fmt.Printf("\n%s Ready Front Analysis: %s\n\n", ui.RenderAccent("🐝"), status.EpicTitle)
+	fmt.Printf("\n%s Ready Front Analysis: %s\n\n", ui.RenderAccent("○"), status.EpicTitle)
 
 	// Completed
 	fmt.Printf("Completed:     ")
@@ -1136,6 +1146,16 @@ Examples:
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if target, ok := ossDetailTarget(); ok {
+			report, err := ossWorkflowRead[swarmListReport](target, "swarm/list")
+			if err != nil {
+				return HandleErrorRespectJSON("%v", err)
+			}
+			if report.Swarms == nil {
+				return HandleErrorRespectJSON("invalid swarm list")
+			}
+			return renderSwarmList(report.Swarms)
+		}
 		if usesProxiedServer() {
 			return HandleErrorRespectJSON("swarm list is not supported in proxied-server mode")
 		}
@@ -1152,94 +1172,11 @@ Examples:
 			return HandleErrorRespectJSON("no database connection")
 		}
 
-		swarmType := types.MolTypeSwarm
-		filter := types.IssueFilter{
-			MolType: &swarmType,
-		}
-		swarms, err := store.SearchIssues(ctx, "", filter)
+		items, err := readSwarmList(ctx, store)
 		if err != nil {
 			return HandleErrorRespectJSON("failed to list swarms: %v", err)
 		}
-
-		if len(swarms) == 0 {
-			if jsonOutput {
-				return outputJSON(map[string]interface{}{"swarms": []interface{}{}})
-			}
-			fmt.Printf("No swarm molecules found.\n")
-			return nil
-		}
-
-		// Build output with status for each swarm
-		type SwarmListItem struct {
-			ID          string  `json:"id"`
-			Title       string  `json:"title"`
-			EpicID      string  `json:"epic_id"`
-			EpicTitle   string  `json:"epic_title"`
-			Status      string  `json:"status"`
-			Coordinator string  `json:"coordinator"`
-			Total       int     `json:"total_issues"`
-			Completed   int     `json:"completed_issues"`
-			Active      int     `json:"active_issues"`
-			Progress    float64 `json:"progress_percent"`
-		}
-
-		var items []SwarmListItem
-		for _, swarm := range swarms {
-			item := SwarmListItem{
-				ID:          swarm.ID,
-				Title:       swarm.Title,
-				Status:      string(swarm.Status),
-				Coordinator: swarm.Assignee,
-			}
-
-			// Find linked epic via relates-to dependency
-			deps, err := store.GetDependencyRecords(ctx, swarm.ID)
-			if err == nil {
-				for _, dep := range deps {
-					if dep.Type == types.DepRelatesTo {
-						item.EpicID = dep.DependsOnID
-						epic, err := store.GetIssue(ctx, dep.DependsOnID)
-						if err == nil && epic != nil {
-							item.EpicTitle = epic.Title
-							// Get swarm status for this epic
-							status, err := getSwarmStatus(ctx, store, epic)
-							if err == nil {
-								item.Total = status.TotalIssues
-								item.Completed = len(status.Completed)
-								item.Active = status.ActiveCount
-								item.Progress = status.Progress
-							}
-						}
-						break
-					}
-				}
-			}
-
-			items = append(items, item)
-		}
-
-		if jsonOutput {
-			return outputJSON(map[string]interface{}{"swarms": items})
-		}
-
-		fmt.Printf("\n%s Active Swarms (%d)\n\n", ui.RenderAccent("🐝"), len(items))
-		for _, item := range items {
-			progressStr := fmt.Sprintf("%d/%d", item.Completed, item.Total)
-			if item.Active > 0 {
-				progressStr += fmt.Sprintf(", %d active", item.Active)
-			}
-
-			fmt.Printf("%s %s\n", ui.RenderID(item.ID), item.Title)
-			if item.EpicID != "" {
-				fmt.Printf("   Epic: %s (%s)\n", item.EpicID, item.EpicTitle)
-			}
-			fmt.Printf("   Progress: %s (%.0f%%)\n", progressStr, item.Progress)
-			if item.Coordinator != "" {
-				fmt.Printf("   Coordinator: %s\n", item.Coordinator)
-			}
-			fmt.Println()
-		}
-		return nil
+		return renderSwarmList(items)
 	},
 }
 
@@ -1253,4 +1190,203 @@ func init() {
 	swarmCmd.AddCommand(swarmCreateCmd)
 	swarmCmd.AddCommand(swarmListCmd)
 	rootCmd.AddCommand(swarmCmd)
+}
+
+func finishSwarmAnalysis(analysis *SwarmAnalysis) error {
+	if jsonOutput {
+		if jerr := outputJSON(analysis); jerr != nil {
+			return jerr
+		}
+		if !analysis.Swarmable {
+			return SilentExit()
+		}
+		return nil
+	}
+
+	renderSwarmAnalysis(analysis)
+
+	if !analysis.Swarmable {
+		return SilentExit()
+	}
+	return nil
+}
+
+type swarmListReport struct {
+	Swarms []SwarmListItem `json:"swarms"`
+}
+type SwarmListItem struct {
+	ID          string  `json:"id"`
+	Title       string  `json:"title"`
+	EpicID      string  `json:"epic_id"`
+	EpicTitle   string  `json:"epic_title"`
+	Status      string  `json:"status"`
+	Coordinator string  `json:"coordinator"`
+	Total       int     `json:"total_issues"`
+	Completed   int     `json:"completed_issues"`
+	Active      int     `json:"active_issues"`
+	Progress    float64 `json:"progress_percent"`
+}
+
+func readSwarmList(ctx context.Context, store molReader) ([]SwarmListItem, error) {
+	swarmType := types.MolTypeSwarm
+	filter := types.IssueFilter{
+		MolType: &swarmType,
+	}
+	swarms, err := store.SearchIssues(ctx, "", filter)
+
+	if err != nil {
+		return nil, err
+	}
+	items := make([]SwarmListItem, 0, len(swarms))
+	for _, swarm := range swarms {
+		item := SwarmListItem{
+			ID:          swarm.ID,
+			Title:       swarm.Title,
+			Status:      string(swarm.Status),
+			Coordinator: swarm.Assignee,
+		}
+
+		// Find linked epic via relates-to dependency
+		deps, err := store.GetDependencyRecords(ctx, swarm.ID)
+		if err == nil {
+			for _, dep := range deps {
+				if dep.Type == types.DepRelatesTo {
+					item.EpicID = dep.DependsOnID
+					epic, err := store.GetIssue(ctx, dep.DependsOnID)
+					if err == nil && epic != nil {
+						item.EpicTitle = epic.Title
+						// Get swarm status for this epic
+						status, err := getSwarmStatus(ctx, store, epic)
+						if err == nil {
+							item.Total = status.TotalIssues
+							item.Completed = len(status.Completed)
+							item.Active = status.ActiveCount
+							item.Progress = status.Progress
+						}
+					}
+					break
+				}
+			}
+		}
+
+		items = append(items, item)
+	}
+
+	return items, nil
+}
+func renderSwarmList(items []SwarmListItem) error {
+	if len(items) == 0 && !jsonOutput {
+		fmt.Println("No swarm molecules found.")
+		return nil
+	}
+	if jsonOutput {
+		return outputJSON(map[string]interface{}{"swarms": items})
+	}
+
+	fmt.Printf("\n%s Active Swarms (%d)\n\n", ui.RenderAccent("○"), len(items))
+	for _, item := range items {
+		progressStr := fmt.Sprintf("%d/%d", item.Completed, item.Total)
+		if item.Active > 0 {
+			progressStr += fmt.Sprintf(", %d active", item.Active)
+		}
+
+		fmt.Printf("%s %s\n", ui.RenderID(item.ID), item.Title)
+		if item.EpicID != "" {
+			fmt.Printf("   Epic: %s (%s)\n", item.EpicID, item.EpicTitle)
+		}
+		fmt.Printf("   Progress: %s (%.0f%%)\n", progressStr, item.Progress)
+		if item.Coordinator != "" {
+			fmt.Printf("   Coordinator: %s\n", item.Coordinator)
+		}
+		fmt.Println()
+	}
+	return nil
+}
+
+// The local swarm helpers allow partial reads for human display. A remote
+// success promises a complete report. Retain lookup failures even where
+// the shared traversal normally skips a node.
+type ossSwarmReader struct {
+	molReader
+	err error
+}
+
+func (r *ossSwarmReader) GetIssue(ctx context.Context, id string) (*types.Issue, error) {
+	issue, err := r.molReader.GetIssue(ctx, id)
+	if err == nil && issue == nil {
+		err = fmt.Errorf("missing swarm issue %s", id)
+	}
+	if r.err == nil {
+		r.err = err
+	}
+	return issue, err
+}
+func (r *ossSwarmReader) GetDependencyRecords(ctx context.Context, id string) ([]*types.Dependency, error) {
+	deps, err := r.molReader.GetDependencyRecords(ctx, id)
+	if r.err == nil {
+		r.err = err
+	}
+	return deps, err
+}
+func (r *ossSwarmReader) GetDependents(ctx context.Context, id string) ([]*types.Issue, error) {
+	deps, err := r.molReader.GetDependents(ctx, id)
+	if r.err == nil {
+		r.err = err
+	}
+	return deps, err
+}
+func ossSwarmStatus(ctx context.Context, reader molReader, id string) (*SwarmStatus, error) {
+	r := &ossSwarmReader{molReader: reader}
+	issue, err := r.GetIssue(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if issue.IssueType == "molecule" && issue.MolType == types.MolTypeSwarm {
+		deps, err := r.GetDependencyRecords(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		issue = nil
+		for _, dep := range deps {
+			if dep.Type == types.DepRelatesTo {
+				issue, err = r.GetIssue(ctx, dep.DependsOnID)
+				if err != nil {
+					return nil, err
+				}
+				break
+			}
+		}
+		if issue == nil {
+			return nil, fmt.Errorf("swarm %s has no linked epic", id)
+		}
+	}
+	if issue.IssueType != types.TypeEpic && issue.IssueType != "molecule" {
+		return nil, fmt.Errorf("%s is not an epic or swarm molecule", issue.ID)
+	}
+	result, err := getSwarmStatus(ctx, r, issue)
+	if r.err != nil {
+		return nil, r.err
+	}
+	return result, err
+}
+func ossValidateSwarm(ctx context.Context, reader molReader, id string, verbose bool) (*SwarmAnalysis, error) {
+	r := &ossSwarmReader{molReader: reader}
+	issue, err := r.GetIssue(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if issue.IssueType != types.TypeEpic && issue.IssueType != "molecule" {
+		return nil, fmt.Errorf("%s is not an epic or molecule", id)
+	}
+	result, err := analyzeEpicForSwarm(ctx, r, issue)
+	if r.err != nil {
+		return nil, r.err
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !verbose {
+		result.Issues = nil
+	}
+	return result, nil
 }

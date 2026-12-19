@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/steveyegge/beads/internal/bdpbead"
 	"github.com/steveyegge/beads/internal/configfile"
 	"github.com/steveyegge/beads/internal/eventsjournal"
 	"github.com/steveyegge/beads/internal/httpapi"
@@ -19,6 +20,9 @@ import (
 	"github.com/steveyegge/beads/internal/storage/domain"
 	"github.com/steveyegge/beads/internal/storage/externaldeps"
 	"github.com/steveyegge/beads/internal/storage/uow"
+	"github.com/steveyegge/beads/internal/types"
+	"github.com/steveyegge/beads/internal/utils"
+	"github.com/steveyegge/beads/internal/workapi"
 	"github.com/steveyegge/beads/issueops"
 	"github.com/steveyegge/beads/memoryops"
 )
@@ -298,6 +302,9 @@ func runServe() error {
 	}
 
 	if db.source == serveSourceStore {
+		if os.Getenv(genericSnapshotEnv) != "" {
+			return HandleError("generic adapter requires a dedicated local Dolt server workspace")
+		}
 		// Nothing to create. PersistentPreRunE already opened this workspace
 		// through the same backends.Lookup dispatch every ordinary bd command
 		// opens it with, so the store bd list and bd create answer from is the
@@ -317,6 +324,116 @@ func runServe() error {
 		}
 		defer startServeEventsJournalMaintenance(info.BeadsDir, store)()
 		return serveListen(opts, httpapi.Config{
+			OSSTrackerReads: ossTrackerReads(func(ctx context.Context, read ossTrackerQuery) (any, error) {
+				return read(ctx, store.GetConfig, store.SearchIssues)
+			}),
+			OSSInfo: func(ctx context.Context, schema bool) (map[string]any, error) {
+				return ossServiceInfo(ctx, "direct", schema, store, store)
+			},
+			OSSWorkflow:          ossWorkflowReads(func(ctx context.Context, read workflowRead) (any, error) { return read(ctx, store) }),
+			OSSMoleculeVariables: ossMoleculeVariables,
+			OSSLabelPropagate: func(ctx context.Context, input, label, actor string) ([]string, error) {
+				id, err := utils.ResolvePartialID(ctx, store, input)
+				if err != nil {
+					return nil, err
+				}
+				children, err := store.SearchIssues(ctx, "", labelPropagationFilter(id))
+				if err != nil || len(children) == 0 {
+					return nil, err
+				}
+				err = store.RunInTransaction(ctx, fmt.Sprintf("bd: propagate label '%s' from %s to %d children", label, id, len(children)), func(tx storage.Transaction) error {
+					for _, child := range children {
+						if err := tx.AddLabel(ctx, child.ID, label, actor); err != nil {
+							return err
+						}
+					}
+					return nil
+				})
+				return propagatedIDs(children), err
+			},
+			OSSLabelRename: func(ctx context.Context, oldLabel, newLabel, actor string, dry bool) (any, error) {
+				if dry {
+					return previewOSSLabelRename(ctx, store, oldLabel, newLabel)
+				}
+				renamed, merged, _, err := store.RenameLabel(ctx, oldLabel, newLabel, actor)
+				return ossLabelRenameResult(oldLabel, newLabel, renamed, merged, err)
+			},
+
+			OSSAnswerHuman: func(ctx context.Context, input, comment, reason, actor string) error {
+				id, err := utils.ResolvePartialID(ctx, store, input)
+				if err != nil {
+					return err
+				}
+				return store.RunInTransaction(ctx, "bd: human close "+id, func(tx storage.Transaction) error {
+					row, err := tx.GetIssue(ctx, id)
+					if err != nil {
+						return err
+					}
+					if row == nil || row.ID != id {
+						return storage.ErrNotFound
+					}
+					if row.Status == types.StatusClosed {
+						return fmt.Errorf("issue %s is already closed", id)
+					}
+					if comment != "" {
+						// Transaction.AddComment is audit-only. The structured import
+						// operation writes and journals an issue comment in this same tx.
+						if _, err := tx.ImportIssueComment(ctx, id, actor, comment, time.Now().UTC()); err != nil {
+							return err
+						}
+					}
+					return tx.CloseIssue(ctx, id, reason, actor, "")
+				})
+			},
+
+			OSSResolveIssue: func(ctx context.Context, input string) (string, error) {
+				return utils.ResolvePartialID(ctx, store, input)
+			},
+			OSSTodos: func(ctx context.Context, all bool) ([]*types.Issue, error) {
+				return store.SearchIssues(ctx, "", todoFilter(all))
+			},
+			OSSConflicts: func(ctx context.Context, summary bool) (uow.ConflictSnapshot, error) {
+				reader, ok := storage.UnwrapStore(store).(interface {
+					GetConflicts(context.Context) ([]storage.Conflict, error)
+					storage.ConflictInspector
+					storage.MergeBlockerInspector
+				})
+				if !ok {
+					return uow.ConflictSnapshot{}, errors.New("missing conflict reader")
+				}
+				return uow.InspectConflicts(ctx, reader, summary)
+			},
+			OSSVersionStatus: func(ctx context.Context) (uow.VersionStatus, error) {
+				branch, err := store.CurrentBranch(ctx)
+				if err != nil {
+					return uow.VersionStatus{}, err
+				}
+				commit, err := store.GetCurrentCommit(ctx)
+				if err != nil {
+					return uow.VersionStatus{}, err
+				}
+				return uow.VersionStatus{Branch: branch, Commit: commit}, nil
+			},
+			OSSDiff:            store.Diff,
+			OSSRemoteList:      store.ListRemotes,
+			ValidateProvenance: validateOSSProvenance,
+			ProvenanceRecord: func(ctx context.Context, ev types.ProvenanceEvent) (httpapi.ProvenanceReceipt, error) {
+				issueID, err := utils.ResolvePartialID(ctx, store, ev.IssueID)
+				if err != nil {
+					return httpapi.ProvenanceReceipt{}, err
+				}
+				ev.IssueID = issueID
+				id, inserted, err := store.RecordProvenanceEvent(ctx, ev)
+				return httpapi.ProvenanceReceipt{ID: id, Inserted: inserted, IssueID: issueID, Kind: ev.Kind}, err
+			},
+			ProvenanceByRef: store.GetProvenanceByRef,
+			ProvenanceLog: func(ctx context.Context, input, kind string) ([]types.ProvenanceEvent, error) {
+				id, err := utils.ResolvePartialID(ctx, store, input)
+				if err != nil {
+					return nil, err
+				}
+				return store.GetProvenanceEvents(ctx, id, kind)
+			},
 			Reader:            roles.reader,
 			Claimer:           roles.claimer,
 			BatchCloser:       roles.batchCloser,
@@ -432,6 +549,126 @@ func runServe() error {
 
 	return serveListen(opts, httpapi.Config{
 		Provider: provider,
+		OSSTrackerReads: ossTrackerReads(func(ctx context.Context, read ossTrackerQuery) (any, error) {
+			return uow.RunTxRead(ctx, provider, func(ctx context.Context, uw uow.UnitOfWork) (any, error) {
+				return read(ctx, uw.ConfigUseCase().GetConfig, uowMolReader{uw: uw}.SearchIssues)
+			})
+		}),
+		OSSInfo: func(ctx context.Context, schema bool) (map[string]any, error) {
+			return uow.RunTxRead(ctx, provider, func(ctx context.Context, uw uow.UnitOfWork) (map[string]any, error) {
+				return ossServiceInfo(ctx, "proxied-server", schema, uowMolReader{uw: uw}, uw.ConfigUseCase())
+			})
+		},
+		OSSWorkflow: ossWorkflowReads(func(ctx context.Context, read workflowRead) (any, error) {
+			return uow.RunTxRead(ctx, provider, func(ctx context.Context, uw uow.UnitOfWork) (any, error) { return read(ctx, uowMolReader{uw: uw}) })
+		}),
+		OSSMoleculeVariables: ossMoleculeVariables,
+		OSSLabelPropagate: func(ctx context.Context, input, label, actor string) ([]string, error) {
+			_, children, err := propagateLabelWithProvider(ctx, provider, input, label, actor)
+			return propagatedIDs(children), err
+		},
+		OSSLabelRename: func(ctx context.Context, oldLabel, newLabel, actor string, dry bool) (any, error) {
+			if dry {
+				return uow.RunTxRead(ctx, provider, func(ctx context.Context, uw uow.UnitOfWork) (any, error) {
+					return previewOSSLabelRename(ctx, uowMolReader{uw: uw}, oldLabel, newLabel)
+				})
+			}
+			renamed, merged, err := renameLabelWithProvider(ctx, provider, oldLabel, newLabel, actor)
+			return ossLabelRenameResult(oldLabel, newLabel, renamed, merged, err)
+		},
+
+		OSSAnswerHuman: func(ctx context.Context, id, comment, reason, actor string) error {
+			verb := "human dismiss"
+			if comment != "" {
+				verb = "human respond"
+			}
+			_, err := closeHumanWithProvider(ctx, provider, id, comment, reason, verb, actor)
+			return err
+		},
+
+		OSSResolveIssue: func(ctx context.Context, input string) (string, error) {
+			return uow.RunTxRead(ctx, provider, func(ctx context.Context, uw uow.UnitOfWork) (string, error) {
+				return utils.ResolvePartialID(ctx, uowMolReader{uw: uw}, input)
+			})
+		},
+		OSSTodos: func(ctx context.Context, all bool) ([]*types.Issue, error) {
+			return uow.RunTxRead(ctx, provider, func(ctx context.Context, uw uow.UnitOfWork) ([]*types.Issue, error) {
+				page, err := uw.IssueUseCase().SearchIssues(ctx, "", todoFilter(all))
+				if err != nil {
+					return nil, err
+				}
+				return page.Items, nil
+			})
+		},
+		OSSConflicts: func(ctx context.Context, summary bool) (uow.ConflictSnapshot, error) {
+			return uow.RunTxRead(ctx, provider, func(ctx context.Context, uw uow.UnitOfWork) (uow.ConflictSnapshot, error) {
+				return uow.ReadConflicts(ctx, uw, summary)
+			})
+		},
+		OSSVersionStatus: func(ctx context.Context) (uow.VersionStatus, error) {
+			return uow.RunTxRead(ctx, provider, func(ctx context.Context, uw uow.UnitOfWork) (uow.VersionStatus, error) {
+				reader, err := uow.ReadVersion(uw)
+				if err != nil {
+					return uow.VersionStatus{}, err
+				}
+				return reader.VersionStatus(ctx)
+			})
+		},
+		OSSDiff: func(ctx context.Context, from, to string) ([]*storage.DiffEntry, error) {
+			return uow.RunTxRead(ctx, provider, func(ctx context.Context, uw uow.UnitOfWork) ([]*storage.DiffEntry, error) {
+				reader, err := uow.ReadVersion(uw)
+				if err != nil {
+					return nil, err
+				}
+				return reader.Diff(ctx, from, to)
+			})
+		},
+		OSSRemoteList: func(ctx context.Context) ([]storage.RemoteInfo, error) {
+			return uow.RunTxRead(ctx, provider, func(ctx context.Context, uw uow.UnitOfWork) ([]storage.RemoteInfo, error) {
+				rows, err := uw.DoltRemoteUseCase().ListRemotes(ctx)
+				if err != nil {
+					return nil, err
+				}
+				out := make([]storage.RemoteInfo, 0, len(rows))
+				for _, r := range rows {
+					out = append(out, storage.RemoteInfo{Name: r.Name, URL: r.URL})
+				}
+				return out, nil
+			})
+		},
+		ValidateProvenance: validateOSSProvenance,
+		ProvenanceRecord: func(ctx context.Context, ev types.ProvenanceEvent) (httpapi.ProvenanceReceipt, error) {
+			return uow.RunTxScoped(ctx, provider, func(ctx context.Context, uw uow.UnitOfWork) (httpapi.ProvenanceReceipt, []string, string, error) {
+				// A transaction conflict must re-resolve the original input.
+				resolved := ev
+				issueID, err := utils.ResolvePartialID(ctx, uowMolReader{uw: uw}, ev.IssueID)
+				if err != nil {
+					return httpapi.ProvenanceReceipt{}, nil, "", err
+				}
+				resolved.IssueID = issueID
+				id, inserted, err := uow.RecordIssueProvenance(ctx, uw, resolved)
+				if err != nil {
+					return httpapi.ProvenanceReceipt{}, nil, "", err
+				}
+				var tables []string
+				msg := ""
+				if inserted {
+					tables = []string{"provenance_events"}
+					msg = fmt.Sprintf("bd: provenance %s %s", ev.Kind, issueID)
+				}
+				return httpapi.ProvenanceReceipt{ID: id, Inserted: inserted, IssueID: issueID, Kind: ev.Kind}, tables, msg, nil
+			})
+		},
+		ProvenanceByRef: uow.ProvenanceByRef(provider),
+		ProvenanceLog: func(ctx context.Context, input, kind string) ([]types.ProvenanceEvent, error) {
+			return uow.RunTxRead(ctx, provider, func(ctx context.Context, uw uow.UnitOfWork) ([]types.ProvenanceEvent, error) {
+				id, err := utils.ResolvePartialID(ctx, uowMolReader{uw: uw}, input)
+				if err != nil {
+					return nil, err
+				}
+				return uow.ProvenanceEvents(ctx, uw, id, kind)
+			})
+		},
 		// No EventsJournal field on this arm: the provider carries the journal
 		// read as one of its own capability accessors, exactly as it carries
 		// every other role Listen would otherwise need spelled out. Activation
@@ -479,6 +716,59 @@ func startServeEventsJournalMaintenance(beadsDir string, source any) func() {
 		reportEventsJournalAutoPrune)
 }
 
+const genericSnapshotEnv = "BD_EXPERIMENTAL_GENERIC_SNAPSHOT"
+
+// Refuse native access to adapter-owned stores before auto-import or hooks.
+// This is a whole-workspace opt-in. Older binaries are outside this fence.
+func checkGenericOwner(ctx context.Context, src bdpbeadConfigReader, serving bool) error {
+	owner, err := src.GetConfig(ctx, bdpbead.OwnerKey)
+	if err != nil {
+		return fmt.Errorf("check workspace ownership: %w", err)
+	}
+	if owner != "" && (!serving || os.Getenv(genericSnapshotEnv) == "") {
+		return errors.New("generic workspace reserved for bd serve with its pinned package snapshot")
+	}
+	return nil
+}
+
+type bdpbeadConfigReader interface {
+	GetConfig(context.Context, string) (string, error)
+}
+
+func configureGenericServe(ctx context.Context, cfg *httpapi.Config, src storage.DoltStorage) error {
+	dir := os.Getenv(genericSnapshotEnv)
+	mode := os.Getenv("BD_EXPERIMENTAL_GENERIC_MODE")
+	pin := os.Getenv("BD_EXPERIMENTAL_GENERIC_SHA256")
+	if dir == "" && mode == "" && pin == "" {
+		return nil
+	}
+	if src == nil || cfg.Protocol != httpapi.ServeProtocolBDP || cfg.AllowNonLoopback || cfg.EventsJournalEnabled || os.Getenv("BD_EXPERIMENTAL_CORE_WRITES") != "1" || os.Getenv("BD_EXPERIMENTAL_STDLIB_READS") == "1" || os.Getenv("BD_EXPERIMENTAL_BEADS_OSS") == "1" {
+		return errors.New("generic adapter requires a dedicated local Core-only BDP store with the journal off")
+	}
+	if dir == "" || pin == "" || (mode != "provision" && mode != "read" && mode != "write") {
+		return errors.New("generic adapter requires a snapshot directory, SHA256 and mode provision, read or write")
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	reg, err := httpapi.LoadGenericRegistry(root.FS(), pin, nil)
+	if err != nil {
+		return err
+	}
+	if hooked, ok := src.(*storage.HookFiringStore); ok {
+		src = hooked.Unwrap()
+	}
+	ws, err := bdpbead.OpenPinned(ctx, src, reg, mode == "provision", pin)
+	if err != nil {
+		return err
+	}
+	cfg.GenericReads = ws
+	cfg.GenericWrites = mode != "read"
+	return nil
+}
+
 // serveListen binds and runs. It is where the two database sources converge:
 // everything past the source is the same server.
 //
@@ -496,7 +786,12 @@ func startServeEventsJournalMaintenance(beadsDir string, source any) func() {
 // export or push maintenance: proxied mode never had it, and serve is excluded
 // from it by name (runsPostCommandMaintenance, cmd/bd/main.go).
 func serveListen(opts serveOptions, cfg httpapi.Config) error {
+	cfg.OSSBuiltinStatuses = localStatuses(nil).BuiltInStatuses
+	cfg.OSSAllowedRemote = os.Getenv("BD_EXPERIMENTAL_OSS_REMOTE_URL")
 	opts.applyTo(&cfg)
+	if err := configureGenericServe(rootCtx, &cfg, store); err != nil {
+		return HandleError("bd serve: %v", err)
+	}
 	if cfg.Protocol != httpapi.ServeProtocolV0 {
 		if os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {
 			// Publish declarations only. The installed operations determine
@@ -993,4 +1288,113 @@ func serveResolvedMode(info domain.ContextInfo, db serveDatabase) string {
 		return info.DoltMode + " (external dolt)"
 	}
 	return info.DoltMode + " (managed dolt)"
+}
+
+type workflowRead func(context.Context, molReader) (any, error)
+
+func ossWorkflowReads(withReader func(context.Context, workflowRead) (any, error)) *httpapi.OSSWorkflowReads {
+	return &httpapi.OSSWorkflowReads{
+		SwarmList: func(ctx context.Context) (any, error) {
+			return withReader(ctx, func(ctx context.Context, r molReader) (any, error) {
+				strict := &ossSwarmReader{molReader: r}
+				items, err := readSwarmList(ctx, strict)
+				if err != nil {
+					return nil, err
+				}
+				if strict.err != nil {
+					return nil, strict.err
+				}
+				return swarmListReport{Swarms: items}, nil
+			})
+		},
+		SwarmStatus: func(ctx context.Context, input string) (any, error) {
+			return withReader(ctx, func(ctx context.Context, r molReader) (any, error) {
+				id, err := utils.ResolvePartialID(ctx, r, input)
+				if err != nil {
+					return nil, err
+				}
+				return ossSwarmStatus(ctx, r, id)
+			})
+		},
+		SwarmValidate: func(ctx context.Context, input string, verbose bool) (any, error) {
+			return withReader(ctx, func(ctx context.Context, r molReader) (any, error) {
+				id, err := utils.ResolvePartialID(ctx, r, input)
+				if err != nil {
+					return nil, err
+				}
+				return ossValidateSwarm(ctx, r, id, verbose)
+			})
+		},
+		Slot: func(ctx context.Context) (any, error) { return withReader(ctx, ossSlotStatus) },
+		Gate: func(ctx context.Context, id string) (any, error) {
+			return withReader(ctx, func(ctx context.Context, r molReader) (any, error) {
+				issue, err := r.GetIssue(ctx, id)
+				if err != nil {
+					return nil, err
+				}
+				if issue == nil || issue.ID != id || issue.IssueType != "gate" {
+					return nil, fmt.Errorf("%s is not a gate", id)
+				}
+				return issue, nil
+			})
+		},
+		Activity: func(ctx context.Context, input string) (any, error) {
+			return withReader(ctx, func(ctx context.Context, r molReader) (any, error) {
+				id, err := utils.ResolvePartialID(ctx, r, input)
+				if err != nil {
+					return nil, err
+				}
+				return r.GetMoleculeLastActivity(ctx, id)
+			})
+		},
+		Stale: func(ctx context.Context, blocking, unassigned, all bool) (any, error) {
+			return withReader(ctx, func(ctx context.Context, r molReader) (any, error) {
+				return findStaleMolecules(ctx, r, blocking, unassigned, all)
+			})
+		},
+		Wisps: func(ctx context.Context, all bool, kind string) (any, error) {
+			return withReader(ctx, func(ctx context.Context, r molReader) (any, error) {
+				issues, err := r.SearchIssues(ctx, "", wispListFilter(kind))
+				if err != nil {
+					return nil, err
+				}
+				return buildWispListResult(issues, all), nil
+			})
+		},
+	}
+}
+
+type ossInfoSettings interface {
+	GetLocalMetadata(context.Context, string) (string, error)
+	GetConfig(context.Context, string) (string, error)
+}
+
+func ossServiceInfo(ctx context.Context, mode string, schema bool, reader molReader, settings ossInfoSettings) (map[string]any, error) {
+	issues, err := reader.SearchIssues(ctx, "", workapi.BuildInfoIssueFilter())
+	if err != nil {
+		return nil, err
+	}
+	for _, issue := range issues {
+		if issue == nil || issue.IssueType == bdpbead.Marker {
+			return nil, errors.New("cannot report reserved workspace data")
+		}
+	}
+	out := map[string]any{"mode": mode, "issue_count": len(issues)}
+	// Only disclose the issue prefix. The general config map can include
+	// machine paths, memories, credentials and plugin-specific values.
+	prefix, err := settings.GetConfig(ctx, "issue_prefix")
+	if err != nil {
+		prefix = ""
+	}
+	if prefix != "" {
+		out["config"] = map[string]string{"issue_prefix": prefix}
+	}
+	if schema {
+		version, err := settings.GetLocalMetadata(ctx, "bd_version")
+		if err != nil {
+			version = "unknown"
+		}
+		out["schema"] = buildInfoSchema(version, prefix, issues)
+	}
+	return out, nil
 }

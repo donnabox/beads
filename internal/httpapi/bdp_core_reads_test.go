@@ -1,12 +1,18 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/url"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/steveyegge/beads/internal/storage"
+	"github.com/steveyegge/beads/internal/storage/uow"
+	"github.com/steveyegge/beads/internal/types"
+	"github.com/steveyegge/beads/issueops"
 )
 
 func TestBDPCoreShowGET(t *testing.T) {
@@ -508,4 +514,713 @@ func TestBDPCallFormats(t *testing.T) {
 			t.Fatal(tail)
 		}
 	}
+}
+
+func TestOSSTrackerInstallation(t *testing.T) {
+	for _, flag := range []string{"BD_EXPERIMENTAL_CORE_WRITES", "BD_EXPERIMENTAL_STDLIB_READS", "BD_EXPERIMENTAL_BEADS_OSS"} {
+		t.Setenv(flag, "1")
+	}
+	m := newBDPMemStore(bdpSampleIssues()...)
+	calls := 0
+	ts := newTestServer(t, rolesConfig(Config{Protocol: ServeProtocolBDP, Reader: m, BatchGetter: m, Lifecycle: m, Deleter: m, Importer: m,
+		ProvenanceByRef: func(context.Context, string) ([]types.ProvenanceEvent, error) { return nil, nil },
+		OSSTrackerReads: map[string]func(context.Context) (any, error){
+			"github/status": func(context.Context) (any, error) {
+				calls++
+				return map[string]any{"configured": false, "owner": "acme", "repo": "sample"}, nil
+			},
+			"github/repos": func(context.Context) (any, error) { calls++; return nil, fmt.Errorf("sentinel tracker failure") },
+		},
+	}))
+	code, _, raw := ts.bdpSend(t, "GET", "/-/operations", "", nil)
+	if code != 200 || !strings.Contains(string(raw), "synchronization/github/status") || strings.Contains(string(raw), "synchronization/ado/status") {
+		t.Fatal("incorrect tracker discovery")
+	}
+	for _, tc := range []struct {
+		path, body string
+		status     int
+	}{
+		{"/actions/200/-/call", `{"arguments":{}}`, 404},
+		{"/actions/201/-/call", `{"arguments":{"token":"invalid"}}`, 400},
+		{"/actions/201/-/call", `{"arguments":{}}`, 200},
+		{"/actions/206/-/call", `{"arguments":{}}`, 503},
+	} {
+		status, _, body := ts.bdpSend(t, "POST", tc.path, tc.body, nil)
+		if status != tc.status || strings.Contains(string(body), "sentinel") {
+			t.Fatalf("%s: status %d, want %d with sanitized output", tc.path, status, tc.status)
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("unexpected tracker calls: %d", calls)
+	}
+}
+
+func TestOSSProvenanceInstalledCall(t *testing.T) {
+	for _, flag := range []string{"BD_EXPERIMENTAL_CORE_WRITES", "BD_EXPERIMENTAL_STDLIB_READS", "BD_EXPERIMENTAL_BEADS_OSS"} {
+		t.Setenv(flag, "1")
+	}
+	m := newBDPMemStore(bdpSampleIssues()...)
+	var refs []string
+	ts := newTestServer(t, rolesConfig(Config{Protocol: ServeProtocolBDP, Reader: m, BatchGetter: m, Lifecycle: m, Deleter: m, Importer: m, ProvenanceByRef: func(_ context.Context, ref string) ([]types.ProvenanceEvent, error) {
+		refs = append(refs, ref)
+		return nil, nil
+	}}))
+	for _, tc := range []struct {
+		path, body string
+		status     int
+	}{
+		{"/actions/42", `{"arguments":{"ref":"work/0003:branch@a"}}`, 200},
+		{"/actions/42", `{"arguments":{"ref":null}}`, 400},
+		{"/actions/42", `{"arguments":{}}`, 400},
+		{"/sys/packages/beads-oss/provenance/byRef", `{"arguments":{"ref":"other"}}`, 404},
+	} {
+		code, _, raw := ts.bdpSend(t, "POST", tc.path+"/-/call", tc.body, nil)
+		if code != tc.status {
+			t.Fatalf("got %d want %d: %s", code, tc.status, raw)
+		}
+		if code == 200 && !reflect.DeepEqual(bdpJSON(t, raw)["outcome"], map[string]any{"kind": "success", "value": []any{}}) {
+			t.Fatalf("wrong empty result %s", raw)
+		}
+	}
+	if !reflect.DeepEqual(refs, []string{"work/0003:branch@a"}) {
+		t.Fatal(refs)
+	}
+}
+
+func TestOSSDoltRemoteList(t *testing.T) {
+	for _, flag := range []string{"BD_EXPERIMENTAL_CORE_WRITES", "BD_EXPERIMENTAL_STDLIB_READS", "BD_EXPERIMENTAL_BEADS_OSS"} {
+		t.Setenv(flag, "1")
+	}
+	const allowed = "file:///srv/archive"
+	for _, tc := range []struct {
+		name, remote, approved string
+		code                   int
+	}{
+		{"empty", "", "", 200},
+		{"configured", allowed, allowed, 200},
+		{"not allowed", allowed, "", 403},
+		{"credentials", "https://user:password@example.invalid/repo", "https://user:password@example.invalid/repo", 403},
+		{"query", "file:///srv/archive?secret=abc", "file:///srv/archive?secret=abc", 403},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newBDPMemStore(bdpSampleIssues()...)
+			ts := newTestServer(t, rolesConfig(Config{
+				Protocol: ServeProtocolBDP, Reader: m, BatchGetter: m, Lifecycle: m, Deleter: m, Importer: m,
+				ProvenanceByRef:  func(context.Context, string) ([]types.ProvenanceEvent, error) { return nil, nil },
+				OSSAllowedRemote: tc.approved,
+				OSSRemoteList: func(context.Context) ([]storage.RemoteInfo, error) {
+					if tc.remote == "" {
+						return nil, nil
+					}
+					return []storage.RemoteInfo{{Name: "archive", URL: tc.remote}}, nil
+				},
+			}))
+			code, _, raw := ts.bdpSend(t, "POST", "/actions/73/-/call", `{"arguments":{}}`, nil)
+			if code != tc.code {
+				t.Fatalf("got %d want %d: %s", code, tc.code, raw)
+			}
+			if code != 200 {
+				if strings.Contains(string(raw), tc.remote) || strings.Contains(string(raw), "archive") {
+					t.Fatal("disclosed remote")
+				}
+				return
+			}
+			want := []any{}
+			if tc.remote != "" {
+				want = append(want, map[string]any{"name": "archive", "url": allowed, "sql_url": allowed, "status": "ok"})
+			}
+			if !reflect.DeepEqual(bdpJSON(t, raw)["outcome"], map[string]any{"kind": "success", "value": want}) {
+				t.Fatalf("unexpected reply %s", raw)
+			}
+		})
+	}
+}
+
+func TestOSSProvenanceLogInstalledCall(t *testing.T) {
+	for _, flag := range []string{"BD_EXPERIMENTAL_CORE_WRITES", "BD_EXPERIMENTAL_STDLIB_READS", "BD_EXPERIMENTAL_BEADS_OSS"} {
+		t.Setenv(flag, "1")
+	}
+	m := newBDPMemStore(bdpSampleIssues()...)
+	var calls [][2]string
+	ts := newTestServer(t, rolesConfig(Config{Protocol: ServeProtocolBDP, Reader: m, BatchGetter: m, Lifecycle: m, Deleter: m, Importer: m,
+		ProvenanceByRef: func(context.Context, string) ([]types.ProvenanceEvent, error) {
+			t.Error("wrong reader")
+			return nil, nil
+		},
+		ProvenanceLog: func(_ context.Context, issue, kind string) ([]types.ProvenanceEvent, error) {
+			calls = append(calls, [2]string{issue, kind})
+			return nil, nil
+		},
+	}))
+	for _, tc := range []struct {
+		args   string
+		status int
+	}{
+		{`{"issue":"abc","kind":"commit"}`, 200},
+		{`{"issue":"bd-123"}`, 200},
+		{`{"issue":"bd-123","kind":null}`, 400},
+		{`{"kind":"commit"}`, 400},
+	} {
+		code, _, raw := ts.bdpSend(t, "POST", "/actions/43/-/call", `{"arguments":`+tc.args+"}", nil)
+		if code != tc.status {
+			t.Fatalf("%s: got %d, want %d: %s", tc.args, code, tc.status, raw)
+		}
+		if code == 200 && !reflect.DeepEqual(bdpJSON(t, raw)["outcome"], map[string]any{"kind": "success", "value": []any{}}) {
+			t.Fatal(string(raw))
+		}
+	}
+	if !reflect.DeepEqual(calls, [][2]string{{"abc", "commit"}, {"bd-123", ""}}) {
+		t.Fatal(calls)
+	}
+}
+
+func TestOSSQueueInstalledCalls(t *testing.T) {
+	for _, flag := range []string{"BD_EXPERIMENTAL_CORE_WRITES", "BD_EXPERIMENTAL_STDLIB_READS", "BD_EXPERIMENTAL_BEADS_OSS"} {
+		t.Setenv(flag, "1")
+	}
+	rows := bdpSampleIssues()[:3]
+	rows[0].Status = types.StatusInProgress
+	rows[1].Status = types.StatusClosed
+	rows[1].CloseReason = "Dismissed: duplicate"
+	for _, is := range rows {
+		is.Labels = []string{"human"}
+	}
+	m := newBDPMemStore(rows...)
+	var todoArgs []bool
+	ts := newTestServer(t, rolesConfig(Config{Protocol: ServeProtocolBDP, Reader: m, BatchGetter: m, Lifecycle: m, Deleter: m, Importer: m,
+		ProvenanceByRef: func(context.Context, string) ([]types.ProvenanceEvent, error) {
+			t.Error("wrong reader")
+			return nil, nil
+		},
+		OSSTodos: func(_ context.Context, all bool) ([]*types.Issue, error) {
+			todoArgs = append(todoArgs, all)
+			if all {
+				return []*types.Issue{rows[2]}, nil
+			}
+			return nil, nil
+		},
+	}))
+	for _, tc := range []struct {
+		path, args string
+		status     int
+	}{
+		{"actions/44", `{"status":"open,closed"}`, 200},
+		{"actions/44", `{"status":123}`, 400},
+		{"actions/45", `{}`, 200},
+		{"actions/45", `{"status":"closed"}`, 400},
+		{"actions/46", `{}`, 200},
+		{"actions/46", `{"all":true}`, 200},
+		{"actions/46", `{"all":false}`, 200},
+		{"actions/46", `{"all":"yes"}`, 400},
+		{"sys/packages/beads-oss/human/list", `{}`, 404},
+	} {
+		code, _, raw := ts.bdpSend(t, "POST", "/"+tc.path+"/-/call", `{"arguments":`+tc.args+"}", nil)
+		if code != tc.status {
+			t.Fatalf("%s %s got %d, want %d: %s", tc.path, tc.args, code, tc.status, raw)
+		}
+		if code != 200 {
+			continue
+		}
+		outcome := bdpJSON(t, raw)["outcome"].(map[string]any)
+		if outcome["kind"] != "success" {
+			t.Fatal(string(raw))
+		}
+		switch tc.path {
+		case "actions/44":
+			got := outcome["value"].([]any)
+			if len(got) != 3 || got[0].(map[string]any)["id"] != "bd-3" {
+				t.Fatal(string(raw))
+			}
+		case "actions/45":
+			if !reflect.DeepEqual(outcome["value"], map[string]any{"total": float64(3), "pending": float64(1), "responded": float64(1), "dismissed": float64(1)}) {
+				t.Fatal(string(raw))
+			}
+		case "actions/46":
+			got := outcome["value"].([]any)
+			if tc.args == `{"all":true}` {
+				if len(got) != 1 || got[0].(map[string]any)["id"] != "bd-3" {
+					t.Fatal(string(raw))
+				}
+			} else if len(got) != 0 {
+				t.Fatal(string(raw))
+			}
+		}
+	}
+	if !reflect.DeepEqual(todoArgs, []bool{false, true, false}) {
+		t.Fatal(todoArgs)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.lists) != 2 {
+		t.Fatal(m.lists)
+	}
+	for i, req := range m.lists {
+		if req.Status != []string{"open,closed", "all"}[i] || req.Limit == nil || *req.Limit != 0 || !req.IncludeAllTypes || !reflect.DeepEqual(req.Labels, []string{"human"}) {
+			t.Fatalf("%+v", req)
+		}
+	}
+}
+
+func TestOSSDetailInstalledCalls(t *testing.T) {
+	for _, flag := range []string{"BD_EXPERIMENTAL_CORE_WRITES", "BD_EXPERIMENTAL_STDLIB_READS", "BD_EXPERIMENTAL_BEADS_OSS"} {
+		t.Setenv(flag, "1")
+	}
+	rows := bdpSampleIssues()
+	rows[0].Labels = []string{"plain", "state:value:more", "mode:active"}
+	m := newBDPMemStore(rows...)
+	detector := &roleCycleDetector{report: issueops.CycleReport{Cycles: []issueops.Cycle{{Members: []issueops.CycleMember{{ID: "bd-1"}, {ID: "bd-2"}}, Partial: true}}}}
+	ts := newTestServer(t, rolesConfig(Config{Protocol: ServeProtocolBDP, Reader: m, BatchGetter: m, Lifecycle: m, Deleter: m, Importer: m, CycleDetector: detector,
+		ProvenanceByRef: func(context.Context, string) ([]types.ProvenanceEvent, error) {
+			t.Error("wrong reader")
+			return nil, nil
+		},
+		OSSResolveIssue: func(_ context.Context, input string) (string, error) {
+			if input != "1" {
+				t.Error(input)
+			}
+			return "bd-1", nil
+		},
+		OSSBuiltinStatuses: []OSSStatusInfo{{Name: "open", Category: "active", Icon: "o", Description: "Open"}},
+		CustomStatuses: func(context.Context) ([]types.CustomStatus, error) {
+			return []types.CustomStatus{{Name: "review", Category: types.CategoryWIP}}, nil
+		},
+	}))
+	for _, tc := range []struct{ id, args, want string }{
+		{"47", `{}`, `{"clean":false,"cycles":[["bd-1","bd-2"]],"summary":{"cycle_count":1}}`},
+		{"48", `{"issueId":"1"}`, `{"issue_id":"bd-1","states":{"mode":"active","state":"value:more"}}`},
+		{"49", `{}`, `{"built_in_statuses":[{"name":"open","category":"active","icon":"o","description":"Open"}],"custom_statuses":[{"name":"review","category":"wip"}]}`},
+	} {
+		code, _, raw := ts.bdpSend(t, "POST", "/actions/"+tc.id+"/-/call", `{"arguments":`+tc.args+"}", nil)
+		if code != 200 {
+			t.Fatalf("%s %d: %s", tc.id, code, raw)
+		}
+		expected := map[string]any{"kind": "success", "value": bdpJSON(t, []byte(tc.want))}
+		if !reflect.DeepEqual(bdpJSON(t, raw)["outcome"], expected) {
+			t.Fatal(string(raw))
+		}
+	}
+}
+
+func TestOSSWorkflowInstalledCalls(t *testing.T) {
+	for _, flag := range []string{"BD_EXPERIMENTAL_CORE_WRITES", "BD_EXPERIMENTAL_STDLIB_READS", "BD_EXPERIMENTAL_BEADS_OSS"} {
+		t.Setenv(flag, "1")
+	}
+
+	m := newBDPMemStore(bdpSampleIssues()...)
+	reads := &OSSWorkflowReads{
+		SwarmList: func(context.Context) (any, error) { return map[string]any{"swarms": []string{}}, nil },
+		SwarmStatus: func(_ context.Context, id string) (any, error) {
+			if id != "bd-s" {
+				t.Error("wrong swarm")
+			}
+			return json.RawMessage(`{"epic_id":"bd-e","epic_title":"Work","total_issues":0,"completed":[],"active":[],"ready":[],"blocked":[],"progress_percent":0,"active_count":0,"ready_count":0,"blocked_count":0}`), nil
+		},
+		SwarmValidate: func(_ context.Context, id string, v bool) (any, error) {
+			if id != "bd-e" || !v {
+				t.Error("wrong validate flags")
+			}
+			return json.RawMessage(`{"epic_id":"bd-e","epic_title":"Work","total_issues":0,"closed_issues":0,"ready_fronts":null,"max_parallelism":0,"estimated_sessions":0,"warnings":["Epic has no children"],"errors":null,"swarmable":false}`), nil
+		},
+
+		Slot: func(context.Context) (any, error) {
+			return map[string]any{"id": "bd-merge-slot", "available": false, "error": "not found"}, nil
+		},
+		Gate: func(_ context.Context, id string) (any, error) {
+			return map[string]any{"id": id, "title": "Gate", "status": "open"}, nil
+		},
+		Activity: func(_ context.Context, id string) (any, error) {
+			return map[string]any{"molecule_id": id, "last_activity": "2026-01-01T00:00:00Z", "source": "molecule_updated"}, nil
+		},
+		Stale: func(_ context.Context, b, u, a bool) (any, error) {
+			if !b || u || !a {
+				t.Error("stale flags")
+			}
+			return map[string]any{"stale_molecules": []string{}, "total_count": 0, "blocking_count": 0}, nil
+		},
+		Wisps: func(_ context.Context, a bool, k string) (any, error) {
+			if !a || k != "task" {
+				t.Error("wisp flags")
+			}
+			return map[string]any{"wisps": []string{}, "count": 0}, nil
+		},
+	}
+	ts := newTestServer(t, rolesConfig(Config{Protocol: ServeProtocolBDP, Reader: m, BatchGetter: m, Lifecycle: m, Deleter: m, Importer: m, OSSWorkflow: reads,
+		ProvenanceByRef: func(context.Context, string) ([]types.ProvenanceEvent, error) {
+			t.Error("wrong reader")
+			return nil, nil
+		},
+	}))
+	for _, tc := range []struct{ id, args, want string }{
+
+		{"55", `{}`, `{"swarms":[]}`},
+		{"56", `{"epicOrSwarmId":"bd-s"}`, `{"epic_id":"bd-e","epic_title":"Work","total_issues":0,"completed":[],"active":[],"ready":[],"blocked":[],"progress_percent":0,"active_count":0,"ready_count":0,"blocked_count":0}`},
+		{"57", `{"epicId":"bd-e","verbose":true}`, `{"epic_id":"bd-e","epic_title":"Work","total_issues":0,"closed_issues":0,"ready_fronts":null,"max_parallelism":0,"estimated_sessions":0,"warnings":["Epic has no children"],"errors":null,"swarmable":false}`},
+		{"50", `{}`, `{"id":"bd-merge-slot","available":false,"error":"not found"}`},
+		{"51", `{"gateId":"bd-4"}`, `{"id":"bd-4","title":"Gate","status":"open"}`},
+		{"52", `{"moleculeId":"bd-1"}`, `{"molecule_id":"bd-1","last_activity":"2026-01-01T00:00:00Z","source":"molecule_updated"}`},
+		{"53", `{"blocking":true,"all":true}`, `{"stale_molecules":[],"total_count":0,"blocking_count":0}`},
+		{"54", `{"type":"task","all":true}`, `{"wisps":[],"count":0}`},
+	} {
+		code, _, raw := ts.bdpSend(t, "POST", "/actions/"+tc.id+"/-/call", `{"arguments":`+tc.args+"}", nil)
+		if code != 200 {
+			t.Fatalf("%s %d: %s", tc.id, code, raw)
+		}
+		expected := map[string]any{"kind": "success", "value": bdpJSON(t, []byte(tc.want))}
+		if !reflect.DeepEqual(bdpJSON(t, raw)["outcome"], expected) {
+			t.Fatal(string(raw))
+		}
+	}
+	code, _, _ := ts.bdpSend(t, "POST", "/actions/51/-/call", `{"arguments":{"gateId":" "}}`, nil)
+	if code != 400 {
+		t.Fatal(code)
+	}
+}
+
+func TestOSSRecordInstalledCall(t *testing.T) {
+	for _, flag := range []string{"BD_EXPERIMENTAL_CORE_WRITES", "BD_EXPERIMENTAL_STDLIB_READS", "BD_EXPERIMENTAL_BEADS_OSS"} {
+		t.Setenv(flag, "1")
+	}
+	m := newBDPMemStore(bdpSampleIssues()...)
+	calls := 0
+	ts := newTestServer(t, rolesConfig(Config{Protocol: ServeProtocolBDP, Reader: m, BatchGetter: m, Lifecycle: m, Deleter: m, Importer: m,
+		ProvenanceByRef: func(context.Context, string) ([]types.ProvenanceEvent, error) {
+			t.Error("wrong reader")
+			return nil, nil
+		},
+		ValidateProvenance: func(ev types.ProvenanceEvent) error {
+			if ev.Source == "forbidden" {
+				return fmt.Errorf("reserved producer")
+			}
+			return nil
+		},
+		ProvenanceRecord: func(_ context.Context, ev types.ProvenanceEvent) (ProvenanceReceipt, error) {
+			calls++
+			if ev.IssueID != "a" || ev.Kind != "commit" || ev.Source != "git" || ev.Ref == nil || *ev.Ref != "fix" || ev.RefKind == nil || *ev.RefKind != "branch" || ev.Actor == nil || *ev.Actor != "person" || ev.Payload == nil || *ev.Payload != "note" || ev.OccurredAt == nil || ev.OccurredAt.Hour() != 19 {
+				t.Errorf("event %+v", ev)
+			}
+			return ProvenanceReceipt{ID: "event", IssueID: "bd-a", Kind: ev.Kind, Inserted: calls == 1}, nil
+		},
+	}))
+	const path = "/actions/58/-/call"
+	const valid = `{"arguments":{"issue":"a","kind":"commit","source":"git","ref":"fix","refKind":"branch","actor":"person","at":"2026-12-18T11:00:00-08:00","payload":"note"}}`
+	for _, bad := range []string{
+		strings.Replace(valid, `"commit"`, `"unknown"`, 1),
+		strings.Replace(valid, `"branch"`, `"unknown"`, 1),
+		strings.Replace(valid, `"git"`, `"forbidden"`, 1),
+		strings.Replace(valid, `"arguments":`, `"idempotencyKey":"key","arguments":`, 1),
+	} {
+		code, _, raw := ts.bdpSend(t, "POST", path, bad, nil)
+		if code < 400 || calls != 0 {
+			t.Fatal(code, string(raw), calls)
+		}
+	}
+	for i := 0; i < 2; i++ {
+		code, _, raw := ts.bdpSend(t, "POST", path, valid, nil)
+		want := map[string]any{"kind": "success", "value": map[string]any{"id": "event", "issue_id": "bd-a", "kind": "commit", "inserted": i == 0}}
+		if code != 200 || calls != i+1 || !reflect.DeepEqual(bdpJSON(t, raw)["outcome"], want) {
+			t.Fatal(code, calls, string(raw))
+		}
+	}
+}
+
+func TestOSSVersionCalls(t *testing.T) {
+	for _, flag := range []string{"BD_EXPERIMENTAL_CORE_WRITES", "BD_EXPERIMENTAL_STDLIB_READS", "BD_EXPERIMENTAL_BEADS_OSS"} {
+		t.Setenv(flag, "1")
+	}
+	m := newBDPMemStore(bdpSampleIssues()...)
+	calls := 0
+	ts := newTestServer(t, rolesConfig(Config{Protocol: ServeProtocolBDP, Reader: m, BatchGetter: m, Lifecycle: m, Deleter: m, Importer: m,
+		ProvenanceByRef: func(context.Context, string) ([]types.ProvenanceEvent, error) { return nil, nil },
+		OSSInfo: func(_ context.Context, schema bool) (map[string]any, error) {
+			if schema {
+				t.Error("unexpected schema")
+			}
+			return map[string]any{"mode": "direct", "issue_count": 2}, nil
+		},
+		OSSVersionStatus: func(context.Context) (uow.VersionStatus, error) {
+			return uow.VersionStatus{Branch: "main", Commit: "abc12345"}, nil
+		},
+		OSSDiff: func(_ context.Context, from, to string) ([]*storage.DiffEntry, error) {
+			calls++
+			if from != "feature/test" || to != "HEAD" {
+				t.Errorf("unexpected refs %q %q", from, to)
+			}
+			return nil, nil
+		},
+	}))
+	for _, tc := range []struct{ id, args, want string }{
+		{"302", `{}`, `{"mode":"direct","issue_count":2}`},
+		{"300", `{}`, `{"branch":"main","commit":"abc12345"}`},
+		{"301", `{"fromRef":"feature/test","toRef":"HEAD"}`, `[]`},
+		{"301", `{"fromRef":"main'","toRef":"HEAD"}`, ""},
+		{"301", `{"fromRef":"main","toRef":""}`, ""},
+		{"301", `{"fromRef":"main"}`, ""},
+	} {
+		code, _, raw := ts.bdpSend(t, "POST", "/actions/"+tc.id+"/-/call", `{"arguments":`+tc.args+"}", nil)
+		if tc.want == "" {
+			if code != 400 {
+				t.Fatalf("%s: %d %s", tc.args, code, raw)
+			}
+			continue
+		}
+		expected := bdpJSON(t, []byte(`{"kind":"success","value":`+tc.want+"}"))
+		if code != 200 || !reflect.DeepEqual(bdpJSON(t, raw)["outcome"], expected) {
+			t.Fatal(string(raw))
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("diff called %d times", calls)
+	}
+	missing := newTestServer(t, rolesConfig(Config{Protocol: ServeProtocolBDP, Reader: m, BatchGetter: m, Lifecycle: m, Deleter: m, Importer: m,
+		ProvenanceByRef: func(context.Context, string) ([]types.ProvenanceEvent, error) { return nil, nil },
+	}))
+	for _, tc := range []struct{ id, args string }{{"300", `{}`}, {"301", `{"fromRef":"main","toRef":"HEAD"}`}} {
+		code, _, raw := missing.bdpSend(t, "POST", "/actions/"+tc.id+"/-/call", `{"arguments":`+tc.args+"}", nil)
+		if code == 200 || !strings.Contains(string(raw), "capability-not-supported") {
+			t.Fatalf("%d %s", code, raw)
+		}
+	}
+}
+
+func TestOSSFederationListPeers(t *testing.T) {
+	for _, flag := range []string{"BD_EXPERIMENTAL_CORE_WRITES", "BD_EXPERIMENTAL_STDLIB_READS", "BD_EXPERIMENTAL_BEADS_OSS"} {
+		t.Setenv(flag, "1")
+	}
+	const allowed = "file:///srv/archive"
+	for _, tc := range []struct {
+		name, remote, approved string
+		code                   int
+	}{
+		{"empty", "", "", 200},
+		{"configured", allowed, allowed, 200},
+		{"not allowed", allowed, "", 403},
+		{"credentials", "https://user:password@example.invalid/repo", "https://user:password@example.invalid/repo", 403},
+		{"query", "file:///srv/archive?secret=abc", "file:///srv/archive?secret=abc", 403},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newBDPMemStore(bdpSampleIssues()...)
+			ts := newTestServer(t, rolesConfig(Config{
+				Protocol: ServeProtocolBDP, Reader: m, BatchGetter: m, Lifecycle: m, Deleter: m, Importer: m,
+				ProvenanceByRef:  func(context.Context, string) ([]types.ProvenanceEvent, error) { return nil, nil },
+				OSSAllowedRemote: tc.approved,
+				OSSRemoteList: func(context.Context) ([]storage.RemoteInfo, error) {
+					if tc.remote == "" {
+						return nil, nil
+					}
+					return []storage.RemoteInfo{{Name: "archive", URL: tc.remote}}, nil
+				},
+			}))
+			code, _, raw := ts.bdpSend(t, "POST", "/actions/303/-/call", `{"arguments":{}}`, nil)
+			if code != tc.code {
+				t.Fatalf("got %d want %d: %s", code, tc.code, raw)
+			}
+			if code != 200 {
+				if strings.Contains(string(raw), tc.remote) || strings.Contains(string(raw), "archive") {
+					t.Fatal("disclosed remote")
+				}
+				return
+			}
+			want := []any{}
+			if tc.remote != "" {
+				want = append(want, map[string]any{"Name": "archive", "URL": allowed})
+			}
+			if !reflect.DeepEqual(bdpJSON(t, raw)["outcome"], map[string]any{"kind": "success", "value": want}) {
+				t.Fatalf("unexpected reply %s", raw)
+			}
+		})
+	}
+}
+
+func TestOSSGateMoleculeInstalledCalls(t *testing.T) {
+	for _, flag := range []string{"BD_EXPERIMENTAL_CORE_WRITES", "BD_EXPERIMENTAL_STDLIB_READS", "BD_EXPERIMENTAL_BEADS_OSS"} {
+		t.Setenv(flag, "1")
+	}
+	m := newBDPMemStore(bdpSampleIssues()...)
+	lc := &roleLifecycle{closeResult: issueops.CloseResult{Issue: &types.Issue{ID: "bd-4", IssueType: types.TypeGate, Status: types.StatusClosed, CloseReason: "approved"}, Changed: true}}
+	ts := newTestServer(t, rolesConfig(Config{Protocol: ServeProtocolBDP, Reader: m, BatchGetter: m, Lifecycle: lc, Deleter: m, Importer: m,
+		ProvenanceByRef: func(context.Context, string) ([]types.ProvenanceEvent, error) {
+			t.Error("wrong reader")
+			return nil, nil
+		},
+		OSSResolveIssue: func(_ context.Context, v string) (string, error) {
+			if v != "1" {
+				t.Error(v)
+			}
+			return "bd-1", nil
+		},
+		OSSMoleculeVariables: func(g *issueops.MoleculeGraph) []string {
+			if g.Root.ID != "bd-1" {
+				t.Error(g.Root)
+			}
+			return []string{"subject"}
+		},
+	}))
+	for _, parallel := range []bool{true, false} {
+		code, _, body := ts.bdpSend(t, "POST", "/actions/101/-/call", fmt.Sprintf(`{"arguments":{"moleculeId":"1","parallel":%t}}`, parallel), nil)
+		value := bdpSuccessValue(t, code, bdpJSON(t, body)).(map[string]any)
+		if (value["parallel"] != nil) != parallel || !reflect.DeepEqual(value["variables"], []any{"subject"}) || len(value["issues"].([]any)) != 1 {
+			t.Fatal(value)
+		}
+	}
+	const path = "/actions/100/-/call"
+	const call = `{"provenance":{"principals":[{"id":"urn:beads:actor:pilot"}]},"arguments":{"gateId":"bd-4","reason":"approved"}}`
+	for _, bad := range []string{strings.Replace(call, "bd-4", "bd-1", 1), `{"arguments":{"gateId":"bd-4"}}`} {
+		code, _, body := ts.bdpSend(t, "POST", path, bad, nil)
+		if code != 400 || len(lc.closeRequests()) != 0 {
+			t.Fatal(code, string(body))
+		}
+	}
+	code, _, body := ts.bdpSend(t, "POST", path, call, nil)
+	if bdpSuccessValue(t, code, bdpJSON(t, body)) != nil {
+		t.Fatal(string(body))
+	}
+	reqs := lc.closeRequests()
+	if len(reqs) != 1 || reqs[0].IssueID != "bd-4" || reqs[0].ExpectedVersion == nil || reqs[0].Reason != "approved" || reqs[0].Actor != "pilot" {
+		t.Fatal(reqs)
+	}
+}
+
+func TestOSSConflictInspection(t *testing.T) {
+	for _, flag := range []string{"BD_EXPERIMENTAL_CORE_WRITES", "BD_EXPERIMENTAL_STDLIB_READS", "BD_EXPERIMENTAL_BEADS_OSS"} {
+		t.Setenv(flag, "1")
+	}
+	m := newBDPMemStore(bdpSampleIssues()...)
+	a, b, hidden, kind := "before", "after", "internal-content", "task"
+	snap := uow.ConflictSnapshot{
+		Tables: []storage.Conflict{{Field: "issues", Count: 1}},
+		Rows: []storage.ConflictRow{{Table: "issues", Key: "bd-1", Fields: []storage.ConflictFieldValue{
+			{Name: "issue_type", Base: &kind, Ours: &kind, Theirs: &kind},
+			{Name: "title", Ours: &a, Theirs: &b},
+			{Name: "metadata", Ours: &hidden, Theirs: &hidden},
+		}}},
+		Blockers: storage.MergeBlockers{Merging: true},
+	}
+	check := func(action, args string, status int, contains string) {
+		t.Helper()
+		ts := newTestServer(t, rolesConfig(Config{Protocol: ServeProtocolBDP, Reader: m, BatchGetter: m, Lifecycle: m, Deleter: m, Importer: m,
+			ProvenanceByRef: func(context.Context, string) ([]types.ProvenanceEvent, error) { return nil, nil },
+			OSSConflicts:    func(context.Context, bool) (uow.ConflictSnapshot, error) { return snap, nil },
+		}))
+		code, _, raw := ts.bdpSend(t, "POST", "/actions/"+action+"/-/call", `{"arguments":`+args+"}", nil)
+		if code != status || strings.Contains(string(raw), hidden) || !strings.Contains(string(raw), contains) {
+			t.Fatalf("%d %s", code, raw)
+		}
+	}
+	check("304", `{}`, 200, "bd-1")
+	check("305", `{"issueId":"bd-1","table":"issues"}`, 200, "before")
+	check("305", `{"issueId":"bd-2"}`, 200, `"conflicts":0`)
+	check("305", `{"allFields":true}`, 403, "forbidden")
+	check("305", `{"table":"config"}`, 403, "forbidden")
+	kind = "bdp"
+	check("304", `{}`, 403, "forbidden")
+	check("305", `{}`, 403, "forbidden")
+	snap.Tables = []storage.Conflict{{Field: "config", Count: 1}}
+	snap.Rows = nil
+	check("304", `{}`, 403, "forbidden")
+	check("305", `{}`, 403, "forbidden")
+}
+
+func TestOSSWorkflowLabelInstalledCalls(t *testing.T) {
+	for _, flag := range []string{"BD_EXPERIMENTAL_CORE_WRITES", "BD_EXPERIMENTAL_STDLIB_READS", "BD_EXPERIMENTAL_BEADS_OSS"} {
+		t.Setenv(flag, "1")
+	}
+	m := newBDPMemStore(bdpSampleIssues()...)
+	calls := 0
+	ts := newTestServer(t, rolesConfig(Config{Protocol: ServeProtocolBDP, Reader: m, BatchGetter: m, Lifecycle: m, Deleter: m, Importer: m,
+		ProvenanceByRef: func(context.Context, string) ([]types.ProvenanceEvent, error) {
+			t.Error("wrong reader")
+			return nil, nil
+		},
+
+		OSSLabelPropagate: func(_ context.Context, id, label, actor string) ([]string, error) {
+			calls++
+			if id != "p" || label != "green" || actor != "pilot" {
+				t.Error(id, label, actor)
+			}
+			return []string{"p.1", "p.2"}, nil
+		},
+		OSSLabelRename: func(_ context.Context, oldLabel, newLabel, actor string, dry bool) (any, error) {
+			calls++
+			if oldLabel != "old" || newLabel != "new" || actor != "pilot" {
+				t.Error(oldLabel, newLabel, actor)
+			}
+			return map[string]any{"old_label": oldLabel, "new_label": newLabel, "dry_run": dry, "merged": 0}, nil
+		},
+	}))
+	invoke := func(id, args string, want int) any {
+		t.Helper()
+		code, _, body := ts.bdpSend(t, "POST", "/actions/"+id+"/-/call", `{"provenance":{"principals":[{"id":"urn:beads:actor:pilot"}]},"arguments":`+args+"}", nil)
+		if code != want {
+			t.Fatal(id, args, code, string(body))
+		}
+		if code == 200 {
+			return bdpSuccessValue(t, code, bdpJSON(t, body))
+		}
+		return nil
+	}
+
+	invoke("102", `{"parentId":"p","label":" provides:token"}`, 400)
+	invoke("103", `{"oldLabel":"provides:token","newLabel":"new"}`, 400)
+	invoke("103", `{"oldLabel":"old","newLabel":" old "}`, 400)
+	if calls != 0 {
+		t.Fatal(calls)
+	}
+	values := invoke("102", `{"parentId":"p","label":" green "}`, 200).([]any)
+	if len(values) != 2 || values[1].(map[string]any)["issue_id"] != "p.2" {
+		t.Fatal(values)
+	}
+	for _, dry := range []bool{true, false} {
+		value := invoke("103", fmt.Sprintf(`{"oldLabel":"old","newLabel":"new","dryRun":%t}`, dry), 200).(map[string]any)
+		if value["dry_run"] != dry {
+			t.Fatal(value)
+		}
+	}
+	if calls != 3 {
+		t.Fatal(calls)
+	}
+
+}
+
+func TestOSSHumanAnswersInstalledCalls(t *testing.T) {
+	for _, flag := range []string{"BD_EXPERIMENTAL_CORE_WRITES", "BD_EXPERIMENTAL_STDLIB_READS", "BD_EXPERIMENTAL_BEADS_OSS"} {
+		t.Setenv(flag, "1")
+	}
+	m := newBDPMemStore(bdpSampleIssues()...)
+	var calls [][]string
+	ts := newTestServer(t, rolesConfig(Config{Protocol: ServeProtocolBDP, Reader: m, BatchGetter: m, Lifecycle: m, Deleter: m, Importer: m,
+		ProvenanceByRef: func(context.Context, string) ([]types.ProvenanceEvent, error) {
+			t.Error("wrong reader")
+			return nil, nil
+		},
+
+		OSSAnswerHuman: func(_ context.Context, id, comment, reason, actor string) error {
+			calls = append(calls, []string{id, comment, reason, actor})
+			return nil
+		},
+	}))
+	invoke := func(id, args string, want int) any {
+		t.Helper()
+		code, _, body := ts.bdpSend(t, "POST", "/actions/"+id+"/-/call", `{"provenance":{"principals":[{"id":"urn:beads:actor:pilot"}]},"arguments":`+args+"}", nil)
+		if code != want {
+			t.Fatal(id, args, code, string(body))
+		}
+		if code == 200 {
+			return bdpSuccessValue(t, code, bdpJSON(t, body))
+		}
+		return nil
+	}
+
+	invoke("105", `{"issueId":"id","response":" "}`, 400)
+	invoke("104", `{"issueId":" "}`, 400)
+	if len(calls) != 0 {
+		t.Fatal(calls)
+	}
+	invoke("105", `{"issueId":"id","response":"yes"}`, 200)
+	invoke("104", `{"issueId":"other","reason":"  done "}`, 200)
+	invoke("104", `{"issueId":"last"}`, 200)
+	want := [][]string{{"id", "Response: yes", "Responded", "pilot"}, {"other", "", "Dismissed: done", "pilot"}, {"last", "", "Dismissed", "pilot"}}
+	if !reflect.DeepEqual(calls, want) {
+		t.Fatal(calls)
+	}
+
 }

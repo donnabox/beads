@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/steveyegge/beads/internal/metrics"
@@ -148,6 +150,29 @@ func runMergeSlotCreate(cmd *cobra.Command, args []string) error {
 }
 
 func runMergeSlotCheck(cmd *cobra.Command, args []string) error {
+
+	if target, ok := ossDetailTarget(); ok {
+		result, err := ossRead[struct {
+			ID        string
+			Available *bool
+			Holder    string
+			Waiters   []string
+			Error     string
+		}](rootCtx, target, "mergeSlot/check", nil)
+		if err != nil {
+			return HandleErrorRespectJSON("%v", err)
+		}
+		if result.ID == "" || result.Available == nil {
+			return HandleErrorRespectJSON("invalid merge slot result")
+		}
+		if result.Error == "not found" && !*result.Available {
+			return renderMissingSlot(result.ID)
+		}
+		if result.Error != "" {
+			return HandleErrorRespectJSON("%s", result.Error)
+		}
+		return renderSlotCheck(&storage.MergeSlotStatus{SlotID: result.ID, Available: *result.Available, Holder: result.Holder, Waiters: result.Waiters})
+	}
 	if usesProxiedServer() {
 		return HandleErrorRespectJSON("merge-slot check is not supported in proxied-server mode")
 	}
@@ -162,23 +187,28 @@ func runMergeSlotCheck(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		if isNotFoundErr(err) {
 			slotID := storage.MergeSlotID(rootCtx, store)
-			if jsonOutput {
-				result := map[string]interface{}{
-					"id":        slotID,
-					"available": false,
-					"error":     "not found",
-				}
-				encoder := json.NewEncoder(os.Stdout)
-				encoder.SetIndent("", "  ")
-				return encoder.Encode(result)
-			}
-			fmt.Printf("Merge slot not found: %s\n", slotID)
-			fmt.Printf("Run 'bd merge-slot create' to create one.\n")
-			return nil
+			return renderMissingSlot(slotID)
 		}
 		return HandleErrorRespectJSON("%v", err)
 	}
-
+	return renderSlotCheck(status)
+}
+func renderMissingSlot(slotID string) error {
+	if jsonOutput {
+		result := map[string]interface{}{
+			"id":        slotID,
+			"available": false,
+			"error":     "not found",
+		}
+		encoder := json.NewEncoder(os.Stdout)
+		encoder.SetIndent("", "  ")
+		return encoder.Encode(result)
+	}
+	fmt.Printf("Merge slot not found: %s\n", slotID)
+	fmt.Printf("Run 'bd merge-slot create' to create one.\n")
+	return nil
+}
+func renderSlotCheck(status *storage.MergeSlotStatus) error {
 	if jsonOutput {
 		result := map[string]interface{}{
 			"id":        status.SlotID,
@@ -334,4 +364,36 @@ func nilIfEmpty(s string) interface{} {
 		return nil
 	}
 	return s
+}
+
+func ossSlotStatus(ctx context.Context, r molReader) (any, error) {
+	prefix, err := r.GetConfig(ctx, "issue_prefix")
+	if err != nil {
+		return nil, err
+	}
+	if prefix == "" {
+		prefix = "bd"
+	}
+	id := strings.TrimSuffix(prefix, "-") + "-merge-slot"
+	rows, err := r.GetIssuesByIDs(ctx, []string{id})
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return map[string]any{"id": id, "available": false, "error": "not found"}, nil
+	}
+	if len(rows) != 1 || rows[0] == nil || rows[0].ID != id {
+		return nil, fmt.Errorf("unexpected merge slot result")
+	}
+	slot := rows[0]
+	var meta struct {
+		Holder  string
+		Waiters []string
+	}
+	if len(slot.Metadata) > 0 {
+		if err := json.Unmarshal(slot.Metadata, &meta); err != nil {
+			return nil, err
+		}
+	}
+	return map[string]any{"id": id, "available": slot.Status == "open", "holder": nilIfEmpty(meta.Holder), "waiters": meta.Waiters}, nil
 }

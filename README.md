@@ -232,6 +232,62 @@ Connect tries v0 first and selects BDP if the service offers BDP instead.
 With `bd serve --protocol both`, pass `--protocol bdp` to `bd connect` to
 choose BDP explicitly.
 
+For isolated RC7 generic storage experiments, see the [adapter setup and limitations](internal/bdpbead/README.md). Use a separate workspace for the OSS pilot.
+
+For the disposable Beads OSS pilot, set `BD_EXPERIMENTAL_CORE_WRITES=1`,
+`BD_EXPERIMENTAL_STDLIB_READS=1` and `BD_EXPERIMENTAL_BEADS_OSS=1` on both
+ends before starting the service and connecting. Try `bd provenance by-ref REF`,
+`bd reflected provenance by-ref REF` or `bd package beads-oss provenance byRef REF`.
+Each reads the same installed operation. The pilot supports `mol show ID --parallel`
+and `gate resolve ID --reason REASON` on all three surfaces. The latter requires
+an actor and closes only the gate version inspected by the service. This pilot also enables a write in
+the disposable workspace. Try `bd provenance record --issue ISSUE --source pilot --kind commit --ref sample`
+or use the same flags under `bd reflected provenance record` and
+`bd package beads-oss provenance record`. The first event returns `inserted: true`.
+Repeating the same source, issue, kind and reference returns the same event ID
+with `inserted: false`. This is event deduplication. Request replay keys are unsupported. Use `bd provenance log ISSUE --kind commit`
+to filter one issue's events. The server resolves abbreviated IDs on its own store. Use `label propagate PARENT LABEL` for a single transactional fan-out or
+`label rename OLD NEW --dry-run` for an estimated preview. Omit the flag to
+rename and report actual merge counts. Reserved `provides:` labels are refused.
+The pilot includes `bd human list --status all`, `bd human stats` and
+`bd todo list --all` through the same three surfaces. Use `bd graph check`, `bd state list ISSUE` and `bd statuses` to inspect cycles,
+state dimensions, workflow vocabulary, gate details, merge slot availability,
+molecule activity, stale molecules, wisp inventories and swarm list, status
+and validation.
+
+Tracker reads are disabled by default. Set `BD_EXPERIMENTAL_OSS_TRACKERS=github,linear`
+on the service to allow those two providers. The available names are `ado`,
+`github`, `gitlab`, `jira`, `linear` and `notion`. Each enabled provider exposes
+`bd PROVIDER status`. Enabling a provider also permits its inventory command
+where available (`bd ado projects`, `bd github repos`, `bd gitlab projects` or
+`bd linear teams`). Inventory and Notion readiness checks can contact the
+tracker using the service account. Enable only accounts whose results may
+be shared with all callers. Connected tracker writes are unavailable.
+
+Use `bd vc status` to read the active branch and HEAD, then
+`bd diff FROM TO` to compare issues at two branch names or commit hashes.
+`bd info --schema` shows the service mode, issue count, sample issue IDs
+and schema details. The service only includes the issue prefix from
+configuration and omits local paths. `bd federation list-peers` uses the
+same remote disclosure rule as the Dolt list below.
+
+Use `bd conflicts list` to inspect issue keys and merge blockers, or
+`bd conflicts show --table issues` for field differences. The pilot refuses
+unscoped requests that include other tables. It also refuses details when
+a requested field falls outside the issue ID, title, description, status,
+type and priority. This includes `--all-fields` on a full storage row.
+
+The pilot also supports `bd dolt remote list`,
+`bd reflected dolt remote list` and `bd package beads-oss dolt remote list`.
+For a populated list, set `BD_EXPERIMENTAL_OSS_REMOTE_URL` on the service
+to the exact `file:///` URL of the disposable remote. The entire request is
+refused if any remote is outside that allowance. This fixture uses a test
+authority. Use a disposable workspace with no sensitive data.
+The OSS pilot also accepts `human respond ID --response TEXT` and
+`human dismiss ID --reason TEXT`. A response appends the structured comment
+and closes the issue in one transaction. Repeating a response on a closed
+issue is refused. Response bodies can also come from a client-side file.
+
 On a BDP-only connection, `bd delete` previews by default. Use `--force` to
 confirm deletion. It never implies `--cascade`, and an explicit `--dry-run`
 keeps the command in preview mode even with `--force`.

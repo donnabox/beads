@@ -68,6 +68,17 @@ func runMolStale(cmd *cobra.Command, args []string) error {
 	unassignedOnly, _ := cmd.Flags().GetBool("unassigned")
 	showAll, _ := cmd.Flags().GetBool("all")
 
+	if target, ok := ossDetailTarget(); ok {
+		result, err := ossWorkflowRead[StaleResult](target, "mol/stale", ossArg("all", showAll), ossArg("blocking", blockingOnly), ossArg("unassigned", unassignedOnly))
+		if err != nil {
+			return HandleErrorRespectJSON("%v", err)
+		}
+		if jsonOutput {
+			return outputJSON(&result)
+		}
+		renderStaleResult(&result, blockingOnly)
+		return nil
+	}
 	if usesProxiedServer() {
 		return runMolStaleProxiedServer(rootCtx, blockingOnly, unassignedOnly, showAll)
 	}

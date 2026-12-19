@@ -2205,6 +2205,13 @@ var doltRemoteListCmd = &cobra.Command{
 	SilenceErrors: true,
 	Short:         "List configured Dolt remotes",
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if target, ok := ossDetailTarget(); ok {
+			rows, err := ossRead[[]doltRemoteListJSON](rootCtx, target, "dolt/remote/list", nil)
+			if err != nil {
+				return HandleErrorRespectJSON("%v", err)
+			}
+			return renderDoltRemoteList(rows)
+		}
 		ctx := context.Background()
 		st := getStore()
 		if st == nil {
@@ -2221,23 +2228,27 @@ var doltRemoteListCmd = &cobra.Command{
 			return SilentExit()
 		}
 
-		if jsonOutput {
-			if err := outputJSON(formatDoltRemoteListJSON(remotes)); err != nil {
-				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			}
-			return nil
-		}
+		return renderDoltRemoteList(formatDoltRemoteListJSON(remotes))
+	},
+}
 
-		if len(remotes) == 0 {
-			fmt.Println("No remotes configured.")
-			return nil
-		}
-
-		for _, r := range remotes {
-			fmt.Printf("%-20s %s\n", r.Name, r.URL)
+func renderDoltRemoteList(remotes []doltRemoteListJSON) error {
+	if jsonOutput {
+		if err := outputJSON(remotes); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		}
 		return nil
-	},
+	}
+
+	if len(remotes) == 0 {
+		fmt.Println("No remotes configured.")
+		return nil
+	}
+
+	for _, r := range remotes {
+		fmt.Printf("%-20s %s\n", r.Name, r.URL)
+	}
+	return nil
 }
 
 type doltRemoteListJSON struct {

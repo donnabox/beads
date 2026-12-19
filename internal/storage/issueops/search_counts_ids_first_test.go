@@ -27,9 +27,17 @@ import (
 
 // idScanSQL matches the per-table id scan for a one-label filter sorted by
 // created: the plain seam's id projection (searchTableInTxT), label as a JOIN.
+// Pin the exact exclusion independently of the implementation. It belongs
+// on the durable ID scan before sorting and paging, never the wisp scan.
+var reservedWorkspaceSQL = regexp.QuoteMeta("NOT EXISTS (SELECT 1 FROM config WHERE `key` = 'bdp.adapter.marker' AND value <> '')")
+
 func idScanSQL(main, labels string, limit int) string {
-	return fmt.Sprintf(`^SELECT DISTINCT %[1]s\.id FROM %[1]s JOIN %[2]s label_filter_0 ON label_filter_0\.issue_id = %[1]s\.id\s+WHERE label_filter_0\.label = \?\s+ORDER BY created_at DESC, id ASC\s+LIMIT %[3]d$`,
-		main, labels, limit)
+	guard := ""
+	if main == "issues" {
+		guard = " AND " + reservedWorkspaceSQL
+	}
+	return fmt.Sprintf(`^SELECT DISTINCT %[1]s\.id FROM %[1]s JOIN %[2]s label_filter_0 ON label_filter_0\.issue_id = %[1]s\.id\s+WHERE label_filter_0\.label = \?%[4]s\s+ORDER BY created_at DESC, id ASC\s+LIMIT %[3]d$`,
+		main, labels, limit, guard)
 }
 
 // byIDsSQL matches one by-IDs counts statement over n ids for a table family.
@@ -367,7 +375,7 @@ func TestSearchIssuesWithCountsPredicateFormWhenNotIDsFirst(t *testing.T) {
 			if where == "" {
 				where, args = oneLabel, []driver.Value{"hot"}
 			}
-			pred := `(?s)^\s*SELECT .*FROM \(\s*SELECT i\.\*\s+FROM issues i\s+WHERE ` + where + `\s*\) i\s.*`
+			pred := `(?s)^\s*SELECT .*FROM \(\s*SELECT i\.\*\s+FROM issues i\s+WHERE ` + where + " AND " + reservedWorkspaceSQL + `\s*\) i\s.*`
 			if tc.limit != "" {
 				pred += regexp.QuoteMeta(tc.limit) + `\s*$`
 			}

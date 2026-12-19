@@ -17,7 +17,7 @@ import (
 
 // experimentalFiles holds independent, pinned catalog profiles.
 //
-//go:embed experimental/asdesired proposed core reads
+//go:embed experimental/asdesired proposed core reads oss
 var experimentalFiles embed.FS
 
 const experimentalDir = "experimental/asdesired"
@@ -36,6 +36,7 @@ type Catalog struct {
 // An Operation is one callable: a package member addressed by Path, which
 // is `<package>/<name>` (`stdlib/show`, `issue/dep/add`).
 type Operation struct {
+	InstalledID string // Model resource address, independent of Path.
 	// Member is the compiler output, including body and all metadata.
 	Member              json.RawMessage
 	Authority, Revision string
@@ -85,7 +86,17 @@ func (o *Operation) Validate(p *Parameter, value json.RawMessage) error {
 // ValidateType checks a value against a Lumen type expression over the
 // catalog's bundles, such as a declared return type.
 func (c *Catalog) ValidateType(expr string, value json.RawMessage) error {
-	n, err := c.schemas.typeSchema(expr)
+	return c.schemas.validateType(expr, value)
+}
+
+// ValidateResult resolves the return type in the operation's own bundle.
+// A joined catalog can install operations from several independent bundles.
+func (o *Operation) ValidateResult(value json.RawMessage) error {
+	return o.schemas.validateType(o.Returns, value)
+}
+
+func (s *Schemas) validateType(expr string, value json.RawMessage) error {
+	n, err := s.typeSchema(expr)
 	if err != nil {
 		return err
 	}
@@ -93,7 +104,7 @@ func (c *Catalog) ValidateType(expr string, value json.RawMessage) error {
 	if err != nil {
 		return &ValidationError{Reason: "is not JSON: " + err.Error()}
 	}
-	if e := c.schemas.validate(n, v, "", 0); e != nil {
+	if e := s.validate(n, v, "", 0); e != nil {
 		return e
 	}
 	return nil
@@ -171,6 +182,88 @@ var CoreWrites = sync.OnceValues(func() (*Catalog, error) {
 	return loadCatalog(sub, "core", "https://pkg.gastownhall.dev/")
 })
 
+// GenericCoreRevision is a local profile, SHA256 of core/PIN followed by
+// "model.Authority=model.AbsoluteUri". It is not a published BDP commit.
+const GenericCoreRevision = "43f4acee8061044a5001d81d24782b098e66d2a7e6d80e0064b21d7771846548"
+
+// GenericCore is isolated from CoreWrites. RC7 Model defines Authority
+// as AbsoluteUri. The RC6 catalog still uses ResourceRef. Rebind only
+// the value schema and its inline copies, never a legacy caller's pin.
+var GenericCore = sync.OnceValues(func() (*Catalog, error) {
+	dir, err := fs.Sub(experimentalFiles, "core")
+	if err != nil {
+		return nil, err
+	}
+	c, err := loadCatalog(dir, "core", "https://pkg.gastownhall.dev/")
+	if err != nil {
+		return nil, err
+	}
+	defs := c.schemas.bundles["core.schema.json"]
+	if defs["model.AbsoluteUri"] == nil {
+		return nil, fmt.Errorf("missing AbsoluteUri schema")
+	}
+	defs["model.Authority"] = map[string]any{"$ref": "#/$defs/model.AbsoluteUri"}
+	for _, op := range c.Ops() {
+		var member map[string]any
+		if err := json.Unmarshal(op.Member, &member); err != nil {
+			return nil, err
+		}
+		if err := bindTypeAuthority(member); err != nil {
+			return nil, err
+		}
+		id, _ := member["id"].(map[string]any)
+		body, _ := member["body"].(map[string]any)
+		authority, _ := body["packageAuthority"].(map[string]any)
+		if id["rev"] != CoreAuthorityRevision || authority["rev"] != CoreAuthorityRevision {
+			return nil, fmt.Errorf("unexpected generic Core base")
+		}
+		id["rev"], authority["rev"], op.Revision = GenericCoreRevision, GenericCoreRevision, GenericCoreRevision
+		op.Member, err = json.Marshal(member)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return c, nil
+})
+
+func bindTypeAuthority(value any) error {
+	switch v := value.(type) {
+	case []any:
+		for _, element := range v {
+			if err := bindTypeAuthority(element); err != nil {
+				return err
+			}
+		}
+	case map[string]any:
+		if v["kind"] == "inline" {
+			if text, ok := v["text"].(string); ok && strings.Contains(text, "model.Authority") {
+				var schema map[string]any
+				if err := json.Unmarshal([]byte(text), &schema); err != nil {
+					return err
+				}
+				defs, _ := schema["$defs"].(map[string]any)
+				if defs["model.Authority"] != nil {
+					if defs["model.AbsoluteUri"] == nil {
+						return fmt.Errorf("missing inline AbsoluteUri")
+					}
+					defs["model.Authority"] = map[string]any{"$ref": "#/$defs/model.AbsoluteUri"}
+					raw, err := json.Marshal(schema)
+					if err != nil {
+						return err
+					}
+					v["text"] = string(raw)
+				}
+			}
+		}
+		for _, field := range v {
+			if err := bindTypeAuthority(field); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // StdlibReads adds the four installed Set 1 reads without changing the
 // independent Core catalog or loading a legacy binding.
 var StdlibReads = sync.OnceValues(func() (*Catalog, error) {
@@ -186,6 +279,30 @@ var StdlibReads = sync.OnceValues(func() (*Catalog, error) {
 	if err != nil {
 		return nil, err
 	}
+	return joinCatalogs(core, reads)
+})
+
+// OSSAuthority identifies the isolated BDP 63d16070 experiment. Its example authority
+// is local to this fixture and confers no production identity.
+const OSSAuthority = "https://example.invalid/beads-oss"
+
+var OSSPilot = sync.OnceValues(func() (*Catalog, error) {
+	base, err := StdlibReads()
+	if err != nil {
+		return nil, err
+	}
+	sub, err := fs.Sub(experimentalFiles, "oss")
+	if err != nil {
+		return nil, err
+	}
+	oss, err := loadCatalog(sub, "core", "https://example.invalid/")
+	if err != nil {
+		return nil, err
+	}
+	return joinCatalogs(base, oss)
+})
+
+func joinCatalogs(core, reads *Catalog) (*Catalog, error) {
 	combined := *core
 	combined.ops = make(map[string]*Operation)
 	combined.order = nil
@@ -199,13 +316,16 @@ var StdlibReads = sync.OnceValues(func() (*Catalog, error) {
 		}
 	}
 	return &combined, nil
-})
+}
 
 // Runtime selects one catalog for binding, validation, dispatch and reflection.
 // Never retry a missing proposed operation through the compatibility catalog.
 func Runtime() (*Catalog, error) {
 	if os.Getenv("BD_EXPERIMENTAL_CORE_WRITES") == "1" {
 		if os.Getenv("BD_EXPERIMENTAL_STDLIB_READS") == "1" {
+			if os.Getenv("BD_EXPERIMENTAL_BEADS_OSS") == "1" {
+				return OSSPilot()
+			}
 			return StdlibReads()
 		}
 		return CoreWrites()
@@ -292,6 +412,7 @@ func loadCatalog(dir fs.FS, pack, prefix string) (*Catalog, error) {
 	c := &Catalog{Pack: pack, ops: map[string]*Operation{}, schemas: schemas}
 	for _, row := range rows {
 		var member struct {
+			ID        struct{ ID string }
 			Type      string
 			Authority map[string]string
 			Metadata  struct {
@@ -345,7 +466,7 @@ func loadCatalog(dir fs.FS, pack, prefix string) (*Catalog, error) {
 		}
 		cli = strings.ReplaceAll(strings.Trim(cli, "/"), "/", " ")
 		op := &Operation{
-			Member: row, Authority: b.PackageAuthority.ID, Revision: b.PackageAuthority.Rev,
+			InstalledID: member.ID.ID, Member: row, Authority: b.PackageAuthority.ID, Revision: b.PackageAuthority.Rev,
 			Path: key, CLI: cli, CLIAliases: hint.Aliases, Package: pkg, Name: name,
 			Safe: b.Safe, Idempotent: b.Safe || b.Idempotent, Returns: decl.Returns, About: b.About,
 			byName: map[string]*Parameter{}, schemas: schemas,

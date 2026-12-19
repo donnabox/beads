@@ -90,6 +90,9 @@ func (s *Schemas) checkKeywords(sch any) error {
 	for k, v := range m {
 		switch {
 		case annotationKeywords[k]:
+		case k == "multipleOf" && m["type"] == "integer" && v == json.Number("1"):
+			// The compiler repeats the integer constraint. Other multiples
+			// remain unsupported and fail package installation.
 		case k == "properties":
 			props, ok := v.(map[string]any)
 			if !ok {
@@ -621,4 +624,32 @@ func (o *Operation) ParameterSchema(p *Parameter) string {
 		panic(err)
 	}
 	return string(b)
+}
+
+// BodyValidators compiles the local definitions of a pinned offline package
+// bundle. It never fetches remote schemas or modifies the operation catalog.
+func BodyValidators(raw []byte) (map[string]func([]byte) error, error) {
+	const name = "set1.schema.json"
+	s := newSchemas()
+	if !json.Valid(raw) {
+		return nil, fmt.Errorf("invalid schema document")
+	}
+	if err := s.addBundle(name, raw); err != nil {
+		return nil, err
+	}
+	result := map[string]func([]byte) error{}
+	for key := range s.bundles[name] {
+		def, _ := s.def(name, key)
+		result[key] = func(data []byte) error {
+			value, err := decodeValue(data)
+			if err != nil {
+				return err
+			}
+			if bad := s.validate(def, value, "", 0); bad != nil {
+				return bad
+			}
+			return nil
+		}
+	}
+	return result, nil
 }

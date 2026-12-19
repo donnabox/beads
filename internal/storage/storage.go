@@ -1589,3 +1589,29 @@ type DependencyRemoveOptions struct {
 	// history.
 	EmitEvent bool
 }
+
+// GenericOwnerKey marks a dedicated generic workspace in the existing config.
+// The capability is scoped to one private row key and never comes from a request.
+const GenericOwnerKey = "bdp.adapter.marker"
+
+type genericWriteKey struct{}
+
+func WithGenericWrite(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, genericWriteKey{}, id)
+}
+
+func IsGenericWrite(ctx context.Context, id string) bool {
+	return id != "" && ctx.Value(genericWriteKey{}) == id
+}
+
+// WithGenericScan selects private rows for adapter scans. This capability
+// is internal to storage and is never derived from a command or HTTP flag.
+type genericScanKey struct{}
+
+func WithGenericScan(ctx context.Context) context.Context {
+	return context.WithValue(ctx, genericScanKey{}, true)
+}
+
+func IsGenericScan(ctx context.Context) bool {
+	return ctx.Value(genericScanKey{}) == true
+}

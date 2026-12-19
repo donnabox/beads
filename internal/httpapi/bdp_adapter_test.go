@@ -1,0 +1,162 @@
+//go:build cgo
+
+package httpapi
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/steveyegge/beads/internal/bdpbead"
+	"github.com/steveyegge/beads/internal/storage/embeddeddolt"
+)
+
+func TestEmbeddedGenericHTTP(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_CORE_WRITES", "1")
+	ctx := t.Context()
+	db, err := embeddeddolt.Open(ctx, filepath.Join(t.TempDir(), ".beads"), "bd", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.SetConfig(ctx, "issue_prefix", "bd"); err != nil {
+		t.Fatal(err)
+	}
+	typ := bdpbead.TypeRef{Authority: "urn:example:work", Type: "review/Card"}
+	parent := bdpbead.TypeRef{Authority: "urn:example:parent", Type: "Document"}
+	note := bdpbead.TypeRef{Authority: typ.Authority, Type: "Note"}
+	reg, err := bdpbead.Compile([]bdpbead.Definition{{TypeRef: note, Closure: "fixture", Validate: func(bdpbead.Object) error { return nil }}, {TypeRef: parent, Closure: "base", Abstract: true}, {TypeRef: typ, Parent: parent, Closure: "fixture", Fields: []bdpbead.Field{{Name: "text", Text: true, Stored: true, Body: true}}, Validate: func(bdpbead.Object) error { return nil }}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg, err = reg.Bind(map[string]bdpbead.TypeRef{"actions/42": typ, "/sys/packages/docs/review/Card": typ, "parents/8": parent, "notes/1": note}, map[string]string{"docs": typ.Authority})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := bdpbead.Open(ctx, db, reg, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := bdpbead.Bead{ID: "policy/build", TypeRef: typ, Body: bdpbead.Object{"text": json.RawMessage(`"hello"`), "n": json.RawMessage("9007199254740993")}, Metadata: bdpbead.Object{"public": json.RawMessage("true")}}
+	if err := ws.Create(ctx, "bd-private", "tester", b); err != nil {
+		t.Fatal(err)
+	}
+	m := newBDPMemStore(bdpSampleIssues()...)
+	ts := newTestServer(t, rolesConfig(Config{Protocol: ServeProtocolBDP, GenericReads: ws, Reader: m, BatchGetter: m, Lifecycle: m, Deleter: m, Importer: m}))
+	for _, path := range []string{"/policy/build", "/-/list"} {
+		status, _, raw := ts.bdpSend(t, "GET", path, "", nil)
+		if status != 200 || strings.Contains(string(raw), "bd-private") || strings.Contains(string(raw), "$bdp") {
+			t.Fatalf("%s %d %.400s", path, status, raw)
+		}
+		for _, want := range []string{"policy/build", "review/Card", "urn:example:work", "9007199254740993", "hello", `"public":true`} {
+			if !strings.Contains(string(raw), want) {
+				t.Fatalf("%s missing %s %.500s", path, want, raw)
+			}
+		}
+	}
+	status, headers, markdown := ts.bdpSend(t, "GET", "/policy/build", "", map[string]string{"Accept": "text/markdown"})
+	if status != 200 || string(markdown) != "---\n{\"n\":9007199254740993}\n---\nhello" || !strings.HasPrefix(headers.Get("Content-Type"), "text/markdown") {
+		t.Fatalf("Markdown: %d %s", status, markdown)
+	}
+	etag := headers.Get("ETag")
+	if etag == "" {
+		t.Fatal("no Markdown validator")
+	}
+	for _, tc := range []struct {
+		accept string
+		want   int
+	}{{"text/markdown", 304}, {"application/json", 200}, {"text/html", 406}} {
+		code, _, _ := ts.bdpSend(t, "GET", "/policy/build", "", map[string]string{"Accept": tc.accept, "If-None-Match": etag})
+		if code != tc.want {
+			t.Fatalf("%s returned %d", tc.accept, code)
+		}
+	}
+	if code, _, out := ts.bdpSend(t, "GET", "/policy/build?select=%7B%22omit%22%3A%5B%22%2Fbody%2Ftext%22%5D%7D", "", map[string]string{"Accept": "text/markdown"}); code != 200 || strings.Contains(string(out), "hello") {
+		t.Fatalf("selector leaked body: %d %s", code, out)
+	}
+	for path, want := range map[string]int{"/bd-private": 404, "/bd-2": 404, "/policy%2Fbuild": 404, "/policy/build?revision=old": 400} {
+		if status, _, raw := ts.bdpSend(t, "GET", path, "", nil); status != want {
+			t.Fatalf("%s %d %.300s", path, status, raw)
+		}
+	}
+	status, reply := ts.bdpPkgCall(t, "core/list", "where", `[{"kind":"has","field":["body","text"]}]`)
+	rows := bdpSuccessValue(t, status, reply).([]any)
+	if len(rows) != 1 || rows[0].(map[string]any)["id"].(map[string]any)["id"] != b.ID {
+		t.Fatal(rows)
+	}
+	if status, reply := ts.bdpPkgCall(t, "core/delete", "target", `{"id":"bd-private"}`); status != 501 {
+		t.Fatalf("delete %d %v", status, reply)
+	}
+
+	writable := newTestServer(t, rolesConfig(Config{Protocol: ServeProtocolBDP, GenericReads: ws, GenericWrites: true, Reader: m, BatchGetter: m, Lifecycle: m, Deleter: m, Importer: m}))
+	call := func(verb, args string, want int) {
+		t.Helper()
+		status, reply := writable.bdpPkgCallRaw(t, "core/"+verb, `{"arguments":`+args+`}`)
+		if status != want {
+			t.Fatalf("%s got %d expected %d %v", verb, status, want, reply)
+		}
+		if want == 200 {
+			bdpSuccessValue(t, status, reply)
+		}
+	}
+	const create = `{"type":"review/Card","requestedId":{"kind":"exact","value":"policy/ship"},"body":{"text":"draft"},"metadata":{"public":true}}`
+	// Wrong case, informal authority, lossy legacy references and a
+	// supplied authority with only a suffix must all fail without writing.
+	for _, bad := range []string{`"authority":"urn:example:WORK","type":"review/Card"`, `"authority":"urn:example:work","type":"Card"`, `"authority":null,"type":"review/Card"`, `"authority":{"scope":"uri","id":"urn:example:work","rev":"v1"},"type":"review/Card"`, `"type":"docs/Card"`} {
+		call("create", strings.Replace(create, `"type":"review/Card"`, bad, 1), 400)
+	}
+	call("create", strings.Replace(create, `"type":`, `"authority":"urn:example:work","type":`, 1), 200)
+	call("update", `{"target":{"id":"policy/ship"},"authority":"urn:example:work","type":"review/Card"}`, 200)
+	call("update", `{"target":{"id":"policy/ship"},"authority":"urn:example:WORK"}`, 400)
+	call("update", `{"target":{"id":"policy/ship"},"authority":null}`, 400)
+	call("update", `{"target":{"id":"policy/ship"},"type":null}`, 400)
+	call("update", `{"target":{"id":"policy/ship"},"type":"actions/42","precondition":[{"kind":"is-type","type":{"authority":"urn:example:parent","type":"Document"}}]}`, 200)
+	for _, name := range []string{"actions/42", "Card", "review/Card", "docs/review/Card", "/sys/packages/docs/review/Card"} {
+		status, reply := writable.bdpPkgCall(t, "core/list", "where", `[{"kind":"is-type","type":{"type":"`+name+`"},"match":"exact"}]`)
+		if rows := bdpSuccessValue(t, status, reply).([]any); len(rows) != 2 {
+			t.Fatal(name, rows)
+		}
+	}
+	call("list", `{"where":[{"kind":"is-type","type":{"authority":"urn:example:work","type":"Card"}}]}`, 400)
+	call("update", `{"target":{"id":"policy/ship"},"type":"docs/Note"}`, 200)
+	call("update", `{"target":{"id":"policy/ship"},"type":"review/Card","precondition":[{"kind":"is-type","type":{"type":"Document"}}]}`, 412)
+	if changed, err := ws.Read(ctx, "policy/ship", ""); err != nil || changed.TypeRef != note || string(changed.Body["text"]) != `"draft"` {
+		t.Fatal(changed, err)
+	}
+	call("update", `{"target":{"id":"policy/ship"},"type":"Card"}`, 200)
+	call("create", create, 409)
+	const edit = `{"target":{"id":"policy/ship"},"precondition":[{"kind":"is-type","type":{"type":"Document"}},{"kind":"compare","field":["body","text"],"op":"eq","value":"draft"}],"body":{"kind":"replace","value":{"text":"approved"}}}`
+	call("update", edit, 200)
+	call("update", edit, 412)
+	call("update", `{"target":{"id":"policy/ship"},"metadata":{"kind":"replace","value":{"$bdp":{}}}}`, 400)
+	status, reply = writable.bdpPkgCall(t, "core/list", "where", `[{"kind":"is-type","type":{"type":"Document"}}]`)
+	if rows := bdpSuccessValue(t, status, reply).([]any); len(rows) != 2 {
+		t.Fatal(rows)
+	}
+	got, err := ws.Read(ctx, "policy/ship", "")
+	if err != nil || got.TypeRef != typ || string(got.Body["text"]) != `"approved"` || string(got.Metadata["public"]) != "true" {
+		t.Fatal(got, err)
+	}
+
+	const target = `{"target":{"id":"policy/ship"},`
+	call("update", target+`"body":{"kind":"merge","value":{"text":"rejected"}},"metadata":{"kind":"jsonpatch","operations":[{"op":"test","path":"/public","value":false}]}}`, 412)
+	call("update", target+`"body":{"kind":"jsonpatch","operations":[{"op":"test","path":"/text","value":"approved"},{"op":"replace","path":"/text","value":"patched"}]},"metadata":{"kind":"merge","value":{"x":9007199254740993}}}`, 200)
+	got, err = ws.Read(ctx, "policy/ship", "")
+	if err != nil || string(got.Body["text"]) != `"patched"` || string(got.Metadata["x"]) != "9007199254740993" || string(got.Metadata["public"]) != "true" {
+		t.Fatal(got, err)
+	}
+	call("update", target+`"body":{"kind":"merge","value":{"text":"approved"}},"metadata":{"kind":"jsonpatch","operations":[{"op":"remove","path":"/x"}]}}`, 200)
+	got, err = ws.Read(ctx, "policy/ship", "")
+	if err != nil || len(got.Metadata) != 1 || string(got.Metadata["public"]) != "true" {
+		t.Fatal(got, err)
+	}
+	const del = `{"target":{"id":"policy/ship"},"precondition":[{"kind":"compare","field":["body","text"],"op":"eq","value":"approved"}],`
+	call("delete", del+`"dryRun":true}`, 200)
+	call("delete", strings.Replace(del, "approved", "draft", 1)+`"dryRun":false}`, 412)
+	call("delete", del+`"dryRun":false}`, 200)
+	call("delete", del+`"dryRun":false}`, 404)
+	if status, _, _ := writable.bdpSend(t, "GET", "/policy/ship", "", nil); status != 404 {
+		t.Fatalf("GET after delete: %d", status)
+	}
+}

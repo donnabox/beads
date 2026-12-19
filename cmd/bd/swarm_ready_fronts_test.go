@@ -162,3 +162,73 @@ func TestAnalyzeEpicForSwarmClosedCycleDoesNotSuppressOpenFronts(t *testing.T) {
 		t.Fatalf("wave 0 = %v, closed-a must not appear in a ready front", wave0)
 	}
 }
+
+type ossSwarmFixture struct {
+	molReader
+	fixture *fakeSwarmStorage
+	fail    string
+}
+
+func (r ossSwarmFixture) GetIssue(ctx context.Context, id string) (*types.Issue, error) {
+	return r.fixture.GetIssue(ctx, id)
+}
+func (r ossSwarmFixture) GetDependents(ctx context.Context, id string) ([]*types.Issue, error) {
+	return r.fixture.GetDependents(ctx, id)
+}
+func (r ossSwarmFixture) GetDependencyRecords(ctx context.Context, id string) ([]*types.Dependency, error) {
+	if id == r.fail {
+		return nil, context.Canceled
+	}
+	return r.fixture.GetDependencyRecords(ctx, id)
+}
+func (r ossSwarmFixture) SearchIssues(_ context.Context, _ string, f types.IssueFilter) ([]*types.Issue, error) {
+	if f.MolType == nil || *f.MolType != types.MolTypeSwarm {
+		return nil, context.Canceled
+	}
+	return []*types.Issue{r.fixture.issues["s"]}, nil
+}
+func TestOSSSwarmReads(t *testing.T) {
+	ctx := context.Background()
+	r := ossSwarmFixture{fixture: &fakeSwarmStorage{
+		issues: map[string]*types.Issue{
+			"e": {ID: "e", Title: "Work", IssueType: types.TypeEpic, Status: types.StatusOpen},
+			"s": {ID: "s", Title: "Plans", IssueType: "molecule", MolType: types.MolTypeSwarm, Status: types.StatusOpen},
+			"c": {ID: "c", Title: "First", IssueType: types.TypeTask, Status: types.StatusOpen},
+		},
+		deps: map[string][]*types.Dependency{
+			"s": {{IssueID: "s", DependsOnID: "e", Type: types.DepRelatesTo}},
+			"c": {{IssueID: "c", DependsOnID: "e", Type: types.DepParentChild}},
+		},
+	}}
+	for _, id := range []string{"e", "s"} {
+		status, err := ossSwarmStatus(ctx, r, id)
+		if err != nil || status.EpicID != "e" || len(status.Ready) != 1 || status.Ready[0].ID != "c" {
+			t.Fatalf("%s %+v %v", id, status, err)
+		}
+	}
+	if _, err := ossSwarmStatus(ctx, r, "c"); err == nil {
+		t.Fatal("accepted task")
+	}
+	for _, verbose := range []bool{false, true} {
+		a, err := ossValidateSwarm(ctx, r, "e", verbose)
+		if err != nil || a.TotalIssues != 1 || !a.Swarmable || (a.Issues != nil) != verbose {
+			t.Fatalf("analysis %+v %v", a, err)
+		}
+	}
+	reads := ossWorkflowReads(func(ctx context.Context, read workflowRead) (any, error) { return read(ctx, r) })
+	value, err := reads.SwarmList(ctx)
+	report, ok := value.(swarmListReport)
+	if err != nil || !ok || len(report.Swarms) != 1 || report.Swarms[0].EpicID != "e" || report.Swarms[0].Total != 1 {
+		t.Fatalf("%+v %v", value, err)
+	}
+	r.fail = "c"
+	if _, err := reads.SwarmList(ctx); err == nil {
+		t.Fatal("reported partial list")
+	}
+	if _, err := ossSwarmStatus(ctx, r, "e"); err == nil {
+		t.Fatal("reported partial status")
+	}
+	if _, err := ossValidateSwarm(ctx, r, "e", false); err == nil {
+		t.Fatal("reported partial analysis")
+	}
+}

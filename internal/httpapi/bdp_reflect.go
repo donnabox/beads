@@ -389,7 +389,7 @@ func (s *Server) bdpReflect(w http.ResponseWriter, r *http.Request) {
 		// asbuilt binding. Keep compiler metadata separate from installation
 		// state: even an unavailable operation retains its exact declaration.
 		ops := s.bdpPackageOps()
-		for _, op := range bdpCatalog().Ops() {
+		for _, op := range s.operationCatalog().Ops() {
 			if authority != nil && (authority.ID != op.Authority || (authority.Rev != "" && authority.Rev != op.Revision)) {
 				continue
 			}

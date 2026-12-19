@@ -148,11 +148,29 @@ func bdpClassGate(cmd *cobra.Command) error {
 	if !ok || bdpAnswers(path) {
 		return nil
 	}
+	// The pilot supplies native handlers for these exact reads only.
+	// Keep the local-backend flag refusals and never inherit an exception
+	// through the parent class (which also covers writes).
+	if os.Getenv("BD_EXPERIMENTAL_BEADS_OSS") == "1" {
+		switch path {
+		case "vc status", "diff", "conflicts list", "conflicts show", "federation list-peers", "dolt remote list":
+			return bdpFlagGate(cmd, path)
+		}
+	}
 	if row.Class == bdpClassRouted || row.Class == bdpClassGeneric {
 		return bdpFlagGate(cmd, path)
 	}
 	why := row.Why
 	switch row.Class {
+	case bdpClassIntegration:
+		// Only tracker reads have service implementations. Never run the
+		// local sync engine or resolve client credentials for a connected write.
+		switch cmd.Name() {
+		case "pull", "push", "sync", "init", "connect":
+			why = "tracker writes are unavailable over BDP"
+		default:
+			return nil
+		}
 	case bdpClassOps:
 		if why == "" {
 			why = "it administers bd's own store, and a BDP service has no operation for that yet: the operations package is specified and not built"
@@ -166,6 +184,10 @@ func bdpClassGate(cmd *cobra.Command) error {
 		return nil
 	}
 	target, native := bdpNativeTarget()
+	if !native && row.Class == bdpClassIntegration {
+		// A dual-protocol target is also connected to BDP.
+		target, native = packageTarget()
+	}
 	if !native {
 		return nil
 	}

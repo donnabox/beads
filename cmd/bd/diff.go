@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
+	"github.com/steveyegge/beads/internal/httpclient/wire"
 	"github.com/steveyegge/beads/internal/metrics"
 	"github.com/steveyegge/beads/internal/storage"
 	"github.com/steveyegge/beads/internal/ui"
@@ -28,6 +29,18 @@ Examples:
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if target, ok := ossDetailTarget(); ok {
+			entries, err := ossRead[[]*storage.DiffEntry](rootCtx, target, "diff", []wire.CallArgument{{Name: "fromRef", Value: args[0]}, {Name: "toRef", Value: args[1]}})
+			if err != nil {
+				return HandleErrorRespectJSON("%v", err)
+			}
+			for _, entry := range entries {
+				if entry == nil || entry.IssueID == "" {
+					return HandleErrorRespectJSON("invalid diff entry")
+				}
+			}
+			return renderIssueDiff(args[0], args[1], entries)
+		}
 		if usesProxiedServer() {
 			return HandleErrorRespectJSON("diff is not supported in proxied-server mode")
 		}
@@ -47,96 +60,100 @@ Examples:
 			return HandleErrorRespectJSON("failed to get diff: %v", err)
 		}
 
-		if len(entries) == 0 {
-			fmt.Printf("No changes between %s and %s\n", fromRef, toRef)
-			return nil
-		}
-
-		if jsonOutput {
-			return outputJSON(entries)
-		}
-
-		// Display diff in human-readable format
-		fmt.Printf("\n%s Changes from %s to %s (%d issues affected)\n\n",
-			ui.RenderAccent("📊"),
-			ui.RenderMuted(fromRef),
-			ui.RenderMuted(toRef),
-			len(entries))
-
-		// Group by diff type
-		var added, modified, removed []*storage.DiffEntry
-		for _, entry := range entries {
-			switch entry.DiffType {
-			case "added":
-				added = append(added, entry)
-			case "modified":
-				modified = append(modified, entry)
-			case "removed":
-				removed = append(removed, entry)
-			}
-		}
-
-		// Display added issues
-		if len(added) > 0 {
-			fmt.Printf("%s Added (%d):\n", ui.RenderAccent("+"), len(added))
-			for _, entry := range added {
-				if entry.NewValue != nil {
-					fmt.Printf("  + %s: %s\n",
-						ui.StatusOpenStyle.Render(entry.IssueID),
-						entry.NewValue.Title)
-				} else {
-					fmt.Printf("  + %s\n", ui.StatusOpenStyle.Render(entry.IssueID))
-				}
-			}
-			fmt.Println()
-		}
-
-		// Display modified issues
-		if len(modified) > 0 {
-			fmt.Printf("%s Modified (%d):\n", ui.RenderAccent("~"), len(modified))
-			for _, entry := range modified {
-				fmt.Printf("  ~ %s", ui.StatusInProgressStyle.Render(entry.IssueID))
-				if entry.OldValue != nil && entry.NewValue != nil {
-					// Show what changed
-					changes := []string{}
-					if entry.OldValue.Title != entry.NewValue.Title {
-						changes = append(changes, "title")
-					}
-					if entry.OldValue.Status != entry.NewValue.Status {
-						changes = append(changes, fmt.Sprintf("status: %s -> %s",
-							entry.OldValue.Status, entry.NewValue.Status))
-					}
-					if entry.OldValue.Priority != entry.NewValue.Priority {
-						changes = append(changes, fmt.Sprintf("priority: P%d -> P%d",
-							entry.OldValue.Priority, entry.NewValue.Priority))
-					}
-					if entry.OldValue.Description != entry.NewValue.Description {
-						changes = append(changes, "description")
-					}
-					if len(changes) > 0 {
-						fmt.Printf(" (%s)", ui.RenderMuted(joinStrings(changes, ", ")))
-					}
-				}
-				fmt.Println()
-			}
-			fmt.Println()
-		}
-
-		if len(removed) > 0 {
-			fmt.Printf("%s Removed (%d):\n", ui.RenderAccent("-"), len(removed))
-			for _, entry := range removed {
-				if entry.OldValue != nil {
-					fmt.Printf("  - %s: %s\n",
-						ui.RenderMuted(entry.IssueID),
-						ui.RenderMuted(entry.OldValue.Title))
-				} else {
-					fmt.Printf("  - %s\n", ui.RenderMuted(entry.IssueID))
-				}
-			}
-			fmt.Println()
-		}
-		return nil
+		return renderIssueDiff(fromRef, toRef, entries)
 	},
+}
+
+func renderIssueDiff(fromRef, toRef string, entries []*storage.DiffEntry) error {
+	if len(entries) == 0 {
+		fmt.Printf("No changes between %s and %s\n", fromRef, toRef)
+		return nil
+	}
+
+	if jsonOutput {
+		return outputJSON(entries)
+	}
+
+	// Display diff in human-readable format
+	fmt.Printf("\n%s Changes from %s to %s (%d issues affected)\n\n",
+		ui.RenderAccent("●"),
+		ui.RenderMuted(fromRef),
+		ui.RenderMuted(toRef),
+		len(entries))
+
+	// Group by diff type
+	var added, modified, removed []*storage.DiffEntry
+	for _, entry := range entries {
+		switch entry.DiffType {
+		case "added":
+			added = append(added, entry)
+		case "modified":
+			modified = append(modified, entry)
+		case "removed":
+			removed = append(removed, entry)
+		}
+	}
+
+	// Display added issues
+	if len(added) > 0 {
+		fmt.Printf("%s Added (%d):\n", ui.RenderAccent("+"), len(added))
+		for _, entry := range added {
+			if entry.NewValue != nil {
+				fmt.Printf("  + %s: %s\n",
+					ui.StatusOpenStyle.Render(entry.IssueID),
+					entry.NewValue.Title)
+			} else {
+				fmt.Printf("  + %s\n", ui.StatusOpenStyle.Render(entry.IssueID))
+			}
+		}
+		fmt.Println()
+	}
+
+	// Display modified issues
+	if len(modified) > 0 {
+		fmt.Printf("%s Modified (%d):\n", ui.RenderAccent("~"), len(modified))
+		for _, entry := range modified {
+			fmt.Printf("  ~ %s", ui.StatusInProgressStyle.Render(entry.IssueID))
+			if entry.OldValue != nil && entry.NewValue != nil {
+				// Show what changed
+				changes := []string{}
+				if entry.OldValue.Title != entry.NewValue.Title {
+					changes = append(changes, "title")
+				}
+				if entry.OldValue.Status != entry.NewValue.Status {
+					changes = append(changes, fmt.Sprintf("status: %s -> %s",
+						entry.OldValue.Status, entry.NewValue.Status))
+				}
+				if entry.OldValue.Priority != entry.NewValue.Priority {
+					changes = append(changes, fmt.Sprintf("priority: P%d -> P%d",
+						entry.OldValue.Priority, entry.NewValue.Priority))
+				}
+				if entry.OldValue.Description != entry.NewValue.Description {
+					changes = append(changes, "description")
+				}
+				if len(changes) > 0 {
+					fmt.Printf(" (%s)", ui.RenderMuted(joinStrings(changes, ", ")))
+				}
+			}
+			fmt.Println()
+		}
+		fmt.Println()
+	}
+
+	if len(removed) > 0 {
+		fmt.Printf("%s Removed (%d):\n", ui.RenderAccent("-"), len(removed))
+		for _, entry := range removed {
+			if entry.OldValue != nil {
+				fmt.Printf("  - %s: %s\n",
+					ui.RenderMuted(entry.IssueID),
+					ui.RenderMuted(entry.OldValue.Title))
+			} else {
+				fmt.Printf("  - %s\n", ui.RenderMuted(entry.IssueID))
+			}
+		}
+		fmt.Println()
+	}
+	return nil
 }
 
 // joinStrings joins strings with a separator (simple helper to avoid importing strings)

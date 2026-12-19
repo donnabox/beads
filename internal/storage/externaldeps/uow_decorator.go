@@ -535,3 +535,35 @@ func (u *dependencyUseCase) GetDependencyTree(ctx context.Context, rootID string
 	}
 	return u.policy.appendTreeExternalReferences(ctx, tree, deps, opts.MaxDepth)
 }
+
+// Provenance references are opaque values and never resolve dependencies.
+func (p *uowProvider) ProvenanceReader() func(context.Context, string) ([]types.ProvenanceEvent, error) {
+	return uow.ProvenanceByRef(p.UnitOfWorkProvider)
+}
+
+func (u *unitOfWork) ReadIssueProvenance(ctx context.Context, issue, kind string) ([]types.ProvenanceEvent, error) {
+	return uow.ProvenanceEvents(ctx, u.UnitOfWork, issue, kind)
+}
+
+func (u *unitOfWork) AppendIssueProvenance(ctx context.Context, ev types.ProvenanceEvent) (string, bool, error) {
+	return uow.RecordIssueProvenance(ctx, u.UnitOfWork, ev)
+}
+
+func (u *unitOfWork) VersionStatus(ctx context.Context) (uow.VersionStatus, error) {
+	reader, err := uow.ReadVersion(u.UnitOfWork)
+	if err != nil {
+		return uow.VersionStatus{}, err
+	}
+	return reader.VersionStatus(ctx)
+}
+func (u *unitOfWork) Diff(ctx context.Context, from, to string) ([]*storage.DiffEntry, error) {
+	reader, err := uow.ReadVersion(u.UnitOfWork)
+	if err != nil {
+		return nil, err
+	}
+	return reader.Diff(ctx, from, to)
+}
+
+func (u *unitOfWork) IssueConflicts(ctx context.Context, summary bool) (uow.ConflictSnapshot, error) {
+	return uow.ReadConflicts(ctx, u.UnitOfWork, summary)
+}

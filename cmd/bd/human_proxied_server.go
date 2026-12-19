@@ -97,7 +97,11 @@ func closeHumanProxied(ctx context.Context, id, comment, closeReason, commitVerb
 	if uowProvider == nil {
 		return humanCloseResult{}, errors.New("proxied-server UOW provider not initialized")
 	}
-	return uow.RunTxResult(ctx, uowProvider, func(ctx context.Context, uw uow.UnitOfWork) (humanCloseResult, string, error) {
+	return closeHumanWithProvider(ctx, uowProvider, id, comment, closeReason, commitVerb, currentActor())
+}
+
+func closeHumanWithProvider(ctx context.Context, provider uow.UnitOfWorkProvider, id, comment, closeReason, commitVerb, actor string) (humanCloseResult, error) {
+	return uow.RunTxResult(ctx, provider, func(ctx context.Context, uw uow.UnitOfWork) (humanCloseResult, string, error) {
 		src := workapi.NewUOWDetailSource(uw)
 		issue, isWisp, err := workapi.GetIssueOrWisp(ctx, src, id)
 		if errors.Is(err, storage.ErrNotFound) {
@@ -122,9 +126,9 @@ func closeHumanProxied(ctx context.Context, id, comment, closeReason, commitVerb
 		if comment != "" {
 			var cerr error
 			if isWisp {
-				_, cerr = uw.CommentUseCase().AddCommentToWisp(ctx, issue.ID, currentActor(), comment)
+				_, cerr = uw.CommentUseCase().AddCommentToWisp(ctx, issue.ID, actor, comment)
 			} else {
-				_, cerr = uw.CommentUseCase().AddCommentToIssue(ctx, issue.ID, currentActor(), comment)
+				_, cerr = uw.CommentUseCase().AddCommentToIssue(ctx, issue.ID, actor, comment)
 			}
 			if cerr != nil {
 				return humanCloseResult{}, "", fmt.Errorf("adding comment: %w", cerr)
@@ -133,9 +137,9 @@ func closeHumanProxied(ctx context.Context, id, comment, closeReason, commitVerb
 
 		params := domain.CloseIssueParams{Reason: closeReason}
 		if isWisp {
-			_, err = uw.IssueUseCase().CloseWisp(ctx, issue.ID, params, currentActor())
+			_, err = uw.IssueUseCase().CloseWisp(ctx, issue.ID, params, actor)
 		} else {
-			_, err = uw.IssueUseCase().CloseIssue(ctx, issue.ID, params, currentActor())
+			_, err = uw.IssueUseCase().CloseIssue(ctx, issue.ID, params, actor)
 		}
 		if err != nil {
 			return humanCloseResult{}, "", fmt.Errorf("closing bead: %w", err)

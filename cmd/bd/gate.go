@@ -711,6 +711,20 @@ This is similar to 'bd show' but validates that the issue is a gate.`,
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if target, ok := ossDetailTarget(); ok {
+			issue, err := ossWorkflowRead[types.Issue](target, "gate/show", ossArg("gateId", args[0]))
+			if err != nil {
+				return HandleErrorRespectJSON("%v", err)
+			}
+			if issue.ID != args[0] || issue.IssueType != "gate" {
+				return HandleErrorRespectJSON("invalid gate result")
+			}
+			if jsonOutput {
+				return outputJSON(&issue)
+			}
+			renderGateShow(&issue)
+			return nil
+		}
 		if ok, err := runDesiredGate(cmd, args, "issue/gate/show", 1); ok {
 			return err
 		}
@@ -790,6 +804,15 @@ Use --reason to provide context for why the gate was resolved.`,
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if target, ok := ossDetailTarget(); ok {
+			CheckReadonly("gate resolve")
+			reason, _ := cmd.Flags().GetString("reason")
+			if _, err := ossWriteWorkflow[ossVoid](target, "gate/resolve", ossArg("gateId", args[0]), ossArg("reason", reason)); err != nil {
+				return ossCallFailure(err)
+			}
+			renderGateResolved(args[0], reason)
+			return nil
+		}
 		if ok, err := runDesiredGate(cmd, args, "issue/gate/resolve", 1); ok {
 			return err
 		}

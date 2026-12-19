@@ -532,6 +532,13 @@ func runWispList(cmd *cobra.Command, args []string) error {
 	showAll, _ := cmd.Flags().GetBool("all")
 	typeFilter, _ := cmd.Flags().GetString("type")
 
+	if target, ok := ossDetailTarget(); ok {
+		result, err := ossWorkflowRead[WispListResult](target, "mol/wisp/list", ossArg("all", showAll), ossArg("type", typeFilter))
+		if err != nil {
+			return HandleErrorRespectJSON("%v", err)
+		}
+		return renderWispListResult(result)
+	}
 	if usesProxiedServer() {
 		return runWispListProxiedServer(rootCtx, showAll, typeFilter)
 	}

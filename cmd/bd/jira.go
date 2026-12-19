@@ -228,6 +228,9 @@ func buildJiraPushHooksForStore(ctx context.Context, st tracker.Store) *tracker.
 }
 
 func runJiraStatus(cmd *cobra.Command, args []string) error {
+	if t, ok := ossDetailTarget(); ok {
+		return runOSSTrackerRead(cmd, t, "jira/status")
+	}
 	evt := metrics.NewCommandEvent("jira-status")
 	defer func() {
 		if c := metrics.Global(); c != nil {
@@ -253,10 +256,7 @@ func runJiraStatus(cmd *cobra.Command, args []string) error {
 
 	// jira sync is a round-trip path — opt out of BEADS_MAX_ROWS
 	// (designer §4.1) so a misconfigured env doesn't abort partway.
-	allIssues, err := trackerStore.SearchIssues(ctx, "", types.IssueFilter{
-		MaxRows:       0,
-		MaxRowsSource: "",
-	})
+	allIssues, err := trackerIssueSearch(trackerStore.SearchIssues).all(ctx)
 	if err != nil {
 		return HandleErrorRespectJSON("%v", err)
 	}
@@ -357,4 +357,12 @@ func validateJiraConfigForStore(st tracker.Store) error {
 	}
 
 	return nil
+}
+
+// The native and connected tracker status reports count every issue with
+// the same unbounded query, including rows without an external reference.
+type trackerIssueSearch func(context.Context, string, types.IssueFilter) ([]*types.Issue, error)
+
+func (search trackerIssueSearch) all(ctx context.Context) ([]*types.Issue, error) {
+	return search(ctx, "", types.IssueFilter{MaxRows: 0, MaxRowsSource: ""})
 }

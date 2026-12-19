@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/steveyegge/beads/internal/metrics"
+	"github.com/steveyegge/beads/internal/types"
 	"github.com/steveyegge/beads/internal/utils"
 )
 
@@ -36,6 +37,20 @@ Examples:
 			}
 		}()
 
+		if target, ok := ossDetailTarget(); ok {
+			activity, err := ossWorkflowRead[types.MoleculeLastActivity](target, "mol/lastActivity", ossArg("moleculeId", args[0]))
+			if err != nil {
+				return HandleErrorRespectJSON("%v", err)
+			}
+			if activity.MoleculeID == "" || activity.LastActivity.IsZero() {
+				return HandleErrorRespectJSON("invalid activity result")
+			}
+			if jsonOutput {
+				return outputJSON(&activity)
+			}
+			fmt.Println(activity.LastActivity.UTC().Format(time.RFC3339))
+			return nil
+		}
 		if usesProxiedServer() {
 			return runMolLastActivityProxiedServer(rootCtx, args[0])
 		}

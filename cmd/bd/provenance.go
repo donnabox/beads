@@ -55,11 +55,16 @@ An event recorded without --ref requires --at so the id is caller-owned.`,
 		CheckReadonly("provenance record")
 		ctx := rootCtx
 
-		issueID, err := utils.ResolvePartialID(ctx, store, provIssue)
-		if err != nil {
-			return HandleErrorRespectJSON("resolving %s: %v", provIssue, err)
-		}
+		target, remote := ossDetailTarget()
+		issueID := provIssue
+		if !remote {
+			var err error
+			issueID, err = utils.ResolvePartialID(ctx, store, provIssue)
+			if err != nil {
+				return HandleErrorRespectJSON("resolving %s: %v", provIssue, err)
+			}
 
+		}
 		ev := types.ProvenanceEvent{
 			IssueID: issueID,
 			Kind:    types.ProvKind(provKind),
@@ -92,6 +97,17 @@ An event recorded without --ref requires --at so the id is caller-owned.`,
 			return HandleErrorRespectJSON("%v", err)
 		}
 
+		if remote {
+			receipt, err := ossRecord(ctx, target, ev)
+			if err != nil {
+				return ossCallFailure(err)
+			}
+			ev.IssueID = receipt.IssueID
+			if issueops.ProvenanceEventID(ev) != receipt.ID {
+				return HandleErrorRespectJSON("invalid provenance event ID in reply")
+			}
+			return renderProvenanceRecord(receipt.ID, *receipt.Inserted, receipt.IssueID)
+		}
 		id, inserted, err := store.RecordProvenanceEvent(ctx, ev)
 		if err != nil {
 			return HandleErrorRespectJSON("%v", err)
@@ -100,20 +116,7 @@ An event recorded without --ref requires --at so the id is caller-owned.`,
 			commandDidWrite.Store(true)
 		}
 
-		if jsonOutput {
-			return outputJSON(map[string]interface{}{
-				"id":       id,
-				"inserted": inserted,
-				"issue_id": issueID,
-				"kind":     provKind,
-			})
-		}
-		if inserted {
-			fmt.Printf("%s Recorded %s provenance %s on %s\n", ui.RenderPass("✓"), provKind, id, issueID)
-		} else {
-			fmt.Printf("%s Provenance %s already recorded (id %s)\n", ui.RenderAccent("•"), provKind, id)
-		}
-		return nil
+		return renderProvenanceRecord(id, inserted, issueID)
 	},
 }
 
@@ -125,6 +128,13 @@ var provenanceLogCmd = &cobra.Command{
 	SilenceErrors: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := rootCtx
+		if target, connected := packageTarget(); connected {
+			events, err := ossLog(ctx, target, args[0], provLogKind)
+			if err != nil {
+				return ossCallFailure(err)
+			}
+			return outputProvenanceEvents(events)
+		}
 		issueID, err := utils.ResolvePartialID(ctx, store, args[0])
 		if err != nil {
 			return HandleErrorRespectJSON("resolving %s: %v", args[0], err)
@@ -145,6 +155,13 @@ var provenanceByRefCmd = &cobra.Command{
 	SilenceErrors: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := rootCtx
+		if target, connected := packageTarget(); connected {
+			events, err := ossByRef(ctx, target, args[0])
+			if err != nil {
+				return ossCallFailure(err)
+			}
+			return outputProvenanceEvents(events)
+		}
 		events, err := store.GetProvenanceByRef(ctx, args[0])
 		if err != nil {
 			return HandleErrorRespectJSON("%v", err)
@@ -206,4 +223,25 @@ func init() {
 	provenanceCmd.AddCommand(provenanceLogCmd)
 	provenanceCmd.AddCommand(provenanceByRefCmd)
 	rootCmd.AddCommand(provenanceCmd)
+}
+
+func validateOSSProvenance(ev types.ProvenanceEvent) error {
+	return issueops.ValidateProvenanceEvent(ev)
+}
+
+func renderProvenanceRecord(id string, inserted bool, issueID string) error {
+	if jsonOutput {
+		return outputJSON(map[string]interface{}{
+			"id":       id,
+			"inserted": inserted,
+			"issue_id": issueID,
+			"kind":     provKind,
+		})
+	}
+	if inserted {
+		fmt.Printf("%s Recorded %s provenance %s on %s\n", ui.RenderPass("✓"), provKind, id, issueID)
+	} else {
+		fmt.Printf("%s Provenance %s already recorded (id %s)\n", ui.RenderAccent("•"), provKind, id)
+	}
+	return nil
 }

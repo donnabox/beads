@@ -127,7 +127,13 @@ Examples:
 
 		status, _ := cmd.Flags().GetString("status")
 
-		issues, err := humanIssues(rootCtx, status)
+		var issues []*types.Issue
+		var err error
+		if target, connected := packageTarget(); connected {
+			issues, err = ossHumanList(rootCtx, target, status)
+		} else {
+			issues, err = humanIssues(rootCtx, status)
+		}
 		if err != nil {
 			return HandleErrorRespectJSON("listing human beads: %v", err)
 		}
@@ -275,6 +281,13 @@ Examples:
 		// identically-shaped comments.
 		commentText := fmt.Sprintf("Response: %s", response)
 
+		if target, ok := ossDetailTarget(); ok {
+			if _, err := ossWriteWorkflow[ossVoid](target, "human/respond", ossArg("issueId", issueID), ossArg("response", response)); err != nil {
+				return ossCallFailure(err)
+			}
+			fmt.Printf("%s Bead %s closed with response.\n", ui.RenderPass("✔"), issueID)
+			return nil
+		}
 		if usesProxiedServer() {
 			return runHumanRespondProxiedServer(ctx, issueID, commentText)
 		}
@@ -381,6 +394,13 @@ Examples:
 		ctx := rootCtx
 		issueID := args[0]
 
+		if target, ok := ossDetailTarget(); ok {
+			if _, err := ossWriteWorkflow[ossVoid](target, "human/dismiss", ossArg("issueId", issueID), ossArg("reason", reason)); err != nil {
+				return ossCallFailure(err)
+			}
+			fmt.Printf("%s Bead %s dismissed.\n", ui.RenderPass("✔"), issueID)
+			return nil
+		}
 		if usesProxiedServer() {
 			return runHumanDismissProxiedServer(ctx, issueID, closeReason)
 		}
@@ -451,6 +471,25 @@ Example:
 			}
 		}()
 
+		if target, connected := packageTarget(); connected {
+			stats, err := ossRead[map[string]int](rootCtx, target, "human/stats", nil)
+			if err != nil {
+				return HandleErrorRespectJSON("%v", err)
+			}
+			for _, key := range []string{"total", "pending", "responded", "dismissed"} {
+				if n, ok := stats[key]; !ok || n < 0 {
+					return HandleErrorRespectJSON("invalid human stats")
+				}
+			}
+			if stats["total"] != stats["pending"]+stats["responded"]+stats["dismissed"] {
+				return HandleErrorRespectJSON("invalid human stats total")
+			}
+			if jsonOutput {
+				return outputJSON(stats)
+			}
+			displayHumanStats(stats["total"], stats["pending"], stats["responded"], stats["dismissed"])
+			return nil
+		}
 		// The stats universe is `human list --status=all`: every human-labeled
 		// bead, every status, every type.
 		issues, err := humanIssues(rootCtx, "all")
@@ -458,6 +497,10 @@ Example:
 			return HandleErrorRespectJSON("getting human bead stats: %v", err)
 		}
 
+		if jsonOutput {
+			total, pending, responded, dismissed := humanCounts(issues)
+			return outputJSON(map[string]int{"total": total, "pending": pending, "responded": responded, "dismissed": dismissed})
+		}
 		printHumanStats(issues)
 		return nil
 	},
@@ -468,7 +511,7 @@ Example:
 // writer and the classifier cannot drift apart.
 const dismissedCloseReason = "Dismissed"
 
-func printHumanStats(issues []*types.Issue) {
+func humanCounts(issues []*types.Issue) (int, int, int, int) {
 	total := len(issues)
 	pending := 0
 	closed := 0
@@ -487,8 +530,14 @@ func printHumanStats(issues []*types.Issue) {
 		}
 	}
 
-	responded := closed - dismissed
+	return total, pending, closed - dismissed, dismissed
+}
 
+func printHumanStats(issues []*types.Issue) {
+	displayHumanStats(humanCounts(issues))
+}
+
+func displayHumanStats(total, pending, responded, dismissed int) {
 	fmt.Printf("\n%s\n", ui.RenderBold("Human Beads Stats"))
 	fmt.Println()
 	fmt.Printf("  Total:      %d\n", total)

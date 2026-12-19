@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -201,6 +202,12 @@ const (
 // ConflictSkip or OnRetiredID skips it, and OnRetiredID, when set, reports it
 // under ConflictSkip too.
 func prepareCreateIssueInTx(ctx context.Context, tx DBTX, bc *BatchContext, issue *types.Issue, actor string) (issueTable, eventTable string, outcome prepareOutcome, err error) {
+	// Also covers bulk/import paths that can overwrite a private key with an ordinary issue.
+	if issue != nil && (issue.IssueType == "bdp" || slices.Contains(bc.CustomTypes, "bdp")) {
+		if err := guardGenericRow(ctx, tx, issue.ID); err != nil {
+			return "", "", prepareWrite, err
+		}
+	}
 	if err := PrepareIssueForInsert(issue, bc.CustomStatuses, bc.CustomTypes); err != nil {
 		return "", "", prepareWrite, err
 	}
@@ -1588,4 +1595,20 @@ func applyChildCounterBuckets(ctx context.Context, tx DBTX, parents map[string]*
 		changed[table] = true
 	}
 	return changed, nil
+}
+
+// A preexisting custom type named bdp does not establish ownership.
+// Only a provisioned store reserves rows against native issue writes.
+func guardGenericRow(ctx context.Context, tx DBTX, id string) error {
+	if storage.IsGenericWrite(ctx, id) {
+		return nil
+	}
+	marker, err := GetConfigInTx(ctx, tx, storage.GenericOwnerKey)
+	if err != nil {
+		return err
+	}
+	if marker != "" {
+		return fmt.Errorf("generic workspace requires adapter writes")
+	}
+	return nil
 }

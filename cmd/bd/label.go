@@ -744,6 +744,28 @@ var labelPropagateCmd = &cobra.Command{
 			}
 		}()
 
+		if target, ok := ossDetailTarget(); ok {
+			label := strings.TrimSpace(args[1])
+			rows, err := ossWriteWorkflow[[]ossLabelChange](target, "label/propagate", ossArg("parentId", args[0]), ossArg("label", label))
+			if err != nil {
+				return ossCallFailure(err)
+			}
+			for _, row := range rows {
+				if row.Status != "propagated" || row.IssueID == "" || row.Label != label {
+					return HandleErrorRespectJSON("invalid label change")
+				}
+			}
+			if jsonOutput {
+				return outputJSON(rows)
+			}
+			if len(rows) == 0 {
+				fmt.Printf("No children found for %s\n", args[0])
+			}
+			for _, row := range rows {
+				fmt.Printf("%s Propagated label '%s' to %s\n", ui.RenderPass("✓"), label, row.IssueID)
+			}
+			return nil
+		}
 		// The children of an issue are the issue package's relationship.
 		if handled, err := bdpLabelRefused("label propagate", "it reads an issue's children and writes a label on each: the children are the issue package's relationship, and one write per child is several requests"); handled {
 			return err
@@ -768,7 +790,7 @@ var labelPropagateCmd = &cobra.Command{
 			return HandleErrorRespectJSON("'provides:' labels are reserved for cross-project capabilities. Hint: use %s instead", shipCommand(strings.TrimPrefix(label, "provides:")))
 		}
 
-		children, err := store.SearchIssues(ctx, "", types.IssueFilter{ParentID: &parentID})
+		children, err := store.SearchIssues(ctx, "", labelPropagationFilter(parentID))
 		if err != nil {
 			return HandleErrorRespectJSON("searching children of %s: %v", parentID, err)
 		}
@@ -844,6 +866,30 @@ var labelRenameCmd = &cobra.Command{
 			}
 		}()
 
+		if target, ok := ossDetailTarget(); ok {
+			oldLabel, newLabel, err := validateLabelRename(args[0], args[1])
+			if err != nil {
+				return HandleErrorRespectJSON("%v", err)
+			}
+			warnLabelsContainingWhitespace([]string{oldLabel, newLabel})
+			result, err := ossWriteWorkflow[ossLabelRenameReport](target, "label/rename", ossArg("oldLabel", oldLabel), ossArg("newLabel", newLabel), ossArg("dryRun", dryRun))
+			if err != nil {
+				return ossCallFailure(err)
+			}
+			if result.Old != oldLabel || result.New != newLabel || result.DryRun != dryRun || result.Merged < 0 {
+				return HandleErrorRespectJSON("invalid label rename result")
+			}
+			if dryRun {
+				if result.Count == nil || *result.Count != len(result.Issues) || result.Issues == nil || result.Merged > *result.Count {
+					return HandleErrorRespectJSON("invalid label preview")
+				}
+				return renderOSSLabelPreview(result)
+			}
+			if result.Status != "renamed" || result.Renamed == nil || *result.Renamed < 0 {
+				return HandleErrorRespectJSON("invalid label rename count")
+			}
+			return reportLabelRename(oldLabel, newLabel, *result.Renamed, result.Merged, jsonOutput)
+		}
 		if handled, err := bdpLabelRefused("label rename", "renaming a label changes every resource that carries it, and the standard library has no operation that changes many resources by a filter"); handled {
 			return err
 		}
@@ -958,6 +1004,58 @@ func runLabelRenameDryRun(ctx context.Context, oldLabel, newLabel string) error 
 		return HandleErrorRespectJSON("label rename --dry-run: %v", err)
 	}
 
+	return renderOSSLabelPreview(buildOSSLabelPreview(oldLabel, newLabel, oldIssues, newIssues))
+}
+
+type ossLabelChange struct {
+	Status  string `json:"status"`
+	IssueID string `json:"issue_id"`
+	Label   string `json:"label"`
+}
+type ossLabelPreview struct {
+	IssueID string `json:"issue_id"`
+	Title   string `json:"title"`
+}
+type ossLabelRenameReport struct {
+	Old     string            `json:"old_label"`
+	New     string            `json:"new_label"`
+	Merged  int               `json:"merged"`
+	DryRun  bool              `json:"dry_run,omitempty"`
+	Status  string            `json:"status,omitempty"`
+	Renamed *int              `json:"renamed,omitempty"`
+	Count   *int              `json:"count,omitempty"`
+	Issues  []ossLabelPreview `json:"issues,omitempty"`
+}
+
+func labelPropagationFilter(id string) types.IssueFilter { return types.IssueFilter{ParentID: &id} }
+func propagatedIDs(rows []*types.Issue) []string {
+	ids := make([]string, len(rows))
+	for i, v := range rows {
+		ids[i] = v.ID
+	}
+	return ids
+}
+func ossLabelRenameResult(oldLabel, newLabel string, renamed, merged int, err error) (any, error) {
+	if err != nil {
+		if renamed > 0 {
+			return nil, fmt.Errorf("%s", labelRenamePartialFailureMessage(renamed, merged, err))
+		}
+		return nil, err
+	}
+	return ossLabelRenameReport{Old: oldLabel, New: newLabel, Merged: merged, Status: "renamed", Renamed: &renamed}, nil
+}
+func previewOSSLabelRename(ctx context.Context, r molReader, oldLabel, newLabel string) (any, error) {
+	oldRows, err := r.GetIssuesByLabel(ctx, oldLabel)
+	if err != nil {
+		return nil, err
+	}
+	newRows, err := r.GetIssuesByLabel(ctx, newLabel)
+	if err != nil {
+		return nil, err
+	}
+	return buildOSSLabelPreview(oldLabel, newLabel, oldRows, newRows).previewJSON(), nil
+}
+func buildOSSLabelPreview(oldLabel, newLabel string, oldIssues, newIssues []*types.Issue) ossLabelRenameReport {
 	// A preview-only snapshot intersection of two independent reads, NOT the
 	// write path's measured count: renameLabelInPlane derives merged from
 	// what its INSERT IGNORE actually affected, specifically to avoid the
@@ -978,24 +1076,21 @@ func runLabelRenameDryRun(ctx context.Context, oldLabel, newLabel string) error 
 		}
 	}
 
-	if jsonOutput {
-		preview := make([]map[string]interface{}, 0, len(oldIssues))
-		for _, issue := range oldIssues {
-			preview = append(preview, map[string]interface{}{
-				"issue_id": issue.ID,
-				"title":    issue.Title,
-			})
-		}
-		return outputJSON(map[string]interface{}{
-			"dry_run":   true,
-			"old_label": oldLabel,
-			"new_label": newLabel,
-			"count":     len(oldIssues),
-			"merged":    merged,
-			"issues":    preview,
-		})
+	count := len(oldIssues)
+	issues := make([]ossLabelPreview, count)
+	for i, row := range oldIssues {
+		issues[i] = ossLabelPreview{IssueID: row.ID, Title: row.Title}
 	}
-
+	return ossLabelRenameReport{Old: oldLabel, New: newLabel, Merged: merged, DryRun: true, Count: &count, Issues: issues}
+}
+func (r ossLabelRenameReport) previewJSON() map[string]any {
+	return map[string]any{"dry_run": true, "old_label": r.Old, "new_label": r.New, "count": len(r.Issues), "merged": r.Merged, "issues": r.Issues}
+}
+func renderOSSLabelPreview(result ossLabelRenameReport) error {
+	if jsonOutput {
+		return outputJSON(result.previewJSON())
+	}
+	oldLabel, newLabel, oldIssues, merged := result.Old, result.New, result.Issues, result.Merged
 	if len(oldIssues) == 0 {
 		fmt.Printf("No issues found with label '%s'\n", oldLabel)
 		return nil
@@ -1010,7 +1105,7 @@ func runLabelRenameDryRun(ctx context.Context, oldLabel, newLabel string) error 
 		limit = labelRenamePreviewLimit
 	}
 	for _, issue := range oldIssues[:limit] {
-		fmt.Printf("  %s %s\n", issue.ID, issue.Title)
+		fmt.Printf("  %s %s\n", issue.IssueID, issue.Title)
 	}
 	if len(oldIssues) > limit {
 		fmt.Printf("  ... and %d more\n", len(oldIssues)-limit)

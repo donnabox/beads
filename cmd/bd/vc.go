@@ -268,6 +268,16 @@ Examples:
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if target, ok := ossDetailTarget(); ok {
+			result, err := ossRead[struct{ Branch, Commit string }](rootCtx, target, "vc/status", nil)
+			if err != nil {
+				return HandleErrorRespectJSON("%v", err)
+			}
+			if result.Branch == "" || result.Commit == "" {
+				return HandleErrorRespectJSON("invalid version status")
+			}
+			return renderVCStatus(result.Branch, result.Commit)
+		}
 		if usesProxiedServer() {
 			return HandleErrorRespectJSON("vc status is not supported in proxied-server mode")
 		}
@@ -290,19 +300,23 @@ Examples:
 			currentCommit = "(unknown)"
 		}
 
-		if jsonOutput {
-			return outputJSON(map[string]interface{}{
-				"branch": currentBranch,
-				"commit": currentCommit,
-			})
-		}
-
-		fmt.Printf("\n%s Version Control Status\n\n", ui.RenderAccent("📊"))
-		fmt.Printf("  Branch: %s\n", ui.StatusInProgressStyle.Render(currentBranch))
-		fmt.Printf("  Commit: %s\n", ui.RenderMuted(currentCommit[:8]))
-		fmt.Println()
-		return nil
+		return renderVCStatus(currentBranch, currentCommit)
 	},
+}
+
+func renderVCStatus(currentBranch, currentCommit string) error {
+	if jsonOutput {
+		return outputJSON(map[string]interface{}{
+			"branch": currentBranch,
+			"commit": currentCommit,
+		})
+	}
+
+	fmt.Printf("\n%s Version Control Status\n\n", ui.RenderAccent("●"))
+	fmt.Printf("  Branch: %s\n", ui.StatusInProgressStyle.Render(currentBranch))
+	fmt.Printf("  Commit: %s\n", ui.RenderMuted(currentCommit[:min(8, len(currentCommit))]))
+	fmt.Println()
+	return nil
 }
 
 func init() {

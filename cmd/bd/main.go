@@ -2478,6 +2478,12 @@ var rootCmd = &cobra.Command{
 		storeActive = true
 		storeMutex.Unlock()
 
+		if cfg.GetBackend() == configfile.BackendDolt {
+			if err := checkGenericOwner(rootCtx, store, cmd.Name() == serveCmdName); err != nil {
+				return HandleError("%v", err)
+			}
+		}
+
 		// Auto-import from issues.jsonl when embedded database is empty (GH#2994).
 		// This handles the upgrade path from pre-0.56 (dolt/) to 1.0+ (embeddeddolt/)
 		// where the new embedded database starts empty but the git-tracked JSONL
@@ -2485,7 +2491,7 @@ var rootCmd = &cobra.Command{
 		// Skip auto-import when the user is explicitly running "bd import" —
 		// the import command handles JSONL files itself and auto-importing
 		// first would interfere (double-import / upsert confusion).
-		if shouldRunAutoImportJSONL(cmd, store, useReadOnly, globalFlag, doltCfg.ServerMode) &&
+		if !(cmd.Name() == serveCmdName && os.Getenv(genericSnapshotEnv) != "") && shouldRunAutoImportJSONL(cmd, store, useReadOnly, globalFlag, doltCfg.ServerMode) &&
 			!isDisablingImportAutoViaConfigCommand(cmd, args) {
 			maybeAutoImportJSONL(rootCtx, store, beadsDir)
 		}

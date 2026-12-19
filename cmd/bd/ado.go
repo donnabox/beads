@@ -364,6 +364,9 @@ type adoStatusResult struct {
 
 // runADOStatus implements the ado status command.
 func runADOStatus(cmd *cobra.Command, _ []string) error {
+	if t, ok := ossDetailTarget(); ok {
+		return runOSSTrackerRead(cmd, t, "ado/status")
+	}
 	if usesProxiedServer() {
 		return HandleErrorRespectJSON("ado status is not supported in proxied-server mode")
 	}
@@ -425,6 +428,9 @@ func runADOStatus(cmd *cobra.Command, _ []string) error {
 
 // runADOProjects implements the ado projects command.
 func runADOProjects(cmd *cobra.Command, _ []string) error {
+	if t, ok := ossDetailTarget(); ok {
+		return runOSSTrackerRead(cmd, t, "ado/projects")
+	}
 	if usesProxiedServer() {
 		return HandleErrorRespectJSON("ado projects is not supported in proxied-server mode")
 	}

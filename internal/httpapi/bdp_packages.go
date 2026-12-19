@@ -953,6 +953,69 @@ func (s *Server) bdpPackageOps() map[string]bdpPackageOp {
 			"core/delete": (*Server).bdpCoreWrite,
 			"core/list":   (*Server).bdpCoreList,
 		}
+		for _, path := range []string{"beads-oss/human/list", "beads-oss/human/stats", "beads-oss/todo/list"} {
+			if cat.Op(path) != nil {
+				ops[path] = (*Server).bdpOSSQueues
+			}
+		}
+		for _, path := range []string{"beads-oss/swarm/list", "beads-oss/swarm/status", "beads-oss/swarm/validate", "beads-oss/mergeSlot/check", "beads-oss/gate/show", "beads-oss/mol/lastActivity", "beads-oss/mol/stale", "beads-oss/mol/wisp/list"} {
+			if cat.Op(path) != nil {
+				ops[path] = (*Server).bdpOSSWorkflow
+			}
+		}
+		for _, path := range []string{"beads-oss/conflicts/list", "beads-oss/conflicts/show"} {
+			if cat.Op(path) != nil {
+				ops[path] = (*Server).bdpOSSConflicts
+			}
+		}
+		for _, path := range []string{"beads-oss/info", "beads-oss/vc/status", "beads-oss/diff", "beads-oss/graph/check", "beads-oss/state/list", "beads-oss/statuses"} {
+			if cat.Op(path) != nil {
+				ops[path] = (*Server).bdpOSSDetails
+			}
+		}
+		for member, read := range s.cfg.OSSTrackerReads {
+			path := "beads-oss/synchronization/" + member
+			if op := cat.Op(path); op != nil && op.Safe && read != nil {
+				ops[path] = func(_ *Server, r *http.Request, _ *bdpPkgCall) (any, error) {
+					result, err := read(r.Context())
+					if err != nil {
+						return nil, bdpFail("temporarily-unavailable", "tracker read unavailable")
+					}
+					return result, nil
+				}
+			}
+		}
+		if cat.Op("beads-oss/federation/listPeers") != nil {
+			ops["beads-oss/federation/listPeers"] = (*Server).bdpDoltRemoteList
+		}
+		if cat.Op("beads-oss/dolt/remote/list") != nil {
+			ops["beads-oss/dolt/remote/list"] = (*Server).bdpDoltRemoteList
+		}
+		if cat.Op("beads-oss/gate/resolve") != nil {
+			ops["beads-oss/gate/resolve"] = (*Server).bdpOSSGateResolve
+		}
+		if cat.Op("beads-oss/mol/show") != nil {
+			ops["beads-oss/mol/show"] = (*Server).bdpOSSMolShow
+		}
+		for _, path := range []string{"beads-oss/label/propagate", "beads-oss/label/rename"} {
+			if cat.Op(path) != nil {
+				ops[path] = (*Server).bdpOSSLabel
+			}
+		}
+		for _, path := range []string{"beads-oss/human/respond", "beads-oss/human/dismiss"} {
+			if cat.Op(path) != nil {
+				ops[path] = (*Server).bdpOSSAnswerHuman
+			}
+		}
+		if cat.Op("beads-oss/provenance/record") != nil {
+			ops["beads-oss/provenance/record"] = (*Server).bdpProvenanceRecord
+		}
+		if cat.Op("beads-oss/provenance/log") != nil {
+			ops["beads-oss/provenance/log"] = (*Server).bdpProvenanceLog
+		}
+		if cat.Op("beads-oss/provenance/byRef") != nil {
+			ops["beads-oss/provenance/byRef"] = (*Server).bdpProvenanceByRef
+		}
 		if cat.Op("stdlib/graph") != nil {
 			ops["stdlib/graph"] = (*Server).bdpStdlibGraph
 		}
@@ -1059,32 +1122,44 @@ func (s *Server) reflectedBindings() []ReflectedCommand {
 	return rows
 }
 
+func (s *Server) operationCatalog() *bdpcatalog.Catalog {
+	if s.cfg.genericCore != nil {
+		return s.cfg.genericCore
+	}
+	return bdpCatalog()
+}
+
 // bdpPackageMounts are one mount per served catalog operation, in the
 // catalog's order. An implementation the catalog does not declare is a
 // build defect.
 func (s *Server) bdpPackageMounts() []mount {
-	cat := bdpCatalog()
+	cat := s.operationCatalog()
 	ops := s.bdpPackageOps()
 	var out []mount
 	for _, op := range cat.Ops() {
+		if !s.ossTrackerInstalled(op.Path) {
+			continue
+		}
+		address := bdpPackagePrefix + op.Path
 		if cat.Pack == "core" {
-			name := "bdpShow:" + bdpPackagePrefix + op.Path
-			out = append(out, mount{pattern: "GET " + BDPMountPath + "/" + bdpPackagePrefix + op.Path, bdpOp: name, handler: s.bdpRoute(name, func(w http.ResponseWriter, r *http.Request) {
+			address = op.InstalledID
+			name := "bdpShow:" + address
+			out = append(out, mount{pattern: "GET " + BDPMountPath + "/" + address, bdpOp: name, handler: s.bdpRoute(name, func(w http.ResponseWriter, r *http.Request) {
 				s.bdpCoreShow(w, r, op.Member)
 			})})
 			// Core show is reflected, but its sole binding is the target GET.
 			if op.Path == "core/show" {
-				name := "bdpCall:" + bdpPackagePrefix + op.Path
-				out = append(out, mount{pattern: "POST " + BDPMountPath + "/" + bdpPackagePrefix + op.Path + "/-/call", bdpOp: name, handler: s.bdpRoute(name, s.bdpNotOffered("core/show requires GET"))})
+				name := "bdpCall:" + address
+				out = append(out, mount{pattern: "POST " + BDPMountPath + "/" + address + "/-/call", bdpOp: name, handler: s.bdpRoute(name, s.bdpNotOffered("core/show requires GET"))})
 				continue
 			}
 		}
 		if ops[op.Path] == nil {
 			continue
 		}
-		name := "bdpCall:" + bdpPackagePrefix + op.Path
+		name := "bdpCall:" + address
 		out = append(out, mount{
-			pattern: "POST " + BDPMountPath + "/" + bdpPackagePrefix + op.Path + "/-/call",
+			pattern: "POST " + BDPMountPath + "/" + address + "/-/call",
 			handler: s.bdpRoute(name, s.bdpPackageCall(op)),
 			bdpOp:   name,
 		})
@@ -1153,6 +1228,10 @@ func (c *bdpPkgCall) with(op *bdpcatalog.Operation, args map[string]json.RawMess
 // bdpPackageCall answers POST /v-bdp/sys/packages/<path>/-/call for op.
 func (s *Server) bdpPackageCall(op *bdpcatalog.Operation) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if s.cfg.GenericReads != nil && op.Path != "core/list" && !(s.cfg.GenericWrites && (op.Path == "core/create" || op.Path == "core/update" || op.Path == "core/delete")) {
+			s.failBDPUnsupported(w, r, "operation unavailable in isolated generic workspace")
+			return
+		}
 		req, ok := s.bdpReadCallRequest(w, r, maxBDPCallBodyBytes)
 		if !ok {
 			return
@@ -2274,4 +2353,640 @@ func bdpTraverseLinks(starts []string, edges []bdpLinkEdge, direction string, de
 		}
 	}
 	return map[string]any{"nodes": nodes, "edges": result}
+}
+
+func (s *Server) bdpProvenanceByRef(r *http.Request, c *bdpPkgCall) (any, error) {
+	var ref string
+	if err := c.decode("ref", &ref); err != nil {
+		return nil, err
+	}
+	events, err := s.cfg.ProvenanceByRef(r.Context(), ref)
+	if err != nil {
+		return nil, err
+	}
+	if events == nil {
+		events = []types.ProvenanceEvent{}
+	}
+	return events, nil
+}
+
+// The pilot never contacts a remote or returns unapproved connection details.
+func (s *Server) bdpDoltRemoteList(r *http.Request, c *bdpPkgCall) (any, error) {
+	if s.cfg.OSSRemoteList == nil {
+		return nil, bdpFail("capability-not-supported", "no remote reader")
+	}
+	rows, err := s.cfg.OSSRemoteList(r.Context())
+	if err != nil {
+		return nil, fmt.Errorf("cannot list Dolt remotes")
+	}
+	out := make([]map[string]string, 0, len(rows))
+	for _, row := range rows {
+		if row.URL != s.cfg.OSSAllowedRemote || !strings.HasPrefix(row.URL, "file:///") || strings.ContainsAny(row.URL, "?#") {
+			return nil, bdpFail("forbidden", "remote URL not approved for disclosure")
+		}
+		if c.op.Path == "beads-oss/federation/listPeers" {
+			out = append(out, map[string]string{"Name": row.Name, "URL": row.URL})
+			continue
+		}
+		out = append(out, map[string]string{"name": row.Name, "url": row.URL, "sql_url": row.URL, "status": "ok"})
+	}
+	return out, nil
+}
+
+func (s *Server) bdpProvenanceLog(r *http.Request, c *bdpPkgCall) (any, error) {
+	if s.cfg.ProvenanceLog == nil {
+		return nil, bdpFail("capability-not-supported", "no provenance log reader")
+	}
+	var issue, kind string
+	if err := c.decode("issue", &issue); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(issue) == "" {
+		return nil, bdpInvalid("issue", "nonempty issue ID required")
+	}
+	if err := c.decode("kind", &kind); err != nil {
+		return nil, err
+	}
+	events, err := s.cfg.ProvenanceLog(r.Context(), issue, kind)
+	if err != nil {
+		return nil, err
+	}
+	if events == nil {
+		events = []types.ProvenanceEvent{}
+	}
+	return events, nil
+}
+
+// bdpOSSQueues preserves the native status and type defaults for each queue.
+func (s *Server) bdpOSSQueues(r *http.Request, c *bdpPkgCall) (any, error) {
+	if c.op.Path == "beads-oss/todo/list" {
+		if s.cfg.OSSTodos == nil {
+			return nil, bdpFail("capability-not-supported", "no TODO reader")
+		}
+		var all bool
+		if err := c.decode("all", &all); err != nil {
+			return nil, err
+		}
+		items, err := s.cfg.OSSTodos(r.Context(), all)
+		if err != nil {
+			return nil, err
+		}
+		if items == nil {
+			items = []*types.Issue{}
+		}
+		return items, nil
+	}
+	var status string
+	stats := c.op.Path == "beads-oss/human/stats"
+	if stats {
+		status = "all"
+	} else if err := c.decode("status", &status); err != nil {
+		return nil, err
+	}
+	reader, err := s.reader(r)
+	if err != nil {
+		return nil, err
+	}
+	unlimited := 0
+	page, err := reader.List(r.Context(), issueops.ListRequest{
+		Status: status, Labels: []string{"human"}, Limit: &unlimited, IncludeAllTypes: true, SkipCounts: true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if page.HasMore {
+		return nil, bdpFail("limit-exceeded", "incomplete human queue")
+	}
+	items := make([]*types.Issue, 0, len(page.Items))
+	for _, row := range page.Items {
+		if row == nil || row.Issue == nil {
+			return nil, fmt.Errorf("missing human issue")
+		}
+		items = append(items, row.Issue)
+	}
+	if !stats {
+		return items, nil
+	}
+	result := map[string]int{"total": len(items), "pending": 0, "responded": 0, "dismissed": 0}
+	for _, item := range items {
+		switch {
+		case item.Status != types.StatusClosed:
+			result["pending"]++
+		case strings.HasPrefix(item.CloseReason, "Dismissed"):
+			result["dismissed"]++
+		default:
+			result["responded"]++
+		}
+	}
+	return result, nil
+}
+
+func (s *Server) bdpOSSDetails(r *http.Request, c *bdpPkgCall) (any, error) {
+	switch c.op.Path {
+	case "beads-oss/info":
+		if s.cfg.OSSInfo == nil {
+			return nil, bdpFail("capability-not-supported", "no information reader")
+		}
+		var schema bool
+		if err := c.decode("schema", &schema); err != nil {
+			return nil, err
+		}
+		return s.cfg.OSSInfo(r.Context(), schema)
+	case "beads-oss/vc/status":
+		if s.cfg.OSSVersionStatus == nil {
+			return nil, bdpFail("capability-not-supported", "no version reader")
+		}
+		return s.cfg.OSSVersionStatus(r.Context())
+	case "beads-oss/diff":
+		if s.cfg.OSSDiff == nil {
+			return nil, bdpFail("capability-not-supported", "no diff reader")
+		}
+		var from, to string
+		if err := c.decode("fromRef", &from); err != nil {
+			return nil, err
+		}
+		if err := c.decode("toRef", &to); err != nil {
+			return nil, err
+		}
+		if uow.ValidateDiffRef(from) != nil {
+			return nil, bdpInvalid("fromRef", "invalid revision")
+		}
+		if uow.ValidateDiffRef(to) != nil {
+			return nil, bdpInvalid("toRef", "invalid revision")
+		}
+		entries, err := s.cfg.OSSDiff(uow.WithRestrictedIssueDiff(r.Context()), from, to)
+		if err != nil {
+			return nil, err
+		}
+		if entries == nil {
+			entries = []*storage.DiffEntry{}
+		}
+		return entries, nil
+	case "beads-oss/graph/check":
+		detector, err := s.cycleDetector(r)
+		if err != nil {
+			return nil, err
+		}
+		report, err := detector.DetectCycles(r.Context(), issueops.DetectCyclesRequest{})
+		if err != nil {
+			return nil, err
+		}
+		var cycles [][]string
+		for _, cycle := range report.Cycles {
+			ids := make([]string, len(cycle.Members))
+			if len(ids) == 0 {
+				return nil, fmt.Errorf("empty cycle in detector report")
+			}
+			for i, m := range cycle.Members {
+				ids[i] = m.ID
+			}
+			cycles = append(cycles, ids)
+		}
+		return map[string]any{"clean": len(cycles) == 0, "cycles": cycles, "summary": map[string]int{"cycle_count": len(cycles)}}, nil
+	case "beads-oss/state/list":
+		if s.cfg.OSSResolveIssue == nil {
+			return nil, bdpFail("capability-not-supported", "no issue resolver")
+		}
+		var input string
+		if err := c.decode("issueId", &input); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(input) == "" {
+			return nil, bdpInvalid("issueId", "empty issue ID")
+		}
+		id, err := s.cfg.OSSResolveIssue(r.Context(), input)
+		if err != nil {
+			return nil, err
+		}
+		reader, err := s.reader(r)
+		if err != nil {
+			return nil, err
+		}
+		details, err := reader.Get(r.Context(), issueops.GetRequest{ID: id})
+		if err != nil {
+			return nil, err
+		}
+		states := map[string]string{}
+		for _, label := range details.Labels {
+			if dim, value, ok := strings.Cut(label, ":"); ok && dim != "" {
+				states[dim] = value
+			}
+		}
+		return map[string]any{"issue_id": details.ID, "states": states}, nil
+	case "beads-oss/statuses":
+		if len(s.cfg.OSSBuiltinStatuses) == 0 {
+			return nil, bdpFail("capability-not-supported", "no built-in status inventory")
+		}
+		custom, err := s.bdpStatuses(r, c)
+		if err != nil {
+			return nil, err
+		}
+		rows, ok := custom.([]types.CustomStatus)
+		if !ok {
+			return nil, fmt.Errorf("unexpected custom status result")
+		}
+		out := map[string]any{"built_in_statuses": s.cfg.OSSBuiltinStatuses}
+		if len(rows) > 0 {
+			out["custom_statuses"] = rows
+		}
+		return out, nil
+	default:
+		return nil, bdpFail("capability-not-supported", "unknown detail operation")
+	}
+}
+
+func (s *Server) bdpOSSWorkflow(r *http.Request, c *bdpPkgCall) (any, error) {
+	reads := s.cfg.OSSWorkflow
+	if reads == nil {
+		return nil, bdpFail("capability-not-supported", "workflow reader unavailable")
+	}
+	ctx := r.Context()
+	switch c.op.Path {
+	case "beads-oss/swarm/list":
+		if reads.SwarmList != nil {
+			return reads.SwarmList(ctx)
+		}
+	case "beads-oss/swarm/status":
+		var id string
+		if err := c.decode("epicOrSwarmId", &id); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(id) == "" {
+			return nil, bdpInvalid("epicOrSwarmId", "empty ID")
+		}
+		if reads.SwarmStatus != nil {
+			return reads.SwarmStatus(ctx, id)
+		}
+	case "beads-oss/swarm/validate":
+		var id string
+		var verbose bool
+		if err := c.decode("epicId", &id); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(id) == "" {
+			return nil, bdpInvalid("epicId", "empty ID")
+		}
+		if err := c.decode("verbose", &verbose); err != nil {
+			return nil, err
+		}
+		if reads.SwarmValidate != nil {
+			return reads.SwarmValidate(ctx, id, verbose)
+		}
+	case "beads-oss/mergeSlot/check":
+		if reads.Slot != nil {
+			return reads.Slot(ctx)
+		}
+	case "beads-oss/gate/show", "beads-oss/mol/lastActivity":
+		key, fn := "gateId", reads.Gate
+		if c.op.Path == "beads-oss/mol/lastActivity" {
+			key, fn = "moleculeId", reads.Activity
+		}
+		var input string
+		if err := c.decode(key, &input); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(input) == "" {
+			return nil, bdpInvalid(key, "empty ID")
+		}
+		if fn != nil {
+			return fn(ctx, input)
+		}
+	case "beads-oss/mol/stale":
+		var all, blocking, unassigned bool
+		if err := c.decode("all", &all); err != nil {
+			return nil, err
+		}
+		if err := c.decode("blocking", &blocking); err != nil {
+			return nil, err
+		}
+		if err := c.decode("unassigned", &unassigned); err != nil {
+			return nil, err
+		}
+		if reads.Stale != nil {
+			return reads.Stale(ctx, blocking, unassigned, all)
+		}
+	case "beads-oss/mol/wisp/list":
+		var all bool
+		var kind string
+		if err := c.decode("all", &all); err != nil {
+			return nil, err
+		}
+		if err := c.decode("type", &kind); err != nil {
+			return nil, err
+		}
+		if reads.Wisps != nil {
+			return reads.Wisps(ctx, all, kind)
+		}
+	}
+	return nil, bdpFail("capability-not-supported", "no reader for %s", c.op.Path)
+}
+
+// ProvenanceReceipt describes an event, distinct from the Call ID.
+type ProvenanceReceipt struct {
+	ID       string         `json:"id"`
+	Inserted bool           `json:"inserted"`
+	IssueID  string         `json:"issue_id"`
+	Kind     types.ProvKind `json:"kind"`
+}
+
+func (s *Server) bdpProvenanceRecord(r *http.Request, c *bdpPkgCall) (any, error) {
+	if s.cfg.ProvenanceRecord == nil || s.cfg.ValidateProvenance == nil {
+		return nil, bdpFail("capability-not-supported", "no provenance writer")
+	}
+	var ev types.ProvenanceEvent
+	if err := c.decode("issue", &ev.IssueID); err != nil {
+		return nil, err
+	}
+	if err := c.decode("kind", &ev.Kind); err != nil {
+		return nil, err
+	}
+	if err := c.decode("source", &ev.Source); err != nil {
+		return nil, err
+	}
+	for _, field := range []struct {
+		name string
+		dst  **string
+	}{{"actor", &ev.Actor}, {"ref", &ev.Ref}, {"refKind", &ev.RefKind}, {"payload", &ev.Payload}} {
+		var v string
+		if err := c.decode(field.name, &v); err != nil {
+			return nil, err
+		}
+		if v != "" {
+			*field.dst = &v
+		}
+	}
+	if c.has("at") {
+		var stamp string
+		if err := c.decode("at", &stamp); err != nil {
+			return nil, err
+		}
+		at, err := time.Parse(time.RFC3339, stamp)
+		if err != nil {
+			return nil, bdpInvalid("at", "expected an RFC3339 timestamp")
+		}
+		utc := at.UTC()
+		ev.OccurredAt = &utc
+	}
+	if err := s.cfg.ValidateProvenance(ev); err != nil {
+		return nil, bdpFail("invalid-parameter", "%v", err)
+	}
+	return s.cfg.ProvenanceRecord(r.Context(), ev)
+}
+
+func (s *Server) bdpOSSGateResolve(r *http.Request, c *bdpPkgCall) (any, error) {
+	var id, reason string
+	if err := c.decode("gateId", &id); err != nil {
+		return nil, err
+	}
+	if err := c.decode("reason", &reason); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(id) == "" {
+		return nil, bdpInvalid("gateId", "empty gate ID")
+	}
+	actor, err := bdpActorOr(r, "")
+	if err != nil {
+		return nil, err
+	}
+	reader, err := s.reader(r)
+	if err != nil {
+		return nil, err
+	}
+	row, err := reader.Get(r.Context(), issueops.GetRequest{ID: id})
+	if err != nil {
+		return nil, err
+	}
+	if row == nil || row.ID != id || row.IssueType != types.TypeGate {
+		return nil, bdpInvalid("gateId", "expected an exact gate ID")
+	}
+	lc, err := s.lifecycle(r)
+	if err != nil {
+		return nil, err
+	}
+	_, err = lc.Close(r.Context(), issueops.CloseRequest{IssueID: id, Actor: actor, Reason: reason, ExpectedVersion: &row.RowVersion})
+	return nil, err
+}
+
+func (s *Server) bdpOSSMolShow(r *http.Request, c *bdpPkgCall) (any, error) {
+	if s.cfg.OSSResolveIssue == nil || s.cfg.OSSMoleculeVariables == nil {
+		return nil, bdpFail("capability-not-supported", "no molecule resolver")
+	}
+	var input string
+	var parallel bool
+	if err := c.decode("moleculeId", &input); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(input) == "" {
+		return nil, bdpInvalid("moleculeId", "empty ID")
+	}
+	if err := c.decode("parallel", &parallel); err != nil {
+		return nil, err
+	}
+	id, err := s.cfg.OSSResolveIssue(r.Context(), input)
+	if err != nil {
+		return nil, err
+	}
+	graph, err := s.bdpDesiredGraph(r, id)
+	if err != nil {
+		return nil, err
+	}
+	value := map[string]any{"root": graph.Root, "issues": graph.Issues, "dependencies": graph.Dependencies, "variables": s.cfg.OSSMoleculeVariables(graph), "is_compound": graph.Root.IsCompound(), "bonded_from": graph.Root.BondedFrom}
+	if parallel {
+		value["parallel"] = issueops.AnalyzeMolecule(graph)
+	}
+	return value, nil
+}
+
+// Only issue conflicts can be inspected. Never enumerate arbitrary table keys
+// or silently report an unresolved merge as clean.
+func (s *Server) bdpOSSConflicts(r *http.Request, c *bdpPkgCall) (any, error) {
+	if s.cfg.OSSConflicts == nil {
+		return nil, bdpFail("capability-not-supported", "no conflict reader")
+	}
+	summary := c.op.Path == "beads-oss/conflicts/list"
+	var id, table string
+	var all bool
+	if err := c.decode("table", &table); err != nil {
+		return nil, err
+	}
+	if err := c.decode("issueId", &id); err != nil {
+		return nil, err
+	}
+	if err := c.decode("allFields", &all); err != nil {
+		return nil, err
+	}
+	refuse := bdpFail("forbidden", "conflicts outside the public issue view")
+	if table != "" && table != "issues" {
+		return nil, refuse
+	}
+	snap, err := s.cfg.OSSConflicts(r.Context(), summary)
+	if err != nil {
+		return nil, err
+	}
+	count := 0
+	for _, t := range snap.Tables {
+		if t.Field != "issues" {
+			if table == "" {
+				return nil, refuse
+			}
+			continue
+		}
+		count += t.Count
+	}
+	if count != len(snap.Rows) {
+		return nil, bdpFail("capability-not-supported", "incomplete conflict snapshot")
+	}
+	keys := make([]string, 0, count)
+	var rows []storage.ConflictRow
+	if !all {
+		rows = []storage.ConflictRow{}
+	}
+	for _, row := range snap.Rows {
+		if row.Table != "issues" || row.Key == "" {
+			return nil, refuse
+		}
+		known := false
+		for _, f := range row.Fields {
+			if f.Name != "issue_type" {
+				continue
+			}
+			for _, value := range []*string{f.Base, f.Ours, f.Theirs} {
+				if value != nil {
+					if *value == "bdp" {
+						return nil, refuse
+					}
+					known = true
+				}
+			}
+		}
+		if !known {
+			return nil, refuse
+		}
+		keys = append(keys, row.Key)
+		if summary || id != "" && row.Key != id {
+			continue
+		}
+		fields := []storage.ConflictFieldValue{}
+		for _, f := range row.Fields {
+			if !all && !f.Differs() {
+				continue
+			}
+			switch f.Name {
+			case "id", "title", "description", "status", "issue_type", "priority":
+				fields = append(fields, f)
+			default:
+				return nil, refuse
+			}
+		}
+		row.Fields = fields
+		rows = append(rows, row)
+	}
+	if !summary {
+		return map[string]any{"conflicts": len(rows), "rows": rows}, nil
+	}
+	tables := []map[string]any{}
+	if count > 0 {
+		tables = append(tables, map[string]any{"table": "issues", "count": count, "keys": keys})
+	}
+	return map[string]any{"conflicts": count, "tables": tables, "blockers": snap.Blockers}, nil
+}
+
+func (s *Server) bdpOSSLabel(r *http.Request, c *bdpPkgCall) (any, error) {
+	actor, err := bdpActorOr(r, "")
+	if err != nil {
+		return nil, err
+	}
+	label := func(name string) (string, error) {
+		var v string
+		if err := c.decode(name, &v); err != nil {
+			return "", err
+		}
+		v = strings.TrimSpace(v)
+		if v == "" || strings.HasPrefix(v, "provides:") {
+			return "", bdpInvalid(name, "empty or reserved label")
+		}
+		return v, nil
+	}
+	if c.op.Path == "beads-oss/label/propagate" {
+		if s.cfg.OSSLabelPropagate == nil {
+			return nil, bdpFail("capability-not-supported", "label propagation unavailable")
+		}
+		var parent string
+		if err := c.decode("parentId", &parent); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(parent) == "" {
+			return nil, bdpInvalid("parentId", "empty parent")
+		}
+		v, err := label("label")
+		if err != nil {
+			return nil, err
+		}
+		ids, err := s.cfg.OSSLabelPropagate(r.Context(), parent, v, actor)
+		if err != nil {
+			return nil, err
+		}
+		result := make([]map[string]string, len(ids))
+		for i, id := range ids {
+			result[i] = map[string]string{"status": "propagated", "label": v, "issue_id": id}
+		}
+		return result, nil
+	}
+	if s.cfg.OSSLabelRename == nil {
+		return nil, bdpFail("capability-not-supported", "label rename unavailable")
+	}
+	oldLabel, err := label("oldLabel")
+	if err != nil {
+		return nil, err
+	}
+	newLabel, err := label("newLabel")
+	if err != nil {
+		return nil, err
+	}
+	if oldLabel == newLabel {
+		return nil, bdpInvalid("newLabel", "labels must differ")
+	}
+	var dry bool
+	if err := c.decode("dryRun", &dry); err != nil {
+		return nil, err
+	}
+	return s.cfg.OSSLabelRename(r.Context(), oldLabel, newLabel, actor, dry)
+}
+
+func (s *Server) bdpOSSAnswerHuman(r *http.Request, c *bdpPkgCall) (any, error) {
+	if s.cfg.OSSAnswerHuman == nil {
+		return nil, bdpFail("capability-not-supported", "human response unavailable")
+	}
+	actor, err := bdpActorOr(r, "")
+	if err != nil {
+		return nil, err
+	}
+	var id, comment, reason string
+	if err := c.decode("issueId", &id); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(id) == "" {
+		return nil, bdpInvalid("issueId", "empty ID")
+	}
+	if c.op.Path == "beads-oss/human/respond" {
+		var response string
+		if err := c.decode("response", &response); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(response) == "" {
+			return nil, bdpInvalid("response", "empty response")
+		}
+		comment = "Response: " + response
+		reason = "Responded"
+	} else {
+		var note string
+		if err := c.decode("reason", &note); err != nil {
+			return nil, err
+		}
+		reason = "Dismissed"
+		if text := strings.TrimSpace(note); text != "" {
+			reason += ": " + text
+		}
+	}
+	return nil, s.cfg.OSSAnswerHuman(r.Context(), id, comment, reason, actor)
 }

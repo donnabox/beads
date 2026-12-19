@@ -24,7 +24,9 @@ import (
 
 	"golang.org/x/net/netutil"
 
+	"github.com/steveyegge/beads/internal/bdpbead"
 	"github.com/steveyegge/beads/internal/httpapi/apigen"
+	"github.com/steveyegge/beads/internal/httpapi/bdpcatalog"
 	"github.com/steveyegge/beads/internal/storage"
 	"github.com/steveyegge/beads/internal/storage/domain"
 	"github.com/steveyegge/beads/internal/storage/uow"
@@ -151,6 +153,46 @@ const (
 // Config is everything the server needs to answer. It is assembled by the
 // caller — the package resolves no workspace state of its own.
 type Config struct {
+	OSSWorkflow     *OSSWorkflowReads
+	OSSTrackerReads map[string]func(context.Context) (any, error)
+
+	// OSSInfo returns service information without host paths or a full settings dump.
+	OSSInfo func(context.Context, bool) (map[string]any, error)
+
+	OSSMoleculeVariables func(*issueops.MoleculeGraph) []string
+
+	OSSLabelPropagate func(context.Context, string, string, string) ([]string, error)
+	OSSLabelRename    func(context.Context, string, string, string, bool) (any, error)
+
+	OSSAnswerHuman func(ctx context.Context, issueID, comment, reason, actor string) error
+
+	// OSSResolveIssue accepts the same abbreviations as bd state list.
+	OSSResolveIssue    func(context.Context, string) (string, error)
+	OSSBuiltinStatuses []OSSStatusInfo
+
+	// OSSTodos reads tasks through the native TODO filter, which intentionally
+	// differs from a general issue listing (notably for pinned issues).
+	OSSTodos func(context.Context, bool) ([]*types.Issue, error)
+
+	OSSConflicts     func(context.Context, bool) (uow.ConflictSnapshot, error)
+	OSSVersionStatus func(context.Context) (uow.VersionStatus, error)
+	OSSDiff          func(context.Context, string, string) ([]*storage.DiffEntry, error)
+
+	// OSSRemoteList reads only the selected database. The pilot exposes
+	// file remotes only when the operator explicitly allows their URL.
+	OSSRemoteList    func(context.Context) ([]storage.RemoteInfo, error)
+	OSSAllowedRemote string
+
+	ProvenanceLog func(context.Context, string, string) ([]types.ProvenanceEvent, error)
+
+	// ProvenanceRecord resolves the input issue before writing. It returns
+	// the canonical issue ID even on a deduplicated event.
+	ProvenanceRecord   func(context.Context, types.ProvenanceEvent) (ProvenanceReceipt, error)
+	ValidateProvenance func(types.ProvenanceEvent) error
+
+	// ProvenanceByRef binds the opt-in OSS read to this workspace.
+	ProvenanceByRef func(context.Context, string) ([]types.ProvenanceEvent, error)
+
 	// Addr is the host:port to bind. The host must be a numeric IP literal;
 	// see ValidateBindAddr.
 	Addr string
@@ -205,6 +247,12 @@ type Config struct {
 	// --protocol). The zero value serves /v0 alone, exactly what it served
 	// before this field existed; BDP is opt-in (bdp_serve.go).
 	Protocol ServeProtocol
+
+	// GenericReads selects an exclusive, read-only generic data plane. Never
+	// combine with v0, a journal, or legacy package operations.
+	genericCore   *bdpcatalog.Catalog
+	GenericReads  *bdpbead.Workspace
+	GenericWrites bool // additionally allow exact create, guarded replacement and delete
 
 	// ReflectedCommands is an optional, immutable snapshot of the serving
 	// binary's CLI. It grants no permission to invoke the listed commands.
@@ -670,6 +718,22 @@ func ValidateBindAddr(addr string, allowNonLoopback bool) (net.IP, error) {
 // exist — N instances simply run on N ports — which is why fixed ports are the
 // deployment recommendation.)
 func Listen(cfg Config) (*Server, error) {
+	if cfg.Protocol.servesBDP() && bdpCatalog().Op("beads-oss/provenance/byRef") != nil && cfg.ProvenanceByRef == nil {
+		return nil, fmt.Errorf("beads-oss pilot requires a provenance reader")
+	}
+	if cfg.GenericWrites && cfg.GenericReads == nil {
+		return nil, errors.New("generic writes require generic reads")
+	}
+	if cfg.GenericReads != nil && (cfg.Protocol != ServeProtocolBDP || cfg.EventsJournalEnabled || bdpCatalog().Pack != "core" || bdpCatalog().Op("beads-oss/provenance/byRef") != nil) {
+		return nil, errors.New("generic reads require an isolated BDP Core server without a journal")
+	}
+	if cfg.GenericReads != nil {
+		cat, err := bdpcatalog.GenericCore()
+		if err != nil {
+			return nil, err
+		}
+		cfg.genericCore = cat
+	}
 	if err := checkDatabaseSource(cfg); err != nil {
 		return nil, err
 	}
@@ -2615,4 +2679,25 @@ func (s *Server) moleculeStepper(r *http.Request) (issueops.MoleculeStepper, err
 	}
 	var src uow.MoleculeStepperSource = timedProvider{inner: s.provider, rec: requestInfo(r.Context())}
 	return src.MoleculeStepper()
+}
+
+// OSSStatusInfo describes one built-in status supplied by the host.
+type OSSStatusInfo struct {
+	Name        string `json:"name"`
+	Category    string `json:"category"`
+	Icon        string `json:"icon"`
+	Description string `json:"description"`
+}
+
+// OSSWorkflowReads exposes only the read side of the native workflow commands.
+// Each implementation executes under the provider's read boundary.
+type OSSWorkflowReads struct {
+	SwarmList     func(context.Context) (any, error)
+	SwarmStatus   func(context.Context, string) (any, error)
+	SwarmValidate func(context.Context, string, bool) (any, error)
+	Slot          func(context.Context) (any, error)
+	Gate          func(context.Context, string) (any, error)
+	Activity      func(context.Context, string) (any, error)
+	Stale         func(context.Context, bool, bool, bool) (any, error)
+	Wisps         func(context.Context, bool, string) (any, error)
 }

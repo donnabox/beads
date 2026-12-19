@@ -306,6 +306,9 @@ func getGitHubClient(config GitHubConfig) (*github.Client, error) {
 
 // runGitHubStatus implements the github status command.
 func runGitHubStatus(cmd *cobra.Command, args []string) error {
+	if t, ok := ossDetailTarget(); ok {
+		return runOSSTrackerRead(cmd, t, "github/status")
+	}
 	if usesProxiedServer() {
 		return HandleErrorRespectJSON("github status is not supported in proxied-server mode")
 	}
@@ -346,6 +349,9 @@ func runGitHubStatus(cmd *cobra.Command, args []string) error {
 
 // runGitHubRepos implements the github repos command.
 func runGitHubRepos(cmd *cobra.Command, args []string) error {
+	if t, ok := ossDetailTarget(); ok {
+		return runOSSTrackerRead(cmd, t, "github/repos")
+	}
 	if usesProxiedServer() {
 		return HandleErrorRespectJSON("github repos is not supported in proxied-server mode")
 	}

@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/spf13/cobra"
+	"github.com/steveyegge/beads/internal/httpapi"
 	"github.com/steveyegge/beads/internal/metrics"
 	"github.com/steveyegge/beads/internal/types"
 	"github.com/steveyegge/beads/internal/ui"
@@ -59,6 +60,16 @@ Examples:
 			}
 		}()
 
+		if t, ok := ossDetailTarget(); ok {
+			result, err := ossRead[statusInventory](rootCtx, t, "statuses", nil)
+			if err != nil {
+				return HandleErrorRespectJSON("%v", err)
+			}
+			if result.BuiltInStatuses == nil {
+				return HandleErrorRespectJSON("invalid status inventory")
+			}
+			return renderStatusInventory(result)
+		}
 		if t, ok := asdesiredTarget(); ok {
 			if os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {
 				return proposedStatuses(t)
@@ -85,31 +96,32 @@ Examples:
 	},
 }
 
-func renderStatuses(customStatuses []types.CustomStatus) error {
-	if jsonOutput {
-		result := struct {
-			BuiltInStatuses []statusInfo         `json:"built_in_statuses"`
-			CustomStatuses  []types.CustomStatus `json:"custom_statuses,omitempty"`
-		}{}
+type statusInventory struct {
+	BuiltInStatuses []statusInfo         `json:"built_in_statuses"`
+	CustomStatuses  []types.CustomStatus `json:"custom_statuses,omitempty"`
+}
 
-		for _, s := range builtInStatuses {
-			result.BuiltInStatuses = append(result.BuiltInStatuses, statusInfo{
-				Name:        string(s.Status),
-				Category:    string(s.Category),
-				Icon:        ui.GetStatusIcon(string(s.Status)),
-				Description: s.Description,
-			})
-		}
-		result.CustomStatuses = customStatuses
-		return outputJSON(result)
-	}
-
-	fmt.Println("Built-in statuses:")
+func localStatuses(custom []types.CustomStatus) statusInventory {
+	out := statusInventory{CustomStatuses: custom}
 	for _, s := range builtInStatuses {
-		icon := ui.RenderStatusIcon(string(s.Status))
-		fmt.Printf("  %s %-14s [%-6s]  %s\n", icon, s.Status, s.Category, s.Description)
+		name := string(s.Status)
+		out.BuiltInStatuses = append(out.BuiltInStatuses, statusInfo{Name: name, Category: string(s.Category), Icon: ui.GetStatusIcon(name), Description: s.Description})
 	}
-
+	return out
+}
+func renderStatuses(customStatuses []types.CustomStatus) error {
+	return renderStatusInventory(localStatuses(customStatuses))
+}
+func renderStatusInventory(inventory statusInventory) error {
+	if jsonOutput {
+		return outputJSON(inventory)
+	}
+	fmt.Println("Built-in statuses:")
+	for _, s := range inventory.BuiltInStatuses {
+		icon := ui.RenderStatusIcon(s.Name)
+		fmt.Printf("  %s %-14s [%-6s]  %s\n", icon, s.Name, s.Category, s.Description)
+	}
+	customStatuses := inventory.CustomStatuses
 	if len(customStatuses) > 0 {
 		fmt.Println("\nCustom statuses:")
 		for _, cs := range customStatuses {
@@ -124,12 +136,7 @@ func renderStatuses(customStatuses []types.CustomStatus) error {
 	return nil
 }
 
-type statusInfo struct {
-	Name        string `json:"name"`
-	Category    string `json:"category"`
-	Icon        string `json:"icon"`
-	Description string `json:"description"`
-}
+type statusInfo = httpapi.OSSStatusInfo
 
 func init() {
 	rootCmd.AddCommand(statusesCmd)

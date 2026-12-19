@@ -84,6 +84,13 @@ func buildReadyWorkPredicatesFrom(filter types.WorkFilter, tables FilterTables, 
 		return nil, err
 	}
 
+	if tables.Main == "issues" {
+		if whereSQL == "" {
+			whereSQL = "WHERE " + nativeWorkspacePredicate
+		} else {
+			whereSQL += " AND " + nativeWorkspacePredicate
+		}
+	}
 	orderBy := buildReadyWorkOrder(filter.SortPolicy)
 	args := make([]interface{}, 0, len(whereArgs)+len(orderBy.Args))
 	args = append(args, whereArgs...)

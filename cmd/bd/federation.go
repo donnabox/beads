@@ -478,6 +478,13 @@ func runFederationRemovePeer(cmd *cobra.Command, args []string) error {
 }
 
 func runFederationListPeers(cmd *cobra.Command, args []string) error {
+	if target, ok := ossDetailTarget(); ok {
+		rows, err := ossRead[[]federationPeerListJSON](rootCtx, target, "federation/listPeers", nil)
+		if err != nil {
+			return HandleErrorRespectJSON("%v", err)
+		}
+		return renderFederationPeers(rows)
+	}
 	if usesProxiedServer() {
 		return HandleErrorRespectJSON("federation list-peers is not supported in proxied-server mode")
 	}
@@ -495,8 +502,11 @@ func runFederationListPeers(cmd *cobra.Command, args []string) error {
 		return HandleErrorRespectJSON("failed to list peers: %v", err)
 	}
 
+	return renderFederationPeers(formatFederationPeerListJSON(remotes))
+}
+func renderFederationPeers(remotes []federationPeerListJSON) error {
 	if jsonOutput {
-		return outputJSON(formatFederationPeerListJSON(remotes))
+		return outputJSON(remotes)
 	}
 
 	if len(remotes) == 0 {
@@ -504,7 +514,7 @@ func runFederationListPeers(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	fmt.Printf("\n%s Federation Peers:\n\n", ui.RenderAccent("🌐"))
+	fmt.Printf("\n%s Federation Peers:\n\n", ui.RenderAccent("●"))
 	for _, r := range remotes {
 		fmt.Printf("  %s  %s\n", ui.RenderAccent(r.Name), ui.RenderMuted(r.URL))
 	}

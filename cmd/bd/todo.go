@@ -128,17 +128,16 @@ func runTodoListCore(cmd *cobra.Command, _ []string) error {
 
 	ctx := rootCtx
 
-	taskType := types.TypeTask
-	filter := types.IssueFilter{
-		IssueType: &taskType,
-	}
-	if !showAll {
-		openStatus := types.StatusOpen
-		filter.Status = &openStatus
-	}
+	filter := todoFilter(showAll)
 
 	var issues []*types.Issue
-	if usesProxiedServer() {
+	if target, connected := packageTarget(); connected {
+		var err error
+		issues, err = ossTodos(ctx, target, showAll)
+		if err != nil {
+			return HandleErrorRespectJSON("%v", err)
+		}
+	} else if usesProxiedServer() {
 		var err error
 		issues, err = todoListProxied(ctx, filter)
 		if err != nil {
@@ -280,4 +279,17 @@ func todoSortIssues(issues []*types.Issue) {
 		}
 		return utils.NaturalCompareIDs(a.ID, b.ID)
 	})
+}
+
+func todoFilter(showAll bool) types.IssueFilter {
+	taskType := types.TypeTask
+	filter := types.IssueFilter{
+		IssueType: &taskType,
+	}
+	if !showAll {
+		openStatus := types.StatusOpen
+		filter.Status = &openStatus
+	}
+
+	return filter
 }

@@ -379,6 +379,12 @@ func updateIssueInTx(ctx context.Context, tx DBTX, id string, updates map[string
 		return nil, err
 	}
 
+	// Refuse native metadata edits and attempts to retype a marked row.
+	if oldIssue.IssueType == "bdp" || fmt.Sprint(updates["issue_type"]) == "bdp" {
+		if err := guardGenericRow(ctx, tx, id); err != nil {
+			return nil, err
+		}
+	}
 	// An explicit closed_at must agree with the status the update lands. The
 	// guard reads the caller's INTENT, so it runs on the merge-resolved map
 	// BEFORE the no-op filter: a closed_at that happens to equal the stored

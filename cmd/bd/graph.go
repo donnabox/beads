@@ -316,6 +316,21 @@ Returns exit code 0 if the graph is clean, 1 if issues are found.`,
 			}
 		}()
 
+		if t, ok := ossDetailTarget(); ok {
+			result, err := ossRead[graphCheckResult](rootCtx, t, "graph/check", nil)
+			if err != nil {
+				return HandleErrorRespectJSON("%v", err)
+			}
+			if result.Clean != (len(result.Cycles) == 0) || result.Summary.CycleCount != len(result.Cycles) {
+				return HandleErrorRespectJSON("inconsistent graph check result")
+			}
+			for _, cycle := range result.Cycles {
+				if len(cycle) == 0 {
+					return HandleErrorRespectJSON("empty cycle in graph check result")
+				}
+			}
+			return displayGraphCheck(result)
+		}
 		if usesProxiedServer() {
 			return runGraphCheckProxiedServer(rootCtx)
 		}
@@ -328,16 +343,16 @@ Returns exit code 0 if the graph is clean, 1 if issues are found.`,
 	},
 }
 
-func renderGraphCheck(cycles [][]*types.Issue) error {
-	type GraphCheckResult struct {
-		Clean   bool       `json:"clean"`
-		Cycles  [][]string `json:"cycles"`
-		Summary struct {
-			CycleCount int `json:"cycle_count"`
-		} `json:"summary"`
-	}
+type graphCheckResult struct {
+	Clean   bool       `json:"clean"`
+	Cycles  [][]string `json:"cycles"`
+	Summary struct {
+		CycleCount int `json:"cycle_count"`
+	} `json:"summary"`
+}
 
-	result := GraphCheckResult{Clean: true}
+func renderGraphCheck(cycles [][]*types.Issue) error {
+	result := graphCheckResult{Clean: true}
 
 	for _, cycle := range cycles {
 		ids := make([]string, len(cycle))
@@ -351,7 +366,9 @@ func renderGraphCheck(cycles [][]*types.Issue) error {
 	if len(cycles) > 0 {
 		result.Clean = false
 	}
-
+	return displayGraphCheck(result)
+}
+func displayGraphCheck(result graphCheckResult) error {
 	if jsonOutput {
 		if err := outputJSON(result); err != nil {
 			return err

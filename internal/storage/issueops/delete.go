@@ -50,6 +50,9 @@ func DeleteIssueInTx(ctx context.Context, tx *sql.Tx, id string, actor string) e
 //
 //nolint:gosec // G201: table names come from WispTableRouting (hardcoded constants)
 func DeleteIssueInTxWithResult(ctx context.Context, tx *sql.Tx, id string, actor string) (DeleteIssueResult, error) {
+	if err := guardGenericRow(ctx, tx, id); err != nil {
+		return DeleteIssueResult{}, err
+	}
 	isWisp := IsActiveWispInTx(ctx, tx, id)
 
 	var deletedIssues, deletedWisps []string
@@ -307,6 +310,12 @@ func DeleteIssuesBesideWispsInTx(ctx context.Context, tx *sql.Tx, ids, peeledWis
 //
 //nolint:gosec // G201: inClause contains only ? placeholders
 func DeleteResolvedSetInTx(ctx context.Context, tx *sql.Tx, set DeletionSet, dryRun bool, actor string) (*types.DeleteIssuesResult, error) {
+	// A single adapter mutation never authorizes a bulk or cascading delete.
+	if !dryRun && len(set.All) > 0 {
+		if err := guardGenericRow(ctx, tx, ""); err != nil {
+			return nil, err
+		}
+	}
 	result := &types.DeleteIssuesResult{}
 	if len(set.All) == 0 {
 		return result, nil

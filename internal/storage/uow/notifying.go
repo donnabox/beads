@@ -1514,3 +1514,19 @@ func (u *recordingCommentUC) AddCommentToWisp(ctx context.Context, wispID, autho
 	}
 	return comment, err
 }
+
+// ProvenanceReader forwards a read-only lookup. A provider without this
+// optional read must still report it unavailable when decorated.
+func (p *notifyingProvider) ProvenanceReader() func(context.Context, string) ([]types.ProvenanceEvent, error) {
+	return ProvenanceByRef(p.inner)
+}
+
+func (u *notifyingUOW) ReadIssueProvenance(ctx context.Context, issue, kind string) ([]types.ProvenanceEvent, error) {
+	return ProvenanceEvents(ctx, u.UnitOfWork, issue, kind)
+}
+
+// Provenance appends an event to the same transaction without changing
+// the issue or scheduling an issue-update notification.
+func (u *notifyingUOW) AppendIssueProvenance(ctx context.Context, ev types.ProvenanceEvent) (string, bool, error) {
+	return RecordIssueProvenance(ctx, u.UnitOfWork, ev)
+}

@@ -1,6 +1,7 @@
 package uow
 
 import (
+	"context"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/steveyegge/beads/internal/storage/domain"
+	"github.com/steveyegge/beads/internal/types"
 )
 
 // The structural parity guard.
@@ -307,11 +309,12 @@ func TestNotifyingProviderBuildsRolesOnItself(t *testing.T) {
 	// The accessors are the provider methods that construct a role; the
 	// non-role capabilities forward to the inner provider on purpose.
 	forwarders := map[string]bool{
-		"NewUOW":        true,
-		"Close":         true,
-		"RunNonTx":      true,
-		"SetPoolLimits": true,
-		"Unwrap":        true,
+		"ProvenanceReader": true, // read-only lookup, no mutating role or hooks
+		"NewUOW":           true,
+		"Close":            true,
+		"RunNonTx":         true,
+		"SetPoolLimits":    true,
+		"Unwrap":           true,
 		// Events-journal and versioned-history capability plumbing: activation
 		// for both binds on the inner provider's transactions, and a retention
 		// pass writes no bead. None of these build a role, so none of them can
@@ -490,4 +493,29 @@ func receiverTypeName(expr ast.Expr) string {
 		return ident.Name
 	}
 	return ""
+}
+
+type provenanceProviderProbe struct{ UnitOfWorkProvider }
+
+func (provenanceProviderProbe) ProvenanceReader() func(context.Context, string) ([]types.ProvenanceEvent, error) {
+	return func(_ context.Context, ref string) ([]types.ProvenanceEvent, error) {
+		if ref != "test-ref" {
+			return nil, context.Canceled
+		}
+		return make([]types.ProvenanceEvent, 1), nil
+	}
+}
+
+func TestNotifyingProvenance(t *testing.T) {
+	p := &notifyingProvider{inner: provenanceProviderProbe{}}
+	read := ProvenanceByRef(p)
+	if read == nil {
+		t.Fatal("lost reader")
+	}
+	if got, err := read(t.Context(), "test-ref"); err != nil || len(got) != 1 {
+		t.Fatalf("read: %v %v", got, err)
+	}
+	if ProvenanceByRef(&notifyingProvider{}) != nil {
+		t.Fatal("invented reader")
+	}
 }

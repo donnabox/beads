@@ -469,6 +469,10 @@ func (s *Server) bdpNotOffered(primitive string) http.HandlerFunc {
 // pattern can match it; the action is read off the raw path, right of its
 // last fence (core.lumen#PathString).
 func (s *Server) bdpUnrouted(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.GenericReads != nil && r.Method == http.MethodGet && !strings.Contains(r.URL.Path, "/-/") && !strings.Contains(strings.ToLower(r.URL.EscapedPath()), "%2f") {
+		s.bdpCoreShow(w, r, nil)
+		return
+	}
 	if r.Method == http.MethodGet && bdpFencedAction(r.URL.EscapedPath()) == "revisions" {
 		requestInfo(r.Context()).op = "bdpRevisions"
 		if bdpCatalog().Pack == "core" {

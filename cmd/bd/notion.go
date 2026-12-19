@@ -237,6 +237,9 @@ func maskNotionAuth(auth *notion.ResolvedAuth) string {
 }
 
 func runNotionStatus(cmd *cobra.Command, _ []string) error {
+	if t, ok := ossDetailTarget(); ok {
+		return runOSSTrackerRead(cmd, t, "notion/status")
+	}
 	if usesProxiedServer() {
 		return HandleErrorRespectJSON("notion status is not supported in proxied-server mode")
 	}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -722,6 +723,586 @@ func TestLiveReferenceStream(t *testing.T) {
 			tree.SetArgs(argv)
 			if err := tree.Execute(); err != nil || calls != 1 {
 				t.Fatalf("calls=%d err=%v", calls, err)
+			}
+		}
+	}
+}
+
+// Operation body and CLI metadata from BDP 63d16070, with a disposable
+// Model envelope. Its installed address has no relationship to the CLI.
+func TestOSSProvenanceProjection(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_BEADS_OSS", "1")
+	cat, err := bdpcatalog.OSSPilot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	op := cat.Op("beads-oss/provenance/byRef")
+	raw := op.Member
+	for _, bad := range [][]byte{
+		bytes.ReplaceAll(raw, []byte(op.Revision), []byte("wrong-revision")),
+		bytes.Replace(raw, []byte(`"safe": true`), []byte(`"safe": false`), 1),
+		bytes.Replace(raw, []byte(`"required": true`), []byte(`"required": false`), 1),
+	} {
+		if _, _, err := installedOSS(bad); err == nil {
+			t.Fatal("accepted incompatible provenance declaration")
+		}
+	}
+	const ref = "work/0003:branch@a"
+	for _, tc := range []struct {
+		name      string
+		qualified bool
+		args      []string
+	}{
+		{"reflected", false, []string{"provenance", "by-ref", ref}},
+		{"package", true, []string{"beads-oss", "provenance", "byRef", ref}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows, err := operationDeclarations([]json.RawMessage{raw}, tc.qualified)
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			tree, err := buildLiveTree(rows, func(route string, args []wire.CallArgument, safe bool) (*wire.CallResult, error) {
+				calls++
+				if !safe || route != "beads-oss/provenance/byRef" || !reflect.DeepEqual(args, []wire.CallArgument{{Name: "ref", Value: ref}}) {
+					t.Fatalf("route %q safe %v args %#v", route, safe, args)
+				}
+				for _, r := range rows {
+					if r.route == route && r.installedID == "actions/42" {
+						return &wire.CallResult{Kind: "success", Outcome: json.RawMessage(`{"kind":"success","value":[]}`)}, nil
+					}
+				}
+				return nil, fmt.Errorf("missing installed address for %s", route)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			tree.SetOut(new(bytes.Buffer))
+			tree.SetArgs(tc.args)
+			if err := tree.Execute(); err != nil || calls != 1 {
+				t.Fatalf("err=%v calls=%d", err, calls)
+			}
+		})
+	}
+}
+
+func TestOSSProvenanceLogProjection(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_BEADS_OSS", "1")
+	cat, err := bdpcatalog.OSSPilot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const name = "beads-oss/provenance/log"
+	for _, qualified := range []bool{false, true} {
+		rows, err := operationDeclarations([]json.RawMessage{cat.Op(name).Member}, qualified)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 2 || rows[0].MemberName != "bd" || rows[0].installedID != "" || rows[1].route != name || rows[1].installedID != "actions/43" {
+			t.Fatal("missing log binding")
+		}
+		calls := 0
+		tree, err := buildLiveTree(rows, func(route string, args []wire.CallArgument, safe bool) (*wire.CallResult, error) {
+			calls++
+			want := []wire.CallArgument{{Name: "issue", Value: "abc"}, {Name: "kind", Value: "commit"}}
+			if !safe || route != name || !reflect.DeepEqual(args, want) {
+				t.Fatalf("%q %v %#v", route, safe, args)
+			}
+			return &wire.CallResult{Kind: "success", Outcome: json.RawMessage(`{"kind":"success","value":[]}`)}, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		args := []string{"provenance", "log", "abc", "--kind", "commit"}
+		if qualified {
+			args = append([]string{"beads-oss"}, args...)
+		}
+		tree.SetOut(new(bytes.Buffer))
+		tree.SetArgs(args)
+		if err := tree.Execute(); err != nil || calls != 1 {
+			t.Fatalf("err=%v calls=%d", err, calls)
+		}
+	}
+}
+
+type adapterConfig string
+
+func (c adapterConfig) GetConfig(context.Context, string) (string, error) { return string(c), nil }
+
+func TestGenericOwnerFence(t *testing.T) {
+	for _, dir := range []string{"", "path"} {
+		t.Setenv(genericSnapshotEnv, dir)
+		for _, serving := range []bool{false, true} {
+			if err := checkGenericOwner(t.Context(), adapterConfig(""), serving); err != nil {
+				t.Fatal(err)
+			}
+			err := checkGenericOwner(t.Context(), adapterConfig("generic-v1:pin"), serving)
+			if (err == nil) != (serving && dir != "") {
+				t.Fatalf("serve %v, snapshot %q: %v", serving, dir, err)
+			}
+		}
+	}
+}
+
+func TestOSSQueueProjection(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_BEADS_OSS", "1")
+	cat, err := bdpcatalog.OSSPilot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		member, id string
+		words      []string
+		expected   []wire.CallArgument
+	}{
+		{"human/list", "actions/44", []string{"human", "list", "--status", "open,closed"}, []wire.CallArgument{{Name: "status", Value: "open,closed"}}},
+		{"human/stats", "actions/45", []string{"human", "stats"}, nil},
+		{"todo/list", "actions/46", []string{"todo", "list", "--all"}, []wire.CallArgument{{Name: "all", Value: true}}},
+		{"todo/list", "actions/46", []string{"todo", "list", "--all=false"}, []wire.CallArgument{{Name: "all", Value: false}}},
+	} {
+		for _, qualified := range []bool{false, true} {
+			name := "beads-oss/" + tc.member
+			rows, err := operationDeclarations([]json.RawMessage{cat.Op(name).Member}, qualified)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rows) != 2 || rows[0].MemberName != "bd" || rows[0].installedID != "" || rows[1].route != name || rows[1].installedID != tc.id {
+				t.Fatalf("missing binding for %s", name)
+			}
+			calls := 0
+			tree, err := buildLiveTree(rows, func(route string, args []wire.CallArgument, safe bool) (*wire.CallResult, error) {
+				calls++
+				if !safe || route != name || len(args) != len(tc.expected) || len(args) > 0 && !reflect.DeepEqual(args, tc.expected) {
+					t.Fatalf("%q %v %#v", route, safe, args)
+				}
+				result := json.RawMessage(`{"kind":"success","value":[]}`)
+				if tc.member == "human/stats" {
+					result = json.RawMessage(`{"kind":"success","value":{"total":0,"pending":0,"dismissed":0,"responded":0}}`)
+				}
+				return &wire.CallResult{Kind: "success", Outcome: result}, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			args := tc.words
+			if qualified {
+				args = append([]string{"beads-oss"}, args...)
+			}
+			tree.SetOut(new(bytes.Buffer))
+			tree.SetArgs(args)
+			if err := tree.Execute(); err != nil || calls != 1 {
+				t.Fatalf("err=%v calls=%d", err, calls)
+			}
+		}
+	}
+}
+
+func TestOSSDetailProjection(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_BEADS_OSS", "1")
+	cat, err := bdpcatalog.OSSPilot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw []json.RawMessage
+	for _, op := range cat.Ops() {
+		raw = append(raw, op.Member)
+	}
+	for _, tc := range []struct {
+		member, id string
+		words      []string
+		expected   []wire.CallArgument
+		result     string
+	}{
+		{"graph/check", "actions/47", []string{"graph", "check"}, nil, `{"clean":true,"cycles":null,"summary":{"cycle_count":0}}`},
+		{"state/list", "actions/48", []string{"state", "list", "abc"}, []wire.CallArgument{{Name: "issueId", Value: "abc"}}, `{"issue_id":"bd-abc","states":{}}`},
+		{"statuses", "actions/49", []string{"statuses"}, nil, `{"built_in_statuses":[]}`},
+	} {
+		for _, qualified := range []bool{false, true} {
+			name := "beads-oss/" + tc.member
+			rows, err := operationDeclarations(raw, qualified)
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, row := range rows {
+				if row.route == name && row.installedID == tc.id {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("missing binding for %s", name)
+			}
+			calls := 0
+			tree, err := buildLiveTree(rows, func(route string, args []wire.CallArgument, safe bool) (*wire.CallResult, error) {
+				calls++
+				if !safe || route != name || len(args) != len(tc.expected) || len(args) > 0 && !reflect.DeepEqual(args, tc.expected) {
+					t.Fatalf("%q %v %#v", route, safe, args)
+				}
+				return &wire.CallResult{Kind: "success", Outcome: json.RawMessage(`{"kind":"success","value":` + tc.result + "}")}, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			args := tc.words
+			if qualified {
+				args = append([]string{"beads-oss"}, args...)
+			}
+			tree.SetOut(new(bytes.Buffer))
+			tree.SetArgs(args)
+			if err := tree.Execute(); err != nil || calls != 1 {
+				t.Fatalf("err=%v calls=%d", err, calls)
+			}
+		}
+	}
+}
+
+func TestOSSWorkflowProjection(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_BEADS_OSS", "1")
+	cat, err := bdpcatalog.OSSPilot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw []json.RawMessage
+	for _, op := range cat.Ops() {
+		raw = append(raw, op.Member)
+	}
+	for _, tc := range []struct {
+		member, id string
+		words      []string
+		expected   []wire.CallArgument
+		result     string
+	}{
+
+		{"swarm/list", "actions/55", []string{"swarm", "list"}, nil, `{"swarms":[]}`},
+		{"swarm/status", "actions/56", []string{"swarm", "status", "bd-e"}, []wire.CallArgument{{Name: "epicOrSwarmId", Value: "bd-e"}}, `{"epic_id":"bd-e","epic_title":"Work","total_issues":0,"completed":[],"active":[],"ready":[],"blocked":[],"progress_percent":0,"active_count":0,"ready_count":0,"blocked_count":0}`},
+		{"swarm/validate", "actions/57", []string{"swarm", "validate", "bd-e"}, []wire.CallArgument{{Name: "epicId", Value: "bd-e"}}, `{"epic_id":"bd-e","epic_title":"Work","total_issues":0,"closed_issues":0,"ready_fronts":null,"max_parallelism":0,"estimated_sessions":0,"warnings":["Epic has no children"],"errors":null,"swarmable":false}`},
+		{"mergeSlot/check", "actions/50", []string{"merge-slot", "check"}, nil, `{"id":"bd-merge-slot","available":true,"waiters":null,"holder":null}`},
+		{"gate/show", "actions/51", []string{"gate", "show", "bd-4"}, []wire.CallArgument{{Name: "gateId", Value: "bd-4"}}, `{"id":"bd-4","title":"Gate","status":"open","issue_type":"gate"}`},
+		{"mol/lastActivity", "actions/52", []string{"mol", "last-activity", "bd-1"}, []wire.CallArgument{{Name: "moleculeId", Value: "bd-1"}}, `{"molecule_id":"bd-1","last_activity":"2026-01-01T00:00:00Z","source":"molecule_updated"}`},
+		{"mol/stale", "actions/53", []string{"mol", "stale", "--blocking"}, []wire.CallArgument{{Name: "blocking", Value: true}}, `{"total_count":0,"blocking_count":0,"stale_molecules":[]}`},
+		{"mol/wisp/list", "actions/54", []string{"mol", "wisp", "list", "--type=task"}, []wire.CallArgument{{Name: "type", Value: "task"}}, `{"wisps":[],"count":0}`},
+	} {
+		for _, qualified := range []bool{false, true} {
+			name := "beads-oss/" + tc.member
+			rows, err := operationDeclarations(raw, qualified)
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, row := range rows {
+				if row.route == name && row.installedID == tc.id {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("missing binding for %s", name)
+			}
+			calls := 0
+			tree, err := buildLiveTree(rows, func(route string, args []wire.CallArgument, safe bool) (*wire.CallResult, error) {
+				calls++
+				if !safe || route != name || len(args) != len(tc.expected) || len(args) > 0 && !reflect.DeepEqual(args, tc.expected) {
+					t.Fatalf("%q %v %#v", route, safe, args)
+				}
+				return &wire.CallResult{Kind: "success", Outcome: json.RawMessage(`{"kind":"success","value":` + tc.result + "}")}, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			args := tc.words
+			if qualified {
+				args = append(strings.Split(name, "/"), args[len(strings.Split(tc.member, "/")):]...)
+			}
+			tree.SetOut(new(bytes.Buffer))
+			tree.SetArgs(args)
+			if err := tree.Execute(); err != nil || calls != 1 {
+				t.Fatalf("err=%v calls=%d", err, calls)
+			}
+		}
+	}
+}
+
+func TestOSSRecordProjection(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_BEADS_OSS", "1")
+	cat, err := bdpcatalog.OSSPilot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	op := cat.Op("beads-oss/provenance/record")
+	if op == nil || op.Safe || op.Idempotent || op.InstalledID != "actions/58" {
+		t.Fatal("record must be an installed unsafe operation")
+	}
+	for _, bad := range []string{`"safe": true`, `"safe": false,"pure": true`, `"missing": false`} {
+		if _, _, err := installedOSS(bytes.Replace(op.Member, []byte(`"safe": false`), []byte(bad), 1)); err == nil {
+			t.Fatal("accepted unsafe override", bad)
+		}
+	}
+	for _, qualified := range []bool{false, true} {
+		rows, err := operationDeclarations([]json.RawMessage{op.Member}, qualified)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, ro := range []bool{true, false} {
+			calls := 0
+			tree, err := buildLiveTree(rows, func(member string, args []wire.CallArgument, safe bool) (*wire.CallResult, error) {
+				calls++
+				if safe || member != op.Path {
+					t.Fatal(member, safe)
+				}
+				got := map[string]any{}
+				for _, a := range args {
+					got[a.Name] = a.Value
+				}
+				want := map[string]any{"issue": "a", "kind": "commit", "source": "git", "ref": "test", "refKind": "branch", "payload": "details", "actor": "person", "at": "2026-12-18T12:00:00Z"}
+				if len(args) != len(want) || !reflect.DeepEqual(got, want) {
+					t.Fatalf("got %#v want %#v", got, want)
+				}
+				return &wire.CallResult{Kind: "success", Outcome: json.RawMessage(`{"kind":"success","value":{"id":"event","issue_id":"bd-a","inserted":true,"kind":"commit"}}`)}, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			flag := "--ref-kind"
+			argv := []string{"provenance", "record", "--issue", "a", "--source", "git", "--kind", "commit", "--ref", "test", flag, "branch", "--actor", "person", "--payload", "details", "--at", "2026-12-18T12:00:00Z"}
+			if qualified {
+				argv = append([]string{"beads-oss"}, argv...)
+			}
+			if ro {
+				argv = append(argv, "--readonly")
+			}
+			tree.SetOut(new(bytes.Buffer))
+			tree.SetArgs(argv)
+			err = tree.Execute()
+			if ro && (err == nil || calls != 0) || !ro && (err != nil || calls != 1) {
+				t.Fatalf("readonly %v calls %d err %v", ro, calls, err)
+			}
+		}
+	}
+}
+
+func TestOSSBooleanHints(t *testing.T) {
+	cat, err := bdpcatalog.OSSPilot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range cat.Ops() {
+		if !strings.HasPrefix(op.Path, "beads-oss/") {
+			continue
+		}
+		for _, p := range op.Params {
+			if p.Type != "bool" {
+				continue
+			}
+			var hint struct{ Lumen struct{ Type string } }
+			if json.Unmarshal(p.Metadata, &hint) != nil || hint.Lumen.Type != "bool" {
+				t.Fatalf("%s.%s needs a bool CLI kind", op.Path, p.Name)
+			}
+		}
+	}
+}
+
+func TestOSSVersionProjection(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_BEADS_OSS", "1")
+	cat, err := bdpcatalog.OSSPilot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw []json.RawMessage
+	for _, op := range cat.Ops() {
+		raw = append(raw, op.Member)
+	}
+	for _, tc := range []struct {
+		member, id string
+		words      []string
+		expected   []wire.CallArgument
+		result     string
+	}{
+		{"info", "actions/302", []string{"info", "--schema"}, []wire.CallArgument{{Name: "schema", Value: true}}, `{"mode":"direct"}`},
+		{"vc/status", "actions/300", []string{"vc", "status"}, nil, `{"branch":"main","commit":"abc12345"}`},
+		{"diff", "actions/301", []string{"diff", "feature/test", "HEAD"}, []wire.CallArgument{{Name: "fromRef", Value: "feature/test"}, {Name: "toRef", Value: "HEAD"}}, `[]`},
+	} {
+		for _, qualified := range []bool{false, true} {
+			name := "beads-oss/" + tc.member
+			rows, err := operationDeclarations(raw, qualified)
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, row := range rows {
+				if row.route == name && row.installedID == tc.id {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("missing binding for %s", name)
+			}
+			calls := 0
+			tree, err := buildLiveTree(rows, func(route string, args []wire.CallArgument, safe bool) (*wire.CallResult, error) {
+				calls++
+				if !safe || route != name || len(args) != len(tc.expected) || len(args) > 0 && !reflect.DeepEqual(args, tc.expected) {
+					t.Fatalf("%q %v %#v", route, safe, args)
+				}
+				return &wire.CallResult{Kind: "success", Outcome: json.RawMessage(`{"kind":"success","value":` + tc.result + "}")}, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			args := tc.words
+			if qualified {
+				args = append([]string{"beads-oss"}, args...)
+			}
+			tree.SetOut(new(bytes.Buffer))
+			tree.SetArgs(args)
+			if err := tree.Execute(); err != nil || calls != 1 {
+				t.Fatalf("err=%v calls=%d", err, calls)
+			}
+		}
+	}
+}
+
+func TestOSSGateMoleculeProjection(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_BEADS_OSS", "1")
+	cat, err := bdpcatalog.OSSPilot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		member, id string
+		words      []string
+		expected   []wire.CallArgument
+		safe       bool
+		value      string
+	}{
+		{"gate/resolve", "actions/100", []string{"gate", "resolve", "demo-g", "--reason", "ok"}, []wire.CallArgument{{Name: "gateId", Value: "demo-g"}, {Name: "reason", Value: "ok"}}, false, "null"},
+		{"mol/show", "actions/101", []string{"mol", "show", "demo-e", "--parallel"}, []wire.CallArgument{{Name: "moleculeId", Value: "demo-e"}, {Name: "parallel", Value: true}}, true, `{"root":{"id":"demo-e"},"issues":[]}`},
+	} {
+		op := cat.Op("beads-oss/" + tc.member)
+		if op == nil || op.InstalledID != tc.id {
+			t.Fatal(tc.member)
+		}
+		for _, qualified := range []bool{true, false} {
+			rows, err := operationDeclarations([]json.RawMessage{op.Member}, qualified)
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			tree, err := buildLiveTree(rows, func(name string, args []wire.CallArgument, safe bool) (*wire.CallResult, error) {
+				calls++
+				if safe != tc.safe || name != op.Path || !reflect.DeepEqual(args, tc.expected) {
+					t.Fatal(name, args, safe)
+				}
+				return &wire.CallResult{Kind: "success", Outcome: json.RawMessage(`{"kind":"success","value":` + tc.value + "}")}, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			argv := tc.words
+			if qualified {
+				argv = append([]string{"beads-oss"}, argv...)
+			}
+			tree.SetOut(new(bytes.Buffer))
+			tree.SetArgs(argv)
+			if err := tree.Execute(); err != nil || calls != 1 {
+				t.Fatal(tc.member, calls, err)
+			}
+		}
+	}
+}
+
+func TestOSSWorkflowLabelProjection(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_BEADS_OSS", "1")
+	cat, err := bdpcatalog.OSSPilot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		member, id string
+		words      []string
+		expected   []wire.CallArgument
+		safe       bool
+		value      string
+	}{
+
+		{"label/propagate", "actions/102", []string{"label", "propagate", "p", "green"}, []wire.CallArgument{{Name: "parentId", Value: "p"}, {Name: "label", Value: "green"}}, false, "[]"},
+		{"label/rename", "actions/103", []string{"label", "rename", "old", "new", "--dry-run"}, []wire.CallArgument{{Name: "oldLabel", Value: "old"}, {Name: "newLabel", Value: "new"}, {Name: "dryRun", Value: true}}, false, `{"old_label":"old","new_label":"new","count":0,"issues":[],"merged":0,"dry_run":true}`},
+	} {
+		op := cat.Op("beads-oss/" + tc.member)
+		if op == nil || op.InstalledID != tc.id {
+			t.Fatal(tc.member)
+		}
+		for _, qualified := range []bool{true, false} {
+			rows, err := operationDeclarations([]json.RawMessage{op.Member}, qualified)
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			tree, err := buildLiveTree(rows, func(name string, args []wire.CallArgument, safe bool) (*wire.CallResult, error) {
+				calls++
+				if safe != tc.safe || name != op.Path || len(args) != len(tc.expected) || len(args) > 0 && !reflect.DeepEqual(args, tc.expected) {
+					t.Fatal(name, args, safe)
+				}
+				return &wire.CallResult{Kind: "success", Outcome: json.RawMessage(`{"kind":"success","value":` + tc.value + "}")}, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			argv := tc.words
+			if qualified {
+				argv = append(strings.Split(op.Path, "/"), argv[len(strings.Fields(op.CLI)):]...)
+			}
+			tree.SetOut(new(bytes.Buffer))
+			tree.SetArgs(argv)
+			if err := tree.Execute(); err != nil || calls != 1 {
+				t.Fatal(tc.member, calls, err)
+			}
+		}
+	}
+}
+
+func TestOSSHumanAnswersProjection(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_BEADS_OSS", "1")
+	cat, err := bdpcatalog.OSSPilot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		member, id string
+		words      []string
+		expected   []wire.CallArgument
+		safe       bool
+		value      string
+	}{
+
+		{"human/respond", "actions/105", []string{"human", "respond", "id", "--response", "answer"}, []wire.CallArgument{{Name: "issueId", Value: "id"}, {Name: "response", Value: "answer"}}, false, "null"},
+		{"human/dismiss", "actions/104", []string{"human", "dismiss", "id", "--reason", "ready"}, []wire.CallArgument{{Name: "issueId", Value: "id"}, {Name: "reason", Value: "ready"}}, false, "null"},
+	} {
+		op := cat.Op("beads-oss/" + tc.member)
+		if op == nil || op.InstalledID != tc.id {
+			t.Fatal(tc.member)
+		}
+		for _, qualified := range []bool{true, false} {
+			rows, err := operationDeclarations([]json.RawMessage{op.Member}, qualified)
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			tree, err := buildLiveTree(rows, func(name string, args []wire.CallArgument, safe bool) (*wire.CallResult, error) {
+				calls++
+				if safe != tc.safe || name != op.Path || len(args) != len(tc.expected) || len(args) > 0 && !reflect.DeepEqual(args, tc.expected) {
+					t.Fatal(name, args, safe)
+				}
+				return &wire.CallResult{Kind: "success", Outcome: json.RawMessage(`{"kind":"success","value":` + tc.value + "}")}, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			argv := tc.words
+			if qualified {
+				argv = append(strings.Split(op.Path, "/"), argv[len(strings.Fields(op.CLI)):]...)
+			}
+			tree.SetOut(new(bytes.Buffer))
+			tree.SetArgs(argv)
+			if err := tree.Execute(); err != nil || calls != 1 {
+				t.Fatal(tc.member, calls, err)
 			}
 		}
 	}

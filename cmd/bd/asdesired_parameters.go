@@ -683,11 +683,38 @@ func buildLiveTree(members []liveMember, invoke liveInvoke) (*cobra.Command, err
 // Resolve scalars, references and arrays from the inline JSON Schema.
 // Structured parameters accept JSON. The server enforces the full schema.
 type liveSchema struct {
-	AnyOf []struct{ Const json.RawMessage } `json:"anyOf"`
-	Type  string
-	Ref   string                 `json:"$ref"`
-	Defs  map[string]*liveSchema `json:"$defs"`
-	Items *liveSchema
+	Const  json.RawMessage
+	Format string
+	AnyOf  []liveSchema `json:"anyOf"`
+	Type   string
+	Ref    string                 `json:"$ref"`
+	Defs   map[string]*liveSchema `json:"$defs"`
+	Items  *liveSchema
+}
+
+// nullableURI recognizes the Model URI-or-null shape without treating an
+// older object reference or an arbitrary union as a string.
+func nullableURI(options []liveSchema, defs map[string]*liveSchema) bool {
+	if len(options) != 2 {
+		return false
+	}
+	uri, other := &options[0], &options[1]
+	if uri.Type == "null" {
+		uri, other = other, uri
+	}
+	if other.Type != "null" {
+		return false
+	}
+	for n := 0; uri != nil && n <= len(defs); n++ {
+		if uri.Ref == "" {
+			return uri.Type == "string" && uri.Format == "uri"
+		}
+		if !strings.HasPrefix(uri.Ref, "#/$defs/") {
+			return false
+		}
+		uri = defs[strings.TrimPrefix(uri.Ref, "#/$defs/")]
+	}
+	return false
 }
 
 func liveKind(s *liveSchema, defs map[string]*liveSchema) string {
@@ -697,6 +724,9 @@ func liveKind(s *liveSchema, defs map[string]*liveSchema) string {
 		}
 		if s.Ref == "" {
 			if s.Type == "" && len(s.AnyOf) > 0 {
+				if nullableURI(s.AnyOf, defs) {
+					return "uri"
+				}
 				for _, option := range s.AnyOf {
 					if len(option.Const) == 0 || option.Const[0] != '"' {
 						return ""
@@ -716,6 +746,11 @@ func liveKind(s *liveSchema, defs map[string]*liveSchema) string {
 
 func liveValue(kind, value string) (any, error) {
 	switch kind {
+	case "uri":
+		if strings.TrimSpace(value) == "null" {
+			return json.RawMessage("null"), nil
+		}
+		fallthrough
 	case "choice":
 		// Preserve the prior explicit JSON string spelling as well.
 		if strings.HasPrefix(strings.TrimSpace(value), `"`) {
@@ -1096,8 +1131,17 @@ func operationDeclarations(raw []json.RawMessage, qualified bool) ([]liveMember,
 			}
 			a := identity.Body.PackageAuthority
 			switch a.ID {
+			case bdpcatalog.OSSAuthority:
+				if os.Getenv("BD_EXPERIMENTAL_BEADS_OSS") == "1" {
+					route, _, err = installedOSS(data)
+					if err != nil {
+						return nil, err
+					}
+				} else if !ok {
+					route = id
+				}
 			case "https://pkg.gastownhall.dev/core", "https://pkg.gastownhall.dev/stdlib":
-				if a.Scope != "uri" || a.Rev != bdpcatalog.CoreAuthorityRevision {
+				if a.Scope != "uri" || (a.Rev != bdpcatalog.CoreAuthorityRevision && !(a.ID == bdpcatalog.CoreAuthorityID && a.Rev == bdpcatalog.GenericCoreRevision)) {
 					return nil, fmt.Errorf("unverified package authority for %s", id)
 				}
 				route = strings.TrimPrefix(a.ID, "https://pkg.gastownhall.dev/") + "/" + bead.Body.MemberName

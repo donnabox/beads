@@ -2,12 +2,16 @@ package uow
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/cenkalti/backoff/v4"
 
+	"github.com/steveyegge/beads/internal/storage"
 	"github.com/steveyegge/beads/internal/storage/domain/db"
 	"github.com/steveyegge/beads/internal/storage/issueops"
+	"github.com/steveyegge/beads/internal/storage/versioncontrolops"
+	"github.com/steveyegge/beads/internal/types"
 	publicops "github.com/steveyegge/beads/issueops"
 )
 
@@ -335,4 +339,162 @@ func RunTxRead[T any](ctx context.Context, p UnitOfWorkProvider, work TxReadFunc
 	defer closeAttempt(ctx, uw)
 
 	return work(ctx, uw)
+}
+
+// ProvenanceByRef returns nil when a provider does not expose the read.
+func ProvenanceByRef(p UnitOfWorkProvider) func(context.Context, string) ([]types.ProvenanceEvent, error) {
+	if src, ok := p.(interface {
+		ProvenanceReader() func(context.Context, string) ([]types.ProvenanceEvent, error)
+	}); ok {
+		return src.ProvenanceReader()
+	}
+	return nil
+}
+
+func (p *doltSQLProvider) ProvenanceReader() func(context.Context, string) ([]types.ProvenanceEvent, error) {
+	return func(ctx context.Context, ref string) ([]types.ProvenanceEvent, error) {
+		tx, err := p.BeginTx(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer tx.RollbackUnlessCommitted(context.WithoutCancel(ctx))
+		return issueops.GetProvenanceByRefInTx(ctx, tx.Runner(), ref)
+	}
+}
+
+// ProvenanceEvents reads on the transaction used to resolve the issue ID.
+func ProvenanceEvents(ctx context.Context, uw UnitOfWork, issue, kind string) ([]types.ProvenanceEvent, error) {
+	reader, ok := uw.(interface {
+		ReadIssueProvenance(context.Context, string, string) ([]types.ProvenanceEvent, error)
+	})
+	if !ok {
+		return nil, fmt.Errorf("provenance reader unavailable")
+	}
+	return reader.ReadIssueProvenance(ctx, issue, kind)
+}
+func (u *baseUOW) ReadIssueProvenance(ctx context.Context, issue, kind string) ([]types.ProvenanceEvent, error) {
+	return issueops.GetProvenanceEventsInTx(ctx, u.tx.Runner(), issue, kind)
+}
+
+// RecordIssueProvenance appends an event in the transaction used to resolve
+// its issue. A provider without the write capability must refuse the call.
+func RecordIssueProvenance(ctx context.Context, uw UnitOfWork, ev types.ProvenanceEvent) (string, bool, error) {
+	writer, ok := uw.(interface {
+		AppendIssueProvenance(context.Context, types.ProvenanceEvent) (string, bool, error)
+	})
+	if !ok {
+		return "", false, fmt.Errorf("provenance writer unavailable")
+	}
+	return writer.AppendIssueProvenance(ctx, ev)
+}
+
+func (u *baseUOW) AppendIssueProvenance(ctx context.Context, ev types.ProvenanceEvent) (string, bool, error) {
+	return issueops.RecordProvenanceEventInTx(ctx, u.tx.Runner(), ev)
+}
+
+// VersionReader exposes only version metadata and issue changes on the selected transaction.
+type VersionReader interface {
+	VersionStatus(context.Context) (VersionStatus, error)
+	Diff(context.Context, string, string) ([]*storage.DiffEntry, error)
+}
+
+type VersionStatus struct {
+	Branch string `json:"branch"`
+	Commit string `json:"commit"`
+}
+
+func ReadVersion(uw UnitOfWork) (VersionReader, error) {
+	reader, ok := uw.(VersionReader)
+	if !ok {
+		return nil, fmt.Errorf("version reader unavailable")
+	}
+	return reader, nil
+}
+
+func (u *baseUOW) VersionStatus(ctx context.Context) (VersionStatus, error) {
+	runner := u.tx.Runner()
+	branch, err := versioncontrolops.CurrentBranch(ctx, runner)
+	if err != nil {
+		return VersionStatus{}, err
+	}
+	commit, err := versioncontrolops.CurrentCommit(ctx, runner)
+	if err != nil {
+		return VersionStatus{}, err
+	}
+	return VersionStatus{Branch: branch, Commit: commit}, nil
+}
+
+func (u *baseUOW) Diff(ctx context.Context, from, to string) ([]*storage.DiffEntry, error) {
+	return issueops.DiffInTx(ctx, u.tx.Runner(), from, to)
+}
+
+// ValidateDiffRef applies the same literal restrictions as DiffInTx.
+func ValidateDiffRef(ref string) error { return issueops.ValidateRef(ref) }
+
+// WithRestrictedIssueDiff applies the OSS pilot restriction on both store paths.
+func WithRestrictedIssueDiff(ctx context.Context) context.Context {
+	return issueops.WithRestrictedIssueDiff(ctx)
+}
+
+// ConflictSnapshot keeps the issue rows and merge state on one reader.
+type ConflictSnapshot struct {
+	Tables   []storage.Conflict
+	Rows     []storage.ConflictRow
+	Blockers storage.MergeBlockers
+}
+
+type conflictReader interface {
+	GetConflicts(context.Context) ([]storage.Conflict, error)
+	GetConflictRows(context.Context, string) ([]storage.ConflictRow, error)
+	GetMergeBlockers(context.Context) (storage.MergeBlockers, error)
+}
+
+func InspectConflicts(ctx context.Context, r conflictReader, summary bool) (ConflictSnapshot, error) {
+	var out ConflictSnapshot
+	tables, err := r.GetConflicts(ctx)
+	if err != nil {
+		return ConflictSnapshot{}, err
+	}
+	out.Tables = tables
+	for _, t := range tables {
+		if t.Field != "issues" {
+			continue
+		}
+		out.Rows, err = r.GetConflictRows(ctx, "issues")
+		if err != nil {
+			return ConflictSnapshot{}, err
+		}
+	}
+	if summary {
+		out.Blockers, err = r.GetMergeBlockers(ctx)
+		if err != nil {
+			return ConflictSnapshot{}, err
+		}
+	}
+	return out, nil
+}
+
+func ReadConflicts(ctx context.Context, uw UnitOfWork, summary bool) (ConflictSnapshot, error) {
+	reader, ok := uw.(interface {
+		IssueConflicts(context.Context, bool) (ConflictSnapshot, error)
+	})
+	if !ok {
+		return ConflictSnapshot{}, fmt.Errorf("missing conflict reader")
+	}
+	return reader.IssueConflicts(ctx, summary)
+}
+
+type conflictTx struct{ runner db.Runner }
+
+func (r conflictTx) GetConflicts(ctx context.Context) ([]storage.Conflict, error) {
+	return versioncontrolops.GetConflicts(ctx, r.runner)
+}
+func (r conflictTx) GetConflictRows(ctx context.Context, table string) ([]storage.ConflictRow, error) {
+	return versioncontrolops.GetConflictRows(ctx, r.runner, table)
+}
+func (r conflictTx) GetMergeBlockers(ctx context.Context) (storage.MergeBlockers, error) {
+	return versioncontrolops.GetMergeBlockers(ctx, r.runner)
+}
+func (u *baseUOW) IssueConflicts(ctx context.Context, summary bool) (ConflictSnapshot, error) {
+	return InspectConflicts(ctx, conflictTx{runner: u.tx.Runner()}, summary)
 }

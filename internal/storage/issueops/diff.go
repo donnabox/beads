@@ -2,18 +2,25 @@ package issueops
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 
 	"github.com/steveyegge/beads/internal/storage"
 	"github.com/steveyegge/beads/internal/types"
 )
 
+type restrictedIssueDiffKey struct{}
+
+// WithRestrictedIssueDiff prevents historical comparisons from disclosing
+// generic rows when serving the experimental OSS package.
+func WithRestrictedIssueDiff(ctx context.Context) context.Context {
+	return context.WithValue(ctx, restrictedIssueDiffKey{}, true)
+}
+
 // DiffInTx returns changes between two commits or branches by querying
 // Dolt's dolt_diff() table function.
 //
 // nolint:gosec // G201: refs are validated by ValidateRef() - dolt_diff requires literal refs
-func DiffInTx(ctx context.Context, tx *sql.Tx, fromRef, toRef string) ([]*storage.DiffEntry, error) {
+func DiffInTx(ctx context.Context, tx DBTX, fromRef, toRef string) ([]*storage.DiffEntry, error) {
 	if err := ValidateRef(fromRef); err != nil {
 		return nil, fmt.Errorf("invalid fromRef: %w", err)
 	}
@@ -29,7 +36,8 @@ func DiffInTx(ctx context.Context, tx *sql.Tx, fromRef, toRef string) ([]*storag
 			from_title, to_title,
 			from_description, to_description,
 			from_status, to_status,
-			from_priority, to_priority
+			from_priority, to_priority,
+			from_issue_type, to_issue_type
 		FROM dolt_diff('%s', '%s', 'issues')
 	`, fromRef, toRef)
 
@@ -39,20 +47,27 @@ func DiffInTx(ctx context.Context, tx *sql.Tx, fromRef, toRef string) ([]*storag
 	}
 	defer rows.Close()
 
+	restrict, _ := ctx.Value(restrictedIssueDiffKey{}).(bool)
 	var entries []*storage.DiffEntry
 	for rows.Next() {
 		var fromID, toID, diffType string
 		var fromTitle, toTitle, fromDesc, toDesc, fromStatus, toStatus *string
 		var fromPriority, toPriority *int
+		var fromType, toType *string
 
 		if err := rows.Scan(&fromID, &toID, &diffType,
 			&fromTitle, &toTitle,
 			&fromDesc, &toDesc,
 			&fromStatus, &toStatus,
-			&fromPriority, &toPriority); err != nil {
+			&fromPriority, &toPriority, &fromType, &toType); err != nil {
 			return nil, fmt.Errorf("failed to scan diff: %w", err)
 		}
 
+		// A native workspace can still address a historical branch containing
+		// private generic rows. Reject the entire diff before exposing either side.
+		if restrict && (fromType != nil && *fromType == "bdp" || toType != nil && *toType == "bdp") {
+			return nil, fmt.Errorf("diff contains reserved rows")
+		}
 		entry := &storage.DiffEntry{
 			DiffType: diffType,
 		}

@@ -125,6 +125,30 @@ func TestBDPClassGate(t *testing.T) {
 	bdpNativeTarget = func() (httpclient.Target, bool) { return target, native }
 
 	native = true
+	t.Setenv("BD_EXPERIMENTAL_BEADS_OSS", "")
+	reads := []string{"diff", "vc status", "conflicts list", "conflicts show", "dolt remote list"}
+	writes := []string{"vc merge", "vc commit", "conflicts resolve", "dolt remote add", "dolt remote remove", "dolt push", "sql", "branch"}
+	if federationCmd.HasSubCommands() {
+		reads = append(reads, "federation list-peers")
+		writes = append(writes, "federation sync", "federation add-peer", "federation remove-peer")
+	}
+	for _, path := range reads {
+		if code, _ := gate(path); code != bdpExitNotSupported {
+			t.Errorf("pilot off: bd %s exit %d", path, code)
+		}
+	}
+	t.Setenv("BD_EXPERIMENTAL_BEADS_OSS", "1")
+	for _, path := range reads {
+		if code, stderr := gate(path); code != 0 || stderr != "" {
+			t.Errorf("pilot read bd %s exit %d: %s", path, code, stderr)
+		}
+	}
+	for _, path := range writes {
+		if code, _ := gate(path); code != bdpExitNotSupported {
+			t.Errorf("pilot bypassed refusal for bd %s", path)
+		}
+	}
+	t.Setenv("BD_EXPERIMENTAL_BEADS_OSS", "")
 	for path, reason := range map[string]string{
 		"compact":       "administers bd's own store",
 		"config set":    "administers bd's own store",
@@ -141,13 +165,24 @@ func TestBDPClassGate(t *testing.T) {
 			t.Errorf("bd %s: exit %d, stderr %q; want exit %d and %q", path, code, stderr, bdpExitNotSupported, reason)
 		}
 	}
-	for _, path := range []string{"show", "kv set", "count", "close", "jira sync", "version", "config show", "dolt status", "recompute-blocked", "doctor"} {
+	for _, path := range []string{"show", "kv set", "count", "close", "jira status", "linear teams", "github repos", "ado projects", "gitlab projects", "version", "config show", "dolt status", "recompute-blocked", "doctor"} {
 		if code, stderr := gate(path); code != 0 || stderr != "" {
 			t.Errorf("bd %s was refused: exit %d, %q", path, code, stderr)
 		}
 	}
+	trackerWrites := []string{"notion init", "notion connect"}
+	for _, provider := range []string{"ado", "github", "gitlab", "jira", "linear", "notion"} {
+		for _, verb := range []string{"pull", "push", "sync"} {
+			trackerWrites = append(trackerWrites, provider+" "+verb)
+		}
+	}
+	for _, path := range trackerWrites {
+		if code, stderr := gate(path); code != bdpExitNotSupported || !strings.Contains(stderr, "tracker writes") {
+			t.Errorf("bd %s: exit %d, %q", path, code, stderr)
+		}
+	}
 	native = false
-	for _, path := range []string{"compact", "rename", "sql"} {
+	for _, path := range append(trackerWrites, "compact", "rename", "sql") {
 		if code, stderr := gate(path); code != 0 || stderr != "" {
 			t.Errorf("bd %s was refused outside a BDP workspace: exit %d, %q", path, code, stderr)
 		}

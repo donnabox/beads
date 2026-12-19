@@ -77,7 +77,11 @@ func installedCoreWriter(raw json.RawMessage) (name, path string, err error) {
 		return "", "", nil
 	}
 	name = "core/" + rep.Body.MemberName
-	cat, err := bdpcatalog.CoreWrites()
+	load := bdpcatalog.CoreWrites
+	if a.Rev == bdpcatalog.GenericCoreRevision {
+		load = bdpcatalog.GenericCore
+	}
+	cat, err := load()
 	if err != nil {
 		return "", "", err
 	}
@@ -85,7 +89,7 @@ func installedCoreWriter(raw json.RawMessage) (name, path string, err error) {
 		Body struct{ Signature json.RawMessage }
 	}
 	op := cat.Op(name)
-	if a.Scope != "uri" || a.Rev != bdpcatalog.CoreAuthorityRevision || rep.Body.Safe || rep.Body.Pure || op == nil || json.Unmarshal(op.Member, &local) != nil || !compatibleSignature(name, local.Body.Signature, rep.Body.Signature) {
+	if a.Scope != "uri" || op == nil || a.Rev != op.Revision || rep.Body.Safe || rep.Body.Pure || json.Unmarshal(op.Member, &local) != nil || !compatibleSignature(name, local.Body.Signature, rep.Body.Signature) {
 		return "", "", fmt.Errorf("unverified %s writer", name)
 	}
 	path, err = wire.NormalizeCallOp(rep.ID.ID)
@@ -124,6 +128,9 @@ func installedRead(raw json.RawMessage, stdlib bool) (*coreRead, error) {
 		load = bdpcatalog.StdlibReads
 	} else if b.PackageAuthority.ID != bdpcatalog.CoreAuthorityID || (b.MemberName != "show" && b.MemberName != "list") {
 		return nil, nil
+	}
+	if !stdlib && b.PackageAuthority.Rev == bdpcatalog.GenericCoreRevision {
+		load = bdpcatalog.GenericCore
 	}
 	if m.Type == "Operation" && !modelOperation(raw) {
 		return nil, fmt.Errorf("unverified Model authority for %s", prefix+b.MemberName)
@@ -759,4 +766,228 @@ func stdlibGraph(ctx context.Context, target httpclient.Target, ids []string) (*
 		graph.Dependencies = append(graph.Dependencies, &types.Dependency{IssueID: e.Source.ID, DependsOnID: e.Target.ID, Type: types.DependencyType(kind)})
 	}
 	return graph, nil
+}
+
+// installedOSS verifies the declaration independently of its local address.
+// The pilot authority identifies disposable fixtures only.
+func installedOSS(raw json.RawMessage) (string, string, error) {
+	var rep struct {
+		ID   wire.Ref
+		Body struct {
+			PackageAuthority struct{ ID, Scope, Rev string }
+			MemberName       string
+			Safe             *bool
+			Pure             bool
+			Signature        json.RawMessage
+		}
+	}
+	if !modelOperation(raw) || json.Unmarshal(raw, &rep) != nil || rep.Body.PackageAuthority.ID != bdpcatalog.OSSAuthority {
+		return "", "", nil
+	}
+	cat, err := bdpcatalog.OSSPilot()
+	if err != nil {
+		return "", "", err
+	}
+	route := "beads-oss/" + rep.Body.MemberName
+	op := cat.Op(route)
+	var local struct {
+		Body struct{ Signature json.RawMessage }
+	}
+	a := rep.Body.PackageAuthority
+	if a.Scope != "uri" || op == nil || a.Rev != op.Revision || rep.Body.Safe == nil || *rep.Body.Safe != op.Safe || !op.Safe && rep.Body.Pure || json.Unmarshal(op.Member, &local) != nil || !compatibleSignature(route, local.Body.Signature, rep.Body.Signature) {
+		return "", "", fmt.Errorf("unverified pilot operation %s", route)
+	}
+	id, err := wire.NormalizeCallOp(rep.ID.ID)
+	if err != nil || id != rep.ID.ID {
+		return "", "", fmt.Errorf("invalid %s address", route)
+	}
+	return route, id, nil
+}
+
+func ossByRef(ctx context.Context, target httpclient.Target, ref string) ([]types.ProvenanceEvent, error) {
+	return ossReadEvents(ctx, target, "byRef", []wire.CallArgument{{Name: "ref", Value: ref}})
+}
+
+func ossLog(ctx context.Context, target httpclient.Target, issue, kind string) ([]types.ProvenanceEvent, error) {
+	args := []wire.CallArgument{{Name: "issue", Value: issue}}
+	if kind != "" {
+		args = append(args, wire.CallArgument{Name: "kind", Value: kind})
+	}
+	return ossReadEvents(ctx, target, "log", args)
+}
+
+func ossReadEvents(ctx context.Context, target httpclient.Target, member string, args []wire.CallArgument) ([]types.ProvenanceEvent, error) {
+	return ossRead[[]types.ProvenanceEvent](ctx, target, "provenance/"+member, args)
+}
+
+func ossRead[T any](ctx context.Context, target httpclient.Target, member string, args []wire.CallArgument) (T, error) {
+	return ossCall[T](ctx, target, member, args, false)
+}
+
+func ossCall[T any](ctx context.Context, target httpclient.Target, member string, args []wire.CallArgument, write bool) (T, error) {
+
+	var zero T
+	if os.Getenv("BD_EXPERIMENTAL_BEADS_OSS") != "1" {
+		return zero, fmt.Errorf("%s requires the Beads OSS pilot", member)
+	}
+	conn, err := httpclient.Dial(target, httpclient.DialOptions{UserAgent: "bd/" + Version + " " + httpclient.WireUserAgentSuffix})
+	if err != nil {
+		return zero, err
+	}
+	if target.ExpectProjectID != "" {
+		if _, err := conn.Handshake(ctx); err != nil {
+			return zero, err
+		}
+	}
+	rows, err := conn.Installed(ctx, "operations")
+	if err != nil {
+		return zero, err
+	}
+	var path string
+	for _, row := range rows {
+		name, id, err := installedOSS(row)
+		if err != nil {
+			return zero, err
+		}
+		if name == "beads-oss/"+member {
+			if path != "" {
+				return zero, fmt.Errorf("ambiguous %s installation", member)
+			}
+			path = id
+		}
+	}
+	if path == "" {
+		return zero, fmt.Errorf("missing installed %s", member)
+	}
+	cat, err := bdpcatalog.OSSPilot()
+	if err != nil {
+		return zero, err
+	}
+	op := cat.Op("beads-oss/" + member)
+	if op == nil || op.Safe == write {
+		return zero, fmt.Errorf("unexpected safety declaration for %s", member)
+	}
+	actor := ""
+	if write {
+		if target.ExpectProjectID == "" {
+			if !target.V0NotOffered {
+				return zero, fmt.Errorf("writes require a verified project")
+			}
+			if _, err := conn.Discover(ctx); err != nil {
+				return zero, err
+			}
+		}
+		actor = currentActor()
+		if actor == "" && !target.V0NotOffered {
+			return zero, fmt.Errorf("writes require an actor (set BEADS_ACTOR)")
+		}
+	}
+	res, err := conn.CallUnkeyed(ctx, path, args, actor)
+	if err != nil {
+		return zero, ossCallTransportError{err}
+	}
+	if res.Kind != "success" {
+		return zero, fmt.Errorf("%s refused (HTTP %d)", member, res.Status)
+	}
+	var result struct{ Value json.RawMessage }
+	if err := json.Unmarshal(res.Outcome, &result); err != nil || len(result.Value) == 0 {
+		return zero, fmt.Errorf("invalid %s result", member)
+	}
+	_, void := any(zero).(ossVoid)
+	if bytes.Equal(result.Value, []byte("null")) != void {
+		return zero, fmt.Errorf("unexpected %s result type", member)
+	}
+	var value T
+	if err := json.Unmarshal(result.Value, &value); err != nil {
+		return zero, fmt.Errorf("invalid %s result: %w", member, err)
+	}
+	return value, nil
+}
+
+func ossHumanList(ctx context.Context, target httpclient.Target, status string) ([]*types.Issue, error) {
+	var args []wire.CallArgument
+	if status != "" {
+		args = append(args, wire.CallArgument{Name: "status", Value: status})
+	}
+	return ossRead[[]*types.Issue](ctx, target, "human/list", args)
+}
+
+func ossTodos(ctx context.Context, target httpclient.Target, all bool) ([]*types.Issue, error) {
+	return ossRead[[]*types.Issue](ctx, target, "todo/list", []wire.CallArgument{{Name: "all", Value: all}})
+}
+
+func ossDetailTarget() (httpclient.Target, bool) {
+	if os.Getenv("BD_EXPERIMENTAL_BEADS_OSS") != "1" {
+		return httpclient.Target{}, false
+	}
+	return packageTarget()
+}
+
+type ossStateResult struct {
+	IssueID string            `json:"issue_id"`
+	States  map[string]string `json:"states"`
+}
+
+func ossStateList(ctx context.Context, target httpclient.Target, input string) (ossStateResult, error) {
+	result, err := ossRead[ossStateResult](ctx, target, "state/list", []wire.CallArgument{{Name: "issueId", Value: input}})
+	if err == nil && (result.IssueID == "" || result.States == nil) {
+		return ossStateResult{}, fmt.Errorf("invalid state list result")
+	}
+	return result, err
+}
+
+func ossWorkflowRead[T any](target httpclient.Target, member string, params ...wire.CallArgument) (T, error) {
+	return ossRead[T](rootCtx, target, member, params)
+}
+func ossArg(name string, value any) wire.CallArgument {
+	return wire.CallArgument{Name: name, Value: value}
+}
+
+type ossRecordReceipt struct {
+	ID       string
+	Inserted *bool
+	IssueID  string `json:"issue_id"`
+	Kind     types.ProvKind
+}
+
+func ossRecord(ctx context.Context, target httpclient.Target, ev types.ProvenanceEvent) (ossRecordReceipt, error) {
+	args := []wire.CallArgument{{Name: "issue", Value: ev.IssueID}, {Name: "kind", Value: string(ev.Kind)}, {Name: "source", Value: ev.Source}}
+	for _, field := range []struct {
+		name string
+		v    *string
+	}{{"actor", ev.Actor}, {"ref", ev.Ref}, {"refKind", ev.RefKind}, {"payload", ev.Payload}} {
+		if field.v != nil {
+			args = append(args, wire.CallArgument{Name: field.name, Value: *field.v})
+		}
+	}
+	if ev.OccurredAt != nil {
+		args = append(args, wire.CallArgument{Name: "at", Value: *ev.OccurredAt})
+	}
+	reply, err := ossCall[ossRecordReceipt](ctx, target, "provenance/record", args, true)
+	if err != nil {
+		return reply, err
+	}
+	if reply.ID == "" || reply.IssueID == "" || reply.Inserted == nil || reply.Kind != ev.Kind {
+		return reply, fmt.Errorf("invalid provenance receipt")
+	}
+	return reply, nil
+}
+
+// An unanswered Call may already have committed. Keep the native error
+// rendering, but give scripts the same transport status as the projection.
+type ossCallTransportError struct{ error }
+
+func ossCallFailure(err error) error {
+	reported := HandleErrorRespectJSON("%v", err)
+	if _, ok := err.(ossCallTransportError); ok {
+		return &exitError{Code: bdpExitLocal}
+	}
+	return reported
+}
+
+// Only an explicit JSON null satisfies a declared void operation.
+type ossVoid struct{}
+
+func ossWriteWorkflow[T any](target httpclient.Target, member string, params ...wire.CallArgument) (T, error) {
+	return ossCall[T](rootCtx, target, member, params, true)
 }

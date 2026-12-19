@@ -455,6 +455,9 @@ func searchTableInTxT[T any](ctx context.Context, tx DBTX, query string, filter 
 		return nil, err
 	}
 	whereClauses, args = plan.MergeInto(whereClauses, args)
+	if tables.Main == "issues" && !storage.IsGenericScan(ctx) {
+		whereClauses = append(whereClauses, nativeWorkspacePredicate)
+	}
 
 	whereSQL := ""
 	if len(whereClauses) > 0 {
@@ -648,3 +651,8 @@ func EnforceMaxRowsCap(found, maxRows int, source string) error {
 	}
 	return nil
 }
+
+// The 1.5 adapter owns an entire dedicated store. Check its reservation
+// in the same statement, before paging or aggregation. An ordinary project
+// with a custom type named bdp has no marker and retains native behavior.
+const nativeWorkspacePredicate = "NOT EXISTS (SELECT 1 FROM config WHERE `key` = '" + storage.GenericOwnerKey + "' AND value <> '')"

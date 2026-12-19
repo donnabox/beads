@@ -37,6 +37,13 @@ Example:
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if target, ok := ossDetailTarget(); ok {
+			reply, err := ossWorkflowRead[ossMolReport](target, "mol/show", ossArg("moleculeId", args[0]), ossArg("parallel", molShowParallel))
+			if err != nil {
+				return ossCallFailure(err)
+			}
+			return renderOSSMol(reply, molShowParallel)
+		}
 		if t, ok := asdesiredTarget(); ok {
 			return nativeDesiredRead(t, cmd, "issue/mol/show", args)
 		}
@@ -194,8 +201,9 @@ func analyzeMoleculeParallel(subgraph *MoleculeSubgraph) *ParallelAnalysis {
 }
 
 func showMoleculeWithParallel(subgraph *MoleculeSubgraph) error {
-	analysis := analyzeMoleculeParallel(subgraph)
-
+	return renderMoleculeParallel(subgraph, analyzeMoleculeParallel(subgraph))
+}
+func renderMoleculeParallel(subgraph *MoleculeSubgraph, analysis *ParallelAnalysis) error {
 	if jsonOutput {
 		return outputJSON(map[string]interface{}{
 			"root":         subgraph.Root,
@@ -336,4 +344,46 @@ func getParallelAnnotation(info *ParallelInfo) string {
 func init() {
 	molShowCmd.Flags().BoolVarP(&molShowParallel, "parallel", "p", false, "Show parallel step analysis")
 	molCmd.AddCommand(molShowCmd)
+}
+
+type ossMolReport struct {
+	Root         *types.Issue        `json:"root"`
+	Issues       []*types.Issue      `json:"issues"`
+	Dependencies []*types.Dependency `json:"dependencies"`
+	Variables    []string            `json:"variables"`
+	Compound     bool                `json:"is_compound"`
+	Bonds        []types.BondRef     `json:"bonded_from"`
+	Parallel     *ParallelAnalysis   `json:"parallel,omitempty"`
+}
+
+func ossMoleculeVariables(g *issueops.MoleculeGraph) []string {
+	return extractAllVariables(&MoleculeSubgraph{Root: g.Root, Issues: g.Issues, Dependencies: g.Dependencies, IssueMap: g.IssueMap})
+}
+
+func renderOSSMol(reply ossMolReport, parallel bool) error {
+	if reply.Root == nil || reply.Root.ID == "" || parallel != (reply.Parallel != nil) {
+		return HandleErrorRespectJSON("invalid molecule response")
+	}
+	g := &MoleculeSubgraph{Root: reply.Root, Issues: reply.Issues, Dependencies: reply.Dependencies, IssueMap: map[string]*types.Issue{}}
+	for _, row := range g.Issues {
+		if row == nil || row.ID == "" || g.IssueMap[row.ID] != nil {
+			return HandleErrorRespectJSON("invalid molecule member")
+		}
+		g.IssueMap[row.ID] = row
+	}
+	if g.IssueMap[g.Root.ID] == nil {
+		return HandleErrorRespectJSON("missing molecule root")
+	}
+	for _, dep := range g.Dependencies {
+		if dep == nil {
+			return HandleErrorRespectJSON("invalid molecule edge")
+		}
+	}
+	if jsonOutput {
+		return outputJSON(reply)
+	}
+	if parallel {
+		return renderMoleculeParallel(g, reply.Parallel)
+	}
+	return showMolecule(g)
 }

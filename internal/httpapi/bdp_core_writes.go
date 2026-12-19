@@ -53,6 +53,9 @@ func (s *Server) bdpCoreWrite(r *http.Request, c *bdpPkgCall) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if s.cfg.GenericReads != nil {
+		return s.bdpGenericWrite(r, c, actor)
+	}
 	m := bdpCoreMutation{actor: actor}
 	verb := strings.TrimPrefix(c.op.Path, "core/")
 	var typ string
@@ -212,6 +215,16 @@ func bdpCoreState(c *bdpPkgCall, current *types.Issue) (*bdpWriteBody, error) {
 }
 
 func bdpCoreEdit(name string, existing map[string]any, raw json.RawMessage, live bool, typ string) (map[string]any, error) {
+	return bdpRecordEdit(name, existing, raw, live, func(field string) bool {
+		m := bdpMemberFor(typ, field)
+		return m != nil && m.access == bdpWritable
+	})
+}
+
+// bdpRecordEdit operates on a detached document. Issue edits check their
+// native member map. The generic adapter validates the completed record with
+// the pinned package schema before it can replace the stored row.
+func bdpRecordEdit(name string, existing map[string]any, raw json.RawMessage, live bool, writable func(string) bool) (map[string]any, error) {
 	var edit struct {
 		Kind              string
 		Value, Operations json.RawMessage
@@ -239,15 +252,14 @@ func bdpCoreEdit(name string, existing map[string]any, raw json.RawMessage, live
 		if err != nil {
 			return nil, err
 		}
-		if name == "body" {
+		if name == "body" && writable != nil {
 			for _, op := range ops {
 				tokens, err := bdpPointer(*op.Path)
 				if err != nil {
 					return nil, bdpInvalid(name, "%v", err)
 				}
 				if len(tokens) > 0 {
-					m := bdpMemberFor(typ, tokens[0])
-					if m == nil || m.access != bdpWritable {
+					if !writable(tokens[0]) {
 						return nil, bdpInvalid(name, "cannot edit %s", tokens[0])
 					}
 				}

@@ -168,6 +168,9 @@ func countTableInTx(ctx context.Context, tx DBTX, query string, filter types.Iss
 	if err != nil {
 		return 0, err
 	}
+	if tables.Main == "issues" {
+		clauses = append(clauses, nativeWorkspacePredicate)
+	}
 	whereSQL := ""
 	if len(clauses) > 0 {
 		whereSQL = " WHERE " + strings.Join(clauses, " AND ")
@@ -187,6 +190,9 @@ func countByColumnInTx(ctx context.Context, tx DBTX, filter types.IssueFilter, c
 	clauses, args, err := BuildIssueFilterClauses("", filter, tables)
 	if err != nil {
 		return nil, err
+	}
+	if tables.Main == "issues" {
+		clauses = append(clauses, nativeWorkspacePredicate)
 	}
 	whereSQL := ""
 	if len(clauses) > 0 {
@@ -220,6 +226,9 @@ func countByLabelInTx(ctx context.Context, tx DBTX, filter types.IssueFilter, ta
 	clauses, args, err := BuildIssueFilterClauses("", filter, tables)
 	if err != nil {
 		return nil, err
+	}
+	if tables.Main == "issues" {
+		clauses = append(clauses, nativeWorkspacePredicate)
 	}
 	whereSQL := ""
 	if len(clauses) > 0 {

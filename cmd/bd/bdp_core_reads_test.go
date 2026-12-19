@@ -163,37 +163,73 @@ func TestStdlibReadBinding(t *testing.T) {
 }
 
 func TestCoreModelBinding(t *testing.T) {
-	cat, err := bdpcatalog.CoreWrites()
+	for _, load := range []func() (*bdpcatalog.Catalog, error){bdpcatalog.CoreWrites, bdpcatalog.GenericCore} {
+		cat, err := load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"create", "update", "delete", "list", "show"} {
+			raw := cat.Op("core/" + name).Member
+			installed := bytes.Replace(raw, []byte("sys/packages/core/"+name), []byte("actions/42"), 1)
+			foreign := bytes.Replace(installed, []byte(bdpcatalog.ModelAuthorityID), []byte("https://example.org/wrong"), 1)
+			for _, qualified := range []bool{true, false} {
+				members, err := operationDeclarations([]json.RawMessage{installed}, qualified)
+				if err != nil || len(members) != 2 || members[0].MemberName != "bd" || members[1].installedID != "actions/42" || members[1].route != "core/"+name {
+					t.Fatalf("projection %s qualified=%v: %v %v", name, qualified, members, err)
+				}
+			}
+			if modelOperation(foreign) {
+				t.Fatal("accepted wrong Model authority")
+			}
+			if name == "show" || name == "list" {
+				read, err := installedCoreRead(installed)
+				if err != nil || read == nil || read.Path != "actions/42" {
+					t.Fatalf("%s: %v %v", name, read, err)
+				}
+				continue
+			}
+			op, path, err := installedCoreWriter(installed)
+			if err != nil || path != "actions/42" || op != "core/"+name {
+				t.Fatalf("%s: %v %v %v", name, path, op, err)
+			}
+			if op, _, _ := installedCoreWriter(foreign); op != "" {
+				t.Fatal("wrong writer authority")
+			}
+		}
+	}
+}
+
+func TestTypeRefWriterPin(t *testing.T) {
+	cat, err := bdpcatalog.GenericCore()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"create", "update", "delete", "list", "show"} {
-		raw := cat.Op("core/" + name).Member
-		installed := bytes.Replace(raw, []byte("sys/packages/core/"+name), []byte("actions/42"), 1)
-		foreign := bytes.Replace(installed, []byte(bdpcatalog.ModelAuthorityID), []byte("https://example.org/wrong"), 1)
-		for _, qualified := range []bool{true, false} {
-			members, err := operationDeclarations([]json.RawMessage{installed}, qualified)
-			if err != nil || len(members) != 2 || members[0].MemberName != "bd" || members[1].installedID != "actions/42" || members[1].route != "core/"+name {
-				t.Fatalf("projection %s qualified=%v: %v %v", name, qualified, members, err)
-			}
+	raw := cat.Op("core/create").Member
+	forged := bytes.ReplaceAll(raw, []byte(bdpcatalog.GenericCoreRevision), []byte(bdpcatalog.CoreAuthorityRevision))
+	if _, _, err := installedCoreWriter(forged); err == nil {
+		t.Fatal("accepted URI writer under old revision")
+	}
+}
+
+func TestTypeRefURIFlag(t *testing.T) {
+	var schema liveSchema
+	if err := json.Unmarshal([]byte(`{"anyOf":[{"$ref":"#/$defs/model.Authority"},{"type":"null"}],"$defs":{"model.Authority":{"$ref":"#/$defs/model.AbsoluteUri"},"model.AbsoluteUri":{"type":"string","format":"uri"}}}`), &schema); err != nil {
+		t.Fatal(err)
+	}
+	kind := liveKind(&schema, schema.Defs)
+	if kind != "uri" {
+		t.Fatal(kind)
+	}
+	for _, arg := range []string{"urn:Example:A", `"urn:Example:A"`, "null"} {
+		v, err := liveValue(kind, arg)
+		got, _ := json.Marshal(v)
+		if err != nil || string(got) != map[bool]string{true: "null", false: `"urn:Example:A"`}[arg == "null"] {
+			t.Fatal(arg, string(got), err)
 		}
-		if modelOperation(foreign) {
-			t.Fatal("accepted wrong Model authority")
-		}
-		if name == "show" || name == "list" {
-			read, err := installedCoreRead(installed)
-			if err != nil || read == nil || read.Path != "actions/42" {
-				t.Fatalf("%s: %v %v", name, read, err)
-			}
-			continue
-		}
-		op, path, err := installedCoreWriter(installed)
-		if err != nil || path != "actions/42" || op != "core/"+name {
-			t.Fatalf("%s: %v %v %v", name, path, op, err)
-		}
-		if op, _, _ := installedCoreWriter(foreign); op != "" {
-			t.Fatal("wrong writer authority")
-		}
+	}
+	schema.Defs["model.Authority"] = &liveSchema{Type: "object"}
+	if liveKind(&schema, schema.Defs) == "uri" {
+		t.Fatal("legacy authority accepted as URI")
 	}
 }
 

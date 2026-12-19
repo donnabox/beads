@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/steveyegge/beads/internal/httpclient/wire"
 	"github.com/steveyegge/beads/internal/metrics"
 	"github.com/steveyegge/beads/internal/storage"
 	"github.com/steveyegge/beads/internal/storage/versioncontrolops"
@@ -60,6 +61,12 @@ var (
 	conflictsConclude      bool
 )
 
+type liveConflictTable struct {
+	Table string   `json:"table"`
+	Count int      `json:"count"`
+	Keys  []string `json:"keys,omitempty"`
+}
+
 var conflictsListCmd = &cobra.Command{
 	Use:           "list",
 	Short:         "List tables and issues with live merge conflicts",
@@ -68,6 +75,20 @@ var conflictsListCmd = &cobra.Command{
 	SilenceErrors: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		defer conflictsMetrics("conflicts-list")()
+		if target, ok := ossDetailTarget(); ok {
+			result, err := ossRead[struct {
+				Conflicts *int                   `json:"conflicts"`
+				Tables    []liveConflictTable    `json:"tables"`
+				Blockers  *storage.MergeBlockers `json:"blockers"`
+			}](rootCtx, target, "conflicts/list", nil)
+			if err != nil {
+				return HandleErrorRespectJSON("%v", err)
+			}
+			if result.Conflicts == nil || result.Blockers == nil {
+				return HandleErrorRespectJSON("invalid conflicts summary")
+			}
+			return renderConflictList(*result.Conflicts, result.Tables, *result.Blockers, nil)
+		}
 		ctx := rootCtx
 		if err := requireConflictSupport(); err != nil {
 			return err
@@ -76,12 +97,7 @@ var conflictsListCmd = &cobra.Command{
 		if err != nil {
 			return HandleErrorRespectJSON("failed to read conflicts: %v", err)
 		}
-		type tableOut struct {
-			Table string   `json:"table"`
-			Count int      `json:"count"`
-			Keys  []string `json:"keys,omitempty"`
-		}
-		out := make([]tableOut, 0, len(tables))
+		out := make([]liveConflictTable, 0, len(tables))
 		total := 0
 		for _, t := range tables {
 			rows, err := conflictRows(ctx, t.Field)
@@ -101,53 +117,57 @@ var conflictsListCmd = &cobra.Command{
 				count = t.Count
 			}
 			total += count
-			out = append(out, tableOut{Table: t.Field, Count: count, Keys: keys})
+			out = append(out, liveConflictTable{Table: t.Field, Count: count, Keys: keys})
 		}
 		// Schema conflicts and constraint violations are outstanding merge
 		// state that dolt_conflicts never lists, so "No merge conflicts."
 		// over a wedged merge was a lie (wy-36ilm F12).
 		blockers, blockerErr := mergeBlockers(ctx)
-		if jsonOutput {
-			payload := map[string]interface{}{
-				"conflicts": total,
-				"tables":    out,
-				"blockers":  blockers,
-			}
-			if blockerErr != nil {
-				payload["blockers_error"] = blockerErr.Error()
-			}
-			return outputJSON(payload)
+		return renderConflictList(total, out, blockers, blockerErr)
+	},
+}
+
+func renderConflictList(total int, out []liveConflictTable, blockers storage.MergeBlockers, blockerErr error) error {
+	if jsonOutput {
+		payload := map[string]interface{}{
+			"conflicts": total,
+			"tables":    out,
+			"blockers":  blockers,
 		}
-		if total == 0 {
-			switch {
-			case blockers.Blocked():
-				fmt.Println("No conflicted rows.")
-				printMergeBlockers(blockers)
-			case blockers.Merging:
-				fmt.Println("No merge conflicts; a merge is open and resolved.")
-				fmt.Println("Conclude it with: bd conflicts resolve --conclude")
-			default:
-				fmt.Println("No merge conflicts.")
-			}
-			if blockerErr != nil {
-				fmt.Fprintf(os.Stderr, "Warning: could not read schema conflicts/constraint violations: %v\n", blockerErr)
-			}
-			return nil
+		if blockerErr != nil {
+			payload["blockers_error"] = blockerErr.Error()
 		}
-		fmt.Printf("\n%s %d live merge conflict(s):\n\n", ui.RenderAccent("!!"), total)
-		for _, t := range out {
-			fmt.Printf("  %s (%d)\n", ui.RenderAccent(t.Table), t.Count)
-			for _, k := range t.Keys {
-				fmt.Printf("    %s\n", k)
-			}
+		return outputJSON(payload)
+	}
+	if total == 0 {
+		switch {
+		case blockers.Blocked():
+			fmt.Println("No conflicted rows.")
+			printMergeBlockers(blockers)
+		case blockers.Merging:
+			fmt.Println("No merge conflicts; a merge is open and resolved.")
+			fmt.Println("Conclude it with: bd conflicts resolve --conclude")
+		default:
+			fmt.Println("No merge conflicts.")
 		}
-		printMergeBlockers(blockers)
 		if blockerErr != nil {
 			fmt.Fprintf(os.Stderr, "Warning: could not read schema conflicts/constraint violations: %v\n", blockerErr)
 		}
-		fmt.Printf("\nInspect with: bd conflicts show [<issue-id>]\n%s\n\n", conflictsResolveHint)
 		return nil
-	},
+	}
+	fmt.Printf("\n%s %d live merge conflict(s):\n\n", ui.RenderAccent("!!"), total)
+	for _, t := range out {
+		fmt.Printf("  %s (%d)\n", ui.RenderAccent(t.Table), t.Count)
+		for _, k := range t.Keys {
+			fmt.Printf("    %s\n", k)
+		}
+	}
+	printMergeBlockers(blockers)
+	if blockerErr != nil {
+		fmt.Fprintf(os.Stderr, "Warning: could not read schema conflicts/constraint violations: %v\n", blockerErr)
+	}
+	fmt.Printf("\nInspect with: bd conflicts show [<issue-id>]\n%s\n\n", conflictsResolveHint)
+	return nil
 }
 
 var conflictsShowCmd = &cobra.Command{
@@ -163,6 +183,31 @@ conflicted table is shown.`,
 	SilenceErrors: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		defer conflictsMetrics("conflicts-show")()
+		if target, ok := ossDetailTarget(); ok {
+			var params []wire.CallArgument
+			key := ""
+			if len(args) > 0 {
+				key = args[0]
+				params = append(params, wire.CallArgument{Name: "issueId", Value: key})
+			}
+			if conflictsShowTable != "" {
+				params = append(params, wire.CallArgument{Name: "table", Value: conflictsShowTable})
+			}
+			if conflictsShowAllFields {
+				params = append(params, wire.CallArgument{Name: "allFields", Value: true})
+			}
+			result, err := ossRead[struct {
+				Conflicts *int                  `json:"conflicts"`
+				Rows      []storage.ConflictRow `json:"rows"`
+			}](rootCtx, target, "conflicts/show", params)
+			if err != nil {
+				return HandleErrorRespectJSON("%v", err)
+			}
+			if result.Conflicts == nil || *result.Conflicts != len(result.Rows) {
+				return HandleErrorRespectJSON("invalid conflict details")
+			}
+			return renderConflictRows(key, result.Rows)
+		}
 		ctx := rootCtx
 		if err := requireConflictSupport(); err != nil {
 			return err
@@ -199,26 +244,30 @@ conflicted table is shown.`,
 			}
 		}
 
-		if jsonOutput {
-			return outputJSON(map[string]interface{}{
-				"conflicts": len(matched),
-				"rows":      filterShownFields(matched, conflictsShowAllFields),
-			})
-		}
-		if len(matched) == 0 {
-			if wantKey != "" {
-				fmt.Printf("No live merge conflict for %s.\n", wantKey)
-			} else {
-				fmt.Println("No merge conflicts.")
-			}
-			return nil
-		}
-		for _, r := range matched {
-			printConflictRow(r, conflictsShowAllFields)
-		}
-		fmt.Printf("%s\n\n", conflictsResolveHint)
-		return nil
+		return renderConflictRows(wantKey, matched)
 	},
+}
+
+func renderConflictRows(wantKey string, matched []storage.ConflictRow) error {
+	if jsonOutput {
+		return outputJSON(map[string]interface{}{
+			"conflicts": len(matched),
+			"rows":      filterShownFields(matched, conflictsShowAllFields),
+		})
+	}
+	if len(matched) == 0 {
+		if wantKey != "" {
+			fmt.Printf("No live merge conflict for %s.\n", wantKey)
+		} else {
+			fmt.Println("No merge conflicts.")
+		}
+		return nil
+	}
+	for _, r := range matched {
+		printConflictRow(r, conflictsShowAllFields)
+	}
+	fmt.Printf("%s\n\n", conflictsResolveHint)
+	return nil
 }
 
 var conflictsResolveCmd = &cobra.Command{

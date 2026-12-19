@@ -314,6 +314,13 @@ Example:
 			}
 		}()
 
+		if t, ok := ossDetailTarget(); ok {
+			result, err := ossStateList(rootCtx, t, args[0])
+			if err != nil {
+				return HandleErrorRespectJSON("%v", err)
+			}
+			return printStateMap(result.IssueID, result.States)
+		}
 		if t, ok := asdesiredTarget(); ok {
 			return runAsdesiredIssueRef(rootCtx, t, desiredStateList, args[0], false)
 		}
@@ -329,8 +336,9 @@ func runStateList(ctx context.Context, issueID string) error {
 	return printStateList(details.ID, details.Labels)
 }
 func printStateList(fullID string, labels []string) error {
-	states := collectStateLabels(labels)
-
+	return printStateMap(fullID, collectStateLabels(labels))
+}
+func printStateMap(fullID string, states map[string]string) error {
 	if jsonOutput {
 		return outputJSON(map[string]interface{}{
 			"issue_id": fullID,

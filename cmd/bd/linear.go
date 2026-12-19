@@ -825,6 +825,9 @@ func buildLinearPushHooksForStore(ctx context.Context, st tracker.Store, lt *lin
 }
 
 func runLinearStatus(cmd *cobra.Command, args []string) error {
+	if t, ok := ossDetailTarget(); ok {
+		return runOSSTrackerRead(cmd, t, "linear/status")
+	}
 	evt := metrics.NewCommandEvent("linear-status")
 	defer func() {
 		if c := metrics.Global(); c != nil {
@@ -848,7 +851,7 @@ func runLinearStatus(cmd *cobra.Command, args []string) error {
 	hasOAuth := oauthClientID != "" && oauthClientSecret != ""
 	configured := (apiKey != "" || hasOAuth) && len(teamIDs) > 0
 
-	allIssues, err := trackerStore.SearchIssues(ctx, "", types.IssueFilter{})
+	allIssues, err := trackerIssueSearch(trackerStore.SearchIssues).all(ctx)
 	if err != nil {
 		return HandleErrorRespectJSON("%v", err)
 	}
@@ -939,6 +942,9 @@ func runLinearStatus(cmd *cobra.Command, args []string) error {
 }
 
 func runLinearTeams(cmd *cobra.Command, args []string) error {
+	if t, ok := ossDetailTarget(); ok {
+		return runOSSTrackerRead(cmd, t, "linear/teams")
+	}
 	evt := metrics.NewCommandEvent("linear-teams")
 	defer func() {
 		if c := metrics.Global(); c != nil {
@@ -1221,7 +1227,7 @@ func buildLinearClient(ctx context.Context, teamID string) (*linear.Client, erro
 	return linear.NewClient(apiKey, teamID), nil
 }
 
-func buildLinearClientAPIOnly(ctx context.Context, teamID string, st tracker.Store) (*linear.Client, error) {
+func buildLinearClientAPIOnly(ctx context.Context, teamID string, st configReader) (*linear.Client, error) {
 	var endpoint string
 	if st != nil {
 		endpoint, _ = st.GetConfig(ctx, "linear.api_endpoint")

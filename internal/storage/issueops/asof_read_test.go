@@ -171,3 +171,24 @@ func TestListVersionsAgreesWithTheAsOfReadOnWhyAVersionWasRemoved(t *testing.T) 
 		}
 	}
 }
+
+func TestDiffRefusesReservedRowsOnEitherSide(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, pair := range [][2]string{{"bdp", "task"}, {"task", "bdp"}} {
+		rows := sqlmock.NewRows([]string{"old", "new", "kind", "oldTitle", "newTitle", "oldDesc", "newDesc", "oldStatus", "newStatus", "oldPriority", "newPriority", "oldType", "newType"})
+		rows.AddRow("bd-1", "bd-1", "modified", "one", "two", nil, nil, "open", "open", 2, 2, "task", "task")
+		rows.AddRow("bd-2", "bd-2", "modified", "reserved", "reserved", nil, nil, "open", "open", 2, 2, pair[0], pair[1])
+		mock.ExpectQuery("from_issue_type, to_issue_type FROM dolt_diff").WillReturnRows(rows)
+		got, err := DiffInTx(WithRestrictedIssueDiff(context.Background()), db, "main", "HEAD")
+		if err == nil || err.Error() != "diff contains reserved rows" || got != nil {
+			t.Fatalf("unexpected response: %v %v", got, err)
+		}
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

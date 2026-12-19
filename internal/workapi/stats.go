@@ -112,3 +112,7 @@ func FoldStatsAssigneeSummary(issues []*types.Issue, readyCount int) types.Stati
 	stats.ReadyIssues = &readyCount
 	return stats
 }
+
+// BuildInfoIssueFilter includes every issue considered by bd info, without
+// list's default limits or status exclusions.
+func BuildInfoIssueFilter() types.IssueFilter { return types.IssueFilter{} }

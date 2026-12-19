@@ -3,6 +3,7 @@ package httpapi
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"mime"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/steveyegge/beads/internal/bdpbead"
 	"github.com/steveyegge/beads/internal/httpapi/bdpcatalog"
 	"github.com/steveyegge/beads/issueops"
 )
@@ -38,9 +40,25 @@ func (s *Server) bdpCoreShow(w http.ResponseWriter, r *http.Request, intrinsic a
 			return
 		}
 	}
+	var genericType bdpbead.TypeRef
 	var rep map[string]any
 	if intrinsic != nil {
 		rep, err = bdpGeneric(intrinsic)
+	} else if ws := s.cfg.GenericReads; ws != nil {
+		id := strings.TrimPrefix(r.URL.Path, BDPMountPath+"/")
+		// Scan public IDs, then hydrate only the matching row. In particular,
+		// never hand the supplied path to the native issue-key resolver.
+		bead, readErr := ws.Read(r.Context(), id, "")
+		if errors.Is(readErr, bdpbead.ErrMissing) || errors.Is(readErr, bdpbead.ErrInvalidValue) {
+			s.failBDP(w, r, "resource-not-found", "GET /"+id)
+			return
+		}
+		if readErr != nil {
+			s.bdpWriteProblem(w, r, errors.New("generic resource unavailable"))
+			return
+		}
+		genericType = bead.TypeRef
+		rep, err = bdpGenericResource(bead)
 	} else {
 		id, ok := bdpResourceID(r)
 		if !ok {
@@ -63,12 +81,37 @@ func (s *Server) bdpCoreShow(w http.ResponseWriter, r *http.Request, intrinsic a
 		return
 	}
 	selected := sel.project(rep)
-	raw, err := json.Marshal(selected)
-	if err != nil {
-		s.bdpWriteProblem(w, r, err)
-		return
+	format := "application/json"
+	if genericType.Type != "" {
+		w.Header().Add("Vary", "Accept")
+		format = bdpCollectionFormat(r.Header.Values("Accept"), "application/json", "text/markdown")
+		if format == "" {
+			s.failBDP(w, r, "not-acceptable", "expected JSON or Markdown")
+			return
+		}
 	}
-	raw = append(raw, '\n')
+	var raw []byte
+	if format == "text/markdown" {
+		var visible bdpbead.Object
+		body, err := json.Marshal(selected["body"])
+		if err != nil || json.Unmarshal(body, &visible) != nil {
+			s.bdpWriteProblem(w, r, fmt.Errorf("invalid projected body"))
+			return
+		}
+		text, err := s.cfg.GenericReads.Markdown(genericType, visible)
+		if err != nil {
+			s.bdpWriteProblem(w, r, err)
+			return
+		}
+		raw = []byte(text)
+	} else {
+		raw, err = json.Marshal(selected)
+		if err != nil {
+			s.bdpWriteProblem(w, r, err)
+			return
+		}
+		raw = append(raw, '\n')
+	}
 	// The validator covers only the selected bytes. It does not confer a
 	// resource revision or allow pinning an unversioned issue.
 	tag := fmt.Sprintf(`"%x"`, sha256.Sum256(raw))
@@ -82,6 +125,14 @@ func (s *Server) bdpCoreShow(w http.ResponseWriter, r *http.Request, intrinsic a
 				return
 			}
 		}
+	}
+	if format == "text/markdown" {
+		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Disposition", "attachment; filename=bead.md")
+		//nolint:gosec // G705: negotiated Markdown attachment, nosniff, never rendered as HTML.
+		_, _ = w.Write(raw)
+		return
 	}
 	writeJSON(w, selected)
 }
@@ -170,6 +221,9 @@ func (s bdpCoreSelector) project(rep map[string]any) map[string]any {
 		out = map[string]any{}
 	}
 	out["id"], out["type"] = rep["id"], rep["type"]
+	if _, ok := rep["authority"].(string); ok {
+		out["authority"] = rep["authority"]
+	}
 	// A partial descriptor cannot assert the operation's effective limits.
 	if rep["type"] == "Operation" || rep["type"] == "package/Operation" {
 		if body, ok := out["body"].(map[string]any); ok {
@@ -233,7 +287,10 @@ func (s *Server) bdpCoreList(r *http.Request, c *bdpPkgCall) (any, error) {
 			return nil, err
 		}
 	}
-	return s.bdpOrderedResources(r, c, func(rep map[string]any) bool { return filter.match(rep, bdpSupertypes) })
+	if err := s.bindGenericTypes(filter); err != nil {
+		return nil, err
+	}
+	return s.bdpOrderedResources(r, c, func(rep map[string]any) bool { return s.bdpWorkspaceMatch(filter, rep) })
 }
 
 // Query, count and search evaluate the same predicate on whole resources,
@@ -400,25 +457,41 @@ func (s *Server) bdpOrderedResources(r *http.Request, c *bdpPkgCall, match bdpRe
 // bdpVisitResources gives Core List and Protocol List the same live inventory.
 // Each applies its own ordering and limits after including system resources.
 func (s *Server) bdpVisitResources(r *http.Request, add func(string, any) error) error {
-	reader, err := s.reader(r)
-	if err != nil {
-		return err
-	}
-	// A storage limit here would discard candidates before global ordering.
-	all := 0
-	page, err := reader.List(r.Context(), issueops.ListRequest{
-		AllFlag: true, IncludeAllTypes: true, SkipCounts: true, SortBy: string(orderCreated), Limit: &all,
-	})
-	if err != nil {
-		return err
-	}
-	if page.HasMore {
-		return bdpFail("limit-exceeded", "incomplete storage result")
-	}
-	for _, item := range page.Items {
-		if item != nil && item.Issue != nil {
-			if err := add(item.Issue.ID, bdpRepOf(item.Issue)); err != nil {
+	if ws := s.cfg.GenericReads; ws != nil {
+		beads, err := ws.Snapshot(r.Context())
+		if err != nil {
+			return fmt.Errorf("generic inventory unavailable")
+		}
+		for _, b := range beads {
+			rep, err := bdpGenericResource(b)
+			if err != nil {
 				return err
+			}
+			if err := add(b.ID, rep); err != nil {
+				return err
+			}
+		}
+	} else {
+		reader, err := s.reader(r)
+		if err != nil {
+			return err
+		}
+		// A storage limit here would discard candidates before global ordering.
+		all := 0
+		page, err := reader.List(r.Context(), issueops.ListRequest{
+			AllFlag: true, IncludeAllTypes: true, SkipCounts: true, SortBy: string(orderCreated), Limit: &all,
+		})
+		if err != nil {
+			return err
+		}
+		if page.HasMore {
+			return bdpFail("limit-exceeded", "incomplete storage result")
+		}
+		for _, item := range page.Items {
+			if item != nil && item.Issue != nil {
+				if err := add(item.Issue.ID, bdpRepOf(item.Issue)); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -432,8 +505,11 @@ func (s *Server) bdpVisitResources(r *http.Request, add func(string, any) error)
 			return err
 		}
 	}
-	for _, op := range bdpCatalog().Ops() {
-		if err := add(bdpPackagePrefix+op.Path, op.Member); err != nil {
+	for _, op := range s.operationCatalog().Ops() {
+		if !s.ossTrackerInstalled(op.Path) {
+			continue
+		}
+		if err := add(op.InstalledID, op.Member); err != nil {
 			return err
 		}
 	}
@@ -442,10 +518,13 @@ func (s *Server) bdpVisitResources(r *http.Request, add func(string, any) error)
 
 // Discovery enumerates installed descriptors only. The issue store and the
 // package schema definitions are not installations of BeadType resources.
-func bdpInstalledItems(kind string) []json.RawMessage {
+func (s *Server) bdpInstalledItems(kind string) []json.RawMessage {
 	items := make([]json.RawMessage, 0)
-	if cat := bdpCatalog(); kind == "operations" && cat.Pack == "core" {
+	if cat := s.operationCatalog(); kind == "operations" && cat.Pack == "core" {
 		for _, op := range cat.Ops() {
+			if !s.ossTrackerInstalled(op.Path) {
+				continue
+			}
 			items = append(items, op.Member)
 		}
 	}
@@ -468,7 +547,7 @@ func (s *Server) bdpInstalledCollection(kind string) http.HandlerFunc {
 			s.bdpWriteProblem(w, r, err)
 			return
 		}
-		items := bdpInstalledItems(kind)
+		items := s.bdpInstalledItems(kind)
 		if format == "application/jsonl" {
 			w.Header().Set("Content-Type", format)
 			w.WriteHeader(http.StatusOK)
@@ -584,8 +663,10 @@ func bdpCollectionFormat(headers []string, offers ...string) string {
 				switch media {
 				case "*/*":
 					rank = 1
-				case "application/*":
-					rank = 2
+				case "application/*", "text/*":
+					if strings.HasPrefix(offer, strings.TrimSuffix(media, "*")) {
+						rank = 2
+					}
 				case offer:
 					rank = 3
 				}
@@ -603,4 +684,18 @@ func bdpCollectionFormat(headers []string, offers ...string) string {
 		}
 	}
 	return selected
+}
+
+func bdpGenericResource(b bdpbead.Bead) (map[string]any, error) {
+	rep, err := bdpGeneric(b)
+	if err != nil {
+		return nil, err
+	}
+	rep["id"] = map[string]any{"id": b.ID}
+	return rep, nil
+}
+
+func (s *Server) ossTrackerInstalled(path string) bool {
+	member, tracker := strings.CutPrefix(path, "beads-oss/synchronization/")
+	return !tracker || s.cfg.OSSTrackerReads[member] != nil
 }

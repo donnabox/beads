@@ -146,9 +146,12 @@ func runLabelRenameProxiedServer(ctx context.Context, oldLabel, newLabel string)
 		return 0, 0, HandleError("proxied-server UOW provider not initialized")
 	}
 
-	err = uow.RunTx(ctx, uowProvider, func(ctx context.Context, uw uow.UnitOfWork) (string, error) {
+	return renameLabelWithProvider(ctx, uowProvider, oldLabel, newLabel, currentActor())
+}
+func renameLabelWithProvider(ctx context.Context, provider uow.UnitOfWorkProvider, oldLabel, newLabel, actor string) (renamed, merged int, err error) {
+	err = uow.RunTx(ctx, provider, func(ctx context.Context, uw uow.UnitOfWork) (string, error) {
 		var rerr error
-		renamed, merged, _, rerr = uw.LabelUseCase().RenameLabel(ctx, oldLabel, newLabel, currentActor()) //nolint:forbidigo // bulk rename; no role serves it, and Patch.Labels would reintroduce the per-issue add/remove event divergence this delegation replaced
+		renamed, merged, _, rerr = uw.LabelUseCase().RenameLabel(ctx, oldLabel, newLabel, actor) //nolint:forbidigo // bulk rename; no role serves it, and Patch.Labels would reintroduce the per-issue add/remove event divergence this delegation replaced
 		if rerr != nil {
 			return "", fmt.Errorf("rename label '%s' -> '%s': %w", oldLabel, newLabel, rerr)
 		}
@@ -172,56 +175,7 @@ func runLabelPropagateProxiedServer(ctx context.Context, args []string) error {
 		return HandleError("proxied-server UOW provider not initialized")
 	}
 
-	var (
-		children []*types.Issue
-		parentID string
-	)
-	err := uow.RunTx(ctx, uowProvider, func(ctx context.Context, uw uow.UnitOfWork) (string, error) {
-		parent, _, rerr := workapi.GetIssueOrWisp(ctx, workapi.NewUOWDetailSource(uw), args[0])
-		if errors.Is(rerr, storage.ErrNotFound) {
-			return "", fmt.Errorf("resolving parent %q: not found", args[0])
-		}
-		if rerr != nil {
-			return "", fmt.Errorf("resolving parent %q: %w", args[0], rerr)
-		}
-		parentID = parent.ID
-
-		page, err := uw.IssueUseCase().SearchIssues(ctx, "", types.IssueFilter{ParentID: &parentID})
-		if err != nil {
-			return "", fmt.Errorf("searching children of %s: %w", parentID, err)
-		}
-		children = page.Items
-		if len(children) == 0 {
-			return "", nil
-		}
-		// THE ONE SURVIVING WISP SWITCH, and it is named rather than hidden.
-		// This is the same four-way shape ga-26w10 deleted from `bd label` and
-		// ga-2ltro.12 deleted from `bd tag`, `bd set-state` and the molecule
-		// port — the branch a front door can get backwards and put a wisp's
-		// label in the durable table. It survives because propagate is a search
-		// plus a fan-out that must land as ONE transaction over N children, and
-		// a per-child Lifecycle.Update is N transactions: the atomicity this
-		// command has today would be the price of the migration. The shape that
-		// keeps both is issueops.BatchApplier.ApplyBatch with one ItemUpdate per
-		// child carrying this same label patch, and it is blocked on a cmd/bd
-		// accessor for that role. That is the follow-up this waiver names
-		// (ga-2ltro.12); it is the last one on this list that WRITES. It also
-		// needs a template stand-down first: UpdateItem has no AllowTemplate, so
-		// an ItemUpdate refuses the template children this loop labels today
-		// (bd-jkp9v3).
-		for _, child := range children {
-			var e error
-			if child.Ephemeral {
-				e = uw.LabelUseCase().AddWispLabel(ctx, child.ID, label, currentActor()) //nolint:forbidigo // atomic N-child fan-out; awaits a BatchApplier accessor
-			} else {
-				e = uw.LabelUseCase().AddLabel(ctx, child.ID, label, currentActor()) //nolint:forbidigo // atomic N-child fan-out; awaits a BatchApplier accessor
-			}
-			if e != nil {
-				return "", fmt.Errorf("add label '%s' on %s: %w", label, child.ID, e)
-			}
-		}
-		return fmt.Sprintf("bd: propagate label '%s' from %s to %d children", label, parentID, len(children)), nil
-	})
+	parentID, children, err := propagateLabelWithProvider(ctx, uowProvider, args[0], label, currentActor())
 	if err != nil {
 		return HandleErrorRespectJSON("label propagate: %v", err)
 	}
@@ -250,4 +204,61 @@ func runLabelPropagateProxiedServer(ctx context.Context, args []string) error {
 		fmt.Printf("%s Propagated label '%s' to %s\n", ui.RenderPass("✓"), label, child.ID)
 	}
 	return nil
+}
+
+func propagateLabelWithProvider(ctx context.Context, provider uow.UnitOfWorkProvider, input, label, actor string) (string, []*types.Issue, error) {
+	var (
+		children []*types.Issue
+		parentID string
+	)
+	err := uow.RunTx(ctx, provider, func(ctx context.Context, uw uow.UnitOfWork) (string, error) {
+		parent, _, rerr := workapi.GetIssueOrWisp(ctx, workapi.NewUOWDetailSource(uw), input)
+		if errors.Is(rerr, storage.ErrNotFound) {
+			return "", fmt.Errorf("resolving parent %q: not found", input)
+		}
+		if rerr != nil {
+			return "", fmt.Errorf("resolving parent %q: %w", input, rerr)
+		}
+		parentID = parent.ID
+
+		page, err := uw.IssueUseCase().SearchIssues(ctx, "", types.IssueFilter{ParentID: &parentID})
+		if err != nil {
+			return "", fmt.Errorf("searching children of %s: %w", parentID, err)
+		}
+		if page.HasMore {
+			return "", fmt.Errorf("refusing to propagate a label to a partial child list")
+		}
+		children = page.Items
+		if len(children) == 0 {
+			return "", nil
+		}
+		// THE ONE SURVIVING WISP SWITCH, and it is named rather than hidden.
+		// This is the same four-way shape ga-26w10 deleted from `bd label` and
+		// ga-2ltro.12 deleted from `bd tag`, `bd set-state` and the molecule
+		// port — the branch a front door can get backwards and put a wisp's
+		// label in the durable table. It survives because propagate is a search
+		// plus a fan-out that must land as ONE transaction over N children, and
+		// a per-child Lifecycle.Update is N transactions: the atomicity this
+		// command has today would be the price of the migration. The shape that
+		// keeps both is issueops.BatchApplier.ApplyBatch with one ItemUpdate per
+		// child carrying this same label patch, and it is blocked on a cmd/bd
+		// accessor for that role. That is the follow-up this waiver names
+		// (ga-2ltro.12); it is the last one on this list that WRITES. It also
+		// needs a template stand-down first: UpdateItem has no AllowTemplate, so
+		// an ItemUpdate refuses the template children this loop labels today
+		// (bd-jkp9v3).
+		for _, child := range children {
+			var e error
+			if child.Ephemeral {
+				e = uw.LabelUseCase().AddWispLabel(ctx, child.ID, label, actor) //nolint:forbidigo // atomic N-child fan-out; awaits a BatchApplier accessor
+			} else {
+				e = uw.LabelUseCase().AddLabel(ctx, child.ID, label, actor) //nolint:forbidigo // atomic N-child fan-out; awaits a BatchApplier accessor
+			}
+			if e != nil {
+				return "", fmt.Errorf("add label '%s' on %s: %w", label, child.ID, e)
+			}
+		}
+		return fmt.Sprintf("bd: propagate label '%s' from %s to %d children", label, parentID, len(children)), nil
+	})
+	return parentID, children, err
 }

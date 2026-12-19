@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/steveyegge/beads/cmd/bd/doctor"
 	"github.com/steveyegge/beads/internal/config"
+	"github.com/steveyegge/beads/internal/httpclient/wire"
 	"github.com/steveyegge/beads/internal/metrics"
 	"github.com/steveyegge/beads/internal/types"
 	"github.com/steveyegge/beads/internal/workapi"
@@ -55,6 +56,37 @@ Examples:
 			return showWhatsNew()
 		}
 
+		if target, ok := ossDetailTarget(); ok {
+			info, err := ossRead[map[string]any](rootCtx, target, "info", []wire.CallArgument{{Name: "schema", Value: schemaFlag}})
+			if err != nil {
+				return HandleErrorRespectJSON("%v", err)
+			}
+			mode, _ := info["mode"].(string)
+			if mode == "" {
+				return HandleErrorRespectJSON("invalid service info")
+			}
+			if n, ok := info["issue_count"].(float64); ok {
+				info["issue_count"] = int(n)
+			}
+			if schemaFlag {
+				schema, ok := info["schema"].(map[string]any)
+				if !ok {
+					return HandleErrorRespectJSON("missing service schema")
+				}
+				if values, ok := schema["sample_issue_ids"].([]any); ok {
+					ids := make([]string, 0, len(values))
+					for _, v := range values {
+						id, ok := v.(string)
+						if !ok {
+							return HandleErrorRespectJSON("invalid sample issue ID")
+						}
+						ids = append(ids, id)
+					}
+					schema["sample_issue_ids"] = ids
+				}
+			}
+			return renderInfo(info, schemaFlag, "connected service", true)
+		}
 		if usesProxiedServer() {
 			return runInfoProxiedServer(rootCtx, schemaFlag)
 		}

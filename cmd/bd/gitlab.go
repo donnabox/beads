@@ -352,6 +352,9 @@ func getGitLabClient(config GitLabConfig) (*gitlab.Client, error) {
 
 // runGitLabStatus implements the gitlab status command.
 func runGitLabStatus(cmd *cobra.Command, args []string) error {
+	if t, ok := ossDetailTarget(); ok {
+		return runOSSTrackerRead(cmd, t, "gitlab/status")
+	}
 	if usesProxiedServer() {
 		return HandleErrorRespectJSON("gitlab status is not supported in proxied-server mode")
 	}
@@ -420,6 +423,9 @@ func runGitLabStatus(cmd *cobra.Command, args []string) error {
 
 // runGitLabProjects implements the gitlab projects command.
 func runGitLabProjects(cmd *cobra.Command, args []string) error {
+	if t, ok := ossDetailTarget(); ok {
+		return runOSSTrackerRead(cmd, t, "gitlab/projects")
+	}
 	if usesProxiedServer() {
 		return HandleErrorRespectJSON("gitlab projects is not supported in proxied-server mode")
 	}
