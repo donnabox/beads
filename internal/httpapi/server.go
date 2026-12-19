@@ -2698,9 +2698,20 @@ type OSSStatusInfo struct {
 	Description string `json:"description"`
 }
 
+// OSSSwarmPlan is the read-only result of native validation. No mutation
+// takes place until the service submits all items to BatchApplier.
+type OSSSwarmPlan struct {
+	Source   *types.Issue
+	Epic     *types.Issue
+	SwarmID  string
+	Analysis any
+	Refusal  string
+}
+
 // OSSWorkflowReads exposes only the read side of the native workflow commands.
 // Each implementation executes under the provider's read boundary.
 type OSSWorkflowReads struct {
+	SwarmPlan     func(context.Context, string, bool) (*OSSSwarmPlan, error)
 	SwarmList     func(context.Context) (any, error)
 	SwarmStatus   func(context.Context, string) (any, error)
 	SwarmValidate func(context.Context, string, bool) (any, error)

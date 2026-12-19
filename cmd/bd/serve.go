@@ -1327,6 +1327,19 @@ type workflowRead func(context.Context, molReader) (any, error)
 
 func ossWorkflowReads(withReader func(context.Context, workflowRead) (any, error)) *httpapi.OSSWorkflowReads {
 	return &httpapi.OSSWorkflowReads{
+		SwarmPlan: func(ctx context.Context, id string, force bool) (*httpapi.OSSSwarmPlan, error) {
+			value, err := withReader(ctx, func(ctx context.Context, r molReader) (any, error) {
+				return planOSSSwarm(ctx, r, id, force)
+			})
+			if err != nil {
+				return nil, err
+			}
+			plan, ok := value.(*httpapi.OSSSwarmPlan)
+			if !ok || plan == nil {
+				return nil, fmt.Errorf("missing swarm plan")
+			}
+			return plan, nil
+		},
 		SwarmList: func(ctx context.Context) (any, error) {
 			return withReader(ctx, func(ctx context.Context, r molReader) (any, error) {
 				strict := &ossSwarmReader{molReader: r}

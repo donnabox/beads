@@ -3354,5 +3354,109 @@
       "rev": "3cba332cfb16603cc965bd49fcd5eb4846c8948c"
     },
     "type": "Operation"
+  },
+  {
+    "body": {
+      "memberName": "swarm/create",
+      "packageAuthority": {
+        "scope": "uri",
+        "id": "https://example.invalid/beads-oss",
+        "rev": "999aa8584ec15ea31e38ce30064f064713c2e12cfcd41b6106e7d55671bbe0a6"
+      },
+      "about": "Create a swarm molecule from an epic.",
+      "signature": {
+        "parameters": [
+          {
+            "name": "epicId",
+            "required": true,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"type\":\"string\"}"
+              }
+            },
+            "metadata": {
+              "extern": {
+                "cli": {
+                  "positional": 0
+                }
+              }
+            }
+          },
+          {
+            "name": "coordinator",
+            "required": false,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"type\":\"string\"}"
+              }
+            },
+            "metadata": {
+              "extern": {
+                "cli": {
+                  "flag": "coordinator"
+                }
+              }
+            },
+            "about": "Coordinator address (e.g., my-project/witness)"
+          },
+          {
+            "name": "force",
+            "required": false,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"type\":\"boolean\"}"
+              }
+            },
+            "metadata": {
+              "lumen": {
+                "type": "bool"
+              },
+              "extern": {
+                "cli": {
+                  "flag": "force"
+                }
+              }
+            },
+            "about": "Create new swarm even if one already exists"
+          }
+        ],
+        "success": {
+          "kind": "json-type",
+          "jsonSchema": {
+            "kind": "inline",
+            "text": "{\"$ref\":\"#/$defs/beads-oss.swarm.create.success\",\"$defs\":{\"beads-oss.swarm.create.success\":{\"$ref\":\"#/$defs/beads-oss.SwarmCreated\"},\"beads-oss.SwarmCreated\":{\"type\":\"object\",\"properties\":{\"swarm_id\":{\"type\":\"string\"},\"epic_id\":{\"type\":\"string\"},\"coordinator\":{\"type\":\"string\"},\"analysis\":{\"$ref\":\"#/$defs/beads-oss.Analysis\"}},\"additionalProperties\":false,\"required\":[\"swarm_id\",\"epic_id\",\"coordinator\",\"analysis\"]},\"beads-oss.Analysis\":{\"type\":\"object\",\"properties\":{\"epic_id\":{\"type\":\"string\"},\"epic_title\":{\"type\":\"string\"},\"total_issues\":{\"$ref\":\"#/$defs/beads-oss.RowCount\"},\"closed_issues\":{\"$ref\":\"#/$defs/beads-oss.RowCount\"},\"ready_fronts\":{\"anyOf\":[{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/beads-oss.ReadyFront\"}},{\"type\":\"null\"}]},\"max_parallelism\":{\"$ref\":\"#/$defs/beads-oss.RowCount\"},\"estimated_sessions\":{\"$ref\":\"#/$defs/beads-oss.RowCount\"},\"warnings\":{\"anyOf\":[{\"type\":\"array\",\"items\":{\"type\":\"string\"}},{\"type\":\"null\"}]},\"errors\":{\"anyOf\":[{\"type\":\"array\",\"items\":{\"type\":\"string\"}},{\"type\":\"null\"}]},\"swarmable\":{\"type\":\"boolean\"},\"issues\":{\"type\":\"object\",\"properties\":{},\"additionalProperties\":{\"$ref\":\"#/$defs/beads-oss.SwarmNode\"}}},\"additionalProperties\":false,\"required\":[\"epic_id\",\"epic_title\",\"total_issues\",\"closed_issues\",\"ready_fronts\",\"max_parallelism\",\"estimated_sessions\",\"warnings\",\"errors\",\"swarmable\"]},\"beads-oss.RowCount\":{\"type\":\"number\",\"minimum\":0,\"multipleOf\":1},\"beads-oss.ReadyFront\":{\"type\":\"object\",\"properties\":{\"wave\":{\"$ref\":\"#/$defs/beads-oss.Integer\"},\"issues\":{\"anyOf\":[{\"type\":\"array\",\"items\":{\"type\":\"string\"}},{\"type\":\"null\"}]},\"titles\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}},\"additionalProperties\":false,\"required\":[\"wave\",\"issues\"]},\"beads-oss.Integer\":{\"type\":\"number\",\"multipleOf\":1},\"beads-oss.SwarmNode\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"title\":{\"type\":\"string\"},\"status\":{\"type\":\"string\"},\"priority\":{\"$ref\":\"#/$defs/beads-oss.Integer\"},\"depends_on\":{\"anyOf\":[{\"type\":\"array\",\"items\":{\"type\":\"string\"}},{\"type\":\"null\"}]},\"depended_on_by\":{\"anyOf\":[{\"type\":\"array\",\"items\":{\"type\":\"string\"}},{\"type\":\"null\"}]},\"wave\":{\"$ref\":\"#/$defs/beads-oss.Integer\"}},\"additionalProperties\":false,\"required\":[\"id\",\"title\",\"status\",\"priority\",\"depends_on\",\"depended_on_by\",\"wave\"]}}}"
+          }
+        }
+      },
+      "safe": false,
+      "idempotent": false,
+      "responseFormat": [
+        "json"
+      ]
+    },
+    "metadata": {
+      "extern": {
+        "cli": {
+          "name": "swarm create"
+        }
+      }
+    },
+    "id": {
+      "id": "actions/114",
+      "rev": "fixture-1"
+    },
+    "storageClass": "intrinsic",
+    "authority": {
+      "scope": "uri",
+      "id": "https://pkg.gastownhall.dev/model",
+      "rev": "3cba332cfb16603cc965bd49fcd5eb4846c8948c"
+    },
+    "type": "Operation"
   }
 ]

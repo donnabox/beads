@@ -1025,6 +1025,9 @@ func (s *Server) bdpPackageOps() map[string]bdpPackageOp {
 		if cat.Op("beads-oss/ship") != nil {
 			ops["beads-oss/ship"] = (*Server).bdpOSSShip
 		}
+		if cat.Op("beads-oss/swarm/create") != nil {
+			ops["beads-oss/swarm/create"] = (*Server).bdpOSSSwarmCreate
+		}
 		if cat.Op("beads-oss/provenance/record") != nil {
 			ops["beads-oss/provenance/record"] = (*Server).bdpProvenanceRecord
 		}
@@ -3431,4 +3434,79 @@ func (s *Server) bdpOSSShip(r *http.Request, c *bdpPkgCall) (any, error) {
 	out["status"] = "shipped"
 	out["label"] = provides
 	return out, nil
+}
+
+func (s *Server) bdpOSSSwarmCreate(r *http.Request, c *bdpPkgCall) (any, error) {
+	actor, err := bdpActorOr(r, "")
+	if err != nil {
+		return nil, err
+	}
+	if s.cfg.OSSResolveIssue == nil || s.cfg.OSSWorkflow == nil || s.cfg.OSSWorkflow.SwarmPlan == nil {
+		return nil, bdpFail("capability-not-supported", "swarm planning unavailable")
+	}
+	var input, coordinator string
+	var force bool
+	if err := c.decode("epicId", &input); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(input) == "" {
+		return nil, bdpInvalid("epicId", "empty ID")
+	}
+	if err := c.decode("coordinator", &coordinator); err != nil {
+		return nil, err
+	}
+	if err := c.decode("force", &force); err != nil {
+		return nil, err
+	}
+	ctx := r.Context()
+	id, err := s.cfg.OSSResolveIssue(ctx, input)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := s.cfg.OSSWorkflow.SwarmPlan(ctx, id, force)
+	if err != nil {
+		return nil, err
+	}
+	if plan == nil {
+		return nil, fmt.Errorf("missing swarm plan")
+	}
+	if plan.Refusal != "" {
+		return nil, bdpFail("precondition-failed", "%s", plan.Refusal)
+	}
+	if plan.Source == nil || plan.Source.ID != id || plan.Epic == nil || plan.Epic.ID == "" || plan.Analysis == nil {
+		return nil, fmt.Errorf("invalid swarm plan")
+	}
+	epic := plan.Epic
+	swarm := &types.Issue{ID: plan.SwarmID, Title: "Swarm: " + epic.Title,
+		Description: fmt.Sprintf("Swarm molecule orchestrating epic %s.\n\nEpic: %s\nCoordinator: %s", epic.ID, epic.ID, coordinator),
+		Status:      types.StatusOpen, Priority: epic.Priority, IssueType: types.TypeMolecule, MolType: types.MolTypeSwarm, Assignee: coordinator, CreatedBy: actor}
+	source := issueops.Ref{ID: id}
+	// Check the original input in the same transaction, without patching it.
+	items := []issueops.ApplyItem{{Kind: issueops.ItemUpdate, Update: &issueops.UpdateItem{Target: source, ExpectedVersion: &plan.Source.RowVersion}}}
+	create := func(key string, row *types.Issue) issueops.Ref {
+		items = append(items, issueops.ApplyItem{Kind: issueops.ItemCreate, Create: &issueops.CreateItem{Key: key, Issue: row}})
+		return issueops.Ref{Key: key}
+	}
+	edge := func(from, to issueops.Ref, kind types.DependencyType) {
+		items = append(items, issueops.ApplyItem{Kind: issueops.ItemDepAdd, DepAdd: &issueops.DepAddItem{Source: from, Target: to, Type: kind}})
+	}
+	target := source
+	if epic.ID != id {
+		target = create("wrapper", epic)
+		edge(source, target, types.DepParentChild)
+	}
+	edge(create("swarm", swarm), target, types.DepRelatesTo)
+	apply, err := s.batchApplier(r)
+	if err != nil {
+		return nil, err
+	}
+	result, err := apply.ApplyBatch(ctx, issueops.ApplyBatchRequest{Actor: actor, Items: items})
+	if err != nil {
+		return nil, err
+	}
+	swarmID := result.Keys["swarm"]
+	if swarmID == "" || epic.ID != id && result.Keys["wrapper"] != epic.ID {
+		return nil, fmt.Errorf("missing committed swarm IDs")
+	}
+	return map[string]any{"swarm_id": swarmID, "epic_id": epic.ID, "coordinator": coordinator, "analysis": plan.Analysis}, nil
 }

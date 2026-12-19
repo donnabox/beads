@@ -1507,3 +1507,52 @@ func TestOSSShipProjection(t *testing.T) {
 		}
 	}
 }
+
+func TestOSSSwarmCreateProjection(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_BEADS_OSS", "1")
+	cat, err := bdpcatalog.OSSPilot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		member, id string
+		words      []string
+		expected   []wire.CallArgument
+		safe       bool
+		value      string
+	}{
+
+		{"swarm/create", "actions/114", []string{"swarm", "create", "e", "--coordinator", "pilot", "--force"}, []wire.CallArgument{{Name: "epicId", Value: "e"}, {Name: "coordinator", Value: "pilot"}, {Name: "force", Value: true}}, false, `{"swarm_id":"s","epic_id":"e","coordinator":"pilot","analysis":{"epic_id":"e","epic_title":"Work","total_issues":0,"closed_issues":0,"ready_fronts":null,"max_parallelism":0,"estimated_sessions":0,"warnings":["Epic has no children"],"errors":null,"swarmable":true}}`},
+	} {
+		op := cat.Op("beads-oss/" + tc.member)
+		if op == nil || op.InstalledID != tc.id {
+			t.Fatal(tc.member)
+		}
+		for _, qualified := range []bool{true, false} {
+			rows, err := operationDeclarations([]json.RawMessage{op.Member}, qualified)
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			tree, err := buildLiveTree(rows, func(name string, args []wire.CallArgument, safe bool) (*wire.CallResult, error) {
+				calls++
+				if safe != tc.safe || name != op.Path || len(args) != len(tc.expected) || len(args) > 0 && !reflect.DeepEqual(args, tc.expected) {
+					t.Fatal(name, args, safe)
+				}
+				return &wire.CallResult{Kind: "success", Outcome: json.RawMessage(`{"kind":"success","value":` + tc.value + "}")}, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			argv := tc.words
+			if qualified {
+				argv = append(strings.Split(op.Path, "/"), argv[len(strings.Fields(op.CLI)):]...)
+			}
+			tree.SetOut(new(bytes.Buffer))
+			tree.SetArgs(argv)
+			if err := tree.Execute(); err != nil || calls != 1 {
+				t.Fatal(tc.member, calls, err)
+			}
+		}
+	}
+}

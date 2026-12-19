@@ -232,3 +232,42 @@ func TestOSSSwarmReads(t *testing.T) {
 		t.Fatal("reported partial analysis")
 	}
 }
+
+func (r ossSwarmFixture) GetConfig(_ context.Context, key string) (string, error) {
+	if key != "issue_prefix" {
+		return "", context.Canceled
+	}
+	return "bd", nil
+}
+func TestOSSSwarmCreatePlan(t *testing.T) {
+	r := ossSwarmFixture{fixture: &fakeSwarmStorage{issues: map[string]*types.Issue{
+		"e": {ID: "e", Title: "Work", IssueType: types.TypeEpic, Status: types.StatusOpen},
+		"s": {ID: "s", Title: "Existing", IssueType: types.TypeMolecule, MolType: types.MolTypeSwarm, Status: types.StatusOpen},
+		"t": {ID: "t", Title: "Solo", IssueType: types.TypeTask, Status: types.StatusOpen},
+	}, deps: map[string][]*types.Dependency{"s": {{IssueID: "s", DependsOnID: "e", Type: types.DepRelatesTo}}}}}
+	ctx := context.Background()
+	plan, err := planOSSSwarm(ctx, r, "e", false)
+	if err != nil || plan.Refusal == "" {
+		t.Fatal(plan, err)
+	}
+	plan, err = planOSSSwarm(ctx, r, "e", true)
+	if err != nil || plan.Refusal != "" || plan.Epic.ID != "e" || plan.SwarmID != "" {
+		t.Fatal(plan, err)
+	}
+	plan, err = planOSSSwarm(ctx, r, "t", false)
+	if err != nil || plan.Refusal != "" || plan.Epic.ID == "t" || plan.Epic.Title != "Swarm Epic: Solo" || plan.SwarmID == "" {
+		t.Fatal(plan, err)
+	}
+	a := plan.Analysis.(*SwarmAnalysis)
+	if a.TotalIssues != 1 || a.Issues["t"] == nil || !a.Swarmable {
+		t.Fatal(a)
+	}
+	next, err := planOSSSwarm(ctx, r, "t", false)
+	if err != nil || next.Epic.ID != plan.Epic.ID || next.SwarmID != plan.SwarmID {
+		t.Fatal(next, err)
+	}
+	r.fail = "s"
+	if _, err := planOSSSwarm(ctx, r, "e", true); err == nil {
+		t.Fatal("dependency error ignored")
+	}
+}

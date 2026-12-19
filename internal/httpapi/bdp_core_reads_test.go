@@ -1539,3 +1539,62 @@ func TestOSSPublicConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestOSSSwarmCreateInstalledCalls(t *testing.T) {
+	for _, flag := range []string{"BD_EXPERIMENTAL_CORE_WRITES", "BD_EXPERIMENTAL_STDLIB_READS", "BD_EXPERIMENTAL_BEADS_OSS"} {
+		t.Setenv(flag, "1")
+	}
+	m := newBDPMemStore(bdpSampleIssues()...)
+	apply := &roleBatchApplier{result: issueops.ApplyBatchResult{Keys: map[string]string{"wrapper": "bd-e", "swarm": "bd-s"}}}
+	ts := newTestServer(t, rolesConfig(Config{Protocol: ServeProtocolBDP, Reader: m, BatchGetter: m, Lifecycle: m, Deleter: m, Importer: m,
+		ProvenanceByRef: func(context.Context, string) ([]types.ProvenanceEvent, error) {
+			t.Error("wrong reader")
+			return nil, nil
+		},
+
+		BatchApplier:    apply,
+		OSSResolveIssue: func(_ context.Context, id string) (string, error) { return id, nil },
+		OSSWorkflow: &OSSWorkflowReads{SwarmPlan: func(_ context.Context, id string, force bool) (*OSSSwarmPlan, error) {
+			if !force {
+				return &OSSSwarmPlan{Refusal: "exists"}, nil
+			}
+			epic := &types.Issue{ID: "bd-e", Title: "Wrapper", IssueType: types.TypeEpic, Status: types.StatusOpen}
+			analysis := map[string]any{"epic_id": "bd-e", "epic_title": "Wrapper", "total_issues": 1, "closed_issues": 0, "ready_fronts": nil, "max_parallelism": 1, "estimated_sessions": 1, "warnings": nil, "errors": nil, "swarmable": true}
+			return &OSSSwarmPlan{Source: m.get(id), Epic: epic, Analysis: analysis}, nil
+		}},
+	}))
+	invoke := func(id, args string, want int) any {
+		t.Helper()
+		code, _, body := ts.bdpSend(t, "POST", "/actions/"+id+"/-/call", `{"provenance":{"principals":[{"id":"urn:beads:actor:pilot"}]},"arguments":`+args+"}", nil)
+		if code != want {
+			t.Fatal(id, args, code, string(body))
+		}
+		if code == 200 {
+			return bdpSuccessValue(t, code, bdpJSON(t, body))
+		}
+		return nil
+	}
+
+	invoke("114", `{"epicId":" "}`, 400)
+	invoke("114", `{"epicId":"bd-1"}`, 412)
+	if len(apply.requests()) != 0 {
+		t.Fatal("refusal wrote rows")
+	}
+	result := invoke("114", `{"epicId":"bd-1","coordinator":"coord","force":true}`, 200).(map[string]any)
+	if result["swarm_id"] != "bd-s" || result["epic_id"] != "bd-e" || result["coordinator"] != "coord" {
+		t.Fatal(result)
+	}
+	rows := apply.requests()
+	if len(rows) != 1 || rows[0].Actor != "pilot" || len(rows[0].Items) != 5 {
+		t.Fatal(rows)
+	}
+	items := rows[0].Items
+	if items[0].Update.ExpectedVersion == nil || items[0].Update.Target.ID != "bd-1" || items[1].Create.Issue.ID != "bd-e" || items[2].DepAdd.Source.ID != "bd-1" || items[2].DepAdd.Target.Key != "wrapper" || items[2].DepAdd.Type != types.DepParentChild {
+		t.Fatal(items)
+	}
+	swarm := items[3].Create.Issue
+	if swarm.MolType != types.MolTypeSwarm || swarm.Assignee != "coord" || swarm.CreatedBy != "pilot" || items[4].DepAdd.Source.Key != "swarm" || items[4].DepAdd.Target.Key != "wrapper" || items[4].DepAdd.Type != types.DepRelatesTo {
+		t.Fatal(items)
+	}
+
+}

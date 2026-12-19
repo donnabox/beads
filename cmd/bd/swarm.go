@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/steveyegge/beads/internal/httpapi"
 	"github.com/steveyegge/beads/internal/metrics"
 	"github.com/steveyegge/beads/internal/storage"
 	"github.com/steveyegge/beads/internal/types"
@@ -217,17 +218,21 @@ Examples:
 
 // analyzeEpicForSwarm performs structural analysis of an epic for swarm execution.
 func analyzeEpicForSwarm(ctx context.Context, s SwarmStorage, epic *types.Issue) (*SwarmAnalysis, error) {
+	// Get all child issues of the epic
+	childIssues, err := getEpicChildren(ctx, s, epic.ID)
+	if err != nil {
+		return nil, err
+	}
+
+	return analyzeSwarmChildren(ctx, s, epic, childIssues)
+}
+
+func analyzeSwarmChildren(ctx context.Context, s SwarmStorage, epic *types.Issue, childIssues []*types.Issue) (*SwarmAnalysis, error) {
 	analysis := &SwarmAnalysis{
 		EpicID:    epic.ID,
 		EpicTitle: epic.Title,
 		Swarmable: true,
 		Issues:    make(map[string]*IssueNode),
-	}
-
-	// Get all child issues of the epic
-	childIssues, err := getEpicChildren(ctx, s, epic.ID)
-	if err != nil {
-		return nil, err
 	}
 
 	if len(childIssues) == 0 {
@@ -961,6 +966,36 @@ Examples:
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if target, ok := packageTarget(); ok {
+			CheckReadonly("swarm create")
+			coordinator, _ := cmd.Flags().GetString("coordinator")
+			force, _ := cmd.Flags().GetBool("force")
+			type receipt struct {
+				SwarmID     string         `json:"swarm_id"`
+				EpicID      string         `json:"epic_id"`
+				Coordinator string         `json:"coordinator"`
+				Analysis    *SwarmAnalysis `json:"analysis"`
+			}
+			result, err := ossWriteWorkflow[receipt](target, "swarm/create", ossArg("epicId", args[0]), ossArg("coordinator", coordinator), ossArg("force", force))
+			if err != nil {
+				return ossCallFailure(err)
+			}
+			a := result.Analysis
+			if result.SwarmID == "" || result.EpicID == "" || result.SwarmID == result.EpicID || result.Coordinator != coordinator || a == nil || a.EpicID != result.EpicID || !a.Swarmable {
+				return HandleErrorRespectJSON("invalid swarm receipt")
+			}
+			commandDidWrite.Store(true)
+			if jsonOutput {
+				return outputJSON(map[string]any{"swarm_id": result.SwarmID, "epic_id": result.EpicID, "coordinator": coordinator, "analysis": a})
+			}
+			fmt.Printf("\n%s Created swarm molecule: %s\n", ui.RenderPass("✓"), ui.RenderID(result.SwarmID))
+			fmt.Printf("   Epic: %s (%s)\n", result.EpicID, a.EpicTitle)
+			if coordinator != "" {
+				fmt.Printf("   Coordinator: %s\n", coordinator)
+			}
+			fmt.Printf("   Total issues: %d\n   Max parallelism: %d\n   Waves: %d\n", a.TotalIssues, a.MaxParallelism, len(a.ReadyFronts))
+			return nil
+		}
 		if usesProxiedServer() {
 			return HandleErrorRespectJSON("swarm create is not supported in proxied-server mode")
 		}
@@ -1389,4 +1424,70 @@ func ossValidateSwarm(ctx context.Context, reader molReader, id string, verbose 
 		result.Issues = nil
 	}
 	return result, nil
+}
+
+func planOSSSwarm(ctx context.Context, reader molReader, id string, force bool) (*httpapi.OSSSwarmPlan, error) {
+	r := &ossSwarmReader{molReader: reader}
+	issue, err := r.GetIssue(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if issue.ID != id || issue.IssueType == "bdp" || issue.IsTemplate || issue.Ephemeral {
+		return &httpapi.OSSSwarmPlan{Refusal: "expected a durable, non-template issue"}, nil
+	}
+	prefix, err := r.GetConfig(ctx, "issue_prefix")
+	if err != nil {
+		return nil, err
+	}
+	prefix = strings.TrimSuffix(prefix, "-")
+	if prefix == "" {
+		return nil, fmt.Errorf("missing swarm issue prefix")
+	}
+	// The wrapper's ID is needed in both the analysis and the molecule's
+	// description before ApplyBatch. Explicit IDs are create-only. Concurrent
+	// non-force requests for the same input contend on the same row.
+	reserved := func(kind string) string {
+		return prefix + "-" + types.GenerateHashID(prefix, kind, id, issue.CreatedAt.UTC(), "beads-oss/swarm")[:16]
+	}
+	plan := &httpapi.OSSSwarmPlan{Source: issue, Epic: issue}
+	if !force {
+		plan.SwarmID = reserved("swarm")
+	}
+	var analysis *SwarmAnalysis
+	if issue.IssueType == types.TypeEpic || issue.IssueType == types.TypeMolecule {
+		existing, e := findExistingSwarm(ctx, r, id)
+		if e != nil {
+			return nil, e
+		}
+		if r.err != nil {
+			return nil, r.err
+		}
+		if existing != nil && !force {
+			return &httpapi.OSSSwarmPlan{Refusal: "swarm already exists: " + existing.ID}, nil
+		}
+		analysis, err = analyzeEpicForSwarm(ctx, r, issue)
+	} else {
+		deps, e := r.GetDependencyRecords(ctx, id)
+		if e != nil {
+			return nil, e
+		}
+		for _, dep := range deps {
+			if dep.Type == types.DepParentChild {
+				return &httpapi.OSSSwarmPlan{Refusal: "use the existing parent epic"}, nil
+			}
+		}
+		plan.Epic = &types.Issue{ID: reserved("wrapper"), Title: "Swarm Epic: " + issue.Title, Description: fmt.Sprintf("Auto-generated epic to wrap single issue %s for swarm execution.", id), Status: types.StatusOpen, Priority: issue.Priority, IssueType: types.TypeEpic}
+		analysis, err = analyzeSwarmChildren(ctx, r, plan.Epic, []*types.Issue{issue})
+	}
+	if err != nil {
+		return nil, err
+	}
+	if r.err != nil {
+		return nil, r.err
+	}
+	if !analysis.Swarmable {
+		return &httpapi.OSSSwarmPlan{Refusal: "epic is not swarmable: " + strings.Join(analysis.Errors, "; ")}, nil
+	}
+	plan.Analysis = analysis
+	return plan, nil
 }

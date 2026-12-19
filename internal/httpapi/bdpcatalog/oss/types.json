@@ -290,5 +290,13 @@
       "source": "string"
     },
     "returns": "oss_config_show_success"
+  },
+  "beads-oss/swarm/create": {
+    "parameters": {
+      "epicId": "string",
+      "coordinator": "string",
+      "force": "bool"
+    },
+    "returns": "oss_swarm_create_success"
   }
 }

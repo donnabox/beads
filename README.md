@@ -304,6 +304,11 @@ For a populated list, set `BD_EXPERIMENTAL_OSS_REMOTE_URL` on the service
 to the exact `file:///` URL of the disposable remote. The entire request is
 refused if any remote is outside that allowance. This fixture uses a test
 authority. Use a disposable workspace with no sensitive data.
+The OSS pilot supports `swarm create ID [--coordinator NAME]`. It validates
+an epic or molecule before writing. A standalone task gets a wrapper epic
+in the same transaction as the swarm and both links. Use the existing epic
+for a task that already has a parent. Only `--force` allows another swarm
+for an existing epic. A lost response may follow a successful commit.
 The OSS pilot supports `ship CAPABILITY`. Use `--dry-run` to inspect one
 unique exporter. A real publication requires a closed exporter or explicit
 `--force`. The command checks the exporter's version before labeling it.

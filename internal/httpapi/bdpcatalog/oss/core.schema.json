@@ -2951,6 +2951,54 @@
       },
       "required": [],
       "additionalProperties": false
+    },
+    "beads-oss.swarm.create.success": {
+      "$ref": "#/$defs/beads-oss.SwarmCreated"
+    },
+    "beads-oss.SwarmCreated": {
+      "type": "object",
+      "properties": {
+        "swarm_id": {
+          "type": "string"
+        },
+        "epic_id": {
+          "type": "string"
+        },
+        "coordinator": {
+          "type": "string"
+        },
+        "analysis": {
+          "$ref": "#/$defs/beads-oss.Analysis"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "swarm_id",
+        "epic_id",
+        "coordinator",
+        "analysis"
+      ]
+    },
+    "oss_swarm_create_success": {
+      "$ref": "#/$defs/beads-oss.swarm.create.success"
+    },
+    "Args_swarm/create": {
+      "type": "object",
+      "properties": {
+        "epicId": {
+          "type": "string"
+        },
+        "coordinator": {
+          "type": "string"
+        },
+        "force": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "epicId"
+      ],
+      "additionalProperties": false
     }
   }
 }
