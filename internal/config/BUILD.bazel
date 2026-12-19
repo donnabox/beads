@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "agent_profile.go",
         "config.go",
+        "named_remotes.go",
         "permissions.go",
         "permissions_open_linux.go",
         "permissions_open_nonlinux.go",
