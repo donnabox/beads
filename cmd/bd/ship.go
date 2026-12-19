@@ -39,6 +39,49 @@ Examples:
 }
 
 func runShip(cmd *cobra.Command, args []string) error {
+	if target, ok := packageTarget(); ok {
+		CheckReadonly("ship")
+		force, _ := cmd.Flags().GetBool("force")
+		dry, _ := cmd.Flags().GetBool("dry-run")
+		result, err := ossWriteWorkflow[map[string]string](target, "ship", ossArg("capability", args[0]), ossArg("dryRun", dry), ossArg("force", force))
+		if err != nil {
+			return ossCallFailure(err)
+		}
+		capability, id := result["capability"], result["issue_id"]
+		label := "provides:" + capability
+		if id == "" || capability != args[0] {
+			return HandleErrorRespectJSON("invalid ship receipt")
+		}
+		switch result["status"] {
+		case "already_shipped":
+			if !jsonOutput {
+				fmt.Printf("%s Capability '%s' already shipped (%s)\n", ui.RenderPass("✓"), capability, id)
+			}
+		case "dry_run":
+			if !dry || result["would_add"] != label {
+				return HandleErrorRespectJSON("invalid ship preview")
+			}
+			if !jsonOutput {
+				fmt.Printf("%s Would ship '%s' on %s (dry run)\n", ui.RenderAccent("→"), capability, id)
+			}
+		case "shipped":
+			if dry || result["label"] != label {
+				return HandleErrorRespectJSON("invalid ship result")
+			}
+			commandDidWrite.Store(true)
+			if !jsonOutput {
+				fmt.Printf("%s Shipped %s (%s)\n", ui.RenderPass("✓"), capability, id)
+				fmt.Printf("  Added label: %s\n", label)
+				fmt.Printf("\nExternal projects can now depend on: external:%s:%s\n", "<this-project>", capability)
+			}
+		default:
+			return HandleErrorRespectJSON("unknown ship outcome")
+		}
+		if jsonOutput {
+			return outputJSON(result)
+		}
+		return nil
+	}
 	if usesProxiedServer() {
 		return HandleErrorRespectJSON("ship is not supported in proxied-server mode")
 	}

@@ -116,6 +116,24 @@ func init() {
 }
 
 func runMergeSlotCreate(cmd *cobra.Command, args []string) error {
+	if target, ok := packageTarget(); ok {
+		CheckReadonly("merge-slot create")
+
+		result, err := ossWriteWorkflow[struct{ ID, Status string }](target, "mergeSlot/create")
+		if err != nil {
+			return ossCallFailure(err)
+		}
+		if result.ID == "" || result.Status == "" {
+			return HandleErrorRespectJSON("invalid merge slot receipt")
+		}
+		commandDidWrite.Store(true)
+		if jsonOutput {
+			return json.NewEncoder(os.Stdout).Encode(map[string]string{"id": result.ID, "status": result.Status})
+		}
+		fmt.Printf("%s Created merge slot: %s\n", ui.RenderPass("✓"), result.ID)
+		return nil
+
+	}
 	if usesProxiedServer() {
 		return HandleErrorRespectJSON("merge-slot create is not supported in proxied-server mode")
 	}
@@ -238,6 +256,24 @@ func renderSlotCheck(status *storage.MergeSlotStatus) error {
 }
 
 func runMergeSlotAcquire(cmd *cobra.Command, args []string) error {
+	if target, ok := packageTarget(); ok {
+		CheckReadonly("merge-slot acquire")
+
+		result, err := ossWriteWorkflow[struct {
+			ID, Holder string
+			Acquired   *bool
+			Waiting    bool
+			Position   int
+		}](target, "mergeSlot/acquire", ossArg("holder", mergeSlotHolder), ossArg("wait", mergeSlotAddWaiter))
+		if err != nil {
+			return ossCallFailure(err)
+		}
+		if result.ID == "" || result.Holder == "" || result.Acquired == nil || result.Waiting && (*result.Acquired || result.Position < 1) {
+			return HandleErrorRespectJSON("invalid slot acquisition")
+		}
+		return renderSlotAcquisition(&storage.MergeSlotResult{SlotID: result.ID, Acquired: *result.Acquired, Holder: result.Holder, Waiting: result.Waiting, Position: result.Position})
+
+	}
 	if usesProxiedServer() {
 		return HandleErrorRespectJSON("merge-slot acquire is not supported in proxied-server mode")
 	}
@@ -263,6 +299,10 @@ func runMergeSlotAcquire(cmd *cobra.Command, args []string) error {
 		return HandleErrorRespectJSON("%v", err)
 	}
 
+	return renderSlotAcquisition(result)
+}
+func renderSlotAcquisition(result *storage.MergeSlotResult) error {
+	holder := result.Holder
 	if !result.Acquired && !result.Waiting {
 		if jsonOutput {
 			out := map[string]interface{}{
@@ -323,6 +363,27 @@ func runMergeSlotAcquire(cmd *cobra.Command, args []string) error {
 }
 
 func runMergeSlotRelease(cmd *cobra.Command, args []string) error {
+	if target, ok := packageTarget(); ok {
+		CheckReadonly("merge-slot release")
+
+		result, err := ossWriteWorkflow[struct {
+			ID       string
+			Released bool
+		}](target, "mergeSlot/release", ossArg("holder", mergeSlotHolder))
+		if err != nil {
+			return ossCallFailure(err)
+		}
+		if result.ID == "" || !result.Released {
+			return HandleErrorRespectJSON("invalid slot release")
+		}
+		commandDidWrite.Store(true)
+		if jsonOutput {
+			return json.NewEncoder(os.Stdout).Encode(map[string]any{"id": result.ID, "released": true})
+		}
+		fmt.Printf("%s Released merge slot: %s\n", ui.RenderPass("✓"), result.ID)
+		return nil
+
+	}
 	if usesProxiedServer() {
 		return HandleErrorRespectJSON("merge-slot release is not supported in proxied-server mode")
 	}

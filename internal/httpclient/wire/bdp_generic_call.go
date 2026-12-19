@@ -117,11 +117,21 @@ func (c *Client) CallUnkeyed(ctx context.Context, op string, args []CallArgument
 }
 
 func (c *Client) callAs(ctx context.Context, op string, args []CallArgument, actor string, mint bool) (*CallResult, error) {
+	return c.callWithMetadata(ctx, op, args, actor, mint, nil)
+}
+
+// CallUnkeyedWithMetadata carries additional caller context outside the
+// installed signature. The same no-replay policy as CallUnkeyed applies.
+func (c *Client) CallUnkeyedWithMetadata(ctx context.Context, op string, args []CallArgument, actor string, metadata map[string]any) (*CallResult, error) {
+	return c.callWithMetadata(ctx, op, args, actor, false, metadata)
+}
+
+func (c *Client) callWithMetadata(ctx context.Context, op string, args []CallArgument, actor string, mint bool, metadata map[string]any) (*CallResult, error) {
 	named, err := namedCallArguments(args)
 	if err != nil {
 		return nil, fmt.Errorf("call %s: %w", op, err)
 	}
-	request := CallRequest{Arguments: named}
+	request := CallRequest{Arguments: named, Metadata: metadata}
 	if actor != "" {
 		request.Provenance = &CallerProvenance{Principals: []CallerPrincipal{actorPrincipal(actor)}}
 	}

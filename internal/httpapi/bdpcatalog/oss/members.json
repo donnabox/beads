@@ -2551,5 +2551,656 @@
       "rev": "3cba332cfb16603cc965bd49fcd5eb4846c8948c"
     },
     "type": "Operation"
+  },
+  {
+    "body": {
+      "memberName": "todo/add",
+      "packageAuthority": {
+        "scope": "uri",
+        "id": "https://example.invalid/beads-oss",
+        "rev": "999aa8584ec15ea31e38ce30064f064713c2e12cfcd41b6106e7d55671bbe0a6"
+      },
+      "about": "Add a new TODO item.",
+      "signature": {
+        "parameters": [
+          {
+            "name": "title",
+            "required": true,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"type\":\"string\"}"
+              }
+            },
+            "metadata": {
+              "extern": {
+                "cli": {
+                  "positional": 0
+                }
+              }
+            }
+          },
+          {
+            "name": "description",
+            "required": false,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"type\":\"string\"}"
+              }
+            },
+            "metadata": {
+              "extern": {
+                "cli": {
+                  "flag": "description",
+                  "short": "d"
+                }
+              }
+            },
+            "about": "Description"
+          },
+          {
+            "name": "priority",
+            "required": false,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"$ref\":\"#/$defs/beads-oss.Integer\",\"$defs\":{\"beads-oss.Integer\":{\"type\":\"number\",\"multipleOf\":1}}}"
+              }
+            },
+            "metadata": {
+              "extern": {
+                "cli": {
+                  "default": 2,
+                  "flag": "priority",
+                  "short": "p"
+                }
+              }
+            },
+            "about": "Priority (0-4, default 2)"
+          }
+        ],
+        "success": {
+          "kind": "json-type",
+          "jsonSchema": {
+            "kind": "inline",
+            "text": "{\"$ref\":\"#/$defs/beads-oss.todo.add.success\",\"$defs\":{\"beads-oss.todo.add.success\":{\"$ref\":\"#/$defs/beads-oss.IssueView\"},\"beads-oss.IssueView\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"title\":{\"type\":\"string\"},\"status\":{\"type\":\"string\"},\"priority\":{\"$ref\":\"#/$defs/beads-oss.Integer\"},\"issue_type\":{\"type\":\"string\"}},\"additionalProperties\":{},\"required\":[\"id\",\"title\",\"status\"]},\"beads-oss.Integer\":{\"type\":\"number\",\"multipleOf\":1}}}"
+          }
+        }
+      },
+      "safe": false,
+      "idempotent": false,
+      "responseFormat": [
+        "json"
+      ]
+    },
+    "metadata": {
+      "extern": {
+        "cli": {
+          "name": "todo add"
+        }
+      }
+    },
+    "id": {
+      "id": "actions/106",
+      "rev": "fixture-1"
+    },
+    "storageClass": "intrinsic",
+    "authority": {
+      "scope": "uri",
+      "id": "https://pkg.gastownhall.dev/model",
+      "rev": "3cba332cfb16603cc965bd49fcd5eb4846c8948c"
+    },
+    "type": "Operation"
+  },
+  {
+    "body": {
+      "memberName": "todo/done",
+      "packageAuthority": {
+        "scope": "uri",
+        "id": "https://example.invalid/beads-oss",
+        "rev": "999aa8584ec15ea31e38ce30064f064713c2e12cfcd41b6106e7d55671bbe0a6"
+      },
+      "about": "Mark TODO(s) as done.",
+      "signature": {
+        "parameters": [
+          {
+            "name": "ids",
+            "required": true,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"minItems\":1}"
+              }
+            },
+            "metadata": {
+              "extern": {
+                "cli": {
+                  "positional": 0
+                }
+              }
+            }
+          },
+          {
+            "name": "reason",
+            "required": false,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"type\":\"string\"}"
+              }
+            },
+            "metadata": {
+              "extern": {
+                "cli": {
+                  "flag": "reason"
+                }
+              }
+            },
+            "about": "Reason for closing. Defaults to Completed."
+          }
+        ],
+        "success": {
+          "kind": "json-type",
+          "jsonSchema": {
+            "kind": "inline",
+            "text": "{\"$ref\":\"#/$defs/beads-oss.todo.done.success\",\"$defs\":{\"beads-oss.todo.done.success\":{\"$ref\":\"#/$defs/beads-oss.TodoDone\"},\"beads-oss.TodoDone\":{\"type\":\"object\",\"properties\":{\"closed\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"reason\":{\"type\":\"string\"}},\"additionalProperties\":false,\"required\":[\"closed\",\"reason\"]}}}"
+          }
+        }
+      },
+      "safe": false,
+      "idempotent": false,
+      "responseFormat": [
+        "json"
+      ]
+    },
+    "metadata": {
+      "extern": {
+        "cli": {
+          "name": "todo done"
+        }
+      }
+    },
+    "id": {
+      "id": "actions/107",
+      "rev": "fixture-1"
+    },
+    "storageClass": "intrinsic",
+    "authority": {
+      "scope": "uri",
+      "id": "https://pkg.gastownhall.dev/model",
+      "rev": "3cba332cfb16603cc965bd49fcd5eb4846c8948c"
+    },
+    "type": "Operation"
+  },
+  {
+    "body": {
+      "memberName": "duplicate",
+      "packageAuthority": {
+        "scope": "uri",
+        "id": "https://example.invalid/beads-oss",
+        "rev": "999aa8584ec15ea31e38ce30064f064713c2e12cfcd41b6106e7d55671bbe0a6"
+      },
+      "about": "Mark an issue as a duplicate of another.",
+      "signature": {
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"type\":\"string\"}"
+              }
+            },
+            "metadata": {
+              "extern": {
+                "cli": {
+                  "positional": 0
+                }
+              }
+            }
+          },
+          {
+            "name": "of",
+            "required": true,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"type\":\"string\"}"
+              }
+            },
+            "metadata": {
+              "extern": {
+                "cli": {
+                  "flag": "of"
+                }
+              }
+            },
+            "about": "Canonical issue ID (required)"
+          }
+        ],
+        "success": {
+          "kind": "json-type",
+          "jsonSchema": {
+            "kind": "inline",
+            "text": "{\"$ref\":\"#/$defs/beads-oss.duplicate.success\",\"$defs\":{\"beads-oss.duplicate.success\":{\"$ref\":\"#/$defs/beads-oss.DuplicateReceipt\"},\"beads-oss.DuplicateReceipt\":{\"type\":\"object\",\"properties\":{\"duplicate\":{\"type\":\"string\"},\"canonical\":{\"type\":\"string\"},\"status\":{\"type\":\"string\"}},\"additionalProperties\":false,\"required\":[\"duplicate\",\"canonical\",\"status\"]}}}"
+          }
+        }
+      },
+      "safe": false,
+      "idempotent": false,
+      "responseFormat": [
+        "json"
+      ]
+    },
+    "metadata": {
+      "extern": {
+        "cli": {
+          "name": "duplicate"
+        }
+      }
+    },
+    "id": {
+      "id": "actions/108",
+      "rev": "fixture-1"
+    },
+    "storageClass": "intrinsic",
+    "authority": {
+      "scope": "uri",
+      "id": "https://pkg.gastownhall.dev/model",
+      "rev": "3cba332cfb16603cc965bd49fcd5eb4846c8948c"
+    },
+    "type": "Operation"
+  },
+  {
+    "body": {
+      "memberName": "supersede",
+      "packageAuthority": {
+        "scope": "uri",
+        "id": "https://example.invalid/beads-oss",
+        "rev": "999aa8584ec15ea31e38ce30064f064713c2e12cfcd41b6106e7d55671bbe0a6"
+      },
+      "about": "Mark an issue as superseded by a replacement issue.",
+      "signature": {
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"type\":\"string\"}"
+              }
+            },
+            "metadata": {
+              "extern": {
+                "cli": {
+                  "positional": 0
+                }
+              }
+            }
+          },
+          {
+            "name": "replacement",
+            "required": true,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"type\":\"string\"}"
+              }
+            },
+            "metadata": {
+              "extern": {
+                "cli": {
+                  "flag": "with"
+                }
+              }
+            },
+            "about": "Replacement issue ID (required)"
+          }
+        ],
+        "success": {
+          "kind": "json-type",
+          "jsonSchema": {
+            "kind": "inline",
+            "text": "{\"$ref\":\"#/$defs/beads-oss.supersede.success\",\"$defs\":{\"beads-oss.supersede.success\":{\"$ref\":\"#/$defs/beads-oss.SupersedeReceipt\"},\"beads-oss.SupersedeReceipt\":{\"type\":\"object\",\"properties\":{\"superseded\":{\"type\":\"string\"},\"replacement\":{\"type\":\"string\"},\"status\":{\"type\":\"string\"}},\"additionalProperties\":false,\"required\":[\"superseded\",\"replacement\",\"status\"]}}}"
+          }
+        }
+      },
+      "safe": false,
+      "idempotent": false,
+      "responseFormat": [
+        "json"
+      ]
+    },
+    "metadata": {
+      "extern": {
+        "cli": {
+          "name": "supersede"
+        }
+      }
+    },
+    "id": {
+      "id": "actions/109",
+      "rev": "fixture-1"
+    },
+    "storageClass": "intrinsic",
+    "authority": {
+      "scope": "uri",
+      "id": "https://pkg.gastownhall.dev/model",
+      "rev": "3cba332cfb16603cc965bd49fcd5eb4846c8948c"
+    },
+    "type": "Operation"
+  },
+  {
+    "body": {
+      "memberName": "mergeSlot/create",
+      "packageAuthority": {
+        "scope": "uri",
+        "id": "https://example.invalid/beads-oss",
+        "rev": "999aa8584ec15ea31e38ce30064f064713c2e12cfcd41b6106e7d55671bbe0a6"
+      },
+      "about": "Create a merge slot bead for the current rig.",
+      "signature": {
+        "parameters": [],
+        "success": {
+          "kind": "json-type",
+          "jsonSchema": {
+            "kind": "inline",
+            "text": "{\"$ref\":\"#/$defs/beads-oss.mergeSlot.create.success\",\"$defs\":{\"beads-oss.mergeSlot.create.success\":{\"$ref\":\"#/$defs/beads-oss.SlotCreated\"},\"beads-oss.SlotCreated\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"status\":{\"type\":\"string\"}},\"additionalProperties\":false,\"required\":[\"id\",\"status\"]}}}"
+          }
+        }
+      },
+      "safe": false,
+      "idempotent": false,
+      "responseFormat": [
+        "json"
+      ]
+    },
+    "metadata": {
+      "extern": {
+        "cli": {
+          "name": "merge-slot create"
+        }
+      }
+    },
+    "id": {
+      "id": "actions/110",
+      "rev": "fixture-1"
+    },
+    "storageClass": "intrinsic",
+    "authority": {
+      "scope": "uri",
+      "id": "https://pkg.gastownhall.dev/model",
+      "rev": "3cba332cfb16603cc965bd49fcd5eb4846c8948c"
+    },
+    "type": "Operation"
+  },
+  {
+    "body": {
+      "memberName": "mergeSlot/acquire",
+      "packageAuthority": {
+        "scope": "uri",
+        "id": "https://example.invalid/beads-oss",
+        "rev": "999aa8584ec15ea31e38ce30064f064713c2e12cfcd41b6106e7d55671bbe0a6"
+      },
+      "about": "Acquire the merge slot.",
+      "signature": {
+        "parameters": [
+          {
+            "name": "holder",
+            "required": false,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"type\":\"string\"}"
+              }
+            },
+            "metadata": {
+              "extern": {
+                "cli": {
+                  "flag": "holder"
+                }
+              }
+            },
+            "about": "Use this holder or default to the authenticated actor."
+          },
+          {
+            "name": "wait",
+            "required": false,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"type\":\"boolean\"}"
+              }
+            },
+            "metadata": {
+              "lumen": {
+                "type": "bool"
+              },
+              "extern": {
+                "cli": {
+                  "flag": "wait"
+                }
+              }
+            },
+            "about": "Add to waiters list if slot is held"
+          }
+        ],
+        "success": {
+          "kind": "json-type",
+          "jsonSchema": {
+            "kind": "inline",
+            "text": "{\"$ref\":\"#/$defs/beads-oss.mergeSlot.acquire.success\",\"$defs\":{\"beads-oss.mergeSlot.acquire.success\":{\"$ref\":\"#/$defs/beads-oss.SlotAcquisition\"},\"beads-oss.SlotAcquisition\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"acquired\":{\"type\":\"boolean\"},\"holder\":{\"type\":\"string\"},\"waiting\":{\"type\":\"boolean\"},\"position\":{\"$ref\":\"#/$defs/beads-oss.RowCount\"}},\"additionalProperties\":false,\"required\":[\"id\",\"acquired\",\"holder\"]},\"beads-oss.RowCount\":{\"type\":\"number\",\"minimum\":0,\"multipleOf\":1}}}"
+          }
+        }
+      },
+      "safe": false,
+      "idempotent": false,
+      "responseFormat": [
+        "json"
+      ]
+    },
+    "metadata": {
+      "extern": {
+        "cli": {
+          "name": "merge-slot acquire"
+        }
+      }
+    },
+    "id": {
+      "id": "actions/111",
+      "rev": "fixture-1"
+    },
+    "storageClass": "intrinsic",
+    "authority": {
+      "scope": "uri",
+      "id": "https://pkg.gastownhall.dev/model",
+      "rev": "3cba332cfb16603cc965bd49fcd5eb4846c8948c"
+    },
+    "type": "Operation"
+  },
+  {
+    "body": {
+      "memberName": "mergeSlot/release",
+      "packageAuthority": {
+        "scope": "uri",
+        "id": "https://example.invalid/beads-oss",
+        "rev": "999aa8584ec15ea31e38ce30064f064713c2e12cfcd41b6106e7d55671bbe0a6"
+      },
+      "about": "Release the merge slot.",
+      "signature": {
+        "parameters": [
+          {
+            "name": "holder",
+            "required": false,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"type\":\"string\"}"
+              }
+            },
+            "metadata": {
+              "extern": {
+                "cli": {
+                  "flag": "holder"
+                }
+              }
+            },
+            "about": "Who is releasing the slot (for verification)"
+          }
+        ],
+        "success": {
+          "kind": "json-type",
+          "jsonSchema": {
+            "kind": "inline",
+            "text": "{\"$ref\":\"#/$defs/beads-oss.mergeSlot.release.success\",\"$defs\":{\"beads-oss.mergeSlot.release.success\":{\"$ref\":\"#/$defs/beads-oss.SlotRelease\"},\"beads-oss.SlotRelease\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"released\":{\"type\":\"boolean\"}},\"additionalProperties\":false,\"required\":[\"id\",\"released\"]}}}"
+          }
+        }
+      },
+      "safe": false,
+      "idempotent": false,
+      "responseFormat": [
+        "json"
+      ]
+    },
+    "metadata": {
+      "extern": {
+        "cli": {
+          "name": "merge-slot release"
+        }
+      }
+    },
+    "id": {
+      "id": "actions/112",
+      "rev": "fixture-1"
+    },
+    "storageClass": "intrinsic",
+    "authority": {
+      "scope": "uri",
+      "id": "https://pkg.gastownhall.dev/model",
+      "rev": "3cba332cfb16603cc965bd49fcd5eb4846c8948c"
+    },
+    "type": "Operation"
+  },
+  {
+    "body": {
+      "memberName": "ship",
+      "packageAuthority": {
+        "scope": "uri",
+        "id": "https://example.invalid/beads-oss",
+        "rev": "999aa8584ec15ea31e38ce30064f064713c2e12cfcd41b6106e7d55671bbe0a6"
+      },
+      "about": "Publish a capability for cross-project dependencies.",
+      "signature": {
+        "parameters": [
+          {
+            "name": "capability",
+            "required": true,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"type\":\"string\"}"
+              }
+            },
+            "metadata": {
+              "extern": {
+                "cli": {
+                  "positional": 0
+                }
+              }
+            }
+          },
+          {
+            "name": "dryRun",
+            "required": false,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"type\":\"boolean\"}"
+              }
+            },
+            "metadata": {
+              "lumen": {
+                "type": "bool"
+              },
+              "extern": {
+                "cli": {
+                  "flag": "dry-run"
+                }
+              }
+            },
+            "about": "Preview without making changes"
+          },
+          {
+            "name": "force",
+            "required": false,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"type\":\"boolean\"}"
+              }
+            },
+            "metadata": {
+              "lumen": {
+                "type": "bool"
+              },
+              "extern": {
+                "cli": {
+                  "flag": "force"
+                }
+              }
+            },
+            "about": "Ship even if issue is not closed"
+          }
+        ],
+        "success": {
+          "kind": "json-type",
+          "jsonSchema": {
+            "kind": "inline",
+            "text": "{\"$ref\":\"#/$defs/beads-oss.ship.success\",\"$defs\":{\"beads-oss.ship.success\":{\"$ref\":\"#/$defs/beads-oss.Shipped\"},\"beads-oss.Shipped\":{\"type\":\"object\",\"properties\":{\"status\":{\"type\":\"string\"},\"capability\":{\"type\":\"string\"},\"issue_id\":{\"type\":\"string\"},\"label\":{\"type\":\"string\"},\"would_add\":{\"type\":\"string\"}},\"additionalProperties\":false,\"required\":[\"status\",\"capability\",\"issue_id\"]}}}"
+          }
+        }
+      },
+      "safe": false,
+      "idempotent": false,
+      "responseFormat": [
+        "json"
+      ]
+    },
+    "metadata": {
+      "extern": {
+        "cli": {
+          "name": "ship"
+        }
+      }
+    },
+    "id": {
+      "id": "actions/113",
+      "rev": "fixture-1"
+    },
+    "storageClass": "intrinsic",
+    "authority": {
+      "scope": "uri",
+      "id": "https://pkg.gastownhall.dev/model",
+      "rev": "3cba332cfb16603cc965bd49fcd5eb4846c8948c"
+    },
+    "type": "Operation"
   }
 ]

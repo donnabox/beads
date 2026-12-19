@@ -211,6 +211,9 @@
         "status"
       ]
     },
+    "oss_priority": {
+      "$ref": "#/$defs/beads-oss.Integer"
+    },
     "beads-oss.Integer": {
       "type": "integer"
     },
@@ -2512,6 +2515,313 @@
       "required": [
         "issueId",
         "response"
+      ],
+      "additionalProperties": false
+    },
+    "beads-oss.todo.add.success": {
+      "$ref": "#/$defs/beads-oss.IssueView"
+    },
+    "oss_todo_add_success": {
+      "$ref": "#/$defs/beads-oss.todo.add.success"
+    },
+    "Args_todo/add": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "priority": {
+          "$ref": "#/$defs/beads-oss.Integer"
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "additionalProperties": false
+    },
+    "beads-oss.todo.done.success": {
+      "$ref": "#/$defs/beads-oss.TodoDone"
+    },
+    "beads-oss.TodoDone": {
+      "type": "object",
+      "properties": {
+        "closed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "closed",
+        "reason"
+      ]
+    },
+    "oss_todo_done_success": {
+      "$ref": "#/$defs/beads-oss.todo.done.success"
+    },
+    "Args_todo/done": {
+      "type": "object",
+      "properties": {
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ids"
+      ],
+      "additionalProperties": false
+    },
+    "beads-oss.duplicate.success": {
+      "$ref": "#/$defs/beads-oss.DuplicateReceipt"
+    },
+    "beads-oss.DuplicateReceipt": {
+      "type": "object",
+      "properties": {
+        "duplicate": {
+          "type": "string"
+        },
+        "canonical": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "duplicate",
+        "canonical",
+        "status"
+      ]
+    },
+    "oss_duplicate_success": {
+      "$ref": "#/$defs/beads-oss.duplicate.success"
+    },
+    "Args_duplicate": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "of": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "of"
+      ],
+      "additionalProperties": false
+    },
+    "beads-oss.supersede.success": {
+      "$ref": "#/$defs/beads-oss.SupersedeReceipt"
+    },
+    "beads-oss.SupersedeReceipt": {
+      "type": "object",
+      "properties": {
+        "superseded": {
+          "type": "string"
+        },
+        "replacement": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "superseded",
+        "replacement",
+        "status"
+      ]
+    },
+    "oss_supersede_success": {
+      "$ref": "#/$defs/beads-oss.supersede.success"
+    },
+    "Args_supersede": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "replacement": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "replacement"
+      ],
+      "additionalProperties": false
+    },
+    "beads-oss.mergeSlot.create.success": {
+      "$ref": "#/$defs/beads-oss.SlotCreated"
+    },
+    "beads-oss.SlotCreated": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "status"
+      ]
+    },
+    "oss_mergeSlot_create_success": {
+      "$ref": "#/$defs/beads-oss.mergeSlot.create.success"
+    },
+    "Args_mergeSlot/create": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.mergeSlot.acquire.success": {
+      "$ref": "#/$defs/beads-oss.SlotAcquisition"
+    },
+    "beads-oss.SlotAcquisition": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "acquired": {
+          "type": "boolean"
+        },
+        "holder": {
+          "type": "string"
+        },
+        "waiting": {
+          "type": "boolean"
+        },
+        "position": {
+          "$ref": "#/$defs/beads-oss.RowCount"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "acquired",
+        "holder"
+      ]
+    },
+    "oss_mergeSlot_acquire_success": {
+      "$ref": "#/$defs/beads-oss.mergeSlot.acquire.success"
+    },
+    "Args_mergeSlot/acquire": {
+      "type": "object",
+      "properties": {
+        "holder": {
+          "type": "string"
+        },
+        "wait": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.mergeSlot.release.success": {
+      "$ref": "#/$defs/beads-oss.SlotRelease"
+    },
+    "beads-oss.SlotRelease": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "released": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "released"
+      ]
+    },
+    "oss_mergeSlot_release_success": {
+      "$ref": "#/$defs/beads-oss.mergeSlot.release.success"
+    },
+    "Args_mergeSlot/release": {
+      "type": "object",
+      "properties": {
+        "holder": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.ship.success": {
+      "$ref": "#/$defs/beads-oss.Shipped"
+    },
+    "beads-oss.Shipped": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string"
+        },
+        "capability": {
+          "type": "string"
+        },
+        "issue_id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "would_add": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "capability",
+        "issue_id"
+      ]
+    },
+    "oss_ship_success": {
+      "$ref": "#/$defs/beads-oss.ship.success"
+    },
+    "Args_ship": {
+      "type": "object",
+      "properties": {
+        "capability": {
+          "type": "string"
+        },
+        "dryRun": {
+          "type": "boolean"
+        },
+        "force": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "capability"
       ],
       "additionalProperties": false
     }

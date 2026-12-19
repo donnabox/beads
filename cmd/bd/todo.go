@@ -61,6 +61,23 @@ var addTodoCmd = &cobra.Command{
 			}
 		}()
 
+		if target, ok := packageTarget(); ok {
+			priority, _ := cmd.Flags().GetInt("priority")
+			description, _ := cmd.Flags().GetString("description")
+			issue, err := ossWriteWorkflow[types.Issue](target, "todo/add", ossArg("title", strings.Join(args, " ")), ossArg("priority", priority), ossArg("description", description))
+			if err != nil {
+				return ossCallFailure(err)
+			}
+			if issue.ID == "" || issue.Title == "" || issue.Status == "" {
+				return HandleErrorRespectJSON("invalid todo create result")
+			}
+			commandDidWrite.Store(true)
+			if jsonOutput {
+				return json.NewEncoder(os.Stdout).Encode(issue)
+			}
+			fmt.Printf("Created %s: %s\n", ui.RenderID(issue.ID), issue.Title)
+			return nil
+		}
 		if usesProxiedServer() {
 			return runTodoAddProxiedServer(cmd, rootCtx, args)
 		}
@@ -196,6 +213,44 @@ var doneTodoCmd = &cobra.Command{
 			}
 		}()
 
+		if target, ok := packageTarget(); ok {
+			reason, _ := cmd.Flags().GetString("reason")
+			if reason == "" {
+				reason = "Completed"
+			}
+			type receipt struct {
+				Closed []string `json:"closed"`
+				Reason string   `json:"reason"`
+			}
+			res, err := ossWriteWorkflow[receipt](target, "todo/done", ossArg("ids", args), ossArg("reason", reason))
+			if err != nil {
+				return ossCallFailure(err)
+			}
+			if res.Closed == nil || res.Reason != reason {
+				return HandleErrorRespectJSON("invalid todo close result")
+			}
+			pos := 0
+			for _, id := range args {
+				if pos < len(res.Closed) && res.Closed[pos] == id {
+					pos++
+					continue
+				}
+				fmt.Fprintf(os.Stderr, "Error: failed to close %s\n", id)
+			}
+			if pos != len(res.Closed) {
+				return HandleErrorRespectJSON("unexpected todo IDs in close result")
+			}
+			if len(res.Closed) > 0 {
+				commandDidWrite.Store(true)
+			}
+			if jsonOutput {
+				return json.NewEncoder(os.Stdout).Encode(res)
+			}
+			for _, id := range res.Closed {
+				fmt.Printf("Closed %s\n", ui.RenderID(id))
+			}
+			return nil
+		}
 		if usesProxiedServer() {
 			return runTodoDoneProxiedServer(cmd, rootCtx, args)
 		}

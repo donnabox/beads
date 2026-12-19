@@ -1007,6 +1007,24 @@ func (s *Server) bdpPackageOps() map[string]bdpPackageOp {
 				ops[path] = (*Server).bdpOSSAnswerHuman
 			}
 		}
+		for _, path := range []string{"beads-oss/todo/add", "beads-oss/todo/done"} {
+			if cat.Op(path) != nil {
+				ops[path] = (*Server).bdpOSSTodoWrite
+			}
+		}
+		for _, path := range []string{"beads-oss/duplicate", "beads-oss/supersede"} {
+			if cat.Op(path) != nil {
+				ops[path] = (*Server).bdpOSSReplaceIssue
+			}
+		}
+		for _, path := range []string{"beads-oss/mergeSlot/create", "beads-oss/mergeSlot/acquire", "beads-oss/mergeSlot/release"} {
+			if cat.Op(path) != nil {
+				ops[path] = (*Server).bdpOSSMergeSlot
+			}
+		}
+		if cat.Op("beads-oss/ship") != nil {
+			ops["beads-oss/ship"] = (*Server).bdpOSSShip
+		}
 		if cat.Op("beads-oss/provenance/record") != nil {
 			ops["beads-oss/provenance/record"] = (*Server).bdpProvenanceRecord
 		}
@@ -2989,4 +3007,383 @@ func (s *Server) bdpOSSAnswerHuman(r *http.Request, c *bdpPkgCall) (any, error) 
 		}
 	}
 	return nil, s.cfg.OSSAnswerHuman(r.Context(), id, comment, reason, actor)
+}
+
+func (s *Server) bdpOSSTodoWrite(r *http.Request, c *bdpPkgCall) (any, error) {
+	actor, err := bdpActorOr(r, "")
+	if err != nil {
+		return nil, err
+	}
+	lc, err := s.lifecycle(r)
+	if err != nil {
+		return nil, err
+	}
+	ctx := r.Context()
+	if c.op.Path == "beads-oss/todo/add" {
+		row := &types.Issue{IssueType: types.TypeTask, Status: types.StatusOpen, CreatedBy: actor, Assignee: actor}
+		if err := c.decode("title", &row.Title); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(row.Title) == "" {
+			return nil, bdpInvalid("title", "empty title")
+		}
+		if err := c.decode("description", &row.Description); err != nil {
+			return nil, err
+		}
+		if err := c.decode("priority", &row.Priority); err != nil {
+			return nil, err
+		}
+		if row.Priority < 0 || row.Priority > 4 {
+			return nil, bdpInvalid("priority", "expected 0 through 4")
+		}
+		// Never infer the caller's human owner from the server's Git configuration.
+		if req, ok := ctx.Value(bdpCallContextKey{}).(*bdpCallRequest); ok {
+			if raw, ok := req.Metadata["beads-oss.owner"]; ok {
+				if string(raw) == "null" || json.Unmarshal(raw, &row.Owner) != nil {
+					return nil, bdpInvalid("metadata", "beads-oss.owner must be a string")
+				}
+			}
+		}
+		res, err := lc.Create(ctx, issueops.CreateRequest{Actor: actor, Issue: row, DefaultPriority: !c.has("priority")})
+		if err != nil {
+			return nil, err
+		}
+		return res.Issue, nil
+	}
+	var ids []string
+	var reason string
+	if err := c.decode("ids", &ids); err != nil {
+		return nil, err
+	}
+	if err := c.decode("reason", &reason); err != nil {
+		return nil, err
+	}
+	if reason == "" {
+		reason = "Completed"
+	}
+	if len(ids) == 0 {
+		return nil, bdpInvalid("ids", "expected at least one ID")
+	}
+	for _, id := range ids {
+		if strings.TrimSpace(id) == "" {
+			return nil, bdpInvalid("ids", "empty ID")
+		}
+	}
+	reader, err := s.reader(r)
+	if err != nil {
+		return nil, err
+	}
+	// Native todo done is best effort. Preserve successful IDs, including
+	// repeats, in order. An unexpected store error still faults the Call.
+	closed := make([]string, 0, len(ids))
+	for _, id := range ids {
+		row, err := reader.Get(ctx, issueops.GetRequest{ID: id})
+		if errors.Is(err, issueops.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if row == nil || row.ID != id || row.IssueType == "bdp" {
+			continue
+		}
+		_, err = lc.Close(ctx, issueops.CloseRequest{Actor: actor, IssueID: id, Reason: reason, ExpectedVersion: &row.RowVersion})
+		if err != nil {
+			if errors.Is(err, issueops.ErrNotFound) || errors.Is(err, issueops.ErrVersionMismatch) || bdpStateRefusal(err) != nil {
+				continue
+			}
+			return nil, err
+		}
+		closed = append(closed, id)
+	}
+	return map[string]any{"closed": closed, "reason": reason}, nil
+}
+
+// Both commands store an outgoing edge on the issue that closes. Resolve
+// abbreviations on the service and reject two names for the same row.
+func (s *Server) bdpOSSReplaceIssue(r *http.Request, c *bdpPkgCall) (any, error) {
+	actor, err := bdpActorOr(r, "")
+	if err != nil {
+		return nil, err
+	}
+	if s.cfg.OSSResolveIssue == nil {
+		return nil, bdpFail("capability-not-supported", "issue resolution unavailable")
+	}
+	other, sourceKey, targetKey, kind := "of", "duplicate", "canonical", types.DepDuplicates
+	if c.op.Path == "beads-oss/supersede" {
+		other, sourceKey, targetKey, kind = "replacement", "superseded", "replacement", types.DepSupersedes
+	}
+	reader, err := s.reader(r)
+	if err != nil {
+		return nil, err
+	}
+	ctx := r.Context()
+	resolve := func(param string) (*issueops.IssueDetails, error) {
+		var input string
+		if err := c.decode(param, &input); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(input) == "" {
+			return nil, bdpInvalid(param, "empty issue ID")
+		}
+		id, err := s.cfg.OSSResolveIssue(ctx, input)
+		if err != nil {
+			return nil, err
+		}
+		row, err := reader.Get(ctx, issueops.GetRequest{ID: id})
+		if err != nil {
+			return nil, err
+		}
+		if row == nil || row.ID != id || row.IssueType == "bdp" {
+			return nil, bdpInvalid(param, "expected a local issue")
+		}
+		return row, nil
+	}
+	src, err := resolve("id")
+	if err != nil {
+		return nil, err
+	}
+	dst, err := resolve(other)
+	if err != nil {
+		return nil, err
+	}
+	if src.ID == dst.ID {
+		return nil, bdpInvalid(other, "cannot replace an issue with itself")
+	}
+	applier, err := s.batchApplier(r)
+	if err != nil {
+		return nil, err
+	}
+	// Check the observed version before the first mutation. A failed edge
+	// insertion rolls back the close, including its journal records.
+	source := issueops.Ref{ID: src.ID}
+	_, err = applier.ApplyBatch(ctx, issueops.ApplyBatchRequest{Actor: actor, Items: []issueops.ApplyItem{
+		{Kind: issueops.ItemClose, Close: &issueops.CloseItem{Target: source, ExpectedVersion: &src.RowVersion}},
+		{Kind: issueops.ItemDepAdd, DepAdd: &issueops.DepAddItem{Source: source, Target: issueops.Ref{ID: dst.ID}, Type: kind}},
+	}})
+	if err != nil {
+		return nil, err
+	}
+	return map[string]string{sourceKey: src.ID, targetKey: dst.ID, "status": "closed"}, nil
+}
+
+// All status, holder and queue changes go through one guarded Update.
+// A stale observer must fail rather than overwrite a concurrent acquisition.
+func (s *Server) bdpOSSMergeSlot(r *http.Request, c *bdpPkgCall) (any, error) {
+	actor, err := bdpActorOr(r, "")
+	if err != nil {
+		return nil, err
+	}
+	settings, err := s.workspaceConfig(r)
+	if err != nil {
+		return nil, err
+	}
+	ctx := r.Context()
+	prefix, err := settings.GetSetting(ctx, issueops.GetSettingRequest{Key: "issue_prefix"})
+	if err != nil {
+		return nil, err
+	}
+	name := prefix.Value
+	if name == "" {
+		name = "bd"
+	}
+	id := strings.TrimSuffix(name, "-") + "-merge-slot"
+	reader, err := s.reader(r)
+	if err != nil {
+		return nil, err
+	}
+	lc, err := s.lifecycle(r)
+	if err != nil {
+		return nil, err
+	}
+	row, err := reader.Get(ctx, issueops.GetRequest{ID: id})
+	create := c.op.Path == "beads-oss/mergeSlot/create"
+	if create && errors.Is(err, issueops.ErrNotFound) {
+		slot := &types.Issue{ID: id, Title: "Merge Slot", Description: "Exclusive access slot for serialized conflict resolution in the merge queue.", IssueType: types.TypeTask, Status: types.StatusOpen, Labels: []string{"gt:slot"}}
+		res, e := lc.Create(ctx, issueops.CreateRequest{Actor: actor, Issue: slot})
+		if e != nil {
+			return nil, e
+		}
+		return map[string]string{"id": res.Issue.ID, "status": string(res.Issue.Status)}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if row.ID != id || row.IssueType != types.TypeTask || row.Title != "Merge Slot" || row.Status != types.StatusOpen && row.Status != types.StatusInProgress {
+		return nil, bdpFail("precondition-failed", "reserved merge slot is not an active slot")
+	}
+	if create {
+		return map[string]string{"id": id, "status": string(row.Status)}, nil
+	}
+	var holder string
+	var wait bool
+	if err := c.decode("holder", &holder); err != nil {
+		return nil, err
+	}
+	if holder != "" && strings.TrimSpace(holder) == "" {
+		return nil, bdpInvalid("holder", "blank holder")
+	}
+	if err := c.decode("wait", &wait); err != nil {
+		return nil, err
+	}
+	state := map[string]json.RawMessage{}
+	if len(row.Metadata) > 0 {
+		if err := json.Unmarshal(row.Metadata, &state); err != nil || state == nil || state["$bdp"] != nil {
+			return nil, bdpFail("precondition-failed", "invalid slot metadata")
+		}
+	}
+	var owner string
+	var queue []string
+	if val := state["holder"]; val != nil && json.Unmarshal(val, &owner) != nil {
+		return nil, bdpFail("precondition-failed", "invalid slot holder")
+	}
+	if val := state["waiters"]; val != nil && json.Unmarshal(val, &queue) != nil {
+		return nil, bdpFail("precondition-failed", "invalid slot queue")
+	}
+	open := row.Status == types.StatusOpen
+	if open != (owner == "") {
+		return nil, bdpFail("precondition-failed", "inconsistent slot state")
+	}
+	out := map[string]any{"id": id}
+	status := row.Status
+	if c.op.Path == "beads-oss/mergeSlot/release" {
+		if holder != "" && holder != owner {
+			return nil, bdpFail("precondition-failed", "slot holder does not match")
+		}
+		out["released"] = true
+		if open {
+			return out, nil
+		}
+		status = types.StatusOpen
+		delete(state, "holder")
+	} else {
+		if holder == "" {
+			holder = actor
+		}
+		out["acquired"] = open
+		if open {
+			status = types.StatusInProgress
+			out["holder"] = holder
+			state["holder"], err = json.Marshal(holder)
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			out["holder"] = owner
+			if !wait {
+				return out, nil
+			}
+			out["waiting"] = true
+			for i, item := range queue {
+				if item == holder {
+					out["position"] = i + 1
+					return out, nil
+				}
+			}
+			queue = append(queue, holder)
+			out["position"] = len(queue)
+			state["waiters"], err = json.Marshal(queue)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	raw, err := json.Marshal(state)
+	if err != nil {
+		return nil, err
+	}
+	patch := issueops.IssuePatch{}
+	patch.Metadata.Replace = issueops.Field[json.RawMessage]{Set: true, Value: raw}
+	if status != row.Status {
+		patch.Status = issueops.Field[types.Status]{Set: true, Value: status}
+	}
+	_, err = lc.Update(ctx, issueops.UpdateRequest{Actor: actor, IssueID: id, ExpectedStatus: &row.Status, ExpectedVersion: &row.RowVersion, Patch: patch})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// The provides: namespace is reserved for this command. The caller may
+// supply a capability but never a destination ID or an arbitrary label.
+func (s *Server) bdpOSSShip(r *http.Request, c *bdpPkgCall) (any, error) {
+	actor, err := bdpActorOr(r, "")
+	if err != nil {
+		return nil, err
+	}
+	var capability string
+	var dry, force bool
+	if err := c.decode("capability", &capability); err != nil {
+		return nil, err
+	}
+	if capability == "" || strings.TrimSpace(capability) != capability || strings.ContainsAny(capability, ",\r\n\x00") {
+		return nil, bdpInvalid("capability", "expected one nonempty capability")
+	}
+	if err := c.decode("dryRun", &dry); err != nil {
+		return nil, err
+	}
+	if err := c.decode("force", &force); err != nil {
+		return nil, err
+	}
+	reader, err := s.reader(r)
+	if err != nil {
+		return nil, err
+	}
+	export, provides := "export:"+capability, "provides:"+capability
+	ctx := r.Context()
+	limit := 2
+	page, err := reader.List(ctx, issueops.ListRequest{Status: "all", Labels: []string{export}, IncludeAllTypes: true, SkipCounts: true, Limit: &limit})
+	if err != nil {
+		return nil, err
+	}
+	if page.HasMore || len(page.Items) != 1 {
+		return nil, bdpFail("precondition-failed", "expected exactly one exporter")
+	}
+	candidate := page.Items[0]
+	if candidate == nil || candidate.Issue == nil || candidate.ID == "" {
+		return nil, fmt.Errorf("missing exporter record")
+	}
+	row, err := reader.Get(ctx, issueops.GetRequest{ID: candidate.ID})
+	if err != nil {
+		return nil, err
+	}
+	if row.ID != candidate.ID || row.IssueType == "bdp" || row.RowVersion != candidate.RowVersion {
+		return nil, bdpFail("precondition-failed", "exporter changed")
+	}
+	if !force && row.Status != types.StatusClosed {
+		return nil, bdpFail("precondition-failed", "close the exporter first or use --force")
+	}
+	exported, shipped := false, false
+	for _, label := range row.Labels {
+		if label == export {
+			exported = true
+		}
+		if label == provides {
+			shipped = true
+		}
+	}
+	if !exported {
+		return nil, bdpFail("precondition-failed", "export label absent")
+	}
+	out := map[string]string{"capability": capability, "issue_id": row.ID}
+	if shipped {
+		out["status"] = "already_shipped"
+		return out, nil
+	}
+	if dry {
+		out["status"] = "dry_run"
+		out["would_add"] = provides
+		return out, nil
+	}
+	lc, err := s.lifecycle(r)
+	if err != nil {
+		return nil, err
+	}
+	_, err = lc.Update(ctx, issueops.UpdateRequest{Actor: actor, IssueID: row.ID, ExpectedVersion: &row.RowVersion, ExpectedStatus: &row.Status, Patch: issueops.IssuePatch{Labels: issueops.LabelPatch{Add: []string{provides}}}})
+	if err != nil {
+		return nil, err
+	}
+	out["status"] = "shipped"
+	out["label"] = provides
+	return out, nil
 }

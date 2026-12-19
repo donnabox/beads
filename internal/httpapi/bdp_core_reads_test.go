@@ -1224,3 +1224,234 @@ func TestOSSHumanAnswersInstalledCalls(t *testing.T) {
 	}
 
 }
+
+func TestOSSTodoWritesInstalledCalls(t *testing.T) {
+	for _, flag := range []string{"BD_EXPERIMENTAL_CORE_WRITES", "BD_EXPERIMENTAL_STDLIB_READS", "BD_EXPERIMENTAL_BEADS_OSS"} {
+		t.Setenv(flag, "1")
+	}
+	m := newBDPMemStore(bdpSampleIssues()...)
+	lc := &roleLifecycle{closeResult: issueops.CloseResult{Issue: &types.Issue{ID: "bd-1", Status: types.StatusClosed, CloseReason: "Completed"}, Changed: true}}
+	ts := newTestServer(t, rolesConfig(Config{Protocol: ServeProtocolBDP, Reader: m, BatchGetter: m, Lifecycle: ossTodoLifecycle{m, lc}, Deleter: m, Importer: m,
+		ProvenanceByRef: func(context.Context, string) ([]types.ProvenanceEvent, error) {
+			t.Error("wrong reader")
+			return nil, nil
+		},
+	}))
+	invoke := func(id, args string, want int) any {
+		t.Helper()
+		code, _, body := ts.bdpSend(t, "POST", "/actions/"+id+"/-/call", `{"provenance":{"principals":[{"id":"urn:beads:actor:pilot"}]},"arguments":`+args+"}", nil)
+		if code != want {
+			t.Fatal(id, args, code, string(body))
+		}
+		if code == 200 {
+			return bdpSuccessValue(t, code, bdpJSON(t, body))
+		}
+		return nil
+	}
+
+	invoke("106", `{"title":" "}`, 400)
+	invoke("106", `{"title":"a","priority":5}`, 400)
+	invoke("107", `{"ids":["bd-1"," "]}`, 400)
+	if len(m.creates) != 0 || len(lc.closeRequests()) != 0 {
+		t.Fatal("invalid input mutated storage")
+	}
+	created := invoke("106", `{"title":"new","description":"details","priority":0}`, 200).(map[string]any)
+	if created["title"] != "new" || created["status"] != "open" || created["issue_type"] != "task" || created["assignee"] != "pilot" || created["description"] != "details" || m.creates[0].DefaultPriority {
+		t.Fatal(created)
+	}
+	invoke("106", `{"title":"default"}`, 200)
+	if !m.creates[1].DefaultPriority {
+		t.Fatal("missing default")
+	}
+	result := invoke("107", `{"ids":["bd-missing","bd-1"]}`, 200).(map[string]any)
+	rows := lc.closeRequests()
+	if !reflect.DeepEqual(result["closed"], []any{"bd-1"}) || result["reason"] != "Completed" || len(rows) != 1 || rows[0].IssueID != "bd-1" || rows[0].Actor != "pilot" || rows[0].Reason != "Completed" || rows[0].ExpectedVersion == nil {
+		t.Fatal(rows, result)
+	}
+
+}
+
+type ossTodoLifecycle struct {
+	*bdpMemStore
+	closeRole *roleLifecycle
+}
+
+func (l ossTodoLifecycle) Close(ctx context.Context, req issueops.CloseRequest) (issueops.CloseResult, error) {
+	return l.closeRole.Close(ctx, req)
+}
+
+func TestOSSReplacementInstalledCalls(t *testing.T) {
+	for _, flag := range []string{"BD_EXPERIMENTAL_CORE_WRITES", "BD_EXPERIMENTAL_STDLIB_READS", "BD_EXPERIMENTAL_BEADS_OSS"} {
+		t.Setenv(flag, "1")
+	}
+	m := newBDPMemStore(bdpSampleIssues()...)
+	apply := &roleBatchApplier{result: issueops.ApplyBatchResult{Items: []issueops.ItemResult{{Kind: issueops.ItemClose, IssueID: "bd-1", Changed: true}, {Kind: issueops.ItemDepAdd, IssueID: "bd-1", DependsOnID: "bd-2", Changed: true}}}}
+	ts := newTestServer(t, rolesConfig(Config{Protocol: ServeProtocolBDP, Reader: m, BatchGetter: m, Lifecycle: m, Deleter: m, Importer: m,
+		ProvenanceByRef: func(context.Context, string) ([]types.ProvenanceEvent, error) {
+			t.Error("wrong reader")
+			return nil, nil
+		},
+
+		BatchApplier: apply,
+		OSSResolveIssue: func(_ context.Context, v string) (string, error) {
+			if v == "short" {
+				return "bd-1", nil
+			}
+			return v, nil
+		},
+	}))
+	invoke := func(id, args string, want int) any {
+		t.Helper()
+		code, _, body := ts.bdpSend(t, "POST", "/actions/"+id+"/-/call", `{"provenance":{"principals":[{"id":"urn:beads:actor:pilot"}]},"arguments":`+args+"}", nil)
+		if code != want {
+			t.Fatal(id, args, code, string(body))
+		}
+		if code == 200 {
+			return bdpSuccessValue(t, code, bdpJSON(t, body))
+		}
+		return nil
+	}
+
+	invoke("108", `{"id":"short","of":"bd-1"}`, 400)
+	invoke("109", `{"id":" ","replacement":"bd-2"}`, 400)
+	if len(apply.requests()) != 0 {
+		t.Fatal("invalid mutation")
+	}
+	for _, tc := range []struct {
+		action, args, src, dst string
+		kind                   types.DependencyType
+	}{
+		{"108", `{"id":"short","of":"bd-2"}`, "duplicate", "canonical", types.DepDuplicates},
+		{"109", `{"id":"bd-1","replacement":"bd-2"}`, "superseded", "replacement", types.DepSupersedes},
+	} {
+		value := invoke(tc.action, tc.args, 200)
+		if !reflect.DeepEqual(value, map[string]any{tc.src: "bd-1", tc.dst: "bd-2", "status": "closed"}) {
+			t.Fatal(value)
+		}
+		requests := apply.requests()
+		req := requests[len(requests)-1]
+		if req.Actor != "pilot" || len(req.Items) != 2 {
+			t.Fatal(req)
+		}
+		closeItem, edge := req.Items[0].Close, req.Items[1].DepAdd
+		if closeItem == nil || closeItem.Target.ID != "bd-1" || closeItem.Force || closeItem.ExpectedVersion == nil || edge == nil || edge.Source.ID != "bd-1" || edge.Target.ID != "bd-2" || edge.Type != tc.kind {
+			t.Fatal(req)
+		}
+	}
+	if len(apply.requests()) != 2 {
+		t.Fatal(apply.requests())
+	}
+
+}
+
+func TestOSSSlotWritesInstalledCalls(t *testing.T) {
+	for _, flag := range []string{"BD_EXPERIMENTAL_CORE_WRITES", "BD_EXPERIMENTAL_STDLIB_READS", "BD_EXPERIMENTAL_BEADS_OSS"} {
+		t.Setenv(flag, "1")
+	}
+	m := newBDPMemStore(bdpSampleIssues()...)
+
+	ts := newTestServer(t, rolesConfig(Config{Protocol: ServeProtocolBDP, Reader: m, BatchGetter: m, Lifecycle: m, Deleter: m, Importer: m,
+		ProvenanceByRef: func(context.Context, string) ([]types.ProvenanceEvent, error) {
+			t.Error("wrong reader")
+			return nil, nil
+		},
+		Settings: &roleSettings{value: "space-"},
+	}))
+	invoke := func(id, args string, want int) any {
+		t.Helper()
+		code, _, body := ts.bdpSend(t, "POST", "/actions/"+id+"/-/call", `{"provenance":{"principals":[{"id":"urn:beads:actor:pilot"}]},"arguments":`+args+"}", nil)
+		if code != want {
+			t.Fatal(id, args, code, string(body))
+		}
+		if code == 200 {
+			return bdpSuccessValue(t, code, bdpJSON(t, body))
+		}
+		return nil
+	}
+
+	for i := 0; i < 2; i++ {
+		out := invoke("110", `{}`, 200).(map[string]any)
+		if out["id"] != "space-merge-slot" || out["status"] != "open" {
+			t.Fatal(out)
+		}
+	}
+	if len(m.creates) != 1 || !reflect.DeepEqual(m.creates[0].Issue.Labels, []string{"gt:slot"}) {
+		t.Fatal(m.creates)
+	}
+	a := invoke("111", `{}`, 200).(map[string]any)
+	if a["acquired"] != true || a["holder"] != "pilot" {
+		t.Fatal(a)
+	}
+	b := invoke("111", `{"holder":"other"}`, 200).(map[string]any)
+	if b["acquired"] != false || b["holder"] != "pilot" {
+		t.Fatal(b)
+	}
+	for i := 0; i < 2; i++ {
+		wait := invoke("111", `{"holder":"other","wait":true}`, 200).(map[string]any)
+		if wait["waiting"] != true || fmt.Sprint(wait["position"]) != "1" {
+			t.Fatal(wait)
+		}
+	}
+	invoke("112", `{"holder":"other"}`, 412)
+	out := invoke("112", `{"holder":"pilot"}`, 200).(map[string]any)
+	if out["released"] != true || len(m.updates) != 3 {
+		t.Fatal(out, m.updates)
+	}
+	for _, req := range m.updates {
+		if req.ExpectedVersion == nil || req.ExpectedStatus == nil || req.Actor != "pilot" {
+			t.Fatal(req)
+		}
+	}
+	row := m.get("space-merge-slot")
+	if row.Status != types.StatusOpen || string(row.Metadata) != `{"waiters":["other"]}` {
+		t.Fatal(row)
+	}
+
+}
+
+func TestOSSShipInstalledCalls(t *testing.T) {
+	for _, flag := range []string{"BD_EXPERIMENTAL_CORE_WRITES", "BD_EXPERIMENTAL_STDLIB_READS", "BD_EXPERIMENTAL_BEADS_OSS"} {
+		t.Setenv(flag, "1")
+	}
+	m := newBDPMemStore(bdpSampleIssues()...)
+	m = newBDPMemStore(&types.Issue{ID: "bd-1", Title: "Exporter", Status: types.StatusOpen, IssueType: types.TypeTask, Labels: []string{"export:ready"}})
+	ts := newTestServer(t, rolesConfig(Config{Protocol: ServeProtocolBDP, Reader: m, BatchGetter: m, Lifecycle: m, Deleter: m, Importer: m,
+		ProvenanceByRef: func(context.Context, string) ([]types.ProvenanceEvent, error) {
+			t.Error("wrong reader")
+			return nil, nil
+		},
+	}))
+	invoke := func(id, args string, want int) any {
+		t.Helper()
+		code, _, body := ts.bdpSend(t, "POST", "/actions/"+id+"/-/call", `{"provenance":{"principals":[{"id":"urn:beads:actor:pilot"}]},"arguments":`+args+"}", nil)
+		if code != want {
+			t.Fatal(id, args, code, string(body))
+		}
+		if code == 200 {
+			return bdpSuccessValue(t, code, bdpJSON(t, body))
+		}
+		return nil
+	}
+
+	invoke("113", `{"capability":"a,b"}`, 400)
+	invoke("113", `{"capability":"missing","force":true}`, 412)
+	invoke("113", `{"capability":"ready"}`, 412)
+	if got := invoke("113", `{"capability":"ready","force":true,"dryRun":true}`, 200).(map[string]any); got["would_add"] != "provides:ready" || got["status"] != "dry_run" {
+		t.Fatal(got)
+	}
+	if len(m.updates) != 0 {
+		t.Fatal(m.updates)
+	}
+	result := invoke("113", `{"capability":"ready","force":true}`, 200).(map[string]any)
+	if result["label"] != "provides:ready" || result["status"] != "shipped" || len(m.updates) != 1 {
+		t.Fatal(result)
+	}
+	req := m.updates[0]
+	if req.ExpectedVersion == nil || req.ExpectedStatus == nil || req.Actor != "pilot" || req.IssueID != "bd-1" || !reflect.DeepEqual(req.Patch.Labels.Add, []string{"provides:ready"}) {
+		t.Fatal(req)
+	}
+	if !reflect.DeepEqual(m.lists[0].Labels, []string{"export:missing"}) || !m.lists[0].IncludeAllTypes || m.lists[0].Status != "all" {
+		t.Fatal(m.lists)
+	}
+
+}

@@ -58,6 +58,23 @@ func init() {
 }
 
 func runDuplicate(cmd *cobra.Command, args []string) error {
+	if target, ok := packageTarget(); ok {
+		CheckReadonly("duplicate")
+		result, err := ossWriteWorkflow[map[string]string](target, "duplicate", ossArg("id", args[0]), ossArg("of", duplicateOf))
+		if err != nil {
+			return ossCallFailure(err)
+		}
+		src, dst := result["duplicate"], result["canonical"]
+		if src == "" || dst == "" || src == dst || result["status"] != "closed" {
+			return HandleErrorRespectJSON("invalid duplicate receipt")
+		}
+		commandDidWrite.Store(true)
+		if isJSONOutput() {
+			return outputJSON(result)
+		}
+		fmt.Printf("%s Marked %s as duplicate of %s (closed)\n", ui.RenderPass("✓"), src, dst)
+		return nil
+	}
 	if usesProxiedServer() {
 		return HandleErrorRespectJSON("duplicate is not supported in proxied-server mode")
 	}
@@ -128,6 +145,23 @@ func runDuplicate(cmd *cobra.Command, args []string) error {
 }
 
 func runSupersede(cmd *cobra.Command, args []string) error {
+	if target, ok := packageTarget(); ok {
+		CheckReadonly("supersede")
+		result, err := ossWriteWorkflow[map[string]string](target, "supersede", ossArg("id", args[0]), ossArg("replacement", supersededWith))
+		if err != nil {
+			return ossCallFailure(err)
+		}
+		src, dst := result["superseded"], result["replacement"]
+		if src == "" || dst == "" || src == dst || result["status"] != "closed" {
+			return HandleErrorRespectJSON("invalid supersede receipt")
+		}
+		commandDidWrite.Store(true)
+		if isJSONOutput() {
+			return outputJSON(result)
+		}
+		fmt.Printf("%s Marked %s as superseded by %s (closed)\n", ui.RenderPass("✓"), src, dst)
+		return nil
+	}
 	if usesProxiedServer() {
 		return HandleErrorRespectJSON("supersede is not supported in proxied-server mode")
 	}

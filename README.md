@@ -283,6 +283,23 @@ For a populated list, set `BD_EXPERIMENTAL_OSS_REMOTE_URL` on the service
 to the exact `file:///` URL of the disposable remote. The entire request is
 refused if any remote is outside that allowance. This fixture uses a test
 authority. Use a disposable workspace with no sensitive data.
+The OSS pilot supports `ship CAPABILITY`. Use `--dry-run` to inspect one
+unique exporter. A real publication requires a closed exporter or explicit
+`--force`. The command checks the exporter's version before labeling it.
+The OSS pilot's `merge-slot create`, `acquire` and `release` use the serving
+workspace's canonical slot. Supply `--holder` to check ownership on release.
+Acquire returns an explicit `acquired` boolean. Only true grants access.
+Use `merge-slot check` after contention or a lost response.
+The OSS pilot accepts `duplicate ID --of CANONICAL` and
+`supersede ID --with REPLACEMENT`. It resolves both IDs on the service,
+then closes the source and adds its outgoing edge in a single transaction.
+Self-links and conflicting existing edges leave the source unchanged.
+The OSS pilot routes `todo add` and `todo done` to the installed package.
+Native add carries the client's optional Git owner in request metadata.
+Projected add uses only the attested actor and leaves owner unset.
+Done closes each exact ID independently, preserving successful IDs in
+input order. Compare the returned `closed` list with the request to detect
+refusals. After a transport error, check the store before resubmitting.
 The OSS pilot also accepts `human respond ID --response TEXT` and
 `human dismiss ID --reason TEXT`. A response appends the structured comment
 and closes the issue in one transaction. Repeating a response on a closed

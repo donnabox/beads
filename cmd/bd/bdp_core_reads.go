@@ -882,7 +882,13 @@ func ossCall[T any](ctx context.Context, target httpclient.Target, member string
 			return zero, fmt.Errorf("writes require an actor (set BEADS_ACTOR)")
 		}
 	}
-	res, err := conn.CallUnkeyed(ctx, path, args, actor)
+	var metadata map[string]any
+	if write && member == "todo/add" {
+		if owner := getOwner(); owner != "" {
+			metadata = map[string]any{"beads-oss.owner": owner}
+		}
+	}
+	res, err := conn.CallUnkeyedWithMetadata(ctx, path, args, actor, metadata)
 	if err != nil {
 		return zero, ossCallTransportError{err}
 	}

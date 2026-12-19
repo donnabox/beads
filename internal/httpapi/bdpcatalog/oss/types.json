@@ -222,5 +222,59 @@
       "response": "string"
     },
     "returns": "oss_human_respond_success"
+  },
+  "beads-oss/todo/add": {
+    "parameters": {
+      "title": "string",
+      "description": "string",
+      "priority": "oss_priority"
+    },
+    "returns": "oss_todo_add_success"
+  },
+  "beads-oss/todo/done": {
+    "parameters": {
+      "ids": "[string]",
+      "reason": "string"
+    },
+    "returns": "oss_todo_done_success"
+  },
+  "beads-oss/duplicate": {
+    "parameters": {
+      "id": "string",
+      "of": "string"
+    },
+    "returns": "oss_duplicate_success"
+  },
+  "beads-oss/supersede": {
+    "parameters": {
+      "id": "string",
+      "replacement": "string"
+    },
+    "returns": "oss_supersede_success"
+  },
+  "beads-oss/mergeSlot/create": {
+    "parameters": {},
+    "returns": "oss_mergeSlot_create_success"
+  },
+  "beads-oss/mergeSlot/acquire": {
+    "parameters": {
+      "holder": "string",
+      "wait": "bool"
+    },
+    "returns": "oss_mergeSlot_acquire_success"
+  },
+  "beads-oss/mergeSlot/release": {
+    "parameters": {
+      "holder": "string"
+    },
+    "returns": "oss_mergeSlot_release_success"
+  },
+  "beads-oss/ship": {
+    "parameters": {
+      "capability": "string",
+      "dryRun": "bool",
+      "force": "bool"
+    },
+    "returns": "oss_ship_success"
   }
 }
