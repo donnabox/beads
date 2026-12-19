@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"reflect"
 	"strings"
+	"sync"
 
 	"gopkg.in/yaml.v3"
 
@@ -158,6 +160,7 @@ const combinedPin = "bdeadd12a3c8b5d38caab345122f57219264568e07e073a998f7d489723
 const memoryPin = "b6d4645c377851429aadc8a3ada26105e86f304165af2dc92900df475e2b79b3"
 
 type domainOp struct {
+	write                  bool
 	name, id               string
 	base                   bdpbead.TypeRef
 	member                 json.RawMessage
@@ -226,12 +229,16 @@ func (c *Config) InstallRC7Operations(root fs.FS, pin string, writable bool) err
 		}
 		base := bdpbead.TypeRef{Authority: manifest.Authorities[pkgName], Type: "Memory"}
 		names := []string{"getSuccessorChain", "listSupersedes", "supersedeMemory"}
+		if pin == combinedPin && pkgName == "memory" {
+			names = append(names, "createReference", "createSubjectTo", "createRequires", "createSubrequirement", "listReferences", "listReferencedBy", "listRequirements", "listRequiredBy", "getSubrequirements", "getParent", "listConstraints", "listSubjects", "remember", "recall", "memories")
+		}
 		if pkgName == "issue" {
 			base.Type = "Issue"
 			names = []string{"addDependency", "removeDependency", "listDependencies", "countDependencyEdges", "listRelatedIssues", "getDependencyTree", "listDependencyCycles"}
 		}
 		for _, name := range names {
-			if !writable && (name == "supersedeMemory" || name == "addDependency" || name == "removeDependency") {
+			write := name == "supersedeMemory" || name == "remember" || strings.HasPrefix(name, "create") || name == "addDependency" || name == "removeDependency"
+			if !writable && write {
 				continue
 			}
 			op := ops[pkgName+"/"+name]
@@ -239,7 +246,7 @@ func (c *Config) InstallRC7Operations(root fs.FS, pin string, writable bool) err
 			if op.InstalledID != id || id == "" || op.MemberName != name || op.PackageAuthority != base.Authority || op.Transport != "Call" {
 				return fmt.Errorf("invalid binding %s", name)
 			}
-			m := domainOp{name: name, id: id, base: base, args: validators[strings.TrimPrefix(op.Arguments, "#/$defs/")], success: validators[strings.TrimPrefix(op.Success, "#/$defs/")], failure: validators[strings.TrimPrefix(op.Failure, "#/$defs/")]}
+			m := domainOp{write: write, name: name, id: id, base: base, args: validators[strings.TrimPrefix(op.Arguments, "#/$defs/")], success: validators[strings.TrimPrefix(op.Success, "#/$defs/")], failure: validators[strings.TrimPrefix(op.Failure, "#/$defs/")]}
 			for _, entry := range members {
 				var d struct {
 					ID   struct{ ID string }
@@ -253,7 +260,7 @@ func (c *Config) InstallRC7Operations(root fs.FS, pin string, writable bool) err
 					m.member = entry
 				}
 			}
-			if m.member == nil || m.args == nil || m.success == nil || (name == "supersedeMemory" || name == "addDependency") && m.failure == nil {
+			if m.member == nil || m.args == nil || m.success == nil || op.Failure != "" && m.failure == nil {
 				return fmt.Errorf("incomplete installed operation %s", name)
 			}
 			installed = append(installed, m)
@@ -270,4 +277,35 @@ var rc7Files embed.FS
 func RC7Snapshot() (fs.FS, string, error) {
 	files, err := fs.Sub(rc7Files, "rc7")
 	return files, combinedPin, err
+}
+
+// The RC7 draft identity uses strings where RC6 used authority records.
+// Trust only the exact descriptors installed by this pinned adapter.
+var rc7Projection = sync.OnceValues(func() (map[string]any, error) {
+	files, pin, err := RC7Snapshot()
+	if err != nil {
+		return nil, err
+	}
+	var cfg Config
+	if err = cfg.InstallRC7Operations(files, pin, true); err != nil {
+		return nil, err
+	}
+	expected := map[string]any{}
+	for _, op := range cfg.domainOps {
+		var value any
+		if err = json.Unmarshal(op.member, &value); err != nil {
+			return nil, err
+		}
+		expected[op.id] = value
+	}
+	return expected, nil
+})
+
+func VerifiedRC7Operation(id string, raw json.RawMessage) bool {
+	expected, err := rc7Projection()
+	if err != nil || expected[id] == nil {
+		return false
+	}
+	var value any
+	return json.Unmarshal(raw, &value) == nil && reflect.DeepEqual(expected[id], value)
 }

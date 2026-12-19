@@ -1096,7 +1096,8 @@ func operationDeclarations(raw []json.RawMessage, qualified bool) ([]liveMember,
 			}
 			continue
 		}
-		if bead.Type != "operation" && bead.Type != "package/Operation" && !modelOperation(data) {
+		rc7 := bead.Type == "Operation" && !modelOperation(data) && httpapi.VerifiedRC7Operation(bead.ID.ID, data)
+		if !rc7 && bead.Type != "operation" && bead.Type != "package/Operation" && !modelOperation(data) {
 			continue
 		}
 		route, ok := strings.CutPrefix(bead.ID.ID, wire.PackagesPath)
@@ -1153,6 +1154,31 @@ func operationDeclarations(raw []json.RawMessage, qualified bool) ([]liveMember,
 		}
 		routes[route] = true
 		cli := bead.Metadata.Extern.CLI
+		if rc7 {
+			var hints struct {
+				Metadata map[string]json.RawMessage
+				Body     struct {
+					Signature struct {
+						Parameters []struct{ Metadata map[string]json.RawMessage }
+					}
+				}
+			}
+			if err := json.Unmarshal(data, &hints); err != nil {
+				return nil, err
+			}
+			if raw := hints.Metadata["extern.cli"]; raw != nil {
+				if err := json.Unmarshal(raw, &cli); err != nil {
+					return nil, err
+				}
+			}
+			for i, p := range hints.Body.Signature.Parameters {
+				if raw := p.Metadata["extern.cli"]; raw != nil {
+					if err := json.Unmarshal(raw, &bead.Body.Signature.Parameters[i].Metadata.Extern.CLI); err != nil {
+						return nil, err
+					}
+				}
+			}
+		}
 		name := cli.Name
 		if name == "" {
 			_, name, _ = strings.Cut(route, "/")
@@ -1213,6 +1239,9 @@ func operationDeclarations(raw []json.RawMessage, qualified bool) ([]liveMember,
 		ops = append(ops, m)
 		if !qualified {
 			for _, alias := range cli.Aliases {
+				if rc7 && strings.Trim(alias, "/") == strings.ReplaceAll(name, " ", "/") {
+					continue
+				}
 				a := m
 				a.MemberName = "bd/" + strings.Trim(alias, "/")
 				a.Metadata.Extern.CLI.Path = strings.ReplaceAll(a.MemberName, "/", " ")

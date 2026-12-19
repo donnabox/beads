@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/steveyegge/beads/internal/bdpbead"
 )
@@ -266,7 +267,7 @@ func (s *Server) domainCall(op domainOp) http.HandlerFunc {
 			return
 		}
 		refs := map[string]string{}
-		for _, name := range []string{"old", "new", "root", "source", "target"} {
+		for _, name := range []string{"old", "new", "root", "source", "target", "key", "referent", "subject", "constraint", "dependent", "dependency", "parent", "child"} {
 			if data, ok := req.Arguments[name]; ok {
 				var ref bdpRef
 				if json.Unmarshal(data, &ref) != nil || ref.ID == "" || ref.Rev != "" || !ref.local(bdpBase(r)) {
@@ -280,68 +281,32 @@ func (s *Server) domainCall(op domainOp) http.HandlerFunc {
 			s.dependencyCall(w, r, req, op, refs)
 			return
 		}
-		depth := 256
+		depth := 1000
 		if data, ok := req.Arguments["depth"]; ok {
-			if json.Unmarshal(data, &depth) != nil || depth < 0 || depth > 256 {
+			if json.Unmarshal(data, &depth) != nil || depth < 0 || depth > 1000 {
 				s.failBDP(w, r, "invalid-parameter", "unsupported depth")
 				return
 			}
 		}
-		ws := s.cfg.GenericReads
-		var value any
-		if op.name == "supersedeMemory" {
-			actor, actorErr := bdpActorOr(req.attach(r), "bdp")
-			if actorErr != nil {
-				s.bdpWriteProblem(w, r, actorErr)
-				return
-			}
-			var b bdpbead.Bead
-			b, err = ws.SupersedeMemory(r.Context(), op.base, actor, refs["old"], refs["new"], 256)
-			if err == nil {
-				value, err = bdpGenericResource(b)
-			} else if errors.Is(err, bdpbead.ErrCycle) || errors.Is(err, bdpbead.ErrExistingSuccessor) || errors.Is(err, bdpbead.ErrEndpoint) {
+		value, err := s.memoryResult(r, req, op, refs, depth)
+		if err != nil {
+			if op.failure != nil {
 				code, _ := json.Marshal(err.Error())
 				if op.failure(code) == nil {
-					callID := bdpNewCallID()
+					id := bdpNewCallID()
 					cause := req.CausedBy
 					if cause == "" {
-						cause = callID
+						cause = id
 					}
 					w.Header().Set("Content-Type", "application/json")
 					w.WriteHeader(http.StatusConflict)
-					_ = json.NewEncoder(w).Encode(bdpReply{CallID: callID, Cause: cause, Outcome: bdpFailure{Kind: "failure", Error: code}})
+					_ = json.NewEncoder(w).Encode(bdpReply{CallID: id, Cause: cause, Outcome: bdpFailure{Kind: "failure", Error: code}})
 					return
 				}
 			}
-		} else {
-			var rows []bdpbead.Bead
-			if op.name == "listSupersedes" {
-				rows, err = ws.Supersedes(r.Context(), op.base, refs["root"])
-			} else {
-				rows, err = ws.SuccessorChain(r.Context(), op.base, refs["root"], 256)
-				if len(rows) > depth {
-					rows = rows[:depth]
-				}
-			}
-			result := make([]map[string]any, 0, len(rows))
-			for _, b := range rows {
-				row := map[string]any{"ref": bdpRef{ID: b.ID}}
-				for _, k := range []string{"title", "status"} {
-					if data, ok := b.Body[k]; ok {
-						row[k] = data
-					}
-				}
-				result = append(result, row)
-			}
-			value = result
-		}
-		if err == nil {
-			raw, marshalErr := json.Marshal(value)
-			if marshalErr != nil || op.success(raw) != nil {
-				err = bdpFail("temporarily-unavailable", "invalid Memory result")
-			}
-		} else {
-			err = bdpFail("temporarily-unavailable", "Memory traversal unavailable")
+			err = genericWriteError(err)
+		} else if data, e := json.Marshal(value); e != nil || op.success(data) != nil {
+			err = bdpFail("temporarily-unavailable", "invalid Memory result")
 		}
 		s.bdpAnswer(w, r, req, value, err)
 	}
@@ -462,4 +427,137 @@ func (s *Server) dependencyCall(w http.ResponseWriter, r *http.Request, req bdpC
 		err = genericWriteError(err)
 	}
 	s.bdpAnswer(w, r, req, value, err)
+}
+
+// Keep generic resource results separate from Memory summaries and views.
+func memoryRows(name string, rows []bdpbead.Bead) (any, error) {
+	result := make([]map[string]any, 0, len(rows))
+	for _, b := range rows {
+		switch name {
+		case "listReferences", "listReferencedBy", "listSubjects":
+			rep, err := bdpGenericResource(b)
+			if err != nil {
+				return nil, err
+			}
+			result = append(result, rep)
+		default:
+			row := map[string]any{"ref": bdpRef{ID: b.ID}}
+			for _, k := range []string{"title", "status"} {
+				if data, ok := b.Body[k]; ok {
+					row[k] = data
+				}
+			}
+			result = append(result, row)
+		}
+	}
+	return result, nil
+}
+
+func (s *Server) memoryResult(r *http.Request, req bdpCallRequest, op domainOp, refs map[string]string, depth int) (any, error) {
+	ws := s.cfg.GenericReads
+	ctx := r.Context()
+	actor := ""
+	if op.write {
+		if !s.cfg.GenericWrites {
+			return nil, bdpbead.ErrInvalidValue
+		}
+		var err error
+		actor, err = bdpActorOr(req.attach(r), "bdp")
+		if err != nil {
+			return nil, err
+		}
+	}
+	var rows []bdpbead.Bead
+	var err error
+	switch op.name {
+	case "supersedeMemory":
+		b, err := ws.SupersedeMemory(ctx, op.base, actor, refs["old"], refs["new"], 1001)
+		if err != nil {
+			return nil, err
+		}
+		return bdpGenericResource(b)
+	case "createSubjectTo", "createReference", "createRequires", "createSubrequirement":
+		var value map[string]any
+		err = ws.LinkMemory(ctx, op.base, actor, op.name, refs, func(b bdpbead.Bead) error {
+			rep, err := bdpGenericResource(b)
+			if err != nil {
+				return err
+			}
+			raw, err := json.Marshal(rep)
+			if err != nil {
+				return err
+			}
+			if err = op.success(raw); err != nil {
+				return err
+			}
+			value = rep
+			return nil
+		})
+		return value, err
+	case "remember", "recall":
+		var b bdpbead.Bead
+		if op.name == "remember" {
+			b, err = ws.Remember(ctx, op.base, actor, refs["key"], req.Arguments["title"], req.Arguments["body"])
+		} else {
+			b, err = ws.Read(ctx, refs["key"], "")
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !ws.MatchesType(b.TypeRef, op.base, false) {
+			return nil, bdpbead.ErrInvalidValue
+		}
+		view := bdpbead.Object{}
+		for _, k := range []string{"title", "body", "status"} {
+			if data, ok := b.Body[k]; ok {
+				view[k] = data
+			}
+		}
+		return view, nil
+	case "memories":
+		var search string
+		if raw := req.Arguments["searchText"]; raw != nil {
+			if json.Unmarshal(raw, &search) != nil {
+				return nil, bdpbead.ErrInvalidValue
+			}
+		}
+		all, err := ws.Snapshot(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, b := range all {
+			if !ws.MatchesType(b.TypeRef, op.base, false) {
+				continue
+			}
+			var title, body string
+			_ = json.Unmarshal(b.Body["title"], &title)
+			_ = json.Unmarshal(b.Body["body"], &body)
+			if strings.Contains(strings.ToLower(title+"\n"+body), strings.ToLower(search)) {
+				rows = append(rows, b)
+			}
+		}
+	case "listSupersedes":
+		rows, err = ws.Supersedes(ctx, op.base, refs["root"])
+	case "getSuccessorChain":
+		rows, err = ws.SuccessorChain(ctx, op.base, refs["root"], 1001)
+		if len(rows) > depth {
+			rows = rows[:depth]
+		}
+	default:
+		root := refs["root"]
+		switch op.name {
+		case "listSubjects":
+			root = refs["constraint"]
+			depth = 1
+		case "listConstraints":
+			root = refs["subject"]
+		case "getParent", "listReferencedBy", "listRequiredBy":
+			depth = 1
+		}
+		rows, err = ws.MemoryLinks(ctx, op.base, op.name, root, depth)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return memoryRows(op.name, rows)
 }

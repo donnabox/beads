@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"github.com/steveyegge/beads/internal/httpapi"
 	"github.com/steveyegge/beads/internal/httpapi/bdpcatalog"
 	"github.com/steveyegge/beads/internal/httpclient/wire"
 	"github.com/steveyegge/beads/internal/storage/depid"
@@ -1554,5 +1555,89 @@ func TestOSSSwarmCreateProjection(t *testing.T) {
 				t.Fatal(tc.member, calls, err)
 			}
 		}
+	}
+}
+
+func TestRC7DomainProjection(t *testing.T) {
+	files, _, err := httpapi.RC7Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ops []json.RawMessage
+	for _, file := range []string{"memory.members.json", "issue.members.json"} {
+		f, err := files.Open(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var entries []json.RawMessage
+		err = json.NewDecoder(f).Decode(&entries)
+		_ = f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, data := range entries {
+			var rep struct{ ID struct{ ID string } }
+			if err := json.Unmarshal(data, &rep); err != nil {
+				t.Fatal(err)
+			}
+			if httpapi.VerifiedRC7Operation(rep.ID.ID, data) {
+				ops = append(ops, data)
+			}
+		}
+	}
+	if len(ops) != 25 {
+		t.Fatalf("verified %d operations", len(ops))
+	}
+	for _, qualified := range []bool{true, false} {
+		rows, err := operationDeclarations(ops, qualified)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct{ path, argv, want string }{
+			{"memory/recall", "recall notes/path", `{"key":{"id":"notes/path"}}`},
+			{"issue/dep/add", "dep add bd-aaa bd-bbb", `{"source":{"id":"bd-aaa"},"target":{"id":"bd-bbb"}}`},
+		} {
+			calls := 0
+			tree, err := buildLiveTree(rows, func(route string, args []wire.CallArgument, safe bool) (*wire.CallResult, error) {
+				calls++
+				got := map[string]any{}
+				for _, a := range args {
+					got[a.Name] = a.Value
+				}
+				b, err := json.Marshal(got)
+				if err != nil || route != tc.path || string(b) != tc.want || safe != (tc.path == "memory/recall") {
+					t.Fatalf("%s %s safe=%t: %v", route, b, safe, err)
+				}
+				return &wire.CallResult{Kind: "success", Outcome: json.RawMessage(`{"value":{}}`)}, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			argv := strings.Fields(tc.argv)
+			if qualified {
+				argv = append([]string{strings.Split(tc.path, "/")[0]}, argv...)
+			}
+			tree.SetArgs(append(argv, "--json"))
+			if err := tree.Execute(); err != nil || calls != 1 {
+				t.Fatalf("%v calls=%d err=%v", argv, calls, err)
+			}
+		}
+		ids := map[string]bool{}
+		for _, row := range rows {
+			if row.installedID == "" {
+				continue
+			}
+			ids[row.installedID] = true
+			if row.route == "memory/recall" && row.hints["key"].Positional == nil {
+				t.Fatal("missing positional hint")
+			}
+		}
+		if len(ids) != 25 || !ids["sys/packages/issue/dep/count"] || !ids["sys/packages/memory/recall"] {
+			t.Fatalf("incomplete projection %v", ids)
+		}
+	}
+	changed := bytes.ReplaceAll(ops[0], []byte(`"memberName":`), []byte(`"renamed":`))
+	if _, err := operationDeclarations([]json.RawMessage{changed}, true); err == nil {
+		t.Fatal("accepted a modified descriptor")
 	}
 }

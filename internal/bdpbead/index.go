@@ -142,6 +142,7 @@ func (r *Registry) prepareReferences(ctx context.Context, tx Tx, b Bead) error {
 	}
 	type ref struct{ Scope, ID, Rev string }
 	var targets map[string]TypeRef
+	parents := map[string]string{}
 	for name, raw := range b.Body {
 		field := r.types[b.TypeRef].fields[name]
 		if !field.Stored {
@@ -188,6 +189,22 @@ func (r *Registry) prepareReferences(ctx context.Context, tx Tx, b Bead) error {
 							return ErrInvalidValue
 						}
 						targets[e.ID] = e.TypeRef
+						if raw := e.Properties["subrequirementOf"]; raw != nil {
+							var parent IssueRef
+							if json.Unmarshal(raw, &parent) != nil || parent.ID == "" {
+								return ErrInvalidValue
+							}
+							parents[e.ID] = parent.ID
+						}
+					}
+				}
+				if name == "subrequirementOf" {
+					visited := map[string]bool{b.ID: true}
+					for id := key.ID; id != ""; id = parents[id] {
+						if visited[id] {
+							return ErrCycle
+						}
+						visited[id] = true
 					}
 				}
 				if !r.Is(targets[key.ID], TypeRef{Authority: r.prefixes["memory"], Type: "Constraint"}) {

@@ -6,6 +6,7 @@ go_library(
         "adapter.go",
         "index.go",
         "issue.go",
+        "memory.go",
         "registry.go",
         "row.go",
         "succession.go",

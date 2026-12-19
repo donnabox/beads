@@ -121,10 +121,10 @@ The previous external Memory-only fixture from BDP source `6d13c422` and compile
 `b6d4645c377851429aadc8a3ada26105e86f304165af2dc92900df475e2b79b3`.
 Its three succession operations are bound using verified installed IDs.
 Read mode omits the writer. Use JSON with local, unpinned references.
-The read budget is 256 hops. Core GET and Core list compute current,
+The Core current budget is 256 nodes. Core GET and Core list compute current,
 and list still scans the full inventory before filtering and paging.
 Core edits cannot write successor links directly. This profile does not
-implement Memory retirement, keyed replay or the other Memory operations.
+implement Memory retirement or keyed replay. The previous external snapshot only installs the three succession operations.
 
 The compiled bundle is included in the binary. For a **new disposable**
 server-mode Dolt workspace, run the following once after initializing it.
@@ -167,6 +167,45 @@ The server looks up these names through the installed Issue package.
   outgoing edges. `getDependencyTree` walks breadth first from the root.
   `listDependencyCycles` reports scheduling cycles. These reads scan the
   workspace per request. The profile targets small isolated stores.
-* Read mode omits both dependency writers and the Memory writer. Only the
-  three succession and seven dependency operations are installed from these
-  domain packages. Annotation definitions supply schema dependencies only.
+* Read mode omits all writers. Annotation definitions supply schema
+  dependencies only.
+
+## Built-in Memory operations
+
+This profile binds 18 of 19 Memory operations. The store has no tombstone
+revision to return from `forget`, so retirement stays unavailable.
+
+* `remember` creates an entry or edits an existing key. An omitted body
+  defaults to empty on creation and is preserved on update. `recall` reads
+  that key directly. `memories` searches the title and body.
+* `supersedeMemory`, `getSuccessorChain` and `listSupersedes` implement
+  forward succession, the chain and the immediate inverse.
+* `createReference` stores the referent on the source Memory. If only the
+  referent is a Memory it stores the source instead. `listReferences` and
+  `listReferencedBy` preserve the original direction.
+* `createRequires` permits mutual obligations. `createSubrequirement` rejects
+  containment cycles and second parents. `listRequirements` and
+  `listRequiredBy` combine these relations. `getSubrequirements` and
+  `getParent` read containment alone.
+* `createSubjectTo`, `listSubjects` and `listConstraints` provide direct and
+  expanded governance reads for Memory subjects. A native Issue cannot
+  own a governance edge in this profile.
+
+Call depth defaults to 1,000 for depth-taking operations. Use local floating
+endpoints for writes. Scoped and pinned resource values in generic metadata
+are preserved. Traversals refuse unavailable targets. Calls use JSON.
+
+The Go client projects the installed RC7 descriptors when they match this
+build's verified bundle. From a separate disposable directory, connect once
+and call the same server through either command tree.
+
+```sh
+bd connect http://127.0.0.1:18427 --protocol bdp
+bd package memory remember "Build notes" --key notes/build --body "Ready" --json
+bd reflected recall notes/build --json
+bd package issue dep count --json
+bd reflected dep count --json
+```
+
+Both command trees send requests to the discovered installation. Client
+and server must use the same verified RC7 snapshot for this preview.

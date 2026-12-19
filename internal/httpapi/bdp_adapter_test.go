@@ -183,16 +183,17 @@ func TestEmbeddedRC7Memory(t *testing.T) {
 	m := newBDPMemStore(bdpSampleIssues()...)
 	cfg := rolesConfig(Config{Protocol: ServeProtocolBDP, GenericReads: ws, GenericWrites: true, Reader: m, BatchGetter: m, Lifecycle: m, Deleter: m, Importer: m})
 	must(cfg.InstallRC7Operations(files, pin, true))
-	if len(cfg.domainOps) != 10 {
-		t.Fatal("expected three Memory and seven dependency bindings")
+	if len(cfg.domainOps) != 25 {
+		t.Fatal("expected 18 Memory and seven dependency bindings")
 	}
 	ts := newTestServer(t, cfg)
-	call := func(path, args string, want int) {
+	call := func(path, args string, want int) string {
 		t.Helper()
 		code, _, raw := ts.bdpSend(t, "POST", "/sys/packages/"+path+"/-/call", `{"arguments":`+args+`}`, map[string]string{"Content-Type": "application/json"})
 		if code != want {
 			t.Fatalf("%s %d %.400s", path, code, raw)
 		}
+		return string(raw)
 	}
 	for _, id := range []string{"first", "next"} {
 		call("core/create", `{"type":"Memory","authority":"`+cfg.domainOps[0].base.Authority+`","requestedId":{"kind":"exact","value":"`+id+`"},"body":{"body":"content","title":"Memo"}}`, 200)
@@ -206,6 +207,36 @@ func TestEmbeddedRC7Memory(t *testing.T) {
 	create("policy/c", `"references":[{"id":"first","scope":null},{"id":"first"}]`, 400)
 	create("policy/c", `"subjectTo":[{"id":"first"}]`, 400)
 	create("policy/c", `"subjectTo":[{"id":"policy/a","rev":"r1"}]`, 400)
+	call("memory/remember", `{"title":"Record","key":{"id":"note"},"body":"hello"}`, 200)
+	call("memory/remember", `{"title":"New","key":{"id":"note"}}`, 200)
+	if raw := call("memory/recall", `{"key":{"id":"note"}}`, 200); !strings.Contains(raw, `"body":"hello"`) || !strings.Contains(raw, `"title":"New"`) {
+		t.Fatal(raw)
+	}
+	call("memory/memories", `{"searchText":"hello"}`, 200)
+	call("memory/reference", `{"source":{"id":"first"},"referent":{"id":"next"}}`, 200)
+	call("memory/references", `{"root":{"id":"first"}}`, 200)
+	call("memory/referenced-by", `{"root":{"id":"next"}}`, 200)
+	call("memory/requires", `{"dependent":{"id":"policy/a"},"dependency":{"id":"policy/b"}}`, 200)
+	call("memory/requires", `{"dependent":{"id":"policy/b"},"dependency":{"id":"policy/a"}}`, 200)
+	call("memory/subrequirement", `{"parent":{"id":"policy/a"},"child":{"id":"policy/b"}}`, 200)
+	call("memory/subrequirement", `{"parent":{"id":"policy/b"},"child":{"id":"policy/a"}}`, 409)
+	call("memory/subject-to", `{"subject":{"id":"first"},"constraint":{"id":"policy/a"}}`, 200)
+	call("memory/requirements", `{"root":{"id":"policy/a"}}`, 200)
+	call("memory/required-by", `{"root":{"id":"policy/b"}}`, 200)
+	call("memory/subrequirements", `{"root":{"id":"policy/a"}}`, 200)
+	call("memory/parent", `{"root":{"id":"policy/b"}}`, 200)
+	if raw := call("memory/constraints", `{"subject":{"id":"first"}}`, 200); strings.Count(raw, `"ref":`) != 2 || !strings.Contains(raw, "policy/a") || !strings.Contains(raw, "policy/b") {
+		t.Fatal(raw)
+	}
+	if raw := call("memory/requirements", `{"root":{"id":"policy/a"},"depth":0}`, 200); !strings.Contains(raw, `"value":[]`) {
+		t.Fatal(raw)
+	}
+	if raw := call("memory/requirements", `{"root":{"id":"policy/a"}}`, 200); strings.Count(raw, `"ref":`) != 1 || !strings.Contains(raw, "policy/b") {
+		t.Fatal(raw)
+	}
+	call("memory/subrequirement", `{"parent":{"id":"policy/a"},"child":{"id":"policy/b"}}`, 409)
+	call("memory/reference", `{"source":{"id":"first"},"referent":{"id":"first"}}`, 409)
+	call("memory/subjects", `{"constraint":{"id":"policy/a"}}`, 200)
 	args := `{"old":{"id":"first"},"new":{"id":"next"}}`
 	call("memory/supersede", args, 200)
 	call("memory/supersede", args, 409)
@@ -239,8 +270,8 @@ func TestEmbeddedRC7Dependencies(t *testing.T) {
 	m := newBDPMemStore(bdpSampleIssues()...)
 	cfg := rolesConfig(Config{Protocol: ServeProtocolBDP, GenericReads: ws, GenericWrites: true, Reader: m, BatchGetter: m, Lifecycle: m, Deleter: m, Importer: m})
 	must(cfg.InstallRC7Operations(files, pin, true))
-	if len(cfg.domainOps) != 10 {
-		t.Fatal("expected three Memory and seven dependency bindings")
+	if len(cfg.domainOps) != 25 {
+		t.Fatal("expected 18 Memory and seven dependency bindings")
 	}
 	ts := newTestServer(t, cfg)
 	call := func(path, args string, want int) string {
@@ -252,7 +283,18 @@ func TestEmbeddedRC7Dependencies(t *testing.T) {
 		return string(raw)
 	}
 	for _, id := range []string{"bd-aaa", "bd-bbb", "bd-ccc"} {
-		call("core/create", `{"type":"Task","authority":"`+cfg.domainOps[3].base.Authority+`","requestedId":{"kind":"exact","value":"`+id+`"},"body":{"title":"Work"}}`, 200)
+		call("core/create", `{"type":"Task","authority":"`+cfg.domainOps[18].base.Authority+`","requestedId":{"kind":"exact","value":"`+id+`"},"body":{"title":"Work"}}`, 200)
+	}
+	call("memory/remember", `{"key":{"id":"notes/one"},"title":"Notes"}`, 200)
+	call("memory/reference", `{"source":{"id":"bd-aaa"},"referent":{"id":"notes/one"}}`, 200)
+	if raw := call("memory/references", `{"root":{"id":"bd-aaa"}}`, 200); !strings.Contains(raw, "notes/one") {
+		t.Fatal(raw)
+	}
+	if raw := call("memory/referenced-by", `{"root":{"id":"notes/one"}}`, 200); !strings.Contains(raw, "bd-aaa") {
+		t.Fatal(raw)
+	}
+	if raw := call("issue/dep/count", "{}", 200); !strings.Contains(raw, `"value":0`) {
+		t.Fatal(raw)
 	}
 	pair := `{"source":{"id":"bd-aaa"},"target":{"id":"bd-bbb"}`
 	call("issue/dep/add", pair+"}", 200)
