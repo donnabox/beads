@@ -271,6 +271,27 @@ and schema details. The service only includes the issue prefix from
 configuration and omits local paths. `bd federation list-peers` uses the
 same remote disclosure rule as the Dolt list below.
 
+Set `BD_EXPERIMENTAL_OSS_CONFIG_SHOW=1` on the service to enable
+`bd config show --source database`. The public view is limited to the
+issue prefix, simple custom type and status names, and the boolean
+versioned history setting. Native `bd config show` also includes selected
+client boolean defaults and project switches after a successful request.
+It excludes client environment, Git and metadata values.
+
+To expose `bd backup status`, set `BD_EXPERIMENTAL_OSS_BACKUP_STATUS=1`
+on the service. Only the current workspace's backup state is supported.
+External `backup.git-repo` destinations and unsupported proxied topologies
+are refused. The service returns timestamps, commit, sync duration and
+size cap status. Destination URLs, names and optional database sizes stay
+local. A size scan refuses special files or more than 10,000 entries.
+
+To enable `bd repo list`, set `BD_EXPERIMENTAL_OSS_REPO_IDS=.,alpha,beta`
+on the service. The dot authorizes the default primary repository. Each
+other configured repository must be a listed name starting with an ASCII
+letter or digit and containing only letters, digits, hyphens or underscores.
+The service reads its own `config.yaml`, never opens listed repositories
+and rejects the entire list on unapproved paths or duplicate identities.
+
 Use `bd conflicts list` to inspect issue keys and merge blockers, or
 `bd conflicts show --table issues` for field differences. The pilot refuses
 unscoped requests that include other tables. It also refuses details when

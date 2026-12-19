@@ -126,8 +126,8 @@ func TestBDPClassGate(t *testing.T) {
 
 	native = true
 	t.Setenv("BD_EXPERIMENTAL_BEADS_OSS", "")
-	reads := []string{"diff", "vc status", "conflicts list", "conflicts show", "dolt remote list"}
-	writes := []string{"vc merge", "vc commit", "conflicts resolve", "dolt remote add", "dolt remote remove", "dolt push", "sql", "branch"}
+	reads := []string{"repo list", "diff", "vc status", "conflicts list", "conflicts show", "dolt remote list"}
+	writes := []string{"backup init", "backup restore", "backup remove", "backup sync", "repo add", "repo remove", "repo sync", "vc merge", "vc commit", "conflicts resolve", "dolt remote add", "dolt remote remove", "dolt push", "sql", "branch"}
 	if federationCmd.HasSubCommands() {
 		reads = append(reads, "federation list-peers")
 		writes = append(writes, "federation sync", "federation add-peer", "federation remove-peer")

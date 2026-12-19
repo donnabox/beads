@@ -145,6 +145,9 @@ func bdpAnswers(path string) bool {
 func bdpClassGate(cmd *cobra.Command) error {
 	path := commandRegistryPath(cmd)
 	row, ok := bdpClassOf(path)
+	if (path == "backup status" || path == "config show") && os.Getenv("BD_EXPERIMENTAL_BEADS_OSS") == "1" {
+		return bdpFlagGate(cmd, path)
+	}
 	if !ok || bdpAnswers(path) {
 		return nil
 	}
@@ -153,7 +156,7 @@ func bdpClassGate(cmd *cobra.Command) error {
 	// through the parent class (which also covers writes).
 	if os.Getenv("BD_EXPERIMENTAL_BEADS_OSS") == "1" {
 		switch path {
-		case "vc status", "diff", "conflicts list", "conflicts show", "federation list-peers", "dolt remote list":
+		case "repo list", "vc status", "diff", "conflicts list", "conflicts show", "federation list-peers", "dolt remote list":
 			return bdpFlagGate(cmd, path)
 		}
 	}

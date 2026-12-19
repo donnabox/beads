@@ -840,3 +840,39 @@ func TestServeHelpDescribesTheAuthPosture(t *testing.T) {
 		t.Errorf("--allow-non-loopback still advertises that the server has no authentication: %q", usage)
 	}
 }
+
+func TestServiceBackupReport(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	initial, err := serviceBackupStatus(context.Background(), root, 1)
+	if err != nil || initial.Dolt["configured"] != false || initial.SizeCap["current_bytes"] != int64(0) {
+		t.Fatalf("%+v %v", initial, err)
+	}
+	if _, err := root.Stat("backup"); !os.IsNotExist(err) {
+		t.Fatalf("unexpected directory creation: %v", err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "backup"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, contents string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("dolt-backup.json", `{"backup_name":"withheld","backup_url":"withheld","created_at":"2026-01-02T00:00:00Z"}`)
+	write("dolt-backup-state.json", `{"last_sync":"2026-01-03T00:00:00Z","duration":"2s"}`)
+	write("backup/backup_state.json", `{"last_dolt_commit":"0123456789abcdefghijklmnopqrstuv","timestamp":"2026-01-03T00:00:00Z"}`)
+	write("backup/data", strings.Repeat("a", 1<<20))
+	report, err := serviceBackupStatus(context.Background(), root, 1)
+	if err != nil || len(report.Dolt) != 4 || report.Dolt["sync_duration"] != "2s" || report.Dolt["configured"] != true || report.SizeCap["exceeded"] != true || report.Backup.LastDoltCommit == "" {
+		t.Fatalf("%+v %v", report, err)
+	}
+	write("backup/backup_state.json", `{"last_dolt_commit":"withheld"}`)
+	if _, err := serviceBackupStatus(context.Background(), root, 1); err == nil {
+		t.Fatal("accepted invalid backup commit")
+	}
+}

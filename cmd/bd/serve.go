@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/steveyegge/beads/internal/bdpbead"
+	"github.com/steveyegge/beads/internal/config"
 	"github.com/steveyegge/beads/internal/configfile"
 	"github.com/steveyegge/beads/internal/eventsjournal"
 	"github.com/steveyegge/beads/internal/httpapi"
@@ -788,6 +789,38 @@ func configureGenericServe(ctx context.Context, cfg *httpapi.Config, src storage
 func serveListen(opts serveOptions, cfg httpapi.Config) error {
 	cfg.OSSBuiltinStatuses = localStatuses(nil).BuiltInStatuses
 	cfg.OSSAllowedRemote = os.Getenv("BD_EXPERIMENTAL_OSS_REMOTE_URL")
+	cfg.OSSConfigShow = os.Getenv("BD_EXPERIMENTAL_OSS_CONFIG_SHOW") == "1"
+	if ids := os.Getenv("BD_EXPERIMENTAL_OSS_REPO_IDS"); ids != "" && os.Getenv("BD_EXPERIMENTAL_BEADS_OSS") == "1" {
+		root, err := os.OpenRoot(cfg.Workspace.BeadsDir)
+		if err != nil {
+			return errors.New("cannot open repository inventory workspace")
+		}
+		defer func() { _ = root.Close() }()
+		cfg.OSSRepoList = func() (string, []string, error) {
+			repos, err := config.ServiceRepos(root, ids)
+			if err != nil {
+				return "", nil, err
+			}
+			return repos.Primary, repos.Additional, nil
+		}
+	}
+	if os.Getenv("BD_EXPERIMENTAL_BEADS_OSS") == "1" && os.Getenv("BD_EXPERIMENTAL_OSS_BACKUP_STATUS") == "1" {
+		if config.GetString("backup.git-repo") != "" {
+			return errors.New("service backup status requires workspace-local backup storage")
+		}
+		if usesProxiedServer() {
+			if rule, ok := proxiedBackupRule("backup status"); !ok || rule.Outcome != ProxyOutcomeHonored {
+				return errors.New("backup status unavailable for this topology")
+			}
+		}
+		root, err := os.OpenRoot(cfg.Workspace.BeadsDir)
+		if err != nil {
+			return errors.New("cannot open backup status workspace")
+		}
+		defer func() { _ = root.Close() }()
+		capMB := effectiveSizeCapMB()
+		cfg.OSSBackupStatus = func(ctx context.Context) (any, error) { return serviceBackupStatus(ctx, root, capMB) }
+	}
 	opts.applyTo(&cfg)
 	if err := configureGenericServe(rootCtx, &cfg, store); err != nil {
 		return HandleError("bd serve: %v", err)

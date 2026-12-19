@@ -696,6 +696,14 @@ func bdpGenericResource(b bdpbead.Bead) (map[string]any, error) {
 }
 
 func (s *Server) ossTrackerInstalled(path string) bool {
+	switch path {
+	case "beads-oss/config/show":
+		return s.cfg.OSSConfigShow
+	case "beads-oss/repo/list":
+		return s.cfg.OSSRepoList != nil
+	case "beads-oss/backup/status":
+		return s.cfg.OSSBackupStatus != nil
+	}
 	member, tracker := strings.CutPrefix(path, "beads-oss/synchronization/")
 	return !tracker || s.cfg.OSSTrackerReads[member] != nil
 }

@@ -276,5 +276,19 @@
       "force": "bool"
     },
     "returns": "oss_ship_success"
+  },
+  "beads-oss/repo/list": {
+    "parameters": {},
+    "returns": "oss_repo_list_success"
+  },
+  "beads-oss/backup/status": {
+    "parameters": {},
+    "returns": "oss_backup_status_success"
+  },
+  "beads-oss/config/show": {
+    "parameters": {
+      "source": "string"
+    },
+    "returns": "oss_config_show_success"
   }
 }

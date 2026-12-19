@@ -219,6 +219,16 @@ repositories configured for hydration.`,
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if target, ok := ossDetailTarget(); ok {
+			repos, err := ossRead[config.ReposConfig](rootCtx, target, "repo/list", nil)
+			if err != nil {
+				return HandleErrorRespectJSON("%v", err)
+			}
+			if repos.Primary == "" {
+				return HandleErrorRespectJSON("missing primary repository")
+			}
+			return renderRepositoryList(&repos)
+		}
 		if usesProxiedServer() {
 			return HandleErrorRespectJSON("repo list is not supported in proxied-server mode")
 		}
@@ -239,33 +249,37 @@ repositories configured for hydration.`,
 			return HandleError("failed to load config: %v", err)
 		}
 
-		if jsonOutput {
-			primary := repos.Primary
-			if primary == "" {
-				primary = "."
-			}
-			result := map[string]interface{}{
-				"primary":    primary,
-				"additional": repos.Additional,
-			}
-			return json.NewEncoder(os.Stdout).Encode(result)
-		}
+		return renderRepositoryList(repos)
+	},
+}
 
+func renderRepositoryList(repos *config.ReposConfig) error {
+	if jsonOutput {
 		primary := repos.Primary
 		if primary == "" {
 			primary = "."
 		}
-		fmt.Printf("Primary repository: %s\n", primary)
-		if len(repos.Additional) == 0 {
-			fmt.Println("No additional repositories configured")
-		} else {
-			fmt.Println("\nAdditional repositories:")
-			for _, path := range repos.Additional {
-				fmt.Printf("  - %s\n", path)
-			}
+		result := map[string]interface{}{
+			"primary":    primary,
+			"additional": repos.Additional,
 		}
-		return nil
-	},
+		return json.NewEncoder(os.Stdout).Encode(result)
+	}
+
+	primary := repos.Primary
+	if primary == "" {
+		primary = "."
+	}
+	fmt.Printf("Primary repository: %s\n", primary)
+	if len(repos.Additional) == 0 {
+		fmt.Println("No additional repositories configured")
+	} else {
+		fmt.Println("\nAdditional repositories:")
+		for _, path := range repos.Additional {
+			fmt.Printf("  - %s\n", path)
+		}
+	}
+	return nil
 }
 
 var repoSyncCmd = &cobra.Command{

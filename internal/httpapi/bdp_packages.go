@@ -968,7 +968,7 @@ func (s *Server) bdpPackageOps() map[string]bdpPackageOp {
 				ops[path] = (*Server).bdpOSSConflicts
 			}
 		}
-		for _, path := range []string{"beads-oss/info", "beads-oss/vc/status", "beads-oss/diff", "beads-oss/graph/check", "beads-oss/state/list", "beads-oss/statuses"} {
+		for _, path := range []string{"beads-oss/config/show", "beads-oss/backup/status", "beads-oss/repo/list", "beads-oss/info", "beads-oss/vc/status", "beads-oss/diff", "beads-oss/graph/check", "beads-oss/state/list", "beads-oss/statuses"} {
 			if cat.Op(path) != nil {
 				ops[path] = (*Server).bdpOSSDetails
 			}
@@ -2501,6 +2501,51 @@ func (s *Server) bdpOSSQueues(r *http.Request, c *bdpPkgCall) (any, error) {
 
 func (s *Server) bdpOSSDetails(r *http.Request, c *bdpPkgCall) (any, error) {
 	switch c.op.Path {
+	case "beads-oss/config/show":
+		if !s.cfg.OSSConfigShow {
+			return nil, bdpFail("capability-not-supported", "public settings disabled")
+		}
+		var source string
+		if err := c.decode("source", &source); err != nil {
+			return nil, err
+		}
+		entries := []map[string]string{}
+		if !strings.HasPrefix("database", source) {
+			return entries, nil
+		}
+		settings, err := s.workspaceConfig(r)
+		if err != nil || settings == nil {
+			return nil, bdpFail("capability-not-supported", "no settings reader")
+		}
+		result, err := settings.ListSettings(r.Context(), issueops.ListSettingsRequest{})
+		if err != nil {
+			return nil, bdpFail("temporarily-unavailable", "cannot read settings")
+		}
+		for key, value := range result.Settings {
+			if config.PublicDatabaseSetting(key, value) {
+				entries = append(entries, map[string]string{"source": "database", "key": key, "value": value})
+			}
+		}
+		sort.Slice(entries, func(i, j int) bool { return entries[i]["key"] < entries[j]["key"] })
+		return entries, nil
+	case "beads-oss/backup/status":
+		if s.cfg.OSSBackupStatus == nil {
+			return nil, bdpFail("capability-not-supported", "backup status disabled")
+		}
+		report, err := s.cfg.OSSBackupStatus(r.Context())
+		if err != nil {
+			return nil, bdpFail("temporarily-unavailable", "backup status unavailable")
+		}
+		return report, nil
+	case "beads-oss/repo/list":
+		if s.cfg.OSSRepoList == nil {
+			return nil, bdpFail("capability-not-supported", "repository listing disabled")
+		}
+		primary, additional, err := s.cfg.OSSRepoList()
+		if err != nil || primary == "" {
+			return nil, bdpFail("forbidden", "repository list unavailable")
+		}
+		return map[string]any{"primary": primary, "additional": additional}, nil
 	case "beads-oss/info":
 		if s.cfg.OSSInfo == nil {
 			return nil, bdpFail("capability-not-supported", "no information reader")

@@ -2824,6 +2824,133 @@
         "capability"
       ],
       "additionalProperties": false
+    },
+    "beads-oss.repo.list.success": {
+      "$ref": "#/$defs/beads-oss.Repositories"
+    },
+    "beads-oss.Repositories": {
+      "type": "object",
+      "properties": {
+        "primary": {
+          "type": "string"
+        },
+        "additional": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "primary",
+        "additional"
+      ]
+    },
+    "oss_repo_list_success": {
+      "$ref": "#/$defs/beads-oss.repo.list.success"
+    },
+    "Args_repo/list": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.backup.status.success": {
+      "$ref": "#/$defs/beads-oss.BackupState"
+    },
+    "beads-oss.BackupState": {
+      "type": "object",
+      "properties": {
+        "backup": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": {}
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dolt": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {}
+        },
+        "size_cap": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {}
+        },
+        "database_size": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {}
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "backup",
+        "dolt",
+        "size_cap"
+      ]
+    },
+    "oss_backup_status_success": {
+      "$ref": "#/$defs/beads-oss.backup.status.success"
+    },
+    "Args_backup/status": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "beads-oss.config.show.success": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/beads-oss.SettingOrigin"
+      }
+    },
+    "beads-oss.SettingOrigin": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "value",
+        "source"
+      ]
+    },
+    "oss_config_show_success": {
+      "$ref": "#/$defs/beads-oss.config.show.success"
+    },
+    "Args_config/show": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
     }
   }
 }

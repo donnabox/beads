@@ -1455,3 +1455,87 @@ func TestOSSShipInstalledCalls(t *testing.T) {
 	}
 
 }
+
+func TestOSSRepoList(t *testing.T) {
+	for _, flag := range []string{"BD_EXPERIMENTAL_CORE_WRITES", "BD_EXPERIMENTAL_STDLIB_READS", "BD_EXPERIMENTAL_BEADS_OSS"} {
+		t.Setenv(flag, "1")
+	}
+	for _, denied := range []bool{false, true} {
+		m := newBDPMemStore(bdpSampleIssues()...)
+		ts := newTestServer(t, rolesConfig(Config{Protocol: ServeProtocolBDP, Reader: m, BatchGetter: m, Lifecycle: m, Deleter: m, Importer: m,
+			ProvenanceByRef: func(context.Context, string) ([]types.ProvenanceEvent, error) { return nil, nil },
+			OSSRepoList: func() (string, []string, error) {
+				if denied {
+					return "", nil, fmt.Errorf("private location")
+				}
+				return ".", []string{"archive"}, nil
+			},
+		}))
+		code, _, raw := ts.bdpSend(t, "POST", "/actions/306/-/call", `{"arguments":{}}`, nil)
+		if denied {
+			if code != 403 || strings.Contains(string(raw), "private location") {
+				t.Fatalf("%d %s", code, raw)
+			}
+			continue
+		}
+		expected := bdpJSON(t, []byte(`{"kind":"success","value":{"primary":".","additional":["archive"]}}`))
+		if code != 200 || !reflect.DeepEqual(bdpJSON(t, raw)["outcome"], expected) {
+			t.Fatal(string(raw))
+		}
+	}
+}
+
+func TestOSSOptionalWorkspaceReads(t *testing.T) {
+	for _, flag := range []string{"BD_EXPERIMENTAL_CORE_WRITES", "BD_EXPERIMENTAL_STDLIB_READS", "BD_EXPERIMENTAL_BEADS_OSS"} {
+		t.Setenv(flag, "1")
+	}
+	for _, enabled := range []bool{false, true} {
+		m := newBDPMemStore(bdpSampleIssues()...)
+		cfg := Config{Protocol: ServeProtocolBDP, Reader: m, BatchGetter: m, Lifecycle: m, Deleter: m, Importer: m,
+			ProvenanceByRef: func(context.Context, string) ([]types.ProvenanceEvent, error) { return nil, nil }}
+		if enabled {
+			cfg.OSSBackupStatus = func(context.Context) (any, error) {
+				return map[string]any{"backup": nil, "dolt": map[string]any{"configured": false}, "size_cap": map[string]any{"enabled": false}}, nil
+			}
+		}
+		ts := newTestServer(t, rolesConfig(cfg))
+		status, _, raw := ts.bdpSend(t, "GET", "/-/operations", "", nil)
+		if status != 200 || strings.Contains(string(raw), "actions/306") || strings.Contains(string(raw), "actions/307") != enabled {
+			t.Fatalf("unexpected workspace operation discovery (enabled=%v)", enabled)
+		}
+		code, _, raw := ts.bdpSend(t, "POST", "/actions/307/-/call", `{"arguments":{}}`, nil)
+		if !enabled {
+			if code == 200 {
+				t.Fatal("disabled status was callable")
+			}
+			continue
+		}
+		expected := bdpJSON(t, []byte(`{"kind":"success","value":{"backup":null,"dolt":{"configured":false},"size_cap":{"enabled":false}}}`))
+		if code != 200 || !reflect.DeepEqual(bdpJSON(t, raw)["outcome"], expected) {
+			t.Fatalf("%d %s", code, raw)
+		}
+	}
+}
+
+func TestOSSPublicConfig(t *testing.T) {
+	for _, flag := range []string{"BD_EXPERIMENTAL_CORE_WRITES", "BD_EXPERIMENTAL_STDLIB_READS", "BD_EXPERIMENTAL_BEADS_OSS"} {
+		t.Setenv(flag, "1")
+	}
+	m := newBDPMemStore(bdpSampleIssues()...)
+	ts := newTestServer(t, rolesConfig(Config{Protocol: ServeProtocolBDP, Reader: m, BatchGetter: m, Lifecycle: m, Deleter: m, Importer: m,
+		ProvenanceByRef: func(context.Context, string) ([]types.ProvenanceEvent, error) { return nil, nil },
+		OSSConfigShow:   true, Settings: &roleSettings{settings: map[string]string{
+			"issue_prefix": "demo", "types.custom": "buglet,review", "kv.memory.item": "withheld", "dolt_data_dir": "/withheld", "sample.token": "withheld", "status.custom": "https://withheld.invalid", "x-plugin": "withheld",
+		}},
+	}))
+	for _, tc := range []struct{ source, want string }{
+		{"database", `[{"key":"issue_prefix","source":"database","value":"demo"},{"key":"types.custom","source":"database","value":"buglet,review"}]`},
+		{"env", `[]`},
+	} {
+		code, _, raw := ts.bdpSend(t, "POST", "/actions/308/-/call", `{"arguments":{"source":"`+tc.source+`"}}`, nil)
+		expected := bdpJSON(t, []byte(`{"kind":"success","value":`+tc.want+"}"))
+		if code != 200 || !reflect.DeepEqual(bdpJSON(t, raw)["outcome"], expected) {
+			t.Fatalf("%d %s", code, raw)
+		}
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"github.com/steveyegge/beads/internal/config"
 	"github.com/steveyegge/beads/internal/configfile"
 	"github.com/steveyegge/beads/internal/gitenv"
+	"github.com/steveyegge/beads/internal/httpclient/wire"
 	"github.com/steveyegge/beads/internal/metrics"
 	"github.com/steveyegge/beads/internal/workapi"
 )
@@ -55,16 +56,32 @@ Examples:
 
 		sourceFilter, _ := cmd.Flags().GetString("source")
 
-		settings, err := asdesiredSettings(cmd.Context())
-		if err != nil {
-			return err
-		}
-		entries := collectConfigEntries(settings)
+		var entries []configEntry
+		if target, ok := ossDetailTarget(); ok {
+			var params []wire.CallArgument
+			if sourceFilter != "" {
+				params = append(params, wire.CallArgument{Name: "source", Value: sourceFilter})
+			}
+			remote, err := ossRead[[]configEntry](cmd.Context(), target, "config/show", params)
+			if err != nil {
+				return HandleErrorRespectJSON("%v", err)
+			}
+			entries, err = publicConfigView(remote, sourceFilter)
+			if err != nil {
+				return HandleErrorRespectJSON("%v", err)
+			}
+		} else {
+			settings, err := asdesiredSettings(cmd.Context())
+			if err != nil {
+				return err
+			}
+			entries = collectConfigEntries(settings)
 
-		if sourceFilter != "" {
-			entries = filterBySource(entries, sourceFilter)
-		}
+			if sourceFilter != "" {
+				entries = filterBySource(entries, sourceFilter)
+			}
 
+		}
 		if jsonOutput {
 			return outputJSON(entries)
 		}
@@ -392,4 +409,34 @@ func printConfigEntries(entries []configEntry) {
 		}
 		fmt.Fprintf(os.Stdout, "  %-*s = %-*s  (%s)\n", maxKeyLen, e.Key, maxValueLen, displayValue, e.Source)
 	}
+}
+
+// Client defaults and project switches are composed only after a successful
+// call. Never enumerate client metadata, Git settings or environment values.
+func publicConfigView(remote []configEntry, source string) ([]configEntry, error) {
+	entries := make([]configEntry, 0, len(remote))
+	seen := map[string]bool{}
+	for _, e := range remote {
+		if e.Source != "database" || !strings.HasPrefix(e.Source, source) || seen[e.Key] || !config.PublicDatabaseSetting(e.Key, e.Value) {
+			return nil, fmt.Errorf("invalid public setting")
+		}
+		seen[e.Key] = true
+		entries = append(entries, e)
+	}
+	for _, key := range []string{"json", "no-hooks", "create.require-description", "events-export", "events-journal", "backup.enabled"} {
+		origin := config.GetValueSource(key)
+		if origin != config.SourceDefault && origin != config.SourceConfigFile {
+			continue
+		}
+		label := viperSourceLabel(key, origin)
+		if !strings.HasPrefix(label, source) {
+			continue
+		}
+		value := config.GetString(key)
+		if value == "true" || value == "false" {
+			entries = append(entries, configEntry{Key: key, Value: value, Source: label})
+		}
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Key < entries[j].Key })
+	return entries, nil
 }

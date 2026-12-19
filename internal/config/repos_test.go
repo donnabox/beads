@@ -284,3 +284,35 @@ func TestFindConfigYAMLPath(t *testing.T) {
 func contains(s, substr string) bool {
 	return len(s) >= len(substr) && (s == substr || len(s) > 0 && (s[0:len(substr)] == substr || contains(s[1:], substr)))
 }
+
+func TestServiceRepos(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	file := filepath.Join(dir, "config.yaml")
+	for _, tc := range []struct {
+		data, allowed string
+		ok            bool
+	}{
+		{"{}", ".", true},
+		{"repos: {additional: [alpha, beta]}", ".,alpha,beta", true},
+		{"repos: {primary: alpha, additional: [beta]}", "alpha,beta", true},
+		{"repos: {additional: [alpha, beta]}", ".,alpha", false},
+		{"repos: {additional: [alpha, alpha]}", ".,alpha", false},
+		{"repos: {primary: '../other'}", "../other", false},
+		{"repos: {additional: ['/srv/private']}", ".,/srv/private", false},
+		{"repos: {additional: alpha}", ".,alpha", false},
+		{"invalid: [", ".", false},
+	} {
+		if err := os.WriteFile(file, []byte(tc.data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := ServiceRepos(root, tc.allowed)
+		if (err == nil) != tc.ok || !tc.ok && got != nil {
+			t.Fatalf("%q: %#v %v", tc.data, got, err)
+		}
+	}
+}

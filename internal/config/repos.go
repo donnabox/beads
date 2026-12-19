@@ -2,7 +2,9 @@ package config
 
 import (
 	"fmt"
+	"io"
 	"os"
+	"regexp"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -263,4 +265,59 @@ func RemoveRepo(configPath, repoPath string) error {
 // ListRepos returns the current repos configuration from YAML
 func ListRepos(configPath string) (*ReposConfig, error) {
 	return GetReposFromYAML(configPath)
+}
+
+var serviceRepoID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
+
+// ServiceRepos reads only the pinned workspace's config. A repository name
+// is a public identity only when the operator explicitly listed that name.
+// Never open a configured repository, follow a path supplied in YAML or
+// return a partial list on a policy failure.
+func ServiceRepos(root *os.Root, allowed string) (*ReposConfig, error) {
+	denied := fmt.Errorf("repository list unavailable")
+	ids := map[string]bool{}
+	for _, id := range strings.Split(allowed, ",") {
+		if ids[id] || id != "." && !serviceRepoID.MatchString(id) {
+			return nil, denied
+		}
+		ids[id] = true
+	}
+	const limit = 1 << 20
+	info, err := root.Lstat("config.yaml")
+	if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
+		return nil, denied
+	}
+	f, err := root.Open("config.yaml")
+	if err != nil {
+		return nil, denied
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil || len(data) > limit {
+		return nil, denied
+	}
+	var doc struct {
+		Repos struct {
+			Primary    string   `yaml:"primary"`
+			Additional []string `yaml:"additional"`
+		} `yaml:"repos"`
+	}
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, denied
+	}
+	repos := ReposConfig{Primary: doc.Repos.Primary, Additional: doc.Repos.Additional}
+	if repos.Primary == "" {
+		repos.Primary = "."
+	}
+	if !ids[repos.Primary] {
+		return nil, denied
+	}
+	delete(ids, repos.Primary)
+	for _, id := range repos.Additional {
+		if id == "." || !ids[id] {
+			return nil, denied
+		}
+		delete(ids, id)
+	}
+	return &repos, nil
 }

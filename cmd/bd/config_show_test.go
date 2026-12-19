@@ -515,3 +515,12 @@ func TestCollectGitConfigEntriesIgnoresInheritedRouting(t *testing.T) {
 		})
 	}
 }
+
+func TestOSSPublicConfigRejectsOtherOrigins(t *testing.T) {
+	good := configEntry{Key: "issue_prefix", Value: "demo", Source: "database"}
+	for _, rows := range [][]configEntry{{good, good}, {{Key: "issue_prefix", Value: "demo", Source: "env"}}, {{Key: "kv.memory.data", Value: "private", Source: "database"}}, {{Key: "issue_prefix", Value: "/private", Source: "database"}}} {
+		if got, err := publicConfigView(rows, "database"); err == nil || got != nil {
+			t.Fatalf("unexpected result: %#v %v", got, err)
+		}
+	}
+}

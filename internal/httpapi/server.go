@@ -156,6 +156,15 @@ type Config struct {
 	OSSWorkflow     *OSSWorkflowReads
 	OSSTrackerReads map[string]func(context.Context) (any, error)
 
+	// OSSConfigShow enables only the public database settings projection.
+	OSSConfigShow bool
+
+	// OSSBackupStatus is explicitly enabled by the service operator.
+	OSSBackupStatus func(context.Context) (any, error)
+
+	// OSSRepoList returns only names approved by the workspace operator.
+	OSSRepoList func() (string, []string, error)
+
 	// OSSInfo returns service information without host paths or a full settings dump.
 	OSSInfo func(context.Context, bool) (map[string]any, error)
 

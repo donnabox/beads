@@ -2371,3 +2371,31 @@ func validateYamlConfigValue(key, value string) error {
 	}
 	return nil
 }
+
+var publicSettingAtom = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
+
+// PublicDatabaseSetting is the shared disclosure policy for the experimental
+// service and its native client. Unknown keys are private, including plugin
+// configuration, paths and the entire memory plane.
+func PublicDatabaseSetting(key, value string) bool {
+	if IsSecretKey(key) {
+		return false
+	}
+	switch key {
+	case "issue_prefix":
+		return publicSettingAtom.MatchString(value)
+	case "types.custom", "status.custom":
+		if len(value) > 4096 {
+			return false
+		}
+		for _, name := range strings.Split(value, ",") {
+			if !publicSettingAtom.MatchString(strings.Trim(name, " ")) {
+				return false
+			}
+		}
+		return true
+	case "versioned-history.enabled":
+		return value == "true" || value == "false"
+	}
+	return false
+}

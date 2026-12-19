@@ -3202,5 +3202,157 @@
       "rev": "3cba332cfb16603cc965bd49fcd5eb4846c8948c"
     },
     "type": "Operation"
+  },
+  {
+    "body": {
+      "memberName": "repo/list",
+      "packageAuthority": {
+        "scope": "uri",
+        "id": "https://example.invalid/beads-oss",
+        "rev": "999aa8584ec15ea31e38ce30064f064713c2e12cfcd41b6106e7d55671bbe0a6"
+      },
+      "about": "List all configured repositories.",
+      "signature": {
+        "parameters": [],
+        "success": {
+          "kind": "json-type",
+          "jsonSchema": {
+            "kind": "inline",
+            "text": "{\"$ref\":\"#/$defs/beads-oss.repo.list.success\",\"$defs\":{\"beads-oss.repo.list.success\":{\"$ref\":\"#/$defs/beads-oss.Repositories\"},\"beads-oss.Repositories\":{\"type\":\"object\",\"properties\":{\"primary\":{\"type\":\"string\"},\"additional\":{\"anyOf\":[{\"type\":\"array\",\"items\":{\"type\":\"string\"}},{\"type\":\"null\"}]}},\"additionalProperties\":false,\"required\":[\"primary\",\"additional\"]}}}"
+          }
+        }
+      },
+      "safe": true,
+      "idempotent": true,
+      "responseFormat": [
+        "json"
+      ]
+    },
+    "metadata": {
+      "extern": {
+        "cli": {
+          "name": "repo list"
+        }
+      }
+    },
+    "id": {
+      "id": "actions/306",
+      "rev": "fixture-1"
+    },
+    "storageClass": "intrinsic",
+    "authority": {
+      "scope": "uri",
+      "id": "https://pkg.gastownhall.dev/model",
+      "rev": "3cba332cfb16603cc965bd49fcd5eb4846c8948c"
+    },
+    "type": "Operation"
+  },
+  {
+    "body": {
+      "memberName": "backup/status",
+      "packageAuthority": {
+        "scope": "uri",
+        "id": "https://example.invalid/beads-oss",
+        "rev": "999aa8584ec15ea31e38ce30064f064713c2e12cfcd41b6106e7d55671bbe0a6"
+      },
+      "about": "Show last backup status.",
+      "signature": {
+        "parameters": [],
+        "success": {
+          "kind": "json-type",
+          "jsonSchema": {
+            "kind": "inline",
+            "text": "{\"$ref\":\"#/$defs/beads-oss.backup.status.success\",\"$defs\":{\"beads-oss.backup.status.success\":{\"$ref\":\"#/$defs/beads-oss.BackupState\"},\"beads-oss.BackupState\":{\"type\":\"object\",\"properties\":{\"backup\":{\"anyOf\":[{\"type\":\"object\",\"properties\":{},\"additionalProperties\":{}},{\"type\":\"null\"}]},\"dolt\":{\"type\":\"object\",\"properties\":{},\"additionalProperties\":{}},\"size_cap\":{\"type\":\"object\",\"properties\":{},\"additionalProperties\":{}},\"database_size\":{\"type\":\"object\",\"properties\":{},\"additionalProperties\":{}}},\"additionalProperties\":false,\"required\":[\"backup\",\"dolt\",\"size_cap\"]}}}"
+          }
+        }
+      },
+      "safe": true,
+      "idempotent": true,
+      "responseFormat": [
+        "json"
+      ]
+    },
+    "metadata": {
+      "extern": {
+        "cli": {
+          "name": "backup status"
+        }
+      }
+    },
+    "id": {
+      "id": "actions/307",
+      "rev": "fixture-1"
+    },
+    "storageClass": "intrinsic",
+    "authority": {
+      "scope": "uri",
+      "id": "https://pkg.gastownhall.dev/model",
+      "rev": "3cba332cfb16603cc965bd49fcd5eb4846c8948c"
+    },
+    "type": "Operation"
+  },
+  {
+    "body": {
+      "memberName": "config/show",
+      "packageAuthority": {
+        "scope": "uri",
+        "id": "https://example.invalid/beads-oss",
+        "rev": "999aa8584ec15ea31e38ce30064f064713c2e12cfcd41b6106e7d55671bbe0a6"
+      },
+      "about": "Show all effective configuration with provenance.",
+      "signature": {
+        "parameters": [
+          {
+            "name": "source",
+            "required": false,
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"type\":\"string\"}"
+              }
+            },
+            "metadata": {
+              "extern": {
+                "cli": {
+                  "flag": "source"
+                }
+              }
+            },
+            "about": "Filter by source (e.g., config.yaml, env, default, metadata, database, git)"
+          }
+        ],
+        "success": {
+          "kind": "json-type",
+          "jsonSchema": {
+            "kind": "inline",
+            "text": "{\"$ref\":\"#/$defs/beads-oss.config.show.success\",\"$defs\":{\"beads-oss.config.show.success\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/beads-oss.SettingOrigin\"}},\"beads-oss.SettingOrigin\":{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\"},\"value\":{\"type\":\"string\"},\"source\":{\"type\":\"string\"}},\"additionalProperties\":false,\"required\":[\"key\",\"value\",\"source\"]}}}"
+          }
+        }
+      },
+      "safe": true,
+      "idempotent": true,
+      "responseFormat": [
+        "json"
+      ]
+    },
+    "metadata": {
+      "extern": {
+        "cli": {
+          "name": "config show"
+        }
+      }
+    },
+    "id": {
+      "id": "actions/308",
+      "rev": "fixture-1"
+    },
+    "storageClass": "intrinsic",
+    "authority": {
+      "scope": "uri",
+      "id": "https://pkg.gastownhall.dev/model",
+      "rev": "3cba332cfb16603cc965bd49fcd5eb4846c8948c"
+    },
+    "type": "Operation"
   }
 ]
