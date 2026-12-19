@@ -800,6 +800,41 @@ func scopedShow(selected string, args []string) ([][]string, error) {
 	return calls, nil
 }
 
+// Native show wraps even one issue in an array. Projected commands own
+// their result shape, including any array returned by the service.
+func scopedResult(data []byte, projected bool) (json.RawMessage, error) {
+	data = bytes.TrimSpace(data)
+	if !json.Valid(data) {
+		return nil, fmt.Errorf("invalid JSON from scoped show")
+	}
+	if !projected && data[0] == '[' {
+		var issues []json.RawMessage
+		if err := json.Unmarshal(data, &issues); err != nil || len(issues) != 1 {
+			return nil, fmt.Errorf("expected one issue from scoped show")
+		}
+		return issues[0], nil
+	}
+	return data, nil
+}
+
+// Only the parent formats the combined JSON. Native show accepts --json
+// across local, HTTP and BDP stores.
+func nativeScopedJSON(argv []string) []string {
+	start := 2
+	if argv[0] == "-R" {
+		start = 4
+	}
+	out := slices.Clone(argv[:start])
+	for args := argv[start:]; len(args) > 0; {
+		n := max(1, projectionFlagSize(args))
+		if args[0] != "--json" && args[0] != "--output-mode" && !strings.HasPrefix(args[0], "--output-mode=") {
+			out = append(out, args[:n]...)
+		}
+		args = args[n:]
+	}
+	return append(out, "--json")
+}
+
 // Each read gets a fresh Cobra tree and workspace lifecycle. Reusing the
 // process would carry flags and the previous command's store into the next.
 func runScopedReads(calls [][]string) error {
@@ -820,8 +855,12 @@ func runScopedReads(calls [][]string) error {
 	}
 	jsonMode = jsonMode || mode == "json" || mode == "raw"
 	for _, argv := range calls {
-		// scopedShow builds only show ID or remote NAME show ID, validates
-		// the name and rejects option-like IDs. No shell interprets argv.
+		projected := argv[0] == "remote"
+		if !projected && (mode == "json" || mode == "raw") {
+			argv = nativeScopedJSON(argv)
+		}
+		// scopedShow builds only show ID with a validated optional selector,
+		// and rejects option-like IDs. No shell interprets argv.
 		child := exec.CommandContext(context.Background(), exe, argv...) //nolint:gosec // G702: re-exec this binary with validated show operands
 		child.Stdout, child.Stderr = os.Stdout, os.Stderr
 		var buf bytes.Buffer
@@ -835,10 +874,11 @@ func runScopedReads(calls [][]string) error {
 			return err
 		}
 		if jsonMode {
-			if !json.Valid(buf.Bytes()) {
-				return HandleError("invalid JSON from scoped show")
+			result, err := scopedResult(buf.Bytes(), projected)
+			if err != nil {
+				return HandleError("%v", err)
 			}
-			results = append(results, buf.Bytes())
+			results = append(results, result)
 		}
 	}
 	if len(results) > 0 {

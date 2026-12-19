@@ -306,3 +306,29 @@ func TestNamedRemoteDirectSQL(t *testing.T) {
 		t.Fatal("attachment must select the specified external database without auto-starting a server")
 	}
 }
+
+func TestNamedRemoteMixedResults(t *testing.T) {
+	for _, tc := range []struct {
+		data      string
+		projected bool
+		want      string
+	}{
+		{` [{"id":"one"}]`, false, `{"id":"one"}`},
+		{`[{"id":"one"}]`, true, `[{"id":"one"}]`},
+		{`{"id":"one"}`, false, `{"id":"one"}`},
+		{`[]`, false, ""},
+		{`[1,2]`, false, ""},
+		{`invalid`, true, ""},
+	} {
+		got, err := scopedResult([]byte(tc.data), tc.projected)
+		if (err != nil) != (tc.want == "") || string(got) != tc.want {
+			t.Errorf("scopedResult(%q, %t) = %s, %v", tc.data, tc.projected, got, err)
+		}
+	}
+	for _, flags := range [][]string{{"--output-mode", "json"}, {"--output-mode=raw", "--json"}} {
+		args := append([]string{"-R", "work", "show", "id", "--readonly", "--actor", "a"}, flags...)
+		if got := strings.Join(nativeScopedJSON(args), " "); got != "-R work show id --readonly --actor a --json" {
+			t.Errorf("native show arguments = %s", got)
+		}
+	}
+}
