@@ -1,9 +1,9 @@
 package: core
 version: 0.2.3
-authority: urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:core
+authority: urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:core
 imports:
   model:
-    authority: urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:model
+    authority: urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model
     version: 0.2.3
 beadTypes:
   Alias:
@@ -235,6 +235,9 @@ beadSchemas:
             type: JsonPatch
   UpdateLimits:
     properties:
+      ifAbsent:
+        type: bool
+        optional: true
       ifRevision:
         type: bool
         optional: true
@@ -298,6 +301,12 @@ beadSchemas:
         optional: true
       retired:
         type: bool
+        optional: true
+      current:
+        type: bool
+        optional: true
+      transaction:
+        type: Transaction
         optional: true
   Resource:
     type: rep
@@ -433,6 +442,7 @@ beadSchemas:
     - const: capability-not-supported
     - const: temporarily-unavailable
     - const: not-acceptable
+    - const: committed-result-unavailable
   ServiceDescriptor:
     properties:
       version:
@@ -451,8 +461,8 @@ beadSchemas:
       scope:
         type: model.BdpScope
         optional: true
-      base:
-        type: AbsoluteHttpUrl
+      metadata:
+        type: model.Metadata
         optional: true
       links:
         type: ServiceLinks
@@ -489,8 +499,6 @@ beadSchemas:
         type: Ordinal
       at:
         type: Timestamp
-      transaction:
-        type: Transaction
       cause:
         type: Cause
         optional: true
@@ -506,6 +514,10 @@ beadSchemas:
   ResourceChange:
     refines: ChangeEnvelope
     properties:
+      transaction:
+        type: Transaction
+      lastInTransaction:
+        type: bool
       subject:
         type: model.ResourceId
       subjectType:
@@ -699,6 +711,9 @@ beadSchemas:
   CallLeave:
     refines: ChangeEnvelope
     properties:
+      streamed:
+        type: bool
+        optional: true
       outcome:
         type: Outcome
         arguments:
@@ -712,6 +727,9 @@ beadSchemas:
         type: AbsoluteHttpUrl
       cursor:
         type: Cursor
+      history:
+        type: bool
+        optional: true
       changeOrdinal:
         type: Ordinal
         optional: true
@@ -755,6 +773,9 @@ beadSchemas:
         type: array
         items:
           type: ImportConflict
+      acceptedThrough:
+        type: Ordinal
+        optional: true
   ScopeCapabilities:
     properties:
       storageClasses:
@@ -786,22 +807,29 @@ beadSchemas:
         properties:
           sse:
             type: bool
+          tracing:
+            type: bool
+            optional: true
         optional: true
       types:
         properties: {}
-        optional: true
       operations:
         properties: {}
-        optional: true
       export:
         properties:
           history:
             type: bool
+          continuation:
+            type: bool
+            optional: true
         optional: true
       import:
         properties:
           history:
             type: bool
+          atomic:
+            type: bool
+            optional: true
         optional: true
       call:
         properties: {}
@@ -837,13 +865,38 @@ operations:
         type: selector
         optional: true
     success:
-      type: array
+      type: sequence
       items:
         type: ProjectedResource
     safe: true
     idempotent: true
     limits:
       type: ListLimits
+  export:
+    parameters:
+      history:
+        type: bool
+        optional: true
+    success:
+      type: sequence
+      items:
+        type: ExportRecord
+    safe: true
+    idempotent: true
+  import:
+    parameters:
+      records:
+        type: sequence
+        items:
+          type: ExportRecord
+      dryRun:
+        type: bool
+        optional: true
+      conflict:
+        type: ImportPolicy
+        optional: true
+    success:
+      type: ImportReport
   create:
     parameters:
       type:
@@ -899,6 +952,9 @@ operations:
         type: Filter
         optional: true
       upsert:
+        type: bool
+        optional: true
+      ifAbsent:
         type: bool
         optional: true
     success:

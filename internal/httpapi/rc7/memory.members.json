@@ -4,11 +4,11 @@
       "id": "sys/packages/memory"
     },
     "type": "Package",
-    "authority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:model",
+    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
     "body": {
       "name": "memory",
       "version": "0.1.0-draft.1",
-      "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
       "imports": {
         "model": {
           "id": "sys/packages/model"
@@ -106,18 +106,18 @@
       "id": "sys/packages/memory/Memory"
     },
     "type": "BeadType",
-    "authority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:model",
+    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
       "memberName": "Memory",
       "about": "Durable Markdown content with an optional replacement.",
       "refines": {
-        "authority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:model",
+        "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
         "type": "Bead"
       },
       "supertypes": [
         {
-          "authority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:model",
+          "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
           "type": "Bead"
         }
       ],
@@ -252,22 +252,22 @@
       "id": "sys/packages/memory/Constraint"
     },
     "type": "BeadType",
-    "authority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:model",
+    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
       "memberName": "Constraint",
       "about": "An obligation. Only concrete refinements can be instantiated.",
       "refines": {
-        "authority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+        "authority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
         "type": "Memory"
       },
       "supertypes": [
         {
-          "authority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+          "authority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
           "type": "Memory"
         },
         {
-          "authority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:model",
+          "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
           "type": "Bead"
         }
       ],
@@ -324,25 +324,25 @@
       "id": "sys/packages/memory/Policy"
     },
     "type": "BeadType",
-    "authority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:model",
+    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
       "memberName": "Policy",
       "refines": {
-        "authority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+        "authority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
         "type": "Constraint"
       },
       "supertypes": [
         {
-          "authority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+          "authority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
           "type": "Constraint"
         },
         {
-          "authority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+          "authority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
           "type": "Memory"
         },
         {
-          "authority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:model",
+          "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
           "type": "Bead"
         }
       ],
@@ -358,25 +358,25 @@
       "id": "sys/packages/memory/Requirement"
     },
     "type": "BeadType",
-    "authority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:model",
+    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
       "memberName": "Requirement",
       "refines": {
-        "authority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+        "authority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
         "type": "Constraint"
       },
       "supertypes": [
         {
-          "authority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+          "authority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
           "type": "Constraint"
         },
         {
-          "authority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+          "authority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
           "type": "Memory"
         },
         {
-          "authority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:model",
+          "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
           "type": "Bead"
         }
       ],
@@ -392,25 +392,25 @@
       "id": "sys/packages/memory/Scenario"
     },
     "type": "BeadType",
-    "authority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:model",
+    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
       "memberName": "Scenario",
       "refines": {
-        "authority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+        "authority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
         "type": "Constraint"
       },
       "supertypes": [
         {
-          "authority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+          "authority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
           "type": "Constraint"
         },
         {
-          "authority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+          "authority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
           "type": "Memory"
         },
         {
-          "authority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:model",
+          "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
           "type": "Bead"
         }
       ],
@@ -426,25 +426,25 @@
       "id": "sys/packages/memory/Specification"
     },
     "type": "BeadType",
-    "authority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:model",
+    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
       "memberName": "Specification",
       "refines": {
-        "authority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+        "authority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
         "type": "Constraint"
       },
       "supertypes": [
         {
-          "authority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+          "authority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
           "type": "Constraint"
         },
         {
-          "authority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+          "authority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
           "type": "Memory"
         },
         {
-          "authority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:model",
+          "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
           "type": "Bead"
         }
       ],
@@ -460,9 +460,9 @@
       "id": "sys/packages/memory/reference"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:model",
+    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
       "memberName": "createReference",
       "signature": {
         "parameters": [
@@ -1013,6 +1013,22 @@
                 "of": "bool"
               },
               "required": false
+            },
+            {
+              "name": "current",
+              "type": {
+                "kind": "scalar",
+                "of": "bool"
+              },
+              "required": false
+            },
+            {
+              "name": "transaction",
+              "type": {
+                "kind": "scalar",
+                "of": "string"
+              },
+              "required": false
             }
           ],
           "open": false
@@ -1044,9 +1060,9 @@
       "id": "sys/packages/memory/supersede"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:model",
+    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
       "memberName": "supersedeMemory",
       "signature": {
         "parameters": [
@@ -1597,6 +1613,22 @@
                 "of": "bool"
               },
               "required": false
+            },
+            {
+              "name": "current",
+              "type": {
+                "kind": "scalar",
+                "of": "bool"
+              },
+              "required": false
+            },
+            {
+              "name": "transaction",
+              "type": {
+                "kind": "scalar",
+                "of": "string"
+              },
+              "required": false
             }
           ],
           "open": false
@@ -1632,9 +1664,9 @@
       "id": "sys/packages/memory/requires"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:model",
+    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
       "memberName": "createRequires",
       "signature": {
         "parameters": [
@@ -2079,6 +2111,22 @@
                 "of": "bool"
               },
               "required": false
+            },
+            {
+              "name": "current",
+              "type": {
+                "kind": "scalar",
+                "of": "bool"
+              },
+              "required": false
+            },
+            {
+              "name": "transaction",
+              "type": {
+                "kind": "scalar",
+                "of": "string"
+              },
+              "required": false
             }
           ],
           "open": false
@@ -2110,9 +2158,9 @@
       "id": "sys/packages/memory/subrequirement"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:model",
+    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
       "memberName": "createSubrequirement",
       "signature": {
         "parameters": [
@@ -2557,6 +2605,22 @@
                 "of": "bool"
               },
               "required": false
+            },
+            {
+              "name": "current",
+              "type": {
+                "kind": "scalar",
+                "of": "bool"
+              },
+              "required": false
+            },
+            {
+              "name": "transaction",
+              "type": {
+                "kind": "scalar",
+                "of": "string"
+              },
+              "required": false
             }
           ],
           "open": false
@@ -2592,9 +2656,9 @@
       "id": "sys/packages/memory/subject-to"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:model",
+    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
       "memberName": "createSubjectTo",
       "signature": {
         "parameters": [
@@ -2904,6 +2968,22 @@
                 "of": "bool"
               },
               "required": false
+            },
+            {
+              "name": "current",
+              "type": {
+                "kind": "scalar",
+                "of": "bool"
+              },
+              "required": false
+            },
+            {
+              "name": "transaction",
+              "type": {
+                "kind": "scalar",
+                "of": "string"
+              },
+              "required": false
             }
           ],
           "open": false
@@ -2939,9 +3019,9 @@
       "id": "sys/packages/memory/references"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:model",
+    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
       "memberName": "listReferences",
       "signature": {
         "parameters": [
@@ -3255,6 +3335,22 @@
                   "of": "bool"
                 },
                 "required": false
+              },
+              {
+                "name": "current",
+                "type": {
+                  "kind": "scalar",
+                  "of": "bool"
+                },
+                "required": false
+              },
+              {
+                "name": "transaction",
+                "type": {
+                  "kind": "scalar",
+                  "of": "string"
+                },
+                "required": false
               }
             ],
             "open": false
@@ -3279,9 +3375,9 @@
       "id": "sys/packages/memory/referenced-by"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:model",
+    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
       "memberName": "listReferencedBy",
       "signature": {
         "parameters": [
@@ -3578,6 +3674,22 @@
                   "of": "bool"
                 },
                 "required": false
+              },
+              {
+                "name": "current",
+                "type": {
+                  "kind": "scalar",
+                  "of": "bool"
+                },
+                "required": false
+              },
+              {
+                "name": "transaction",
+                "type": {
+                  "kind": "scalar",
+                  "of": "string"
+                },
+                "required": false
               }
             ],
             "open": false
@@ -3602,9 +3714,9 @@
       "id": "sys/packages/memory/successor"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:model",
+    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
       "memberName": "getSuccessorChain",
       "signature": {
         "parameters": [
@@ -3690,9 +3802,9 @@
       "id": "sys/packages/memory/supersedes"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:model",
+    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
       "memberName": "listSupersedes",
       "signature": {
         "parameters": [
@@ -3761,9 +3873,9 @@
       "id": "sys/packages/memory/requirements"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:model",
+    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
       "memberName": "listRequirements",
       "signature": {
         "parameters": [
@@ -3849,9 +3961,9 @@
       "id": "sys/packages/memory/required-by"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:model",
+    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
       "memberName": "listRequiredBy",
       "signature": {
         "parameters": [
@@ -3920,9 +4032,9 @@
       "id": "sys/packages/memory/subrequirements"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:model",
+    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
       "memberName": "getSubrequirements",
       "signature": {
         "parameters": [
@@ -4008,9 +4120,9 @@
       "id": "sys/packages/memory/parent"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:model",
+    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
       "memberName": "getParent",
       "signature": {
         "parameters": [
@@ -4079,9 +4191,9 @@
       "id": "sys/packages/memory/constraints"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:model",
+    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
       "memberName": "listConstraints",
       "signature": {
         "parameters": [
@@ -4150,9 +4262,9 @@
       "id": "sys/packages/memory/subjects"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:model",
+    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
       "memberName": "listSubjects",
       "signature": {
         "parameters": [
@@ -4451,6 +4563,22 @@
                   "of": "bool"
                 },
                 "required": false
+              },
+              {
+                "name": "current",
+                "type": {
+                  "kind": "scalar",
+                  "of": "bool"
+                },
+                "required": false
+              },
+              {
+                "name": "transaction",
+                "type": {
+                  "kind": "scalar",
+                  "of": "string"
+                },
+                "required": false
               }
             ],
             "open": false
@@ -4475,9 +4603,9 @@
       "id": "sys/packages/memory/remember"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:model",
+    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
       "memberName": "remember",
       "signature": {
         "parameters": [
@@ -4573,9 +4701,9 @@
       "id": "sys/packages/memory/recall"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:model",
+    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
       "memberName": "recall",
       "signature": {
         "parameters": [
@@ -4645,9 +4773,9 @@
       "id": "sys/packages/memory/forget"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:model",
+    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
       "memberName": "forget",
       "signature": {
         "parameters": [
@@ -4690,9 +4818,9 @@
       "id": "sys/packages/memory/memories"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:model",
+    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:5e8038a1c48792e0dcf805a37d690527c803f83631f4c40202d27ba7ee8ee150:memory",
+      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
       "memberName": "memories",
       "signature": {
         "parameters": [

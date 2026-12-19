@@ -158,11 +158,13 @@
     "core.Provenance",
     "core.StorageClass",
     "core.Timestamp",
+    "core.Transaction",
     "model.Authority",
     "model.Metadata",
     "model.PathString",
     "model.ResourceId"
   ],
+  "core.Transaction": [],
   "core.RevisionModel": [],
   "core.IdModel": [],
   "core.Problem": [
@@ -172,11 +174,11 @@
   ],
   "core.ProblemCode": [],
   "core.ServiceDescriptor": [
-    "core.AbsoluteHttpUrl",
     "core.ServiceLinks",
     "core.SupportedVersion",
     "model.BdpScope",
     "model.Markdown",
+    "model.Metadata",
     "model.Rev",
     "model.SemVer"
   ],
@@ -204,6 +206,7 @@
   ],
   "core.ResourceChange": [
     "core.ChangeEnvelope",
+    "core.Transaction",
     "model.Authority",
     "model.PathString",
     "model.ResourceId"
@@ -212,10 +215,8 @@
     "core.CallId",
     "core.Cause",
     "core.Ordinal",
-    "core.Timestamp",
-    "core.Transaction"
+    "core.Timestamp"
   ],
-  "core.Transaction": [],
   "core.Cause": [],
   "core.CallId": [],
   "core.Updated": [
@@ -302,6 +303,7 @@
   ],
   "core.ImportReport": [
     "core.ImportConflict",
+    "core.Ordinal",
     "model.integer"
   ],
   "core.ScopeCapabilities": [
@@ -326,13 +328,31 @@
     "model.Bead",
     "model.ParameterDeclaration"
   ],
-  "stdlib.text": [],
+  "stdlib.QueryLimits": [
+    "core.ConditionKind",
+    "model.integer",
+    "stdlib.MatchMode"
+  ],
+  "stdlib.MatchMode": [],
+  "stdlib.SearchLimits": [
+    "core.ConditionKind",
+    "model.integer",
+    "stdlib.MatchMode",
+    "stdlib.SearchMode"
+  ],
+  "stdlib.SearchMode": [],
+  "stdlib.GraphLimits": [
+    "model.integer"
+  ],
+  "stdlib.CountLimits": [
+    "core.ConditionKind",
+    "stdlib.MatchMode"
+  ],
   "stdlib.QueryExpr": [
     "core.listCondition",
     "model.PathString",
     "stdlib.QueryExpr"
   ],
-  "stdlib.SearchMode": [],
   "stdlib.SearchHit": [
     "core.Resource",
     "core.ref__core.Resource"
@@ -354,32 +374,6 @@
   "stdlib.Subgraph": [
     "stdlib.GraphEdge",
     "stdlib.GraphNode"
-  ],
-  "stdlib.DeleteOutcome": [
-    "core.ref__any",
-    "model.Rev"
-  ],
-  "stdlib.Annotation": [
-    "core.Resource",
-    "core.ref__core.Resource",
-    "model.Bead"
-  ],
-  "stdlib.Comment": [
-    "core.ref__stdlib.Comment",
-    "stdlib.Annotation",
-    "stdlib.Comment",
-    "stdlib.text"
-  ],
-  "core.ref__stdlib.Comment": [
-    "model.ResourceRef",
-    "stdlib.Comment"
-  ],
-  "stdlib.Label": [
-    "stdlib.Annotation",
-    "stdlib.text"
-  ],
-  "stdlib.KvEntry": [
-    "model.Bead"
   ],
   "memory.MemorySummary": [
     "model.ResourceRef"
@@ -426,6 +420,121 @@
   "memory.Specification": [
     "memory.Constraint"
   ],
+  "annotation.Annotation": [
+    "core.Resource",
+    "core.ref__core.Resource",
+    "model.Bead"
+  ],
+  "annotation.Comment": [
+    "annotation.Annotation",
+    "annotation.Comment",
+    "core.ref__annotation.Comment"
+  ],
+  "core.ref__annotation.Comment": [
+    "annotation.Comment",
+    "model.ResourceRef"
+  ],
+  "annotation.Label": [
+    "annotation.Annotation"
+  ],
+  "issue.text": [],
+  "issue.MolType": [],
+  "issue.WorkType": [],
+  "issue.BondRef": [
+    "core.ref__issue.Issue",
+    "issue.Issue"
+  ],
+  "core.ref__issue.Issue": [
+    "issue.Issue",
+    "model.ResourceRef"
+  ],
+  "issue.Dependency": [
+    "core.Timestamp",
+    "core.ref__issue.Issue",
+    "issue.DependencyKind",
+    "issue.Issue",
+    "issue.text",
+    "model.Metadata"
+  ],
+  "issue.DependencyKind": [],
+  "issue.DependencyEntry": [
+    "core.ref__issue.Issue",
+    "issue.Dependency",
+    "issue.Issue"
+  ],
+  "issue.ClaimError": [],
+  "issue.ClaimNextError": [],
+  "issue.ReleaseError": [],
+  "issue.HeartbeatError": [],
+  "issue.CloseError": [
+    "core.ref__issue.Issue",
+    "issue.Issue",
+    "model.integer"
+  ],
+  "issue.ReopenError": [],
+  "issue.AdvanceError": [],
+  "issue.CasError": [],
+  "issue.DepAddError": [
+    "core.ref__issue.Issue",
+    "issue.Issue",
+    "model.PathString"
+  ],
+  "issue.Issue": [
+    "core.Timestamp",
+    "core.ref__issue.Issue",
+    "issue.Dependency",
+    "issue.Issue",
+    "issue.text",
+    "model.Bead",
+    "model.Markdown",
+    "model.integer"
+  ],
+  "issue.Bug": [
+    "issue.Issue"
+  ],
+  "issue.Feature": [
+    "issue.Issue"
+  ],
+  "issue.Task": [
+    "issue.Issue"
+  ],
+  "issue.Chore": [
+    "issue.Issue"
+  ],
+  "issue.Decision": [
+    "issue.Issue"
+  ],
+  "issue.Spike": [
+    "issue.Issue"
+  ],
+  "issue.Story": [
+    "issue.Issue"
+  ],
+  "issue.Epic": [
+    "issue.Issue"
+  ],
+  "issue.Milestone": [
+    "issue.Issue"
+  ],
+  "issue.Message": [
+    "issue.Issue",
+    "issue.text"
+  ],
+  "issue.Molecule": [
+    "issue.BondRef",
+    "issue.Issue",
+    "issue.MolType",
+    "issue.WorkType"
+  ],
+  "issue.Gate": [
+    "issue.Issue",
+    "issue.text",
+    "model.Duration"
+  ],
+  "issue.Event": [
+    "issue.Issue",
+    "issue.text"
+  ],
   "core.show.arguments": [
     "core.ref__any",
     "core.selector"
@@ -442,8 +551,28 @@
   "core.list.success": [
     "core.ProjectedResource"
   ],
+  "core.list.responseItem": [
+    "core.ProjectedResource"
+  ],
   "core.list.limits": [
     "core.ListLimits"
+  ],
+  "core.export.arguments": [],
+  "core.export.success": [
+    "core.ExportRecord"
+  ],
+  "core.export.responseItem": [
+    "core.ExportRecord"
+  ],
+  "core.import.arguments": [
+    "core.ExportRecord",
+    "core.ImportPolicy"
+  ],
+  "core.import.success": [
+    "core.ImportReport"
+  ],
+  "core.import.requestItem": [
+    "core.ExportRecord"
   ],
   "core.create.arguments": [
     "core.RequestedId",
@@ -503,6 +632,9 @@
   "stdlib.query.responseItem": [
     "core.ProjectedResource"
   ],
+  "stdlib.query.limits": [
+    "stdlib.QueryLimits"
+  ],
   "stdlib.search.arguments": [
     "core.selector",
     "model.integer",
@@ -511,6 +643,9 @@
   ],
   "stdlib.search.success": [
     "stdlib.SearchHit"
+  ],
+  "stdlib.search.limits": [
+    "stdlib.SearchLimits"
   ],
   "stdlib.graph.arguments": [
     "core.Resource",
@@ -522,11 +657,17 @@
   "stdlib.graph.success": [
     "stdlib.Subgraph"
   ],
+  "stdlib.graph.limits": [
+    "stdlib.GraphLimits"
+  ],
   "stdlib.count.arguments": [
     "stdlib.QueryExpr"
   ],
   "stdlib.count.success": [
     "model.integer"
+  ],
+  "stdlib.count.limits": [
+    "stdlib.CountLimits"
   ],
   "memory.createReference.arguments": [
     "model.ResourceRef"
@@ -548,6 +689,7 @@
     "core.Provenance",
     "core.StorageClass",
     "core.Timestamp",
+    "core.Transaction",
     "memory.Memory__read",
     "model.Authority",
     "model.Metadata",
@@ -584,6 +726,7 @@
     "core.Provenance",
     "core.StorageClass",
     "core.Timestamp",
+    "core.Transaction",
     "memory.Constraint__read",
     "model.Authority",
     "model.Metadata",
@@ -619,6 +762,7 @@
     "core.Provenance",
     "core.StorageClass",
     "core.Timestamp",
+    "core.Transaction",
     "memory.__openBead",
     "model.Authority",
     "model.Metadata",
@@ -724,5 +868,261 @@
   "memory.memories.arguments": [],
   "memory.memories.success": [
     "memory.MemorySummary"
+  ],
+  "issue.listReadyWork.arguments": [
+    "model.PathString",
+    "model.integer"
+  ],
+  "issue.listReadyWork.success": [
+    "core.rep__issue.Issue__read",
+    "issue.Issue",
+    "issue.Issue__read"
+  ],
+  "issue.Issue__read": [
+    "annotation.Comment",
+    "annotation.Label",
+    "core.Timestamp",
+    "core.ref__annotation.Comment",
+    "core.ref__annotation.Label",
+    "core.ref__issue.Issue",
+    "issue.BondRef",
+    "issue.Dependency",
+    "issue.Issue",
+    "issue.MolType",
+    "issue.WorkType",
+    "issue.text",
+    "model.Duration",
+    "model.Markdown",
+    "model.integer"
+  ],
+  "core.ref__annotation.Label": [
+    "annotation.Label",
+    "model.ResourceRef"
+  ],
+  "core.rep__issue.Issue__read": [
+    "core.Provenance",
+    "core.StorageClass",
+    "core.Timestamp",
+    "core.Transaction",
+    "issue.Issue__read",
+    "model.Authority",
+    "model.Metadata",
+    "model.PathString",
+    "model.ResourceId"
+  ],
+  "issue.countReadyWork.arguments": [
+    "model.PathString"
+  ],
+  "issue.countReadyWork.success": [
+    "model.integer"
+  ],
+  "issue.listBlockedIssues.arguments": [
+    "model.PathString",
+    "model.integer"
+  ],
+  "issue.listBlockedIssues.success": [
+    "core.rep__issue.Issue__read",
+    "issue.Issue",
+    "issue.Issue__read"
+  ],
+  "issue.getContext.arguments": [],
+  "issue.getContext.success": [
+    "core.rep__any"
+  ],
+  "issue.getStats.arguments": [],
+  "issue.getStats.success": [
+    "core.rep__any"
+  ],
+  "issue.claimIssue.arguments": [
+    "core.ref__issue.Issue",
+    "issue.Issue"
+  ],
+  "issue.claimIssue.success": [
+    "core.rep__issue.Issue__read",
+    "issue.Issue",
+    "issue.Issue__read"
+  ],
+  "issue.claimNextIssue.arguments": [
+    "model.PathString"
+  ],
+  "issue.claimNextIssue.success": [
+    "core.rep__issue.Issue__read",
+    "issue.Issue",
+    "issue.Issue__read"
+  ],
+  "issue.releaseIssue.arguments": [
+    "core.ref__issue.Issue",
+    "issue.Issue"
+  ],
+  "issue.releaseIssue.success": [
+    "core.rep__issue.Issue__read",
+    "issue.Issue",
+    "issue.Issue__read"
+  ],
+  "issue.heartbeatIssue.arguments": [
+    "core.ref__issue.Issue",
+    "issue.Issue"
+  ],
+  "issue.heartbeatIssue.success": [
+    "core.rep__issue.Issue__read",
+    "issue.Issue",
+    "issue.Issue__read"
+  ],
+  "issue.closeIssue.arguments": [
+    "core.ref__issue.Issue",
+    "issue.Issue",
+    "issue.text"
+  ],
+  "issue.closeIssue.success": [
+    "core.rep__issue.Issue__read",
+    "issue.Issue",
+    "issue.Issue__read"
+  ],
+  "issue.reopenIssue.arguments": [
+    "core.ref__issue.Issue",
+    "issue.Issue",
+    "issue.text"
+  ],
+  "issue.reopenIssue.success": [
+    "core.rep__issue.Issue__read",
+    "issue.Issue",
+    "issue.Issue__read"
+  ],
+  "issue.advanceMolecule.arguments": [
+    "core.ref__issue.Issue",
+    "issue.Issue"
+  ],
+  "issue.advanceMolecule.success": [
+    "core.rep__issue.Issue__read",
+    "issue.Issue",
+    "issue.Issue__read"
+  ],
+  "issue.deferIssue.arguments": [
+    "core.Timestamp",
+    "core.ref__issue.Issue",
+    "issue.Issue"
+  ],
+  "issue.deferIssue.success": [
+    "core.rep__issue.Issue__read",
+    "issue.Issue",
+    "issue.Issue__read"
+  ],
+  "issue.reclaimIssues.arguments": [
+    "core.Filter"
+  ],
+  "issue.reclaimIssues.success": [
+    "core.rep__issue.Issue__read",
+    "issue.Issue",
+    "issue.Issue__read"
+  ],
+  "issue.addComment.arguments": [
+    "core.ref__issue.Issue",
+    "issue.Issue",
+    "issue.text"
+  ],
+  "issue.addComment.success": [
+    "annotation.Comment",
+    "annotation.Comment__read",
+    "core.rep__annotation.Comment__read"
+  ],
+  "annotation.Comment__read": [
+    "annotation.Comment",
+    "core.Resource",
+    "core.ref__annotation.Comment",
+    "core.ref__core.Resource"
+  ],
+  "core.rep__annotation.Comment__read": [
+    "annotation.Comment__read",
+    "core.Provenance",
+    "core.StorageClass",
+    "core.Timestamp",
+    "core.Transaction",
+    "model.Authority",
+    "model.Metadata",
+    "model.PathString",
+    "model.ResourceId"
+  ],
+  "issue.compareAndSetMetadata.arguments": [
+    "core.ref__issue.Issue",
+    "issue.Issue"
+  ],
+  "issue.compareAndSetMetadata.success": [
+    "core.rep__issue.Issue__read",
+    "issue.Issue",
+    "issue.Issue__read"
+  ],
+  "issue.sweepIssues.arguments": [],
+  "issue.sweepIssues.success": [
+    "core.ImportReport"
+  ],
+  "issue.addDependency.arguments": [
+    "core.ref__issue.Issue",
+    "issue.DependencyKind",
+    "issue.Issue",
+    "issue.text",
+    "model.Metadata"
+  ],
+  "issue.addDependency.success": [
+    "core.rep__issue.Issue__read",
+    "issue.Issue",
+    "issue.Issue__read"
+  ],
+  "issue.removeDependency.arguments": [
+    "core.ref__issue.Issue",
+    "issue.Issue"
+  ],
+  "issue.removeDependency.success": [
+    "core.rep__issue.Issue__read",
+    "issue.Issue",
+    "issue.Issue__read"
+  ],
+  "issue.listDependencies.arguments": [
+    "core.ref__issue.Issue",
+    "issue.DependencyKind",
+    "issue.Issue"
+  ],
+  "issue.listDependencies.success": [
+    "issue.DependencyEntry"
+  ],
+  "issue.countDependencyEdges.arguments": [
+    "core.ref__issue.Issue",
+    "issue.DependencyKind",
+    "issue.Issue"
+  ],
+  "issue.countDependencyEdges.success": [
+    "model.integer"
+  ],
+  "issue.listRelatedIssues.arguments": [
+    "core.ref__issue.Issue",
+    "issue.DependencyKind",
+    "issue.Issue"
+  ],
+  "issue.listRelatedIssues.success": [
+    "core.rep__issue.Issue__read",
+    "issue.Issue",
+    "issue.Issue__read"
+  ],
+  "issue.getDependencyTree.arguments": [
+    "core.ref__issue.Issue",
+    "issue.Issue",
+    "model.integer"
+  ],
+  "issue.getDependencyTree.success": [
+    "core.rep__issue.Issue__read",
+    "issue.Issue",
+    "issue.Issue__read"
+  ],
+  "issue.listDependencyCycles.arguments": [],
+  "issue.listDependencyCycles.success": [
+    "core.rep__issue.Issue__read",
+    "issue.Issue",
+    "issue.Issue__read"
+  ],
+  "issue.listBlockingAnnotations.arguments": [
+    "core.ref__issue.Issue",
+    "issue.Issue"
+  ],
+  "issue.listBlockingAnnotations.success": [
+    "issue.DependencyEntry"
   ]
 }

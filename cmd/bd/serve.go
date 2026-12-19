@@ -775,7 +775,7 @@ func configureGenericServe(ctx context.Context, cfg *httpapi.Config, src storage
 	if err != nil {
 		return err
 	}
-	if err := cfg.InstallMemory(files, pin, mode != "read"); err != nil {
+	if err := cfg.InstallRC7Operations(files, pin, mode != "read"); err != nil {
 		return err
 	}
 	if hooked, ok := src.(*storage.HookFiringStore); ok {

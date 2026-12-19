@@ -99,7 +99,10 @@ func (s *Server) bdpWorkspaceMatch(filter bdpFilter, rep map[string]any) bool {
 }
 
 func genericWriteError(err error) error {
+	var conflict bdpbead.DependencyFailure
 	switch {
+	case errors.As(err, &conflict):
+		return bdpFail("precondition-failed", "dependency constraint")
 	case errors.Is(err, bdpbead.ErrNameTaken):
 		return bdpFail("identity-taken", "public name already exists")
 	case errors.Is(err, bdpbead.ErrLinked):
@@ -139,7 +142,7 @@ func (s *Server) bdpGenericWrite(r *http.Request, c *bdpPkgCall, actor string) (
 				return nil, err
 			}
 		}
-		if len(s.cfg.memoryOps) > 0 && ws.MatchesType(b.TypeRef, s.cfg.memoryOps[0].base, false) && b.Body["supersededBy"] != nil {
+		if len(s.cfg.domainOps) > 0 && ws.MatchesType(b.TypeRef, s.cfg.domainOps[0].base, false) && b.Body["supersededBy"] != nil {
 			return nil, bdpInvalid("body", "use supersedeMemory")
 		}
 		created, err := ws.Insert(r.Context(), actor, b)
@@ -180,7 +183,10 @@ func (s *Server) bdpGenericWrite(r *http.Request, c *bdpPkgCall, actor string) (
 		}
 	}
 	if deleting {
-		if len(s.cfg.memoryOps) > 0 && ws.MatchesType(before.TypeRef, s.cfg.memoryOps[0].base, false) {
+		if ws.NativeIssue(before.TypeRef) {
+			return nil, bdpFail("capability-not-supported", "Issue retirement not installed")
+		}
+		if len(s.cfg.domainOps) > 0 && ws.MatchesType(before.TypeRef, s.cfg.domainOps[0].base, false) {
 			return nil, bdpFail("capability-not-supported", "Memory retirement not installed")
 		}
 		var preview bool
@@ -202,7 +208,18 @@ func (s *Server) bdpGenericWrite(r *http.Request, c *bdpPkgCall, actor string) (
 			continue
 		}
 		current, _ := rep[name].(map[string]any)
-		edited, err := bdpRecordEdit(name, current, c.raw(name), true, nil)
+		var writable func(string) bool
+		if name == "body" && ws.NativeIssue(before.TypeRef) {
+			var patch struct {
+				Kind  string
+				Value map[string]json.RawMessage
+			}
+			if json.Unmarshal(c.raw(name), &patch) != nil || patch.Value["dependencies"] != nil || patch.Kind == "replace" {
+				return nil, bdpInvalid(name, "use dependency operations and partial Issue edits")
+			}
+			writable = func(k string) bool { return k != "dependencies" }
+		}
+		edited, err := bdpRecordEdit(name, current, c.raw(name), true, writable)
 		if err != nil {
 			return nil, err
 		}
@@ -220,7 +237,7 @@ func (s *Server) bdpGenericWrite(r *http.Request, c *bdpPkgCall, actor string) (
 	}
 	// Fence against the complete snapshot used for guard evaluation and return
 	// precisely the state verified inside the write transaction.
-	if len(s.cfg.memoryOps) > 0 && (ws.MatchesType(before.TypeRef, s.cfg.memoryOps[0].base, false) || ws.MatchesType(after.TypeRef, s.cfg.memoryOps[0].base, false)) && (string(before.Body["supersededBy"]) != string(after.Body["supersededBy"]) || before.TypeRef != after.TypeRef) {
+	if len(s.cfg.domainOps) > 0 && (ws.MatchesType(before.TypeRef, s.cfg.domainOps[0].base, false) || ws.MatchesType(after.TypeRef, s.cfg.domainOps[0].base, false)) && (string(before.Body["supersededBy"]) != string(after.Body["supersededBy"]) || before.TypeRef != after.TypeRef) {
 		return nil, bdpInvalid("body", "cannot retype or edit managed succession")
 	}
 	if err := ws.ReplaceAs(r.Context(), actor, before, before.TypeRef, after.TypeRef, after.Body, after.Metadata); err != nil {
@@ -229,7 +246,7 @@ func (s *Server) bdpGenericWrite(r *http.Request, c *bdpPkgCall, actor string) (
 	return bdpGenericResource(after)
 }
 
-func (s *Server) memoryCall(op memoryOp) http.HandlerFunc {
+func (s *Server) domainCall(op domainOp) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		req, ok := s.bdpReadCallRequest(w, r, maxBDPCallBodyBytes)
 		if !ok {
@@ -237,7 +254,7 @@ func (s *Server) memoryCall(op memoryOp) http.HandlerFunc {
 		}
 		raw, err := json.Marshal(req.Arguments)
 		if err != nil || op.args(raw) != nil {
-			s.failBDP(w, r, "invalid-parameter", "invalid Memory arguments")
+			s.failBDP(w, r, "invalid-parameter", "invalid package arguments")
 			return
 		}
 		if req.IdempotencyKey != "" {
@@ -245,11 +262,11 @@ func (s *Server) memoryCall(op memoryOp) http.HandlerFunc {
 			return
 		}
 		if bdpCollectionFormat(r.Header.Values("Accept"), "application/json") == "" {
-			s.failBDP(w, r, "not-acceptable", "Memory Calls offer JSON")
+			s.failBDP(w, r, "not-acceptable", "package Calls offer JSON")
 			return
 		}
 		refs := map[string]string{}
-		for _, name := range []string{"old", "new", "root"} {
+		for _, name := range []string{"old", "new", "root", "source", "target"} {
 			if data, ok := req.Arguments[name]; ok {
 				var ref bdpRef
 				if json.Unmarshal(data, &ref) != nil || ref.ID == "" || ref.Rev != "" || !ref.local(bdpBase(r)) {
@@ -258,6 +275,10 @@ func (s *Server) memoryCall(op memoryOp) http.HandlerFunc {
 				}
 				refs[name] = ref.ID
 			}
+		}
+		if op.base.Type == "Issue" {
+			s.dependencyCall(w, r, req, op, refs)
+			return
 		}
 		depth := 256
 		if data, ok := req.Arguments["depth"]; ok {
@@ -324,4 +345,121 @@ func (s *Server) memoryCall(op memoryOp) http.HandlerFunc {
 		}
 		s.bdpAnswer(w, r, req, value, err)
 	}
+}
+
+func (s *Server) dependencyCall(w http.ResponseWriter, r *http.Request, req bdpCallRequest, op domainOp, refs map[string]string) {
+	ws := s.cfg.GenericReads
+	var value any
+	var kind string
+	if raw := req.Arguments["type"]; raw != nil {
+		if json.Unmarshal(raw, &kind) != nil || kind == "" {
+			s.failBDP(w, r, "invalid-parameter", "invalid dependency type")
+			return
+		}
+	}
+	validate := func(v any) error {
+		raw, err := json.Marshal(v)
+		if err != nil || op.success(raw) != nil {
+			return errors.New("invalid dependency result")
+		}
+		value = v
+		return nil
+	}
+	run := func() error {
+		if op.name == "addDependency" || op.name == "removeDependency" {
+			if !s.cfg.GenericWrites {
+				return bdpbead.ErrInvalidValue
+			}
+			actor, err := bdpActorOr(req.attach(r), "bdp")
+			if err != nil {
+				return err
+			}
+			c := bdpbead.Change{Source: refs["source"], Target: refs["target"], Kind: kind, Remove: op.name == "removeDependency", Metadata: req.Arguments["metadata"]}
+			if raw := req.Arguments["threadId"]; raw != nil {
+				if json.Unmarshal(raw, &c.Thread) != nil {
+					return bdpbead.ErrInvalidValue
+				}
+			}
+			return ws.ChangeDependency(r.Context(), actor, c, func(b bdpbead.Bead) error {
+				rep, err := bdpGenericResource(b)
+				if err != nil {
+					return err
+				}
+				return validate(rep)
+			})
+		}
+		g, err := ws.Dependencies(r.Context(), refs["source"], kind)
+		if err != nil {
+			return err
+		}
+		reps := func(rows []bdpbead.Bead) ([]map[string]any, error) {
+			result := make([]map[string]any, 0, len(rows))
+			for _, b := range rows {
+				rep, err := bdpGenericResource(b)
+				if err != nil {
+					return nil, err
+				}
+				result = append(result, rep)
+			}
+			return result, nil
+		}
+		switch op.name {
+		case "listDependencies":
+			return validate(g.Edges)
+		case "countDependencyEdges":
+			return validate(len(g.Edges))
+		case "listRelatedIssues", "getDependencyTree":
+			var rows []bdpbead.Bead
+			if op.name == "listRelatedIssues" {
+				for _, edge := range g.Edges {
+					rows = append(rows, g.Issues[edge.Dependency.Target.ID])
+				}
+			} else {
+				depth := len(g.Issues)
+				if raw := req.Arguments["maxDepth"]; raw != nil && (json.Unmarshal(raw, &depth) != nil || depth < 0) {
+					return bdpbead.ErrInvalidValue
+				}
+				rows, err = g.Tree(refs["root"], depth)
+				if err != nil {
+					return err
+				}
+			}
+			result, err := reps(rows)
+			if err != nil {
+				return err
+			}
+			return validate(result)
+		case "listDependencyCycles":
+			result := [][]map[string]any{}
+			for _, cycle := range g.Cycles() {
+				row, err := reps(cycle)
+				if err != nil {
+					return err
+				}
+				result = append(result, row)
+			}
+			return validate(result)
+		}
+		return bdpbead.ErrInvalidValue
+	}
+	err := run()
+	var failure bdpbead.DependencyFailure
+	if errors.As(err, &failure) && op.failure != nil {
+		data, e := json.Marshal(failure)
+		if e == nil && op.failure(data) == nil {
+			id := bdpNewCallID()
+			cause := req.CausedBy
+			if cause == "" {
+				cause = id
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(bdpReply{CallID: id, Cause: cause, Outcome: bdpFailure{Kind: "failure", Error: data}})
+			return
+		}
+	}
+	if err != nil {
+		err = genericWriteError(err)
+	}
+	s.bdpAnswer(w, r, req, value, err)
 }

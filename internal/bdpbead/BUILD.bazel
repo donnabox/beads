@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "adapter.go",
         "index.go",
+        "issue.go",
         "registry.go",
         "row.go",
         "succession.go",

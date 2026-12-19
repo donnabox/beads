@@ -182,9 +182,9 @@ func TestEmbeddedRC7Memory(t *testing.T) {
 	must(err)
 	m := newBDPMemStore(bdpSampleIssues()...)
 	cfg := rolesConfig(Config{Protocol: ServeProtocolBDP, GenericReads: ws, GenericWrites: true, Reader: m, BatchGetter: m, Lifecycle: m, Deleter: m, Importer: m})
-	must(cfg.InstallMemory(files, pin, true))
-	if len(cfg.memoryOps) != 3 {
-		t.Fatal("expected three Memory bindings")
+	must(cfg.InstallRC7Operations(files, pin, true))
+	if len(cfg.domainOps) != 10 {
+		t.Fatal("expected three Memory and seven dependency bindings")
 	}
 	ts := newTestServer(t, cfg)
 	call := func(path, args string, want int) {
@@ -195,8 +195,17 @@ func TestEmbeddedRC7Memory(t *testing.T) {
 		}
 	}
 	for _, id := range []string{"first", "next"} {
-		call("core/create", `{"type":"Memory","authority":"`+cfg.memoryOps[0].base.Authority+`","requestedId":{"kind":"exact","value":"`+id+`"},"body":{"body":"content","title":"Memo"}}`, 200)
+		call("core/create", `{"type":"Memory","authority":"`+cfg.domainOps[0].base.Authority+`","requestedId":{"kind":"exact","value":"`+id+`"},"body":{"body":"content","title":"Memo"}}`, 200)
 	}
+
+	create := func(id, extra string, want int) {
+		call("core/create", `{"type":"Policy","authority":"`+cfg.domainOps[0].base.Authority+`","requestedId":{"kind":"exact","value":"`+id+`"},"body":{"body":"content","title":"Policy",`+extra+`}}`, want)
+	}
+	create("policy/a", `"references":[{"id":"first","scope":"https://other.invalid","rev":"r0"},{"id":"first"}]`, 200)
+	create("policy/b", `"subjectTo":[{"id":"policy/a"}]`, 200)
+	create("policy/c", `"references":[{"id":"first","scope":null},{"id":"first"}]`, 400)
+	create("policy/c", `"subjectTo":[{"id":"first"}]`, 400)
+	create("policy/c", `"subjectTo":[{"id":"policy/a","rev":"r1"}]`, 400)
 	args := `{"old":{"id":"first"},"new":{"id":"next"}}`
 	call("memory/supersede", args, 200)
 	call("memory/supersede", args, 409)
@@ -207,4 +216,85 @@ func TestEmbeddedRC7Memory(t *testing.T) {
 	if code != 200 || !strings.Contains(string(raw), `"current":{"id":"next"}`) {
 		t.Fatal(string(raw))
 	}
+}
+func TestEmbeddedRC7Dependencies(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_CORE_WRITES", "1")
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	db, err := embeddeddolt.Open(ctx, filepath.Join(t.TempDir(), ".beads"), "bd", "main")
+	must(err)
+	defer db.Close()
+	must(db.SetConfig(ctx, "issue_prefix", "bd"))
+	files, pin, err := RC7Snapshot()
+	must(err)
+	registry, err := LoadGenericRegistry(files, pin, nil)
+	must(err)
+	ws, err := bdpbead.OpenPinned(ctx, db, registry, true, pin)
+	must(err)
+	m := newBDPMemStore(bdpSampleIssues()...)
+	cfg := rolesConfig(Config{Protocol: ServeProtocolBDP, GenericReads: ws, GenericWrites: true, Reader: m, BatchGetter: m, Lifecycle: m, Deleter: m, Importer: m})
+	must(cfg.InstallRC7Operations(files, pin, true))
+	if len(cfg.domainOps) != 10 {
+		t.Fatal("expected three Memory and seven dependency bindings")
+	}
+	ts := newTestServer(t, cfg)
+	call := func(path, args string, want int) string {
+		t.Helper()
+		code, _, raw := ts.bdpSend(t, "POST", "/sys/packages/"+path+"/-/call", `{"arguments":`+args+`}`, map[string]string{"Content-Type": "application/json"})
+		if code != want {
+			t.Fatalf("%s %d %.400s", path, code, raw)
+		}
+		return string(raw)
+	}
+	for _, id := range []string{"bd-aaa", "bd-bbb", "bd-ccc"} {
+		call("core/create", `{"type":"Task","authority":"`+cfg.domainOps[3].base.Authority+`","requestedId":{"kind":"exact","value":"`+id+`"},"body":{"title":"Work"}}`, 200)
+	}
+	pair := `{"source":{"id":"bd-aaa"},"target":{"id":"bd-bbb"}`
+	call("issue/dep/add", pair+"}", 200)
+	call("issue/dep/add", pair+"}", 200)
+	call("issue/dep/add", pair+`,"type":"related"}`, 409)
+	call("issue/dep/add", `{"source":{"id":"bd-bbb"},"target":{"id":"bd-ccc"},"type":"parent-child"}`, 200)
+	call("issue/dep/add", `{"source":{"id":"bd-ccc"},"target":{"id":"bd-aaa"},"type":"conditional-blocks"}`, 409)
+	call("issue/dep/add", `{"source":{"id":"bd-aaa"},"target":{"id":"bd-aaa"}}`, 409)
+	call("issue/dep/add", `{"source":{"id":"bd-aaa"},"target":{"id":"bd-bbb","rev":"r0"}}`, 400)
+	call("issue/dep/add", `{"source":{"id":"bd-aaa"},"target":{"id":"bd-bbb","scope":"https://other.invalid"}}`, 400)
+	check := func(s, needle string) {
+		t.Helper()
+		if !strings.Contains(s, needle) {
+			t.Fatalf("missing %s in %.400s", needle, s)
+		}
+	}
+	check(call("issue/dep/count", "{}", 200), `"value":2`)
+	check(call("issue/dep/edges", "{}", 200), `"kind":"parent-child"`)
+	check(call("issue/dep/list", `{"source":{"id":"bd-aaa"}}`, 200), "bd-bbb")
+	check(call("issue/dep/tree", `{"root":{"id":"bd-aaa"}}`, 200), "bd-ccc")
+	check(call("issue/dep/cycles", "{}", 200), `"value":[]`)
+	call("issue/dep/remove", pair+"}", 200)
+	call("issue/dep/add", pair+`,"type":"relates-to"}`, 200)
+	check(call("issue/dep/count", "{}", 200), `"value":3`)
+	call("issue/dep/remove", pair+"}", 200)
+	check(call("issue/dep/count", "{}", 200), `"value":1`)
+	code, _, raw := ts.bdpSend(t, "GET", "/bd-bbb", "", nil)
+	if code != 200 {
+		t.Fatal(string(raw))
+	}
+	check(string(raw), `"parent":{"id":"bd-ccc"}`)
+	check(string(raw), `"dependencies":[]`)
+
+	edit := func(value string, want int) {
+		call("core/update", `{"target":{"id":"bd-bbb"},"body":{"kind":"merge","value":`+value+`}}`, want)
+	}
+	edit(`{"dependencies":[]}`, 400)
+	edit(`{"title":"Edited","parent":{"id":"bd-aaa"}}`, 200)
+	call("issue/dep/add", `{"source":{"id":"bd-ccc"},"target":{"id":"bd-bbb"}}`, 200)
+	edit(`{"parent":{"id":"bd-ccc"}}`, 412)
+	_, _, raw = ts.bdpSend(t, "GET", "/bd-bbb", "", nil)
+	check(string(raw), `"parent":{"id":"bd-aaa"}`)
+	check(string(raw), `"title":"Edited"`)
+	call("issue/dep/add", `{"source":{"id":"bd-bbb"},"target":{"id":"bd-ccc"},"type":"parent-child"}`, 409)
 }

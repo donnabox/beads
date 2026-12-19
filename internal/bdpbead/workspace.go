@@ -153,6 +153,9 @@ func (w *Workspace) ReadForWrite(ctx context.Context, id string) (Bead, error) {
 
 func (w *Workspace) Create(ctx context.Context, key, actor string, b Bead) error {
 	return w.run(ctx, "create generic bead", func(tx storage.Transaction) error {
+		if err := w.registry.prepareReferences(ctx, tx, b); err != nil {
+			return err
+		}
 		return w.registry.Create(ctx, tx, key, actor, b)
 	})
 }
@@ -177,11 +180,17 @@ func (w *Workspace) ReplaceAs(ctx context.Context, actor string, before Bead, gu
 		if !equal(current, before) || !w.registry.Is(current.TypeRef, guard) {
 			return fmt.Errorf("%w for %s", ErrPrecondition, before.ID)
 		}
+		if w.NativeIssue(current.TypeRef) || w.NativeIssue(typ) {
+			return w.registry.editIssue(ctx, tx, actor, current, Bead{ID: before.ID, TypeRef: typ, Body: body, Metadata: metadata})
+		}
+		if err = w.registry.prepareReferences(ctx, tx, Bead{ID: before.ID, TypeRef: typ, Body: body}); err != nil {
+			return err
+		}
 		return w.registry.updateAs(ctx, tx, before.ID, actor, guard, typ, body, metadata)
 	})
 }
 
-// Snapshot returns only generic resources. Native names still participate in
+// Snapshot includes native Issues only for the combined profile. Check for
 // collision checks. Read the full rows because Lite omits the description.
 func (w *Workspace) Snapshot(ctx context.Context) ([]Bead, error) {
 	var out []Bead
@@ -203,10 +212,19 @@ func (w *Workspace) Snapshot(ctx context.Context) ([]Bead, error) {
 			if row == nil {
 				return errors.New("missing inventory row")
 			}
+			var b Bead
 			if row.IssueType != Marker {
-				return fmt.Errorf("unexpected native row %s in reserved workspace", row.ID)
+				full, loadErr := tx.GetIssue(ctx, row.ID)
+				if loadErr != nil {
+					return loadErr
+				}
+				if full == nil || full.ID != row.ID {
+					return ErrMissing
+				}
+				b, err = w.registry.projectIssue(ctx, tx, full)
+			} else {
+				b, err = w.registry.Decode(row)
 			}
-			b, err := w.registry.Decode(row)
 			if err != nil {
 				return err
 			}
@@ -254,6 +272,11 @@ func (w *Workspace) Insert(ctx context.Context, actor string, b Bead) (Bead, err
 	}
 	b.TypeRef = found
 	err = w.run(ctx, "insert generic bead", func(tx storage.Transaction) error {
+		if w.registry.native(found) {
+			var insertErr error
+			b, insertErr = w.registry.insertIssue(ctx, tx, actor, b)
+			return insertErr
+		}
 		prefix, err := tx.GetConfig(ctx, "issue_prefix")
 		if err != nil {
 			return err
@@ -266,6 +289,9 @@ func (w *Workspace) Insert(ctx context.Context, actor string, b Bead) (Bead, err
 			return err
 		}
 		key := fmt.Sprintf("%s-%x", prefix, nonce)
+		if err := w.registry.prepareReferences(ctx, tx, b); err != nil {
+			return err
+		}
 		return w.registry.Create(ctx, tx, key, actor, b)
 	})
 	if err != nil {

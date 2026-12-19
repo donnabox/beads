@@ -1,21 +1,138 @@
 package: stdlib
 version: 0.2.3
-authority: urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:stdlib
+authority: urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:stdlib
 imports:
   model:
-    authority: urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:model
+    authority: urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model
     version: 0.2.3
   core:
-    authority: urn:bdp:rc7:1a5fc90987ced6d8bd20ccc091bb2aa2ccd276eebd339bd53de720993a46eab7:core
+    authority: urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:core
     version: 0.2.3
 $metadata:
   extern.cli:
     mount: /
 beadSchemas:
-  text:
-    $metadata:
-      description: "Free text \u2014 a nominal string."
-    type: string
+  QueryLimits:
+    properties:
+      conditions:
+        type: array
+        items:
+          type: core.ConditionKind
+        optional: true
+        $metadata:
+          jsonschema:
+            uniqueItems: true
+        uniqueItems: true
+      matchModes:
+        type: array
+        items:
+          type: MatchMode
+        optional: true
+        $metadata:
+          jsonschema:
+            uniqueItems: true
+        uniqueItems: true
+      via:
+        type: bool
+        optional: true
+      sort:
+        type: bool
+        optional: true
+      selector:
+        type: bool
+        optional: true
+      maxLimit:
+        type: model.integer
+        optional: true
+        $metadata:
+          jsonschema:
+            minimum: 1
+        minimum: 1
+  MatchMode:
+    anyOf:
+    - const: substring
+    - const: glob
+    - const: regex
+  SearchLimits:
+    properties:
+      conditions:
+        type: array
+        items:
+          type: core.ConditionKind
+        optional: true
+        $metadata:
+          jsonschema:
+            uniqueItems: true
+        uniqueItems: true
+      matchModes:
+        type: array
+        items:
+          type: MatchMode
+        optional: true
+        $metadata:
+          jsonschema:
+            uniqueItems: true
+        uniqueItems: true
+      via:
+        type: bool
+        optional: true
+      selector:
+        type: bool
+        optional: true
+      maxLimit:
+        type: model.integer
+        optional: true
+        $metadata:
+          jsonschema:
+            minimum: 1
+        minimum: 1
+      modes:
+        type: array
+        items:
+          type: SearchMode
+        optional: true
+        $metadata:
+          jsonschema:
+            uniqueItems: true
+        uniqueItems: true
+  GraphLimits:
+    properties:
+      maxGraphDepth:
+        type: model.integer
+        optional: true
+        $metadata:
+          jsonschema:
+            minimum: 1
+        minimum: 1
+      selector:
+        type: bool
+        optional: true
+  CountLimits:
+    properties:
+      conditions:
+        type: array
+        items:
+          type: core.ConditionKind
+        optional: true
+        $metadata:
+          jsonschema:
+            uniqueItems: true
+        uniqueItems: true
+      matchModes:
+        type: array
+        items:
+          type: MatchMode
+        optional: true
+        $metadata:
+          jsonschema:
+            uniqueItems: true
+        uniqueItems: true
+      via:
+        type: bool
+        optional: true
+      flatOnly:
+        type: bool
+        optional: true
   QueryExpr:
     $metadata:
       description: A Boolean or traversal predicate built from Core [[core.lumen#Filter]]
@@ -149,102 +266,6 @@ beadSchemas:
         type: array
         items:
           type: GraphEdge
-  DeleteOutcome:
-    $metadata:
-      description: The outcome for one legacy deletion target.
-    properties:
-      ref:
-        type: core.ref
-        arguments:
-        - type: any
-        $metadata:
-          description: The target this outcome is for.
-      status:
-        anyOf:
-        - const: deleted
-        - const: would-delete
-        - const: skipped
-        - const: not-found
-        - const: blocked
-        $metadata:
-          description: '`deleted` (tombstone minted), `would-delete` (a `dryRun` projection
-            of a real retirement).'
-      rev:
-        type: model.Rev
-        optional: true
-        $metadata:
-          description: "The tombstone revision \u2014 minted now on `deleted`."
-      retired:
-        type: array
-        items:
-          type: core.ref
-          arguments:
-          - type: any
-        optional: true
-        $metadata:
-          description: "Every id retired for this target \u2014 the target itself\
-            \ plus, under `cascade`."
-      reason:
-        type: string
-        optional: true
-        $metadata:
-          description: Why, when `blocked`, `skipped`, or `not-found` (e.g. `referential-integrity`
-            for a restricted cascade).
-beadTypes:
-  Annotation:
-    $metadata:
-      description: "Annotation \u2014 a rev-neutral resource that points AT a target\
-        \ resource and carries its own payload."
-    refines: model.Bead
-    properties:
-      target:
-        type: core.ref
-        arguments:
-        - type: core.Resource
-        $metadata:
-          description: The annotated resource, as a soft reference.
-    abstract: true
-  Comment:
-    $metadata:
-      description: "Comment \u2014 free-text commentary on a target resource."
-    refines: Annotation
-    properties:
-      body:
-        type: text
-        $metadata:
-          description: The comment text.
-      author:
-        type: text
-        access: computed
-        $metadata:
-          description: 'Computed: the creating actor, projected from the Comment''s
-            provenance. It is not a write input.'
-      inReplyTo:
-        type: core.ref
-        arguments:
-        - type: Comment
-        optional: true
-        $metadata:
-          description: 'Optional: a soft reference to the parent comment.'
-  Label:
-    $metadata:
-      description: "Label \u2014 a named tag on a target resource."
-    refines: Annotation
-    properties:
-      name:
-        type: text
-        $metadata:
-          description: "The tag. Together with `target`, it is the natural key, which\
-            \ 0.2.3 enforces with a package-layer upsert guard (\xA71.2)."
-  KvEntry:
-    $metadata:
-      description: A general-purpose scoped key-value entry.
-    refines: model.Bead
-    properties:
-      value:
-        type: string
-        $metadata:
-          description: The entry's value, opaque text. The key is the resource `id`.
 operations:
   query:
     parameters:
@@ -275,6 +296,8 @@ operations:
         type: core.ProjectedResource
     safe: true
     idempotent: true
+    limits:
+      type: QueryLimits
     about: Query current resources in order, with optional projection.
     $metadata:
       extern.cli:
@@ -326,6 +349,8 @@ operations:
         type: SearchHit
     safe: true
     idempotent: true
+    limits:
+      type: SearchLimits
     about: Rank matching resource bodies in the addressed store, best first.
     $metadata:
       extern.cli:
@@ -386,6 +411,8 @@ operations:
       type: Subgraph
     safe: true
     idempotent: true
+    limits:
+      type: GraphLimits
     about: Follow declared references from one or more roots into a `Subgraph`.
     $metadata:
       extern.cli:
@@ -406,6 +433,8 @@ operations:
       type: model.integer
     safe: true
     idempotent: true
+    limits:
+      type: CountLimits
     about: Count current resources matching the optional predicate.
     $metadata:
       extern.cli:

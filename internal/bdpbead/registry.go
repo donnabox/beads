@@ -45,6 +45,7 @@ type compiled struct {
 
 // Registry is an immutable snapshot. Keep prior snapshots for historical reads.
 type Registry struct {
+	issueBase TypeRef
 	types     map[TypeRef]compiled
 	installed map[string]TypeRef
 	prefixes  map[string]string

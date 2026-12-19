@@ -1157,9 +1157,9 @@ func (s *Server) bdpPackageMounts() []mount {
 	cat := s.operationCatalog()
 	ops := s.bdpPackageOps()
 	var out []mount
-	for _, m := range s.cfg.memoryOps {
+	for _, m := range s.cfg.domainOps {
 		get, call := "bdpShow:"+m.id, "bdpCall:"+m.id
-		out = append(out, mount{pattern: "GET " + BDPMountPath + "/" + m.id, bdpOp: get, handler: s.bdpRoute(get, func(w http.ResponseWriter, r *http.Request) { s.bdpCoreShow(w, r, m.member) })}, mount{pattern: "POST " + BDPMountPath + "/" + m.id + "/-/call", bdpOp: call, handler: s.bdpRoute(call, s.memoryCall(m))})
+		out = append(out, mount{pattern: "GET " + BDPMountPath + "/" + m.id, bdpOp: get, handler: s.bdpRoute(get, func(w http.ResponseWriter, r *http.Request) { s.bdpCoreShow(w, r, m.member) })}, mount{pattern: "POST " + BDPMountPath + "/" + m.id + "/-/call", bdpOp: call, handler: s.bdpRoute(call, s.domainCall(m))})
 	}
 	for _, op := range cat.Ops() {
 		if !s.ossTrackerInstalled(op.Path) {

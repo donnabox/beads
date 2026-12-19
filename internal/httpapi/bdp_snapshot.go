@@ -97,7 +97,7 @@ func LoadGenericRegistry(root fs.FS, pin string, prior *bdpbead.Registry) (*bdpb
 			}
 		}
 		for name, decl := range doc.Types {
-			if pin == memoryPin {
+			if pin == memoryPin || pin == combinedPin {
 				decl.Title = decl.NewTitle
 				decl.Body = decl.NewBody
 			}
@@ -146,21 +146,26 @@ func LoadGenericRegistry(root fs.FS, pin string, prior *bdpbead.Registry) (*bdpb
 	if err != nil {
 		return nil, err
 	}
-	return registry.Bind(addresses, prefixes)
+	registry, err = registry.Bind(addresses, prefixes)
+	if err == nil && pin == combinedPin {
+		registry = registry.WithNativeIssues()
+	}
+	return registry, err
 }
 
 // Only the reviewed offline fixture enables the staged Memory operations.
+const combinedPin = "bdeadd12a3c8b5d38caab345122f57219264568e07e073a998f7d489723246e8"
 const memoryPin = "b6d4645c377851429aadc8a3ada26105e86f304165af2dc92900df475e2b79b3"
 
-type memoryOp struct {
+type domainOp struct {
 	name, id               string
 	base                   bdpbead.TypeRef
 	member                 json.RawMessage
 	args, success, failure func([]byte) error
 }
 
-func (c *Config) InstallMemory(root fs.FS, pin string, writable bool) error {
-	if pin != memoryPin {
+func (c *Config) InstallRC7Operations(root fs.FS, pin string, writable bool) error {
+	if pin != memoryPin && pin != combinedPin {
 		return nil
 	}
 	read := func(name, hash string) ([]byte, error) {
@@ -181,14 +186,6 @@ func (c *Config) InstallMemory(root fs.FS, pin string, writable bool) error {
 	if err = json.Unmarshal(raw, &manifest); err != nil {
 		return err
 	}
-	raw, err = read("memory.members.json", manifest.SHA256["memory.members.json"])
-	if err != nil {
-		return err
-	}
-	var members []json.RawMessage
-	if err = json.Unmarshal(raw, &members); err != nil {
-		return err
-	}
 	raw, err = read("operations.json", manifest.SHA256["operations.json"])
 	if err != nil {
 		return err
@@ -205,45 +202,64 @@ func (c *Config) InstallMemory(root fs.FS, pin string, writable bool) error {
 	if err != nil {
 		return err
 	}
-	var pkg struct {
-		Body struct {
-			Members map[string]struct{ ID string }
-		}
+	var installed []domainOp
+	packages := []string{"memory"}
+	if pin == combinedPin {
+		packages = append(packages, "issue")
 	}
-	if len(members) == 0 || json.Unmarshal(members[0], &pkg) != nil {
-		return fmt.Errorf("missing Memory package")
-	}
-	base := bdpbead.TypeRef{Authority: manifest.Authorities["memory"], Type: "Memory"}
-	var installed []memoryOp
-	for _, name := range []string{"getSuccessorChain", "listSupersedes", "supersedeMemory"} {
-		if !writable && name == "supersedeMemory" {
-			continue
+	for _, pkgName := range packages {
+		raw, err = read(pkgName+".members.json", manifest.SHA256[pkgName+".members.json"])
+		if err != nil {
+			return err
 		}
-		op := ops["memory/"+name]
-		id := pkg.Body.Members[name].ID
-		if op.InstalledID != id || id == "" || op.MemberName != name || op.PackageAuthority != base.Authority || op.Transport != "Call" {
-			return fmt.Errorf("invalid binding %s", name)
+		var members []json.RawMessage
+		if err = json.Unmarshal(raw, &members); err != nil {
+			return err
 		}
-		m := memoryOp{name: name, id: id, base: base, args: validators[strings.TrimPrefix(op.Arguments, "#/$defs/")], success: validators[strings.TrimPrefix(op.Success, "#/$defs/")], failure: validators[strings.TrimPrefix(op.Failure, "#/$defs/")]}
-		for _, entry := range members {
-			var d struct {
-				ID   struct{ ID string }
-				Type string
-				Body struct{ MemberName, PackageAuthority string }
-			}
-			if err = json.Unmarshal(entry, &d); err != nil {
-				return err
-			}
-			if d.ID.ID == id && d.Type == "Operation" && d.Body.MemberName == name && d.Body.PackageAuthority == base.Authority {
-				m.member = entry
+		var pkg struct {
+			Body struct {
+				Members map[string]struct{ ID string }
 			}
 		}
-		if m.member == nil || m.args == nil || m.success == nil || name == "supersedeMemory" && m.failure == nil {
-			return fmt.Errorf("incomplete Memory operation %s", name)
+		if len(members) == 0 || json.Unmarshal(members[0], &pkg) != nil {
+			return fmt.Errorf("missing installed package")
 		}
-		installed = append(installed, m)
+		base := bdpbead.TypeRef{Authority: manifest.Authorities[pkgName], Type: "Memory"}
+		names := []string{"getSuccessorChain", "listSupersedes", "supersedeMemory"}
+		if pkgName == "issue" {
+			base.Type = "Issue"
+			names = []string{"addDependency", "removeDependency", "listDependencies", "countDependencyEdges", "listRelatedIssues", "getDependencyTree", "listDependencyCycles"}
+		}
+		for _, name := range names {
+			if !writable && (name == "supersedeMemory" || name == "addDependency" || name == "removeDependency") {
+				continue
+			}
+			op := ops[pkgName+"/"+name]
+			id := pkg.Body.Members[name].ID
+			if op.InstalledID != id || id == "" || op.MemberName != name || op.PackageAuthority != base.Authority || op.Transport != "Call" {
+				return fmt.Errorf("invalid binding %s", name)
+			}
+			m := domainOp{name: name, id: id, base: base, args: validators[strings.TrimPrefix(op.Arguments, "#/$defs/")], success: validators[strings.TrimPrefix(op.Success, "#/$defs/")], failure: validators[strings.TrimPrefix(op.Failure, "#/$defs/")]}
+			for _, entry := range members {
+				var d struct {
+					ID   struct{ ID string }
+					Type string
+					Body struct{ MemberName, PackageAuthority string }
+				}
+				if err = json.Unmarshal(entry, &d); err != nil {
+					return err
+				}
+				if d.ID.ID == id && d.Type == "Operation" && d.Body.MemberName == name && d.Body.PackageAuthority == base.Authority {
+					m.member = entry
+				}
+			}
+			if m.member == nil || m.args == nil || m.success == nil || (name == "supersedeMemory" || name == "addDependency") && m.failure == nil {
+				return fmt.Errorf("incomplete installed operation %s", name)
+			}
+			installed = append(installed, m)
+		}
 	}
-	c.memoryOps = installed
+	c.domainOps = installed
 	return nil
 }
 
@@ -253,5 +269,5 @@ var rc7Files embed.FS
 // RC7Snapshot returns the offline bundle packaged with this build.
 func RC7Snapshot() (fs.FS, string, error) {
 	files, err := fs.Sub(rc7Files, "rc7")
-	return files, memoryPin, err
+	return files, combinedPin, err
 }

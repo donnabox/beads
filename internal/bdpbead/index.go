@@ -2,10 +2,10 @@ package bdpbead
 
 import (
 	"context"
-
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/steveyegge/beads/internal/storage"
@@ -24,6 +24,16 @@ func (r *Registry) inventory(ctx context.Context, tx Tx) (inventory, error) {
 	}
 	v := inventory{ids: make(map[string]string, len(rows))}
 	for _, row := range rows {
+		if row != nil && row.IssueType != Marker && r.issueBase.Authority != "" {
+			if _, err := r.nativeType(row); err != nil {
+				return inventory{}, err
+			}
+			if _, dup := v.ids[row.ID]; dup {
+				return inventory{}, errors.New("ambiguous public ID")
+			}
+			v.ids[row.ID] = row.ID
+			continue
+		}
 		if row == nil || row.IssueType != Marker {
 			return inventory{}, errors.New("invalid reserved inventory")
 		}
@@ -97,6 +107,9 @@ func (v *readView) read(id string) (Bead, error) {
 	if err != nil {
 		return Bead{}, err
 	}
+	if row != nil && row.ID == key && row.IssueType != Marker && id == key {
+		return v.registry.projectIssue(v.ctx, v.tx, row)
+	}
 	if row == nil || row.ID != key || row.IssueType != Marker {
 		return Bead{}, errors.New("invalid indexed row")
 	}
@@ -119,4 +132,85 @@ func (w *Workspace) withView(ctx context.Context, fn func(*readView) error) erro
 		}
 		return fn(&readView{ctx: ctx, tx: tx, registry: w.registry, scan: &inv})
 	})
+}
+
+// Normalize only declared reference sets. ResourceRef may carry a foreign
+// scope or a pin. Managed constraint links require a live local target.
+func (r *Registry) prepareReferences(ctx context.Context, tx Tx, b Bead) error {
+	if r.issueBase.Authority == "" || !r.Is(b.TypeRef, TypeRef{Authority: r.prefixes["memory"], Type: "Memory"}) {
+		return nil
+	}
+	type ref struct{ Scope, ID, Rev string }
+	var targets map[string]TypeRef
+	for name, raw := range b.Body {
+		field := r.types[b.TypeRef].fields[name]
+		if !field.Stored {
+			continue
+		}
+		decl := field.Declaration
+		set := strings.HasPrefix(decl, "set<")
+		if set {
+			decl = strings.TrimSuffix(strings.TrimPrefix(decl, "set<"), ">")
+		}
+		if decl != "model.ResourceRef" && decl != "ref<Constraint>" {
+			continue
+		}
+		values := []json.RawMessage{raw}
+		if set && (string(raw) == "null" || json.Unmarshal(raw, &values) != nil) {
+			return ErrInvalidValue
+		}
+		seen := map[ref]bool{}
+		for i, data := range values {
+			var key ref
+			if json.Unmarshal(data, &key) != nil || key.ID == "" || seen[key] {
+				return ErrInvalidValue
+			}
+			seen[key] = true
+			if decl == "ref<Constraint>" {
+				if key.Scope != "" || key.Rev != "" || key.ID == b.ID {
+					return ErrInvalidValue
+				}
+				if targets == nil {
+					rows, err := identityRows(ctx, tx)
+					if err != nil {
+						return err
+					}
+					targets = map[string]TypeRef{}
+					for _, row := range rows {
+						if row.IssueType != Marker {
+							continue
+						}
+						_, e, err := privateData(row.Metadata)
+						if err != nil {
+							return err
+						}
+						if _, dup := targets[e.ID]; dup {
+							return ErrInvalidValue
+						}
+						targets[e.ID] = e.TypeRef
+					}
+				}
+				if !r.Is(targets[key.ID], TypeRef{Authority: r.prefixes["memory"], Type: "Constraint"}) {
+					return ErrInvalidValue
+				}
+			}
+			var obj Object
+			if json.Unmarshal(data, &obj) != nil {
+				return ErrInvalidValue
+			}
+			for _, k := range []string{"scope", "rev"} {
+				if string(obj[k]) == "null" {
+					delete(obj, k)
+				}
+			}
+			values[i], _ = json.Marshal(obj)
+		}
+		if set {
+			sort.Slice(values, func(i, j int) bool { return string(values[i]) < string(values[j]) })
+			b.Body[name], _ = json.Marshal(values)
+		} else {
+			b.Body[name] = values[0]
+		}
+	}
+	return nil
 }

@@ -1117,7 +1117,7 @@ jobs:
           set -euo pipefail
           log="$RUNNER_TEMP/generic-beads.log"
           tests=(
-            EmbeddedRC7Memory EmbeddedGenericSuccession GenericIndexDeclaredOnly EmbeddedGenericHTTP BDPCoreShowGET BDPCoreListOrderAndSelection BDPCoreWriteCalls GenericSnapshot
+            EmbeddedRC7Memory EmbeddedRC7Dependencies EmbeddedGenericSuccession GenericIndexDeclaredOnly EmbeddedGenericHTTP BDPCoreShowGET BDPCoreListOrderAndSelection BDPCoreWriteCalls GenericSnapshot
             Resolution BoundTypeRef InvalidDefinitions Projection ImmutableRebinding Presentation PublicNames
             RejectAmbiguousPrivateData RejectComputedWrite EmbeddedGenericMemory EmbeddedWorkspace GenericOwnerFence
             TypeRefURIFlag CompatibleSignature TypeRefWriterPin CoreModelBinding

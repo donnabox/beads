@@ -77,6 +77,9 @@ func (r *Registry) Read(ctx context.Context, tx Tx, public string) (Bead, error)
 	if err != nil {
 		return Bead{}, err
 	}
+	if row != nil && row.IssueType != Marker && r.issueBase.Authority != "" {
+		return r.projectIssue(ctx, tx, row)
+	}
 	if row == nil || row.IssueType != Marker {
 		return Bead{}, ErrMissing
 	}

@@ -16,7 +16,7 @@ and the [storage plan](https://github.com/donnabox/beads/pull/405).
    intervening edit that restored the identical value cannot be detected.
 4. For isolated HTTP tests, pass the Workspace to `httpapi.Config.GenericReads`
    on a BDP-only Core server with the journal off. GET and Core list use the
-   generic inventory plus intrinsic resources. Native issues are excluded.
+   generic inventory plus intrinsic resources. The combined RC7 profile also projects supported native Issues.
    Only enable `GenericWrites` on a disposable store. It allows exact creates,
    replacement, top-level merge and JSON Patch of body and metadata. The server
    applies both edits and a type change together. A failing test leaves all
@@ -52,8 +52,7 @@ Native CLI access to a reserved local workspace is refused. Transactional
 create, import, update and delete paths check the marker. This does not
 cover all direct writers. A dedicated workspace excludes these rows from
 native search, issue counts and ready queues. Older tools can expose or
-overwrite the private metadata. There is no cross-process write fence,
-reference index or dependency handling here.
+overwrite the private metadata. There is no cross-process write fence. Keep a single server per store.
 
 On reopen the adapter scans the inventory and checks each private envelope.
 A damaged row stops startup and identifies the physical key for repair.
@@ -117,7 +116,7 @@ same transaction as hydration. The index is discarded after the request.
 Stored references use public IDs in `metadata.$bdp.properties`. Computed
 values do not create native dependency records or change target revisions.
 
-The isolated Memory fixture from BDP source `6d13c422` and compiler
+The previous external Memory-only fixture from BDP source `6d13c422` and compiler
 `54736b36` uses the pinned manifest
 `b6d4645c377851429aadc8a3ada26105e86f304165af2dc92900df475e2b79b3`.
 Its three succession operations are bound using verified installed IDs.
@@ -139,8 +138,35 @@ Use `write` or `read` instead of `provision` to reopen the same workspace.
 Do not use an existing native workspace. Discovery at `GET /-/operations`
 returns the installed operation IDs. Use the ID as published for each Call.
 
-To reproduce the embedded Memory bundle, follow the Memory snapshot steps
-in scripts/set1/README.md at BDP compiler revision `54736b36` with Lumen
-`aa4f9a25` and PyYAML 6.0.5. Check the manifest and all payload hashes
-before refreshing internal/httpapi/rc7. Changing the marker digest requires
-a fresh workspace or a separately reviewed migration.
+## RC7 Issue and Dependency
+
+The built-in snapshot comes from local BDP compiler revision `c96b5964`
+on Issue `5264e14e` with Annotation and Memory. Regenerate with
+`python3 scripts/set1/rc7.py --issue OUT`, Lumen `aa4f9a25` and PyYAML
+6.0.5. Verify the manifest SHA256
+`bdeadd12a3c8b5d38caab345122f57219264568e07e073a998f7d489723246e8`
+and the payload hashes before refreshing `internal/httpapi/rc7`. The new
+marker requires a fresh workspace. No migration is included.
+
+Core create accepts exact native names such as `bd-aaa` for `issue/Task`
+in a workspace with prefix `bd`. Supply title, optional priority, description,
+assignee, status and parent. Use Core merge or JSON Patch for ordinary edits
+and reparenting. Status transitions, retyping, retirement, revision guards,
+custom Issue fields and other Issue lifecycle operations are outside this
+profile. The server rejects unsupported edits. Native IDs, parent edges and
+dependencies stay in their existing tables. A reference in a Memory property
+does not create a dependency. Memory reference sets normalize local nulls,
+reject duplicate identities and preserve scoped and pinned resource links.
+
+The server looks up these names through the installed Issue package.
+
+* `addDependency` and `removeDependency` take local floating source and
+  target references. The default kind is `blocks`. A parent uses the same
+  target slot and projects as `parent` on the child. `relates-to` is symmetric.
+* `listDependencies`, `countDependencyEdges` and `listRelatedIssues` read
+  outgoing edges. `getDependencyTree` walks breadth first from the root.
+  `listDependencyCycles` reports scheduling cycles. These reads scan the
+  workspace per request. The profile targets small isolated stores.
+* Read mode omits both dependency writers and the Memory writer. Only the
+  three succession and seven dependency operations are installed from these
+  domain packages. Annotation definitions supply schema dependencies only.
