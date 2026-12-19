@@ -984,8 +984,12 @@ func TestCIScopeCoversEveryGatedJobOnMain(t *testing.T) {
 	var push struct {
 		Branches []string `yaml:"branches"`
 	}
-	if node, ok := on.On["push"]; !ok || node.Decode(&push) != nil || !slices.Equal(push.Branches, []string{"main"}) {
-		t.Errorf("%s push trigger = %v; want push to main (the Bazel half of the complement)", bazelWorkflowName, push.Branches)
+	// Every main push still supplies the Bazel half of the complement. The
+	// fork's adapter branch also runs the local lanes on every integration.
+	// Require precisely this trigger, with no path or other event filters.
+	wantBranches := []string{"main", "brianna/adapter-15"}
+	if node, ok := on.On["push"]; !ok || node.Kind != yaml.MappingNode || len(node.Content) != 2 || node.Decode(&push) != nil || !slices.Equal(push.Branches, wantBranches) {
+		t.Errorf("%s push trigger = %v; want only branches %v with no filters", bazelWorkflowName, push.Branches, wantBranches)
 	}
 }
 
