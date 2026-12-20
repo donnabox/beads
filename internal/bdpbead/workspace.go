@@ -34,6 +34,7 @@ type Workspace struct {
 	store    Store
 	registry *Registry
 	gate     chan struct{}
+	index    *readIndex
 }
 
 // Open never infers ownership from an existing type named bdp. Provision
@@ -112,6 +113,12 @@ func (w *Workspace) verifyMarker(ctx context.Context, tx storage.Transaction) er
 }
 
 func (w *Workspace) run(ctx context.Context, message string, fn func(storage.Transaction) error) error {
+	return w.runOwned(ctx, message, nil, fn)
+}
+
+// One writer transaction changes one authoritative graph owner. The index is
+// never consulted by the writer to decide whether a mutation is allowed.
+func (w *Workspace) runOwned(ctx context.Context, message string, owner *graphOwner, fn func(storage.Transaction) error) error {
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
@@ -121,19 +128,60 @@ func (w *Workspace) run(ctx context.Context, message string, fn func(storage.Tra
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return w.store.RunInTransaction(ctx, message, func(tx storage.Transaction) error {
+	var change graphChange
+	err := w.store.RunInTransaction(ctx, message, func(tx storage.Transaction) error {
 		if err := w.verifyMarker(ctx, tx); err != nil {
 			return err
 		}
-		return fn(tx)
+		if w.index == nil || owner == nil {
+			return fn(tx)
+		}
+		stamp, ok := tx.(rootReader)
+		if !ok {
+			return fn(tx)
+		}
+		before, err := rootOf(ctx, stamp)
+		if err != nil {
+			return err
+		}
+		if err = fn(tx); err != nil {
+			return err
+		}
+		after, err := rootOf(ctx, stamp)
+		if err != nil {
+			return err
+		}
+		change = graphChange{before: before, after: after, owner: *owner}
+		return nil
 	})
+	if w.index != nil && owner != nil {
+		if err != nil {
+			w.index.discard()
+		} else if change.before != change.after && change.before == w.index.valid.stamp && change.owner.public != "" {
+			// A cache failure cannot undo or replay a committed mutation.
+			_ = w.index.view(ctx, w, &change, func(*readView) error { return nil })
+		}
+	}
+	return err
 }
 
 func (w *Workspace) Read(ctx context.Context, id, revision string) (Bead, error) {
 	if revision != "" {
 		return Bead{}, ErrHistoryUnavailable
 	}
-	return w.ReadForWrite(ctx, id)
+	if w.index == nil {
+		return w.ReadForWrite(ctx, id)
+	}
+	var b Bead
+	err := w.withView(ctx, func(v *readView) error {
+		var err error
+		b, err = v.read(id)
+		return err
+	})
+	if err != nil {
+		return Bead{}, err
+	}
+	return b, nil
 }
 
 // ReadForWrite bypasses every cache. Mutations still compare the complete
@@ -152,7 +200,7 @@ func (w *Workspace) ReadForWrite(ctx context.Context, id string) (Bead, error) {
 }
 
 func (w *Workspace) Create(ctx context.Context, key, actor string, b Bead) error {
-	return w.run(ctx, "create generic bead", func(tx storage.Transaction) error {
+	return w.runOwned(ctx, "create generic bead", &graphOwner{public: b.ID, key: key}, func(tx storage.Transaction) error {
 		if err := w.registry.prepareReferences(ctx, tx, b); err != nil {
 			return err
 		}
@@ -172,7 +220,7 @@ func (w *Workspace) ReplaceAs(ctx context.Context, actor string, before Bead, gu
 	if c, ok := w.registry.types[typ]; !ok || c.abstract {
 		return ErrInvalidValue
 	}
-	return w.run(ctx, "update generic bead", func(tx storage.Transaction) error {
+	return w.runOwned(ctx, "update generic bead", &graphOwner{public: before.ID}, func(tx storage.Transaction) error {
 		current, err := w.registry.Read(ctx, tx, before.ID)
 		if err != nil {
 			return err
@@ -271,8 +319,10 @@ func (w *Workspace) Insert(ctx context.Context, actor string, b Bead) (Bead, err
 		return Bead{}, ErrInvalidValue
 	}
 	b.TypeRef = found
-	err = w.run(ctx, "insert generic bead", func(tx storage.Transaction) error {
+	owner := graphOwner{public: b.ID}
+	err = w.runOwned(ctx, "insert generic bead", &owner, func(tx storage.Transaction) error {
 		if w.registry.native(found) {
+			owner.key = b.ID
 			var insertErr error
 			b, insertErr = w.registry.insertIssue(ctx, tx, actor, b)
 			return insertErr
@@ -289,6 +339,7 @@ func (w *Workspace) Insert(ctx context.Context, actor string, b Bead) (Bead, err
 			return err
 		}
 		key := fmt.Sprintf("%s-%x", prefix, nonce)
+		owner.key = key
 		if err := w.registry.prepareReferences(ctx, tx, b); err != nil {
 			return err
 		}
@@ -303,11 +354,10 @@ func (w *Workspace) Insert(ctx context.Context, actor string, b Bead) (Bead, err
 var ErrInvalidValue = errors.New("invalid generic bead")
 var ErrMissing = errors.New("generic bead not found")
 
-// Delete checks the same state as the caller's preview or guard. A private
-// generic store owns no dependency edges. Reject native links rather than
-// silently cascading them through the transaction's physical delete.
+// Delete rechecks the complete incoming managed graph in the writer
+// snapshot for both preview and commit. Ordinary citations can dangle.
 func (w *Workspace) Delete(ctx context.Context, before Bead, preview bool) error {
-	return w.run(ctx, "delete generic bead", func(tx storage.Transaction) error {
+	return w.runOwned(ctx, "delete generic bead", &graphOwner{public: before.ID, remove: true}, func(tx storage.Transaction) error {
 		row, err := w.registry.lookup(ctx, tx, before.ID)
 		if err != nil {
 			return err
@@ -322,9 +372,18 @@ func (w *Workspace) Delete(ctx context.Context, before Bead, preview bool) error
 		if !equal(current, before) {
 			return ErrPrecondition
 		}
-		rows, err := tx.SearchIssues(storage.WithGenericScan(ctx), "", types.IssueFilter{Lite: true})
+		rows, err := identityRows(ctx, tx)
 		if err != nil {
 			return err
+		}
+		inv, err := w.registry.indexRows(rows)
+		if err != nil {
+			return err
+		}
+		for _, e := range inv.edges {
+			if e.relationship.Type != "" && e.owner != row.ID && e.scope == "" && e.rev == "" && e.target == before.ID {
+				return ErrRestricted
+			}
 		}
 		for _, candidate := range rows {
 			links, err := tx.GetDependencyRecords(ctx, candidate.ID)
@@ -353,6 +412,8 @@ func (w *Workspace) Delete(ctx context.Context, before Bead, preview bool) error
 		return nil
 	})
 }
+
+var ErrRestricted = errors.New("surviving relationship targets this bead")
 
 var ErrLinked = errors.New("generic bead has native links")
 

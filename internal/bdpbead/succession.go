@@ -80,11 +80,11 @@ func (w *Workspace) Current(ctx context.Context, base TypeRef, ids []string, bud
 	out := make([]string, len(ids))
 	err := w.withView(ctx, func(v *readView) error {
 		for n, id := range ids {
-			path, err := v.walk(base, id, "", budget)
+			terminal, err := v.currentID(base, id, budget)
 			if err != nil {
 				return err
 			}
-			out[n] = path[len(path)-1].ID
+			out[n] = terminal
 		}
 		return nil
 	})
@@ -110,15 +110,30 @@ func (w *Workspace) SuccessorChain(ctx context.Context, base TypeRef, id string,
 	return out, nil
 }
 
-func (v *readView) predecessors(id string) []string {
+func (v *readView) predecessors(id string) ([]string, error) {
 	var keys []string
+	if v.sql != nil {
+		rows, err := v.sql.QueryContext(v.ctx, `SELECT source_id FROM bead_refs WHERE target_id=? AND target_scope IS NULL AND target_rev IS NULL AND occurrence_path='/supersededBy'`, id)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var key string
+			if err := rows.Scan(&key); err != nil {
+				return nil, err
+			}
+			keys = append(keys, key)
+		}
+		return keys, rows.Err()
+	}
 
 	for _, e := range v.scan.edges {
 		if e.path == "/supersededBy" && e.target == id && e.scope == "" && e.rev == "" {
 			keys = append(keys, e.owner)
 		}
 	}
-	return keys
+	return keys, nil
 }
 func (w *Workspace) Supersedes(ctx context.Context, base TypeRef, id string) ([]Bead, error) {
 	out := []Bead{}
@@ -126,7 +141,10 @@ func (w *Workspace) Supersedes(ctx context.Context, base TypeRef, id string) ([]
 		if _, _, err := v.memory(id, base); err != nil {
 			return err
 		}
-		keys := v.predecessors(id)
+		keys, err := v.predecessors(id)
+		if err != nil {
+			return err
+		}
 		for _, key := range keys {
 			row, err := v.tx.GetIssue(ctx, key)
 			if err != nil {
@@ -161,7 +179,7 @@ func (w *Workspace) Supersedes(ctx context.Context, base TypeRef, id string) ([]
 // Always validate against the current writer snapshot.
 func (w *Workspace) SupersedeMemory(ctx context.Context, base TypeRef, actor, oldID, newID string, budget int) (Bead, error) {
 	var out Bead
-	err := w.run(ctx, "supersede memory", func(tx storage.Transaction) error {
+	err := w.runOwned(ctx, "supersede memory", &graphOwner{public: oldID}, func(tx storage.Transaction) error {
 		inv, err := w.registry.inventory(ctx, tx)
 		if err != nil {
 			return err
@@ -205,11 +223,11 @@ func (w *Workspace) ReadCurrent(ctx context.Context, base TypeRef, id string, bu
 		if err != nil || !v.registry.Is(b.TypeRef, base) {
 			return err
 		}
-		path, err := v.walk(base, id, "", budget)
+		terminal, err := v.currentID(base, id, budget)
 		if err != nil {
 			return err
 		}
-		b.Body["current"], err = json.Marshal(map[string]string{"id": path[len(path)-1].ID})
+		b.Body["current"], err = json.Marshal(map[string]string{"id": terminal})
 		return err
 	})
 	if err != nil {

@@ -31,6 +31,9 @@ type genericDocument struct {
 		Properties map[string]struct {
 			Type, Access       string
 			Optional, Nullable bool
+			Metadata           struct {
+				Relationship string `yaml:"extern.bdp.relationship"`
+			} `yaml:"$metadata"`
 		}
 	} `yaml:"beadTypes"`
 }
@@ -88,6 +91,15 @@ func LoadGenericRegistry(root fs.FS, pin string, prior *bdpbead.Registry) (*bdpb
 		}
 		docs[name] = doc
 	}
+	if pin == linkedPin {
+		raw, err := read("relationships.json", manifest.SHA256["relationships.json"])
+		if err != nil {
+			return nil, err
+		}
+		if err = verifyRelationships(raw, manifest.Authorities); err != nil {
+			return nil, err
+		}
+	}
 	var defs []bdpbead.Definition
 	addresses := map[string]bdpbead.TypeRef{}
 	prefixes := map[string]string{}
@@ -99,7 +111,7 @@ func LoadGenericRegistry(root fs.FS, pin string, prior *bdpbead.Registry) (*bdpb
 			}
 		}
 		for name, decl := range doc.Types {
-			if pin == memoryPin || pin == combinedPin {
+			if pin == memoryPin || isCombined(pin) {
 				decl.Title = decl.NewTitle
 				decl.Body = decl.NewBody
 			}
@@ -114,7 +126,11 @@ func LoadGenericRegistry(root fs.FS, pin string, prior *bdpbead.Registry) (*bdpb
 				}
 			}
 			for field, p := range decl.Properties {
-				d.Fields = append(d.Fields, bdpbead.Field{Name: field, Declaration: p.Type, Text: p.Type == "string" || p.Type == "Markdown" || p.Type == "model.Markdown", Stored: p.Access != "computed", Required: !p.Optional, Nullable: p.Nullable})
+				var relationship bdpbead.TypeRef
+				if pin == linkedPin && p.Metadata.Relationship != "" {
+					relationship = bdpbead.TypeRef{Authority: doc.Authority, Type: p.Metadata.Relationship}
+				}
+				d.Fields = append(d.Fields, bdpbead.Field{Relationship: relationship, Name: field, Declaration: p.Type, Text: p.Type == "string" || p.Type == "Markdown" || p.Type == "model.Markdown", Stored: p.Access != "computed", Required: !p.Optional, Nullable: p.Nullable})
 			}
 			validate := validators[pkg+"."+name]
 			if validate == nil {
@@ -149,13 +165,19 @@ func LoadGenericRegistry(root fs.FS, pin string, prior *bdpbead.Registry) (*bdpb
 		return nil, err
 	}
 	registry, err = registry.Bind(addresses, prefixes)
-	if err == nil && pin == combinedPin {
+	if err == nil && isCombined(pin) {
 		registry = registry.WithNativeIssues()
 	}
 	return registry, err
 }
 
 // Only the reviewed offline fixture enables the staged Memory operations.
+// The linked profile is explicitly supplied by the operator. Its authority
+// changes must never change the interpretation of an existing workspace.
+const linkedPin = "f13a2f6927674f12f361170bb4e0834e35582eb2fb38c087ba2782cad389e151"
+
+func isCombined(pin string) bool { return pin == combinedPin || pin == linkedPin }
+
 const combinedPin = "bdeadd12a3c8b5d38caab345122f57219264568e07e073a998f7d489723246e8"
 const memoryPin = "b6d4645c377851429aadc8a3ada26105e86f304165af2dc92900df475e2b79b3"
 
@@ -168,7 +190,7 @@ type domainOp struct {
 }
 
 func (c *Config) InstallRC7Operations(root fs.FS, pin string, writable bool) error {
-	if pin != memoryPin && pin != combinedPin {
+	if pin != memoryPin && !isCombined(pin) {
 		return nil
 	}
 	read := func(name, hash string) ([]byte, error) {
@@ -207,7 +229,7 @@ func (c *Config) InstallRC7Operations(root fs.FS, pin string, writable bool) err
 	}
 	var installed []domainOp
 	packages := []string{"memory"}
-	if pin == combinedPin {
+	if isCombined(pin) {
 		packages = append(packages, "issue")
 	}
 	for _, pkgName := range packages {
@@ -229,7 +251,7 @@ func (c *Config) InstallRC7Operations(root fs.FS, pin string, writable bool) err
 		}
 		base := bdpbead.TypeRef{Authority: manifest.Authorities[pkgName], Type: "Memory"}
 		names := []string{"getSuccessorChain", "listSupersedes", "supersedeMemory"}
-		if pin == combinedPin && pkgName == "memory" {
+		if isCombined(pin) && pkgName == "memory" {
 			names = append(names, "createReference", "createSubjectTo", "createRequires", "createSubrequirement", "listReferences", "listReferencedBy", "listRequirements", "listRequiredBy", "getSubrequirements", "getParent", "listConstraints", "listSubjects", "remember", "recall", "memories")
 		}
 		if pkgName == "issue" {
@@ -308,4 +330,58 @@ func VerifiedRC7Operation(id string, raw json.RawMessage) bool {
 	}
 	var value any
 	return json.Unmarshal(raw, &value) == nil && reflect.DeepEqual(expected[id], value)
+}
+
+// The adapter implements these two specific families. Verify the complete
+// nominal hierarchy against the hash-checked fixture before enabling it.
+func verifyRelationships(raw []byte, authorities map[string]string) error {
+	var defs map[string]map[string]struct {
+		Refines    bdpbead.TypeRef
+		Metadata   map[string]any
+		Properties []struct {
+			Name, Access string
+			Type         struct {
+				Kind string
+				To   bdpbead.TypeRef
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, &defs); err != nil {
+		return err
+	}
+	for _, d := range []struct{ pkg, name, parent, source, target, policy string }{
+		{"memory", "Supersession", "Relationship", "Memory", "Memory", "acyclic"},
+		{"memory", "Containment", "Relationship", "Constraint", "Constraint", "acyclic"},
+		{"memory", "Requires", "Relationship", "Constraint", "Constraint", ""},
+		{"memory", "Governance", "Relationship", "Memory", "Constraint", ""},
+		{"issue", "Dependency", "Relationship", "Issue", "Issue", "unique"},
+		{"issue", "SchedulingDependency", "Dependency", "", "", "acyclic"},
+		{"issue", "Blocks", "SchedulingDependency", "", "", ""},
+		{"issue", "ConditionalBlocks", "SchedulingDependency", "", "", ""},
+		{"issue", "ParentChild", "SchedulingDependency", "", "", ""},
+	} {
+		rel := defs[d.pkg][d.name]
+		parent := d.pkg
+		if d.parent == "Relationship" {
+			parent = "model"
+		}
+		if rel.Refines != (bdpbead.TypeRef{Authority: authorities[parent], Type: d.parent}) || d.policy != "" && rel.Metadata["extern.bdp."+d.policy] != true {
+			return fmt.Errorf("unexpected relationship %s.%s", d.pkg, d.name)
+		}
+		if d.source == "" {
+			continue
+		}
+		for name, typ := range map[string]string{"source": d.source, "target": d.target} {
+			found := false
+			for _, f := range rel.Properties {
+				if f.Name == name && f.Type.Kind == "ref" && f.Type.To == (bdpbead.TypeRef{Authority: authorities[d.pkg], Type: typ}) && (f.Access == "computed") == (name == "source") {
+					found = true
+				}
+			}
+			if !found {
+				return fmt.Errorf("invalid endpoint %s.%s", d.name, name)
+			}
+		}
+	}
+	return nil
 }

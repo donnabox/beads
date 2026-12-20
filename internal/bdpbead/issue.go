@@ -51,6 +51,10 @@ func outgoing(ctx context.Context, tx storage.Transaction, id string) ([]Link, e
 	if err != nil {
 		return nil, err
 	}
+	return nativeLinks(ds), nil
+}
+
+func nativeLinks(ds []*types.Dependency) []Link {
 	links := make([]Link, 0, len(ds))
 	for _, d := range ds {
 		l := Link{Kind: string(d.Type), Target: IssueRef{d.DependsOnID}, ThreadID: d.ThreadID, CreatedBy: d.CreatedBy}
@@ -63,7 +67,7 @@ func outgoing(ctx context.Context, tx storage.Transaction, id string) ([]Link, e
 		links = append(links, l)
 	}
 	sort.Slice(links, func(i, j int) bool { return links[i].Target.ID < links[j].Target.ID })
-	return links, nil
+	return links
 }
 
 func (r *Registry) projectIssue(ctx context.Context, tx Tx, row *types.Issue) (Bead, error) {
@@ -327,7 +331,13 @@ func putLink(ctx context.Context, tx storage.Transaction, actor string, c Change
 // Validate the projected response before commit. A malformed owner must not
 // turn a failed Call into a successful mutation.
 func (w *Workspace) ChangeDependency(ctx context.Context, actor string, c Change, check func(Bead) error) error {
-	return w.run(ctx, "change Issue dependency", func(tx storage.Transaction) error {
+	owner := graphOwner{public: c.Source, key: c.Source}
+	// A removal discovers the actual kind inside the transaction. A
+	// relates-to mutation can affect both owners.
+	if c.Remove || c.Kind == "relates-to" {
+		owner.other = c.Target
+	}
+	return w.runOwned(ctx, "change Issue dependency", &owner, func(tx storage.Transaction) error {
 		if err := w.registry.changeLink(ctx, tx, actor, c); err != nil {
 			return err
 		}
@@ -350,59 +360,68 @@ type DependencyView struct {
 
 func (w *Workspace) Dependencies(ctx context.Context, source, kind string) (DependencyView, error) {
 	g := DependencyView{Edges: []Edge{}, Issues: map[string]Bead{}, links: map[string][]Link{}}
-	err := w.run(ctx, "read Issue dependencies", func(tx storage.Transaction) error {
-		rows, err := identityRows(ctx, tx)
-		if err != nil {
-			return err
-		}
-		for _, row := range rows {
-			if row.IssueType == Marker {
-				continue
-			}
-			if _, err = w.registry.nativeType(row); err != nil {
-				return err
-			}
-			g.order = append(g.order, row.ID)
-		}
-		sort.Strings(g.order)
-		for _, id := range g.order {
-			row, err := tx.GetIssue(ctx, id)
+	var err error
+	if w.index != nil {
+		err = w.withView(ctx, func(v *readView) error { return v.issueGraph(&g) })
+	} else {
+		err = w.run(ctx, "read Issue dependencies", func(tx storage.Transaction) error {
+			rows, err := identityRows(ctx, tx)
 			if err != nil {
 				return err
 			}
-			if row == nil || row.ID != id {
-				return ErrMissing
+			for _, row := range rows {
+				if row.IssueType == Marker {
+					continue
+				}
+				if _, err = w.registry.nativeType(row); err != nil {
+					return err
+				}
+				g.order = append(g.order, row.ID)
 			}
-			b, err := w.registry.projectIssue(ctx, tx, row)
-			if err != nil {
-				return err
-			}
-			g.Issues[id] = b
-			links, err := outgoing(ctx, tx, id)
-			if err != nil {
-				return err
-			}
-			g.links[id] = links
-		}
-		if source != "" && g.Issues[source].ID == "" {
-			return ErrMissing
-		}
-		for _, id := range g.order {
-			if source != "" && source != id {
-				continue
-			}
-			for _, l := range g.links[id] {
-				if g.Issues[l.Target.ID].ID == "" {
+			sort.Strings(g.order)
+			for _, id := range g.order {
+				row, err := tx.GetIssue(ctx, id)
+				if err != nil {
+					return err
+				}
+				if row == nil || row.ID != id {
 					return ErrMissing
 				}
-				if kind == "" || l.Kind == kind {
-					g.Edges = append(g.Edges, Edge{IssueRef{id}, l})
+				b, err := w.registry.projectIssue(ctx, tx, row)
+				if err != nil {
+					return err
 				}
+				g.Issues[id] = b
+				links, err := outgoing(ctx, tx, id)
+				if err != nil {
+					return err
+				}
+				g.links[id] = links
+			}
+			return nil
+		})
+	}
+	if err != nil {
+		return DependencyView{}, err
+	}
+	if source != "" && g.Issues[source].ID == "" {
+		return DependencyView{}, ErrMissing
+	}
+	for _, id := range g.order {
+		if source != "" && source != id {
+			continue
+		}
+		for _, l := range g.links[id] {
+			if g.Issues[l.Target.ID].ID == "" {
+				return DependencyView{}, ErrMissing
+			}
+			if kind == "" || l.Kind == kind {
+				g.Edges = append(g.Edges, Edge{IssueRef{id}, l})
 			}
 		}
-		return nil
-	})
-	return g, err
+	}
+
+	return g, nil
 }
 
 func (g DependencyView) Tree(root string, depth int) ([]Bead, error) {

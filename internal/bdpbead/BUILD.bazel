@@ -4,6 +4,7 @@ go_library(
     name = "bdpbead",
     srcs = [
         "adapter.go",
+        "graph.go",
         "index.go",
         "issue.go",
         "memory.go",

@@ -15,7 +15,8 @@ import (
 // LinkMemory edits exactly one authoritative owner. The callback checks
 // the installed result schema while failure can still abort the transaction.
 func (w *Workspace) LinkMemory(ctx context.Context, base TypeRef, actor, name string, refs map[string]string, check func(Bead) error) error {
-	return w.run(ctx, "link Memory", func(tx storage.Transaction) error {
+	var changed graphOwner
+	return w.runOwned(ctx, "link Memory", &changed, func(tx storage.Transaction) error {
 		inv, err := w.registry.inventory(ctx, tx)
 		if err != nil {
 			return err
@@ -97,6 +98,7 @@ func (w *Workspace) LinkMemory(ctx context.Context, base TypeRef, actor, name st
 		if err = w.registry.prepareReferences(ctx, tx, owner); err != nil {
 			return err
 		}
+		changed.public = owner.ID
 		if err = w.registry.updateAs(ctx, tx, owner.ID, actor, base, owner.TypeRef, owner.Body, nil); err != nil {
 			return err
 		}
@@ -126,56 +128,66 @@ func (w *Workspace) MemoryLinks(ctx context.Context, base TypeRef, name, root st
 		}
 		links := map[string][]string{}
 		unavailable := map[string]bool{}
-		owners := map[string]string{}
-		for id, key := range v.scan.ids {
-			owners[key] = id
+		collect := func(ids map[string]string, edges []occurrence) error {
+
+			owners := map[string]string{}
+			for id, key := range ids {
+				owners[key] = id
+			}
+			for _, edge := range edges {
+				owner := owners[edge.owner]
+				field, _, _ := strings.Cut(strings.TrimPrefix(edge.path, "/"), "/")
+				reverse := false
+				switch name {
+				case "listReferences", "listReferencedBy":
+					if field != "references" && field != "externalSources" {
+						continue
+					}
+					reverse = (field == "externalSources") != (name == "listReferencedBy")
+				case "listSubjects":
+					if field != "subjectTo" {
+						continue
+					}
+					reverse = true
+				case "listConstraints", "listRequirements", "listRequiredBy":
+					if name == "listConstraints" && owner == root && field == "subjectTo" {
+						// Only the initial step follows governance.
+					} else {
+						if field != "requirements" && field != "subrequirementOf" {
+							continue
+						}
+						if name == "listConstraints" && (owner == root && field == "requirements" || edge.target == root && field == "subrequirementOf") {
+							continue
+						}
+						reverse = (field == "subrequirementOf") != (name == "listRequiredBy")
+					}
+				case "getParent", "getSubrequirements":
+					if field != "subrequirementOf" {
+						continue
+					}
+					reverse = name == "getSubrequirements"
+				default:
+					return ErrInvalidValue
+				}
+				if edge.scope != "" || edge.rev != "" {
+					if !reverse {
+						unavailable[owner] = true
+					}
+					continue
+				}
+				from, to := owner, edge.target
+				if reverse {
+					from, to = to, from
+				}
+				links[from] = append(links[from], to)
+			}
+
+			return nil
 		}
-		for _, edge := range v.scan.edges {
-			owner := owners[edge.owner]
-			field, _, _ := strings.Cut(strings.TrimPrefix(edge.path, "/"), "/")
-			reverse := false
-			switch name {
-			case "listReferences", "listReferencedBy":
-				if field != "references" && field != "externalSources" {
-					continue
-				}
-				reverse = (field == "externalSources") != (name == "listReferencedBy")
-			case "listSubjects":
-				if field != "subjectTo" {
-					continue
-				}
-				reverse = true
-			case "listConstraints", "listRequirements", "listRequiredBy":
-				if name == "listConstraints" && owner == root && field == "subjectTo" {
-					// Only the initial step follows governance.
-				} else {
-					if field != "requirements" && field != "subrequirementOf" {
-						continue
-					}
-					if name == "listConstraints" && (owner == root && field == "requirements" || edge.target == root && field == "subrequirementOf") {
-						continue
-					}
-					reverse = (field == "subrequirementOf") != (name == "listRequiredBy")
-				}
-			case "getParent", "getSubrequirements":
-				if field != "subrequirementOf" {
-					continue
-				}
-				reverse = name == "getSubrequirements"
-			default:
-				return ErrInvalidValue
+		if v.scan != nil {
+			if err := collect(v.scan.ids, v.scan.edges); err != nil {
+				return err
 			}
-			if edge.scope != "" || edge.rev != "" {
-				if !reverse {
-					unavailable[owner] = true
-				}
-				continue
-			}
-			from, to := owner, edge.target
-			if reverse {
-				from, to = to, from
-			}
-			links[from] = append(links[from], to)
 		}
 		seen := map[string]bool{root: true}
 		q := []string{root}
@@ -183,6 +195,18 @@ func (w *Workspace) MemoryLinks(ctx context.Context, base TypeRef, name, root st
 			level := q
 			q = nil
 			for _, id := range level {
+				if v.sql != nil {
+					// Only the incident rows of this frontier vertex are needed.
+					clear(links)
+					clear(unavailable)
+					ids, edges, err := v.incident(id)
+					if err != nil {
+						return err
+					}
+					if err := collect(ids, edges); err != nil {
+						return err
+					}
+				}
 				if unavailable[id] {
 					return ErrHistoryUnavailable
 				}
@@ -193,6 +217,9 @@ func (w *Workspace) MemoryLinks(ctx context.Context, base TypeRef, name, root st
 					}
 					seen[target] = true
 					b, err := v.read(target)
+					if errors.Is(err, ErrMissing) && (name == "listReferences" || name == "listReferencedBy") {
+						continue
+					}
 					if err != nil {
 						return err
 					}
@@ -212,7 +239,8 @@ func (w *Workspace) MemoryLinks(ctx context.Context, base TypeRef, name, root st
 
 func (w *Workspace) Remember(ctx context.Context, base TypeRef, actor, key string, title, body json.RawMessage) (Bead, error) {
 	var out Bead
-	err := w.run(ctx, "remember", func(tx storage.Transaction) error {
+	var changed graphOwner
+	err := w.runOwned(ctx, "remember", &changed, func(tx storage.Transaction) error {
 		var nonce [16]byte
 		if _, err := rand.Read(nonce[:]); err != nil {
 			return err
@@ -221,6 +249,7 @@ func (w *Workspace) Remember(ctx context.Context, base TypeRef, actor, key strin
 		if generated {
 			key = fmt.Sprintf("memory/%x", nonce)
 		}
+		changed.public = key
 		prior, err := w.registry.Read(ctx, tx, key)
 		if errors.Is(err, ErrMissing) {
 			if body == nil {
@@ -237,7 +266,8 @@ func (w *Workspace) Remember(ctx context.Context, base TypeRef, actor, key strin
 			if _, err = rand.Read(nonce[:]); err != nil {
 				return err
 			}
-			return w.registry.Create(ctx, tx, fmt.Sprintf("%s-%x", prefix, nonce), actor, out)
+			changed.key = fmt.Sprintf("%s-%x", prefix, nonce)
+			return w.registry.Create(ctx, tx, changed.key, actor, out)
 		}
 		if err != nil {
 			return err

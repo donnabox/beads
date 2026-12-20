@@ -59,10 +59,40 @@ func TestGenericIndexServer(t *testing.T) {
 		check(err)
 	}
 	page := []string{id(99), id(90), id(0), id(101), id(103)}
-	got, err := w.Current(ctx, memory, page, 100)
+	want, err := w.Current(ctx, memory, page, 100)
 	check(err)
-	if !slices.Equal(got, []string{id(100), id(100), id(100), id(100), id(103)}) {
-		t.Fatal(got)
+	check(w.EnableLocalIndex(ctx))
+	defer w.CloseIndex()
+	if w.index.builds != 1 {
+		t.Fatal("startup build missing")
+	}
+	for range 2 {
+		got, err := w.Current(ctx, memory, page, 100)
+		check(err)
+		if !slices.Equal(got, want) || !slices.Equal(got, []string{id(100), id(100), id(100), id(100), id(103)}) {
+			t.Fatal(got)
+		}
+		check(w.withView(ctx, func(v *readView) error {
+			var n int
+			if err := v.sql.QueryRowContext(ctx, "SELECT COUNT(*) FROM bead_identity i JOIN bead_type_ancestors a ON a.type_id=i.bdp_type_id").Scan(&n); err != nil {
+				return err
+			}
+			if n != count*2 {
+				return fmt.Errorf("identity closure join returned %d, expected %d", n, count*2)
+			}
+			// Exercise all four tables after reads, including a non-prefix ancestor.
+			if err := v.sql.QueryRowContext(ctx, `SELECT COUNT(*) FROM bead_refs r
+ JOIN bead_identity i ON i.issue_id=r.source_id
+ JOIN bead_type_ancestors a ON i.bdp_type_id=a.type_id
+ JOIN bead_types t ON a.ancestor_id=t.type_id
+ WHERE t.authority=? AND t.type_path=? AND a.depth=1 AND r.target_id=?`, card.Authority, card.Type, id(100)).Scan(&n); err != nil {
+				return err
+			}
+			if n != 2 {
+				return fmt.Errorf("typed inverse join returned %d rows", n)
+			}
+			return nil
+		}))
 	}
 	inv, err := w.Supersedes(ctx, memory, id(100))
 	check(err)
@@ -71,6 +101,14 @@ func TestGenericIndexServer(t *testing.T) {
 	}
 	_, err = w.SupersedeMemory(ctx, memory, "test", id(100), id(102), 100)
 	check(err)
+	if w.index.builds != 1 || w.index.patches != 1 {
+		t.Fatalf("wanted incremental update, builds %d patches %d valid %v", w.index.builds, w.index.patches, w.index.valid.root)
+	}
+	current, err := w.Current(ctx, memory, []string{id(99)}, 2)
+	check(err)
+	if !slices.Equal(current, []string{id(102)}) {
+		t.Fatal("stale terminal", current)
+	}
 	var stored string
 	check(db.DB().QueryRowContext(ctx, `SELECT JSON_UNQUOTE(JSON_EXTRACT(metadata, '$."$bdp".properties.supersededBy.id')) FROM issues WHERE id='bd-000100'`).Scan(&stored))
 	if stored != id(102) {
@@ -84,8 +122,8 @@ func TestGenericIndexServer(t *testing.T) {
 		return err
 	}
 	check(w.withView(ctx, func(v *readView) error {
-		if v.scan == nil {
-			return errors.New("expected cold scan")
+		if v.sql == nil {
+			return errors.New("expected SQL view")
 		}
 		if err := change("outside"); err != nil {
 			return err
@@ -111,5 +149,56 @@ func TestGenericIndexServer(t *testing.T) {
 		if b.ID == id(0) && string(b.Body["current"]) != `{"id":"memory/000102"}` {
 			t.Fatal(b)
 		}
+	}
+	if w.index.builds != 2 {
+		t.Fatalf("expected one rebuild after external edit, got %d builds", w.index.builds)
+	}
+	// A stale writer must neither publish new links nor leave a partial view.
+	_, err = w.SupersedeMemory(ctx, memory, "test", id(102), id(99), 100)
+	if !errors.Is(err, ErrCycle) || w.index.conn != nil {
+		t.Fatalf("rollback did not invalidate index: %v", err)
+	}
+	after, err := w.Current(ctx, memory, []string{id(99)}, 2)
+	check(err)
+	if !slices.Equal(after, []string{id(102)}) || w.index.builds != 3 {
+		t.Fatal("lost committed successor", after)
+	}
+	check(w.index.conn.Close())
+	if _, err = w.Read(ctx, id(99), ""); err == nil || w.index.conn != nil {
+		t.Fatal("connection loss left a published generation")
+	}
+	_, err = w.Read(ctx, id(99), "")
+	check(err)
+	if w.index.builds != 4 {
+		t.Fatal("missing reconnect rebuild")
+	}
+	var absent int
+	check(db.DB().QueryRowContext(ctx, "SELECT count(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('bead_refs','bead_identity','bead_types','bead_type_ancestors')").Scan(&absent))
+	if absent != 0 {
+		t.Fatal("temporary tables leaked")
+	}
+
+	// Both writers see legitimate endpoints. Exactly one may close the
+	// gap, and the losing transaction must leave no inverse occurrence.
+	result := make(chan error, 2)
+	for _, pair := range [][2]int{{103, 104}, {104, 103}} {
+		go func() { _, err := w.SupersedeMemory(ctx, memory, "test", id(pair[0]), id(pair[1]), 2); result <- err }()
+	}
+	first, second := <-result, <-result
+	if first != nil {
+		first, second = second, first
+	}
+	if first != nil || !errors.Is(second, ErrCycle) {
+		t.Fatalf("opposing writes: %v and %v", first, second)
+	}
+	ends, err := w.Current(ctx, memory, []string{id(103), id(104)}, 1)
+	check(err)
+	if ends[0] != ends[1] {
+		t.Fatal("inconsistent committed graph", ends)
+	}
+	owners, err := w.Supersedes(ctx, memory, ends[0])
+	check(err)
+	if len(owners) != 1 || owners[0].ID == ends[0] {
+		t.Fatal("invalid reverse occurrence", owners)
 	}
 }

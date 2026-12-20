@@ -106,6 +106,10 @@ func genericWriteError(err error) error {
 		return bdpFail("precondition-failed", "dependency constraint")
 	case errors.Is(err, bdpbead.ErrNameTaken):
 		return bdpFail("identity-taken", "public name already exists")
+	case errors.Is(err, bdpbead.ErrHistoryUnavailable):
+		return bdpFail("capability-not-supported", "cannot verify a foreign or historical target")
+	case errors.Is(err, bdpbead.ErrRestricted):
+		return bdpFail("referential-integrity", "target has incoming relationships")
 	case errors.Is(err, bdpbead.ErrLinked):
 		return bdpFail("capability-not-supported", "cannot delete linked generic resources")
 	case errors.Is(err, bdpbead.ErrMissing):
@@ -186,9 +190,6 @@ func (s *Server) bdpGenericWrite(r *http.Request, c *bdpPkgCall, actor string) (
 	if deleting {
 		if ws.NativeIssue(before.TypeRef) {
 			return nil, bdpFail("capability-not-supported", "Issue retirement not installed")
-		}
-		if len(s.cfg.domainOps) > 0 && ws.MatchesType(before.TypeRef, s.cfg.domainOps[0].base, false) {
-			return nil, bdpFail("capability-not-supported", "Memory retirement not installed")
 		}
 		var preview bool
 		if err := c.decode("dryRun", &preview); err != nil {

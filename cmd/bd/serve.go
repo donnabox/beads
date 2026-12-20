@@ -817,6 +817,21 @@ func configureGenericServe(ctx context.Context, cfg *httpapi.Config, src storage
 	if err != nil {
 		return err
 	}
+	// Only the single-principal BDP workspace may own the temporary graph.
+	// Keep scan mode for parity checks and non-server stores.
+	switch config.PrivateGetenv("BD_EXPERIMENTAL_GENERIC_INDEX") {
+	case "0":
+	case "", "1":
+		if ws.SupportsLocalIndex() {
+			if err := ws.EnableLocalIndex(ctx); err != nil {
+				return fmt.Errorf("initialize graph: %w", err)
+			}
+		} else if config.PrivateGetenv("BD_EXPERIMENTAL_GENERIC_INDEX") == "1" {
+			return errors.New("graph index requires server-mode Dolt")
+		}
+	default:
+		return errors.New("BD_EXPERIMENTAL_GENERIC_INDEX expects 0 or 1")
+	}
 	cfg.GenericReads = ws
 	cfg.GenericWrites = mode != "read"
 	return nil
@@ -909,6 +924,9 @@ func serveListen(opts serveOptions, cfg httpapi.Config) error {
 	}
 	if err := configureGenericServe(rootCtx, &cfg, store); err != nil {
 		return HandleError("bd serve: %v", err)
+	}
+	if cfg.GenericReads != nil {
+		defer cfg.GenericReads.CloseIndex()
 	}
 	if cfg.Protocol != httpapi.ServeProtocolV0 {
 		if os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {

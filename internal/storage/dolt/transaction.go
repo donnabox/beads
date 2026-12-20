@@ -1636,3 +1636,45 @@ func (t *doltTransaction) GenericBodies(ctx context.Context) ([]*types.Issue, er
 	}
 	return out, rows.Err()
 }
+
+// GenericSnapshot delegates read access to the adapter's pinned SQL snapshot.
+// It must only be used with a transaction from this store's DB.
+func (s *DoltStore) GenericSnapshot(tx *sql.Tx) storage.Transaction {
+	return &doltTransaction{regularTx: tx, ignoredTx: tx, store: s}
+}
+
+func (s *DoltStore) GenericServerMode() bool { return s.serverMode }
+
+// OpenGenericReader isolates temporary tables from the branch-pinned writer pool.
+// The caller owns both handles and must close the connection before the pool.
+func (s *DoltStore) OpenGenericReader(ctx context.Context) (*sql.DB, *sql.Conn, error) {
+	db, err := s.oneShotConn(30 * time.Second)
+	if err != nil {
+		return nil, nil, err
+	}
+	conn, err := db.Conn(ctx)
+	if err == nil {
+		err = s.pinStoreBranch(ctx, conn)
+	}
+	if err != nil {
+		if conn != nil {
+			_ = conn.Close()
+		}
+		_ = db.Close()
+		return nil, nil, err
+	}
+	return db, conn, nil
+}
+
+// GenericRoot is the current working root in the writer's own transaction.
+func (t *doltTransaction) GenericRoot(ctx context.Context) (string, string, error) {
+	var branch, hash string
+	err := t.regularTx.QueryRowContext(ctx, "SELECT ACTIVE_BRANCH(), DOLT_HASHOF_DB()").Scan(&branch, &hash)
+	return branch, hash, err
+}
+
+// GenericDependencies loads the same authoritative links as GetDependencyRecords
+// in batches for durable Issue owners on a pinned graph snapshot.
+func (t *doltTransaction) GenericDependencies(ctx context.Context, ids []string) (map[string][]*types.Dependency, error) {
+	return issueops.GetDependencyRecordsForIssuesInTx(ctx, t.regularTx, ids)
+}

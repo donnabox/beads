@@ -63,7 +63,7 @@ Restore from a verified backup. Never infer an ID from a title.
 Give the generic bead its stable public name, for example `policy/build`,
 in `Bead.ID`. The adapter stores it in `metadata.$bdp.id`. A native key such
 as `bd-def` locates the physical row only. Read and update by public name.
-The 1.5 prototype scans the workspace and requires serialized name allocation.
+The 1.5 writer scans the workspace and serializes name allocation.
 It refuses collisions with other public names, including native Issue IDs.
 There is no alias lookup. Existing marked rows without a public ID need
 explicit repair.
@@ -109,10 +109,38 @@ bd package core update policy/build --authority "$STDLIB_URI" --body '{"kind":"r
 bd reflected list --where "[{\"kind\":\"is-type\",\"type\":{\"authority\":\"$STDLIB_URI\",\"type\":\"KvEntry\"},\"match\":\"exact\"}]"
 ```
 
+## The server graph
+
+For the pinned, exclusive loopback profile, `bd serve` builds four temporary
+tables on one dedicated Dolt SQL connection before accepting requests.
+They disappear at shutdown. There is no durable schema change or boot cache.
+Set `BD_EXPERIMENTAL_GENERIC_INDEX=0` to compare with the per-request scan,
+or `1` to require the SQL graph. Embedded stores use the scan by default.
+
+| Table | Content |
+| --- | --- |
+| `bead_types` | Stable key, defining authority and nominal bead type, including abstract types |
+| `bead_type_ancestors` | Each declared ancestor and its distance, with self at zero |
+| `bead_identity` | Native row key, case-sensitive public ID and concrete type key |
+| `bead_refs` | One stored occurrence per owner and escaped property path, with relationship type when known, public target, scope, pin, resolved local key and native relationship payload |
+
+The owner supplies the source. A parent consumes one native row. Computed
+inverses consume none. Foreign and pinned values never resolve to a local
+namesake. Registry and inventory validation enforce uniqueness. The tables
+use secondary indexes because temporary primary keys yielded incomplete
+joins in tests with Dolt 2.6.0.
+
+The workspace serializes use of the reader. It verifies ownership, branch
+and working root in the hydration transaction. A committed service write
+can refresh just the changed owners if both roots match. A changed root
+from another writer forces a rebuild. Rollback or a failed refresh discards
+the session. The next read rebuilds it. Only successful succession walks
+can cache a terminal ID and hop count for the current generation.
+Writes validate against their own transaction. The graph grants no write
+authority and provides no history or revision guards.
+
 ## RC7 Memory reads
 
-Each traversal builds one private index from the visible workspace in the
-same transaction as hydration. The index is discarded after the request.
 Stored references use public IDs in `metadata.$bdp.properties`. Computed
 values do not create native dependency records or change target revisions.
 
@@ -123,8 +151,7 @@ Its three succession operations are bound using verified installed IDs.
 Read mode omits the writer. Use JSON with local, unpinned references.
 The Core current budget is 256 nodes. Core GET and Core list compute current,
 and list still scans the full inventory before filtering and paging.
-Core edits cannot write successor links directly. This profile does not
-implement Memory retirement or keyed replay. The previous external snapshot only installs the three succession operations.
+Core edits cannot write successor links directly. The unversioned Core delete path checks incoming managed links on preview and commit. Ordinary citations may dangle and are omitted from live traversal. This profile has no keyed replay. The previous external snapshot only installs the three succession operations.
 
 The compiled bundle is included in the binary. For a **new disposable**
 server-mode Dolt workspace, run the following once after initializing it.
@@ -148,6 +175,13 @@ on Issue `5264e14e` with Annotation and Memory. Regenerate with
 and the payload hashes before refreshing `internal/httpapi/rc7`. The new
 marker requires a fresh workspace. No migration is included.
 
+An external engineering snapshot from BDP #1025 can be supplied instead
+with `BD_EXPERIMENTAL_GENERIC_SNAPSHOT` set to its directory and
+`BD_EXPERIMENTAL_GENERIC_SHA256` set to
+`f13a2f6927674f12f361170bb4e0834e35582eb2fb38c087ba2782cad389e151`.
+The server checks its relationship descriptors before installation. Use
+a fresh store. The built-in snapshot and its client trust list are unchanged.
+
 Core create accepts exact native names such as `bd-aaa` for `issue/Task`
 in a workspace with prefix `bd`. Supply title, optional priority, description,
 assignee, status and parent. Use Core merge or JSON Patch for ordinary edits
@@ -165,15 +199,14 @@ The server looks up these names through the installed Issue package.
   target slot and projects as `parent` on the child. `relates-to` is symmetric.
 * `listDependencies`, `countDependencyEdges` and `listRelatedIssues` read
   outgoing edges. `getDependencyTree` walks breadth first from the root.
-  `listDependencyCycles` reports scheduling cycles. These reads scan the
-  workspace per request. The profile targets small isolated stores.
+  `listDependencyCycles` reports scheduling cycles. The indexed server joins the installed Issue ancestry to identities and reads stored dependency payloads. Tree and related reads still hydrate Issue bodies.
 * Read mode omits all writers. Annotation definitions supply schema
   dependencies only.
 
 ## Built-in Memory operations
 
 This profile binds 18 of 19 Memory operations. The store has no tombstone
-revision to return from `forget`, so retirement stays unavailable.
+revision to return from `forget`, so that operation stays unavailable.
 
 * `remember` creates an entry or edits an existing key. An omitted body
   defaults to empty on creation and is preserved on update. `recall` reads

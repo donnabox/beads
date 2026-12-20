@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	"github.com/steveyegge/beads/internal/bdpbead"
+	"github.com/steveyegge/beads/internal/storage/dolt"
 	"github.com/steveyegge/beads/internal/storage/embeddeddolt"
+	"github.com/steveyegge/beads/internal/testutil"
 )
 
 func TestEmbeddedGenericHTTP(t *testing.T) {
@@ -161,7 +163,9 @@ func TestEmbeddedGenericHTTP(t *testing.T) {
 	}
 }
 
-func TestEmbeddedRC7Memory(t *testing.T) {
+func TestEmbeddedRC7Memory(t *testing.T) { runRC7Memory(t, false) }
+func TestGraphServerMemory(t *testing.T) { runRC7Memory(t, true) }
+func runRC7Memory(t *testing.T, index bool) {
 	t.Setenv("BD_EXPERIMENTAL_CORE_WRITES", "1")
 	ctx := t.Context()
 	must := func(err error) {
@@ -170,16 +174,33 @@ func TestEmbeddedRC7Memory(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	db, err := embeddeddolt.Open(ctx, filepath.Join(t.TempDir(), ".beads"), "bd", "main")
-	must(err)
-	defer db.Close()
-	must(db.SetConfig(ctx, "issue_prefix", "bd"))
+	var db bdpbead.Store
+	if index {
+		testutil.RequireDoltBinary(t)
+		port := testutil.StartDoltSQLServer(t, t.TempDir())
+		dir := t.TempDir()
+		live, err := dolt.New(ctx, &dolt.Config{Path: filepath.Join(dir, "dolt"), BeadsDir: dir, Database: "rc7", ServerMode: true, ServerHost: "127.0.0.1", ServerPort: port, ServerUser: "root", CreateIfMissing: true, MaxOpenConns: 3})
+		must(err)
+		defer live.Close()
+		must(live.SetConfig(ctx, "issue_prefix", "bd"))
+		db = live
+	} else {
+		embedded, err := embeddeddolt.Open(ctx, filepath.Join(t.TempDir(), ".beads"), "bd", "main")
+		must(err)
+		defer embedded.Close()
+		must(embedded.SetConfig(ctx, "issue_prefix", "bd"))
+		db = embedded
+	}
 	files, pin, err := RC7Snapshot()
 	must(err)
 	registry, err := LoadGenericRegistry(files, pin, nil)
 	must(err)
 	ws, err := bdpbead.OpenPinned(ctx, db, registry, true, pin)
 	must(err)
+	if index {
+		must(ws.EnableLocalIndex(ctx))
+		defer ws.CloseIndex()
+	}
 	m := newBDPMemStore(bdpSampleIssues()...)
 	cfg := rolesConfig(Config{Protocol: ServeProtocolBDP, GenericReads: ws, GenericWrites: true, Reader: m, BatchGetter: m, Lifecycle: m, Deleter: m, Importer: m})
 	must(cfg.InstallRC7Operations(files, pin, true))
@@ -205,6 +226,9 @@ func TestEmbeddedRC7Memory(t *testing.T) {
 	create("policy/a", `"references":[{"id":"first","scope":"https://other.invalid","rev":"r0"},{"id":"first"}]`, 200)
 	create("policy/b", `"subjectTo":[{"id":"policy/a"}]`, 200)
 	create("policy/c", `"references":[{"id":"first","scope":null},{"id":"first"}]`, 400)
+	create("policy/c", `"externalSources":[{"id":"first"}]`, 400)
+	create("policy/c", `"references":[{"id":"missing"}]`, 400)
+	create("policy/c", `"references":[{"id":"policy/c"}]`, 400)
 	create("policy/c", `"subjectTo":[{"id":"first"}]`, 400)
 	create("policy/c", `"subjectTo":[{"id":"policy/a","rev":"r1"}]`, 400)
 	call("memory/remember", `{"title":"Record","key":{"id":"note"},"body":"hello"}`, 200)
@@ -247,8 +271,27 @@ func TestEmbeddedRC7Memory(t *testing.T) {
 	if code != 200 || !strings.Contains(string(raw), `"current":{"id":"next"}`) {
 		t.Fatal(string(raw))
 	}
+	for _, dry := range []string{"true", "false"} {
+		raw := call("core/delete", `{"target":{"id":"next"},"dryRun":`+dry+`}`, 409)
+		if !strings.Contains(raw, "referential-integrity") {
+			t.Fatal(raw)
+		}
+	}
+	create("policy/c", `"references":[{"id":"first"}]`, 200)
+	call("memory/reference", `{"source":{"id":"first"},"referent":{"id":"policy/c"}}`, 200)
+	call("core/delete", `{"target":{"id":"policy/c"},"dryRun":true}`, 200)
+	call("core/delete", `{"target":{"id":"policy/c"},"dryRun":false}`, 200)
+	if b, err := ws.Read(ctx, "first", ""); err != nil || !strings.Contains(string(b.Body["references"]), "policy/c") {
+		t.Fatal("lost ordinary reference", b, err)
+	}
+	if raw := call("memory/references", `{"root":{"id":"first"}}`, 200); strings.Contains(raw, "policy/c") || !strings.Contains(raw, "next") {
+		t.Fatal(raw)
+	}
+
 }
-func TestEmbeddedRC7Dependencies(t *testing.T) {
+func TestEmbeddedRC7Dependencies(t *testing.T) { runRC7Dependencies(t, false) }
+func TestGraphServerDependencies(t *testing.T) { runRC7Dependencies(t, true) }
+func runRC7Dependencies(t *testing.T, index bool) {
 	t.Setenv("BD_EXPERIMENTAL_CORE_WRITES", "1")
 	ctx := t.Context()
 	must := func(err error) {
@@ -257,16 +300,33 @@ func TestEmbeddedRC7Dependencies(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	db, err := embeddeddolt.Open(ctx, filepath.Join(t.TempDir(), ".beads"), "bd", "main")
-	must(err)
-	defer db.Close()
-	must(db.SetConfig(ctx, "issue_prefix", "bd"))
+	var db bdpbead.Store
+	if index {
+		testutil.RequireDoltBinary(t)
+		port := testutil.StartDoltSQLServer(t, t.TempDir())
+		dir := t.TempDir()
+		live, err := dolt.New(ctx, &dolt.Config{Path: filepath.Join(dir, "dolt"), BeadsDir: dir, Database: "rc7", ServerMode: true, ServerHost: "127.0.0.1", ServerPort: port, ServerUser: "root", CreateIfMissing: true, MaxOpenConns: 3})
+		must(err)
+		defer live.Close()
+		must(live.SetConfig(ctx, "issue_prefix", "bd"))
+		db = live
+	} else {
+		embedded, err := embeddeddolt.Open(ctx, filepath.Join(t.TempDir(), ".beads"), "bd", "main")
+		must(err)
+		defer embedded.Close()
+		must(embedded.SetConfig(ctx, "issue_prefix", "bd"))
+		db = embedded
+	}
 	files, pin, err := RC7Snapshot()
 	must(err)
 	registry, err := LoadGenericRegistry(files, pin, nil)
 	must(err)
 	ws, err := bdpbead.OpenPinned(ctx, db, registry, true, pin)
 	must(err)
+	if index {
+		must(ws.EnableLocalIndex(ctx))
+		defer ws.CloseIndex()
+	}
 	m := newBDPMemStore(bdpSampleIssues()...)
 	cfg := rolesConfig(Config{Protocol: ServeProtocolBDP, GenericReads: ws, GenericWrites: true, Reader: m, BatchGetter: m, Lifecycle: m, Deleter: m, Importer: m})
 	must(cfg.InstallRC7Operations(files, pin, true))
