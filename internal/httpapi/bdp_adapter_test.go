@@ -288,6 +288,38 @@ func runRC7Memory(t *testing.T, index bool) {
 		t.Fatal(raw)
 	}
 
+	// Include a product ID sorting after the system namespace.
+	call("core/create", `{"type":"Memory","authority":"`+cfg.domainOps[0].base.Authority+`","requestedId":{"kind":"exact","value":"zzz"},"body":{"body":"last","title":"Late"}}`, 200)
+	values := func(args string) []json.RawMessage {
+		t.Helper()
+		var reply struct {
+			Outcome struct{ Value []json.RawMessage }
+		}
+		must(json.Unmarshal([]byte(call("core/list", args, 200)), &reply))
+		return reply.Outcome.Value
+	}
+	all := values("{}")
+	if len(all) < 6 || !strings.Contains(string(all[5]), "sys/") || !strings.Contains(string(all[len(all)-1]), "zzz") {
+		t.Fatal("expected mixed inventory")
+	}
+	for _, n := range []int{2, 2, 1, 6, 6} {
+		limit, err := json.Marshal(n)
+		must(err)
+		got := values(`{"limit":` + string(limit) + `}`)
+		if len(got) != n {
+			t.Fatal("prefix size", len(got))
+		}
+		for i, item := range got {
+			if string(item) != string(all[i]) {
+				t.Fatalf("row %d differs from full scan", i)
+			}
+		}
+	}
+	desc := values(`{"limit":1,"sort":[{"field":["id","id"],"direction":"desc"}]}`)
+	if len(desc) != 1 || string(desc[0]) != string(all[len(all)-1]) {
+		t.Fatal("custom sort truncated")
+	}
+
 }
 func TestEmbeddedRC7Dependencies(t *testing.T) { runRC7Dependencies(t, false) }
 func TestGraphServerDependencies(t *testing.T) { runRC7Dependencies(t, true) }

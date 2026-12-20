@@ -423,7 +423,13 @@ func (s *Server) bdpOrderedResources(r *http.Request, c *bdpPkgCall, match bdpRe
 	}
 
 	rows := make([]map[string]any, 0)
-	err := s.bdpVisitResources(r, func(_ string, resource any) error {
+	// A later product row cannot outrank the first limit product rows in
+	// default ID order. System rows still compete with that entire prefix.
+	prefix := 0
+	if c.op.Path == "core/list" && !c.has("where") && len(keys) == 0 {
+		prefix = limit
+	}
+	err := s.bdpVisitPrefix(r, prefix, func(_ string, resource any) error {
 		rep, err := bdpGeneric(resource)
 		if err != nil {
 			return err
@@ -470,11 +476,15 @@ func (s *Server) bdpOrderedResources(r *http.Request, c *bdpPkgCall, match bdpRe
 // bdpVisitResources gives Core List and Protocol List the same live inventory.
 // Each applies its own ordering and limits after including system resources.
 func (s *Server) bdpVisitResources(r *http.Request, add func(string, any) error) error {
+	return s.bdpVisitPrefix(r, 0, add)
+}
+func (s *Server) bdpVisitPrefix(r *http.Request, prefix int, add func(string, any) error) error {
 	if ws := s.cfg.GenericReads; ws != nil {
-		beads, err := ws.Snapshot(r.Context())
-		if err == nil && len(s.cfg.domainOps) > 0 {
-			err = ws.ProjectCurrent(beads, s.cfg.domainOps[0].base, 256)
+		var base bdpbead.TypeRef
+		if len(s.cfg.domainOps) > 0 {
+			base = s.cfg.domainOps[0].base
 		}
+		beads, err := ws.ListCurrent(r.Context(), base, 256, prefix)
 		if err != nil {
 			return fmt.Errorf("generic inventory unavailable")
 		}

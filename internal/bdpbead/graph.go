@@ -32,7 +32,17 @@ type generation struct {
 	marker, visibility string
 	stamp
 }
+
+// A prefix is reusable only after every owner and successor in this exact
+// generation has validated. Keep no bodies or caller projections here.
+type validatedPrefix struct {
+	base          TypeRef
+	budget, limit int
+	ids           []string
+}
+
 type readIndex struct {
+	prefix          validatedPrefix
 	terminals       map[chainStart]terminal
 	typeRefs        map[int64]TypeRef
 	pool            *sql.DB
@@ -74,6 +84,7 @@ func (w *Workspace) CloseIndex() {
 
 func (i *readIndex) discard() {
 	i.valid = generation{}
+	i.prefix = validatedPrefix{}
 	i.terminals = nil
 	i.typeRefs = nil
 	if i.conn == nil {
@@ -132,6 +143,7 @@ func (i *readIndex) view(ctx context.Context, w *Workspace, change *graphChange,
 	if i.valid != g {
 		prior := i.valid
 		i.valid = generation{}
+		i.prefix = validatedPrefix{}
 		i.terminals = make(map[chainStart]terminal)
 		i.typeRefs = make(map[int64]TypeRef, len(w.registry.types))
 		for t := range w.registry.types {

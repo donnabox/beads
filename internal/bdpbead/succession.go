@@ -219,21 +219,74 @@ func (w *Workspace) ReadCurrent(ctx context.Context, base TypeRef, id string, bu
 	var b Bead
 	err := w.withView(ctx, func(v *readView) error {
 		var err error
-		b, err = v.read(id)
-		if err != nil || !v.registry.Is(b.TypeRef, base) {
-			return err
-		}
-		terminal, err := v.currentID(base, id, budget)
-		if err != nil {
-			return err
-		}
-		b.Body["current"], err = json.Marshal(map[string]string{"id": terminal})
+		b, err = v.readCurrent(base, id, budget)
 		return err
 	})
 	if err != nil {
 		return Bead{}, err
 	}
 	return b, nil
+}
+
+func (v *readView) readCurrent(base TypeRef, id string, budget int) (Bead, error) {
+	b, err := v.read(id)
+	if err != nil || !v.registry.Is(b.TypeRef, base) {
+		return b, err
+	}
+	terminal, err := v.currentID(base, id, budget)
+	if err != nil {
+		return Bead{}, err
+	}
+	b.Body["current"], err = json.Marshal(map[string]string{"id": terminal})
+	return b, err
+}
+
+// ListCurrent returns the full scan unless a positive ID-ordered prefix
+// suffices. The caller still merges system resources before the final limit.
+func (w *Workspace) ListCurrent(ctx context.Context, base TypeRef, budget, limit int) ([]Bead, error) {
+	if w.index == nil || limit <= 0 || limit > 1000 || base.Type == "" {
+		rows, err := w.Snapshot(ctx)
+		if err == nil && base.Type != "" {
+			err = w.ProjectCurrent(rows, base, budget)
+		}
+		if err != nil {
+			return nil, err
+		}
+		return rows, nil
+	}
+	var rows []Bead
+	err := w.withView(ctx, func(v *readView) error {
+		p := &w.index.prefix
+		if p.base == base && p.budget == budget && p.limit >= limit {
+			for _, id := range p.ids[:min(limit, len(p.ids))] {
+				b, err := v.readCurrent(base, id, budget)
+				if err != nil {
+					return err
+				}
+				rows = append(rows, b)
+			}
+			return nil
+		}
+		all, err := w.snapshot(ctx, v.tx)
+		if err != nil {
+			return err
+		}
+		if err := w.ProjectCurrent(all, base, budget); err != nil {
+			return err
+		}
+		slices.SortFunc(all, func(a, b Bead) int { return strings.Compare(a.ID, b.ID) })
+		rows = slices.Clone(all[:min(limit, len(all))])
+		ids := make([]string, len(rows))
+		for i, b := range rows {
+			ids[i] = b.ID
+		}
+		*p = validatedPrefix{base: base, budget: budget, limit: limit, ids: ids}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return rows, nil
 }
 
 // ProjectCurrent computes current from a single full inventory before

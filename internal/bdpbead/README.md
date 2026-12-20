@@ -152,8 +152,15 @@ The previous external Memory-only fixture from BDP source `6d13c422` and compile
 `b6d4645c377851429aadc8a3ada26105e86f304165af2dc92900df475e2b79b3`.
 Its three succession operations are bound using verified installed IDs.
 Read mode omits the writer. Use JSON with local, unpinned references.
-The Core current budget is 256 nodes. Core GET and Core list compute current,
-and list still scans the full inventory before filtering and paging.
+The Core current budget is 256 nodes. Core GET and Core list compute current.
+For an unfiltered, default-order Core list with a positive limit, the indexed
+server validates the full snapshot and remembers up to 1,000 ordered public
+IDs. Equal or smaller requests can reuse this prefix at the same generation,
+Memory authority, type and traversal budget. The server reads the bodies
+again inside the checked transaction and merges system resources before
+applying the final limit. A changed generation, rollback or lost connection
+invalidates the prefix. Filtered, explicitly sorted and unlimited requests
+still scan the full inventory, as does the scan-only profile.
 Core edits cannot write successor links directly. The unversioned Core delete path checks incoming managed links on preview and commit. Ordinary citations may dangle and are omitted from live traversal. This profile has no keyed replay. The previous external snapshot only installs the three succession operations.
 
 The compiled bundle is included in the binary. For a **new disposable**

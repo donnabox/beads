@@ -238,55 +238,62 @@ func (w *Workspace) ReplaceAs(ctx context.Context, actor string, before Bead, gu
 	})
 }
 
-// Snapshot includes native Issues only for the combined profile. Check for
-// collision checks. Read the full rows because Lite omits the description.
+// Snapshot includes native Issues only for the combined profile. Lite rows
+// omit descriptions, so hydrate the complete inventory before returning it.
 func (w *Workspace) Snapshot(ctx context.Context) ([]Bead, error) {
 	var out []Bead
 	err := w.run(ctx, "read generic bead inventory", func(tx storage.Transaction) error {
-		var rows []*types.Issue
 		var err error
-		if fast, ok := tx.(interface {
-			GenericBodies(context.Context) ([]*types.Issue, error)
-		}); ok {
-			rows, err = fast.GenericBodies(storage.WithGenericScan(ctx))
-		} else {
-			rows, err = tx.SearchIssues(storage.WithGenericScan(ctx), "", types.IssueFilter{})
-		}
-		if err != nil {
-			return err
-		}
-		names := make(map[string]bool, len(rows))
-		for _, row := range rows {
-			if row == nil {
-				return errors.New("missing inventory row")
-			}
-			var b Bead
-			if row.IssueType != Marker {
-				full, loadErr := tx.GetIssue(ctx, row.ID)
-				if loadErr != nil {
-					return loadErr
-				}
-				if full == nil || full.ID != row.ID {
-					return ErrMissing
-				}
-				b, err = w.registry.projectIssue(ctx, tx, full)
-			} else {
-				b, err = w.registry.Decode(row)
-			}
-			if err != nil {
-				return err
-			}
-			name := b.ID
-			out = append(out, b)
-			if names[name] {
-				return fmt.Errorf("ambiguous public ID on row %s", row.ID)
-			}
-			names[name] = true
-		}
-		return nil
+		out, err = w.snapshot(ctx, tx)
+		return err
 	})
 	if err != nil {
 		return nil, err
+	}
+	return out, nil
+}
+
+func (w *Workspace) snapshot(ctx context.Context, tx storage.Transaction) ([]Bead, error) {
+	var rows []*types.Issue
+	var err error
+	if fast, ok := tx.(interface {
+		GenericBodies(context.Context) ([]*types.Issue, error)
+	}); ok {
+		rows, err = fast.GenericBodies(storage.WithGenericScan(ctx))
+	} else {
+		rows, err = tx.SearchIssues(storage.WithGenericScan(ctx), "", types.IssueFilter{})
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Bead, 0, len(rows))
+	names := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		if row == nil {
+			return nil, errors.New("missing inventory row")
+		}
+		var b Bead
+		if row.IssueType != Marker {
+			full, loadErr := tx.GetIssue(ctx, row.ID)
+			if loadErr != nil {
+				return nil, loadErr
+			}
+			if full == nil || full.ID != row.ID {
+				return nil, ErrMissing
+			}
+			b, err = w.registry.projectIssue(ctx, tx, full)
+		} else {
+			b, err = w.registry.Decode(row)
+		}
+		if err != nil {
+			return nil, err
+		}
+		name := b.ID
+		out = append(out, b)
+		if names[name] {
+			return nil, fmt.Errorf("ambiguous public ID on row %s", row.ID)
+		}
+		names[name] = true
 	}
 	return out, nil
 }

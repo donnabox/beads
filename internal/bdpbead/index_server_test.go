@@ -94,6 +94,20 @@ func TestGenericIndexServer(t *testing.T) {
 			return nil
 		}))
 	}
+	pageCurrent := func(want string) {
+		t.Helper()
+		rows, err := w.ListCurrent(ctx, memory, 256, 2)
+		check(err)
+		if len(rows) != 2 || rows[0].ID != id(0) || rows[1].ID != id(1) || string(rows[0].Body["current"]) != `{"id":"`+want+`"}` {
+			t.Fatalf("wrong prefix %v", rows)
+		}
+		rows[0].Body["current"] = nil
+	}
+	pageCurrent(id(100))
+	pageCurrent(id(100))
+	if partial, err := w.ListCurrent(ctx, memory, 1, 1); !errors.Is(err, ErrBudget) || partial != nil {
+		t.Fatal("changed budget", partial, err)
+	}
 	inv, err := w.Supersedes(ctx, memory, id(100))
 	check(err)
 	if len(inv) != 2 || inv[0].ID != id(99) || inv[1].ID != id(101) {
@@ -101,6 +115,8 @@ func TestGenericIndexServer(t *testing.T) {
 	}
 	_, err = w.SupersedeMemory(ctx, memory, "test", id(100), id(102), 100)
 	check(err)
+	pageCurrent(id(102))
+	pageCurrent(id(102))
 	if w.index.builds != 1 || w.index.patches != 1 {
 		t.Fatalf("wanted incremental update, builds %d patches %d valid %v", w.index.builds, w.index.patches, w.index.valid.root)
 	}
@@ -200,5 +216,13 @@ func TestGenericIndexServer(t *testing.T) {
 	check(err)
 	if len(owners) != 1 || owners[0].ID == ends[0] {
 		t.Fatal("invalid reverse occurrence", owners)
+	}
+
+	// Off-page corruption must fail even after validating a smaller prefix.
+	pageCurrent(id(102))
+	_, err = db.DB().ExecContext(ctx, `UPDATE issues SET metadata=JSON_SET(metadata, '$."$bdp".properties.supersededBy',JSON_OBJECT('id','memory/missing')) WHERE id='bd-000101'`)
+	check(err)
+	if partial, err := w.ListCurrent(ctx, memory, 256, 1); err == nil || partial != nil {
+		t.Fatal("off-page corruption escaped validation", partial, err)
 	}
 }
