@@ -201,7 +201,7 @@ func (w *Workspace) SupersedeMemory(ctx context.Context, base TypeRef, actor, ol
 			return err
 		}
 		body["supersededBy"] = ref
-		if err = w.registry.updateAs(ctx, tx, oldID, actor, base, b.TypeRef, body, nil); err != nil {
+		if err = w.registry.updateResolved(ctx, tx, inv.ids[oldID], b, actor, base, b.TypeRef, body, nil); err != nil {
 			return err
 		}
 		b.Body = body

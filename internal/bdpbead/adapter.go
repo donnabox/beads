@@ -119,7 +119,13 @@ func (r *Registry) updateAs(ctx context.Context, tx Tx, public, actor string, gu
 	if err != nil {
 		return err
 	}
-	id := row.ID
+	return r.updateResolved(ctx, tx, row.ID, current, actor, guard, typ, body, metadata)
+}
+
+// The current value and key must come from this write transaction. Never
+// use an indexed reader or a previously returned representation here.
+func (r *Registry) updateResolved(ctx context.Context, tx Tx, id string, current Bead, actor string, guard, typ TypeRef, body, metadata Object) error {
+	public := current.ID
 	if !r.Is(current.TypeRef, guard) {
 		return fmt.Errorf("type precondition failed for %s", public)
 	}
