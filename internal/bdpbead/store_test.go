@@ -452,3 +452,50 @@ func TestEmbeddedGenericSuccession(t *testing.T) {
 		t.Fatal(inverse, err)
 	}
 }
+
+func TestDependencyClasses(t *testing.T) {
+	r := Registry{issueBase: TypeRef{Authority: "urn:test:issue", Type: "Issue"}}
+	keys := map[int64]string{}
+	for tag, name := range dependencyNames {
+		want := ""
+		for _, word := range strings.Split(tag, "-") {
+			want += strings.ToUpper(word[:1]) + word[1:]
+		}
+		links, err := nativeLinks([]*types.Dependency{{DependsOnID: "b", Type: types.DependencyType(tag)}})
+		if err != nil || len(links) != 1 {
+			t.Fatalf("%s: %v", tag, err)
+		}
+		d := links[0].Class
+		ref := r.issueRelationship(d)
+		key := graphTypeKey(ref)
+		if name != want || ref.Type != want || ref.Authority != "urn:test:issue" || keys[key] != "" {
+			t.Fatalf("bad binding %s %v %s", tag, ref, keys[key])
+		}
+		keys[key] = tag
+		parent := TypeRef{"urn:test:issue", "Dependency"}
+		if d.scheduling() {
+			parent.Type = "SchedulingDependency"
+		}
+		if !ValidDependencyBinding(tag, name, parent, ref.Authority) || ValidDependencyBinding(tag, "Dependency", parent, ref.Authority) || ValidDependencyBinding(tag, name, parent, "urn:other") {
+			t.Fatal(tag)
+		}
+		if d.scheduling() != (tag == "blocks" || tag == "conditional-blocks" || tag == "parent-child") {
+			t.Fatal(tag)
+		}
+		raw, err := json.Marshal(Edge{IssueRef{"a"}, links[0]})
+		if err != nil || string(raw) != `{"source":{"id":"a"},"dependency":{"kind":"`+tag+`","target":{"id":"b"}}}` {
+			t.Fatalf("%s %v", raw, err)
+		}
+	}
+	if len(keys) != 19 {
+		t.Fatal(keys)
+	}
+	for _, tag := range []string{"", "Dependency", "SchedulingDependency", "other"} {
+		if _, err := nativeLinks([]*types.Dependency{{DependsOnID: "b", Type: types.DependencyType(tag)}}); err == nil {
+			t.Fatalf("accepted %q", tag)
+		}
+	}
+	if _, err := nativeLinks([]*types.Dependency{{DependsOnID: "b", Type: "related"}, {DependsOnID: "b", Type: "blocks"}}); err == nil {
+		t.Fatal("accepted ambiguous pair")
+	}
+}

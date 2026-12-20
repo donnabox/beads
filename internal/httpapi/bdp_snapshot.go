@@ -91,12 +91,12 @@ func LoadGenericRegistry(root fs.FS, pin string, prior *bdpbead.Registry) (*bdpb
 		}
 		docs[name] = doc
 	}
-	if pin == linkedPin {
+	if isLinked(pin) {
 		raw, err := read("relationships.json", manifest.SHA256["relationships.json"])
 		if err != nil {
 			return nil, err
 		}
-		if err = verifyRelationships(raw, manifest.Authorities); err != nil {
+		if err = verifyRelationships(raw, manifest.Authorities, pin == nominalPin); err != nil {
 			return nil, err
 		}
 	}
@@ -127,7 +127,7 @@ func LoadGenericRegistry(root fs.FS, pin string, prior *bdpbead.Registry) (*bdpb
 			}
 			for field, p := range decl.Properties {
 				var relationship bdpbead.TypeRef
-				if pin == linkedPin && p.Metadata.Relationship != "" {
+				if isLinked(pin) && p.Metadata.Relationship != "" {
 					relationship = bdpbead.TypeRef{Authority: doc.Authority, Type: p.Metadata.Relationship}
 				}
 				d.Fields = append(d.Fields, bdpbead.Field{Relationship: relationship, Name: field, Declaration: p.Type, Text: p.Type == "string" || p.Type == "Markdown" || p.Type == "model.Markdown", Stored: p.Access != "computed", Required: !p.Optional, Nullable: p.Nullable})
@@ -176,7 +176,11 @@ func LoadGenericRegistry(root fs.FS, pin string, prior *bdpbead.Registry) (*bdpb
 // changes must never change the interpretation of an existing workspace.
 const linkedPin = "f13a2f6927674f12f361170bb4e0834e35582eb2fb38c087ba2782cad389e151"
 
-func isCombined(pin string) bool { return pin == combinedPin || pin == linkedPin }
+// External engineering profile for #1025 at f6fbcab9 with draft Annotation.
+const nominalPin = "f27d1acf5151c07f20b980aaf010effaefd7ed94bd05bd03fd3f6c6f879d4d48"
+
+func isLinked(pin string) bool   { return pin == linkedPin || pin == nominalPin }
+func isCombined(pin string) bool { return pin == combinedPin || isLinked(pin) }
 
 const combinedPin = "bdeadd12a3c8b5d38caab345122f57219264568e07e073a998f7d489723246e8"
 const memoryPin = "b6d4645c377851429aadc8a3ada26105e86f304165af2dc92900df475e2b79b3"
@@ -344,8 +348,9 @@ func VerifiedRC7Operation(id string, raw json.RawMessage) bool {
 
 // The adapter implements these two specific families. Verify the complete
 // nominal hierarchy against the hash-checked fixture before enabling it.
-func verifyRelationships(raw []byte, authorities map[string]string) error {
+func verifyRelationships(raw []byte, authorities map[string]string, nominal bool) error {
 	var defs map[string]map[string]struct {
+		WireTag    string
 		Refines    bdpbead.TypeRef
 		Metadata   map[string]any
 		Properties []struct {
@@ -358,6 +363,20 @@ func verifyRelationships(raw []byte, authorities map[string]string) error {
 	}
 	if err := json.Unmarshal(raw, &defs); err != nil {
 		return err
+	}
+	if nominal {
+		issue := defs["issue"]
+		if len(issue) != 21 || issue["Dependency"].WireTag != "" || issue["SchedulingDependency"].WireTag != "" {
+			return fmt.Errorf("invalid Issue relationship family")
+		}
+		for name, decl := range issue {
+			if name == "Dependency" || name == "SchedulingDependency" {
+				continue
+			}
+			if !bdpbead.ValidDependencyBinding(decl.WireTag, name, decl.Refines, authorities["issue"]) {
+				return fmt.Errorf("invalid Issue relationship %s", name)
+			}
+		}
 	}
 	for _, d := range []struct{ pkg, name, parent, source, target, policy string }{
 		{"memory", "Supersession", "Relationship", "Memory", "Memory", "acyclic"},

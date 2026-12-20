@@ -334,7 +334,7 @@ func runRC7Dependencies(t *testing.T, index bool) {
 		t.Fatal("expected 18 Memory and seven dependency bindings")
 	}
 	ts := newTestServer(t, cfg)
-	call := func(path, args string, want int) string {
+	send := func(t *testing.T, path, args string, want int) string {
 		t.Helper()
 		code, _, raw := ts.bdpSend(t, "POST", "/sys/packages/"+path+"/-/call", `{"arguments":`+args+`}`, map[string]string{"Content-Type": "application/json"})
 		if code != want {
@@ -342,6 +342,7 @@ func runRC7Dependencies(t *testing.T, index bool) {
 		}
 		return string(raw)
 	}
+	call := func(path, args string, want int) string { t.Helper(); return send(t, path, args, want) }
 	for _, id := range []string{"bd-aaa", "bd-bbb", "bd-ccc"} {
 		call("core/create", `{"type":"Task","authority":"`+cfg.domainOps[18].base.Authority+`","requestedId":{"kind":"exact","value":"`+id+`"},"body":{"title":"Work"}}`, 200)
 	}
@@ -357,6 +358,31 @@ func runRC7Dependencies(t *testing.T, index bool) {
 		t.Fatal(raw)
 	}
 	pair := `{"source":{"id":"bd-aaa"},"target":{"id":"bd-bbb"}`
+	for _, tag := range strings.Fields("blocks conditional-blocks parent-child waits-for related discovered-from replies-to relates-to duplicates supersedes authored-by assigned-to approved-by attests tracks until caused-by validates delegated-from") {
+		t.Run(tag, func(t *testing.T) {
+			call := func(path, args string, want int) string { t.Helper(); return send(t, path, args, want) }
+			call("issue/dep/add", pair+`,"type":"`+tag+`"}`, 200)
+			var result struct {
+				Outcome struct {
+					Value []struct {
+						Source     struct{ ID string }
+						Dependency map[string]any
+					}
+				}
+			}
+			if err := json.Unmarshal([]byte(call("issue/dep/edges", "{}", 200)), &result); err != nil {
+				t.Fatal(err)
+			}
+			edges := result.Outcome.Value
+			if len(edges) == 0 || edges[0].Source.ID != "bd-aaa" || edges[0].Dependency["kind"] != tag || edges[0].Dependency["source"] != nil || edges[0].Dependency["Class"] != nil {
+				t.Fatalf("unexpected projection %v", edges)
+			}
+			call("issue/dep/remove", pair+"}", 200)
+			if raw := call("issue/dep/count", "{}", 200); !strings.Contains(raw, `"value":0`) {
+				t.Fatal(raw)
+			}
+		})
+	}
 	call("issue/dep/add", pair+"}", 200)
 	call("issue/dep/add", pair+"}", 200)
 	call("issue/dep/add", pair+`,"type":"related"}`, 409)

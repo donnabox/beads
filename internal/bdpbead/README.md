@@ -189,6 +189,20 @@ Both `bd package` and `bd reflected` verify the installed descriptors
 against that single selection. An unknown digest or modified member file
 fails projection. Unset both variables to return to the built-in bundle.
 
+For the 19 concrete Dependency types in BDP #1025 at `f6fbcab9`, the
+isolated combined fixture uses digest
+`f27d1acf5151c07f20b980aaf010effaefd7ed94bd05bd03fd3f6c6f879d4d48`.
+It includes a separate Annotation draft and issue key map. Use this digest
+and its matching directory on both sides. The built-in bundle retains its
+original declarations.
+
+The adapter decodes each native tag to a concrete type under the installed
+Issue authority. Only Blocks, ConditionalBlocks and ParentChild participate
+in scheduling cycles. Dependency and SchedulingDependency are abstract.
+The public JSON keeps `kind` as the tag. The owner supplies `source` on the
+outer entry. Remove by source and target alone, including the compact parent.
+Unknown tags and ambiguous pairs fail closed.
+
 Core create accepts exact native names such as `bd-aaa` for `issue/Task`
 in a workspace with prefix `bd`. Supply title, optional priority, description,
 assignee, status and parent. Use Core merge or JSON Patch for ordinary edits

@@ -34,7 +34,7 @@ type IssueRef struct {
 	ID string `json:"id"`
 }
 type Link struct {
-	Kind      string          `json:"kind"`
+	Class     dependencyClass `json:"kind"`
 	Target    IssueRef        `json:"target"`
 	Metadata  json.RawMessage `json:"metadata,omitempty"`
 	ThreadID  string          `json:"threadId,omitempty"`
@@ -51,13 +51,22 @@ func outgoing(ctx context.Context, tx storage.Transaction, id string) ([]Link, e
 	if err != nil {
 		return nil, err
 	}
-	return nativeLinks(ds), nil
+	return nativeLinks(ds)
 }
 
-func nativeLinks(ds []*types.Dependency) []Link {
+func nativeLinks(ds []*types.Dependency) ([]Link, error) {
+	seen := make(map[string]bool, len(ds))
 	links := make([]Link, 0, len(ds))
 	for _, d := range ds {
-		l := Link{Kind: string(d.Type), Target: IssueRef{d.DependsOnID}, ThreadID: d.ThreadID, CreatedBy: d.CreatedBy}
+		if d == nil || d.DependsOnID == "" || seen[d.DependsOnID] {
+			return nil, ErrInvalidValue
+		}
+		seen[d.DependsOnID] = true
+		class := dependency(string(d.Type))
+		if class.name == "" {
+			return nil, ErrInvalidValue
+		}
+		l := Link{Class: class, Target: IssueRef{d.DependsOnID}, ThreadID: d.ThreadID, CreatedBy: d.CreatedBy}
 		if d.Metadata != "" && d.Metadata != "null" && d.Metadata != "{}" {
 			l.Metadata = json.RawMessage(d.Metadata)
 		}
@@ -67,7 +76,7 @@ func nativeLinks(ds []*types.Dependency) []Link {
 		links = append(links, l)
 	}
 	sort.Slice(links, func(i, j int) bool { return links[i].Target.ID < links[j].Target.ID })
-	return links
+	return links, nil
 }
 
 func (r *Registry) projectIssue(ctx context.Context, tx Tx, row *types.Issue) (Bead, error) {
@@ -93,7 +102,7 @@ func (r *Registry) projectIssue(ctx context.Context, tx Tx, row *types.Issue) (B
 	}
 	deps := make([]Link, 0, len(links))
 	for _, l := range links {
-		if l.Kind == "parent-child" {
+		if l.Class.name == "ParentChild" {
 			if fields["parent"] != nil {
 				return Bead{}, ErrInvalidValue
 			}
@@ -180,10 +189,6 @@ type DependencyFailure map[string]any
 
 func (f DependencyFailure) Error() string { return "dependency conflict" }
 
-func scheduling(k string) bool {
-	return k == "blocks" || k == "conditional-blocks" || k == "parent-child"
-}
-
 // Reachability is checked inside the transaction, including ordinary parent
 // edits. Only scheduling arcs participate, irrespective of display direction.
 func reaches(ctx context.Context, tx storage.Transaction, from, to string, parents bool) (bool, error) {
@@ -204,7 +209,7 @@ func reaches(ctx context.Context, tx storage.Transaction, from, to string, paren
 			return false, err
 		}
 		for _, l := range links {
-			if scheduling(l.Kind) && (!parents || l.Kind == "parent-child") {
+			if l.Class.scheduling() && (!parents || l.Class.name == "ParentChild") {
 				q = append(q, l.Target.ID)
 			}
 		}
@@ -216,8 +221,15 @@ func (r *Registry) changeLink(ctx context.Context, tx storage.Transaction, actor
 	if c.Source == c.Target {
 		return DependencyFailure{"kind": "self-link"}
 	}
-	if c.Kind == "" {
+	if c.Remove && c.Kind != "" {
+		return ErrInvalidValue
+	}
+	if !c.Remove && c.Kind == "" {
 		c.Kind = "blocks"
+	}
+	class := dependency(c.Kind)
+	if !c.Remove && class.name == "" {
+		return ErrInvalidValue
 	}
 	for _, id := range []string{c.Source, c.Target} {
 		row, err := r.lookup(ctx, tx, id)
@@ -241,20 +253,20 @@ func (r *Registry) changeLink(ctx context.Context, tx storage.Transaction, actor
 		if l.Target.ID == c.Target {
 			old = l
 		}
-		if l.Kind == "parent-child" && l.Target.ID != c.Target {
+		if l.Class.name == "ParentChild" && l.Target.ID != c.Target {
 			parent = true
 		}
 	}
 	if c.Remove {
-		if old.Kind == "" {
+		if old.Class.tag == "" {
 			return ErrMissing
 		}
-		c.Kind = old.Kind
+		class = old.Class
 	} else {
-		if old.Kind != "" && old.Kind != c.Kind {
-			return DependencyFailure{"kind": "already-exists", "existingType": old.Kind, "requestedType": c.Kind}
+		if old.Class.tag != "" && old.Class != class {
+			return DependencyFailure{"kind": "already-exists", "existingType": old.Class.tag, "requestedType": c.Kind}
 		}
-		if c.Kind == "parent-child" {
+		if class.name == "ParentChild" {
 			if c.Thread != nil || c.Metadata != nil {
 				return ErrInvalidValue
 			}
@@ -262,7 +274,7 @@ func (r *Registry) changeLink(ctx context.Context, tx storage.Transaction, actor
 				return DependencyFailure{"kind": "existing-parent"}
 			}
 		}
-		if c.Kind == "waits-for" && c.Metadata != nil {
+		if class.name == "WaitsFor" && c.Metadata != nil {
 			var m map[string]any
 			if json.Unmarshal(c.Metadata, &m) != nil {
 				return ErrInvalidValue
@@ -276,7 +288,7 @@ func (r *Registry) changeLink(ctx context.Context, tx storage.Transaction, actor
 				}
 			}
 		}
-		if scheduling(c.Kind) {
+		if class.scheduling() {
 			cycle, err := reaches(ctx, tx, c.Target, c.Source, false)
 			if err != nil {
 				return err
@@ -290,7 +302,7 @@ func (r *Registry) changeLink(ctx context.Context, tx storage.Transaction, actor
 			}
 		}
 	}
-	if c.Kind == "relates-to" {
+	if class.name == "RelatesTo" {
 		back, err := outgoing(ctx, tx, c.Target)
 		if err != nil {
 			return err
@@ -301,8 +313,8 @@ func (r *Registry) changeLink(ctx context.Context, tx storage.Transaction, actor
 				reverse = l
 			}
 		}
-		if reverse.Kind != "" && reverse.Kind != c.Kind {
-			return DependencyFailure{"kind": "already-exists", "existingType": reverse.Kind, "requestedType": c.Kind}
+		if reverse.Class.tag != "" && reverse.Class != class {
+			return DependencyFailure{"kind": "already-exists", "existingType": reverse.Class.tag, "requestedType": c.Kind}
 		}
 		if err = putLink(ctx, tx, actor, c, c.Target, c.Source, reverse); err != nil {
 			return err
@@ -322,7 +334,7 @@ func putLink(ctx context.Context, tx storage.Transaction, actor string, c Change
 	if c.Metadata != nil {
 		d.Metadata = string(c.Metadata)
 	}
-	if old.Kind != "" && d.ThreadID == old.ThreadID && d.Metadata == string(old.Metadata) {
+	if old.Class.tag != "" && d.ThreadID == old.ThreadID && d.Metadata == string(old.Metadata) {
 		return nil
 	}
 	return tx.AddDependency(ctx, &d, actor)
@@ -334,7 +346,7 @@ func (w *Workspace) ChangeDependency(ctx context.Context, actor string, c Change
 	owner := graphOwner{public: c.Source, key: c.Source}
 	// A removal discovers the actual kind inside the transaction. A
 	// relates-to mutation can affect both owners.
-	if c.Remove || c.Kind == "relates-to" {
+	if c.Remove || dependency(c.Kind).name == "RelatesTo" {
 		owner.other = c.Target
 	}
 	return w.runOwned(ctx, "change Issue dependency", &owner, func(tx storage.Transaction) error {
@@ -359,6 +371,10 @@ type DependencyView struct {
 }
 
 func (w *Workspace) Dependencies(ctx context.Context, source, kind string) (DependencyView, error) {
+	filter := dependency(kind)
+	if kind != "" && filter.name == "" {
+		return DependencyView{}, ErrInvalidValue
+	}
 	g := DependencyView{Edges: []Edge{}, Issues: map[string]Bead{}, links: map[string][]Link{}}
 	var err error
 	if w.index != nil {
@@ -415,7 +431,7 @@ func (w *Workspace) Dependencies(ctx context.Context, source, kind string) (Depe
 			if g.Issues[l.Target.ID].ID == "" {
 				return DependencyView{}, ErrMissing
 			}
-			if kind == "" || l.Kind == kind {
+			if kind == "" || l.Class == filter {
 				g.Edges = append(g.Edges, Edge{IssueRef{id}, l})
 			}
 		}
@@ -467,7 +483,7 @@ func (g DependencyView) Cycles() [][]Bead {
 		active[id] = len(stack)
 		stack = append(stack, g.Issues[id])
 		for _, l := range g.links[id] {
-			if scheduling(l.Kind) {
+			if l.Class.scheduling() {
 				walk(l.Target.ID)
 			}
 		}

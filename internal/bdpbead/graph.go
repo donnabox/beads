@@ -196,9 +196,13 @@ func (v *inventory) addNative(ctx context.Context, tx storage.Transaction, r *Re
 	}
 	for owner, ds := range links {
 		n := 0
-		for _, l := range nativeLinks(ds) {
+		decoded, err := nativeLinks(ds)
+		if err != nil {
+			return err
+		}
+		for _, l := range decoded {
 			path := "/parent"
-			if l.Kind != "parent-child" {
+			if l.Class.name != "ParentChild" {
 				path = fmt.Sprintf("/dependencies/%d/target", n)
 				n++
 			}
@@ -215,7 +219,7 @@ func (v *inventory) addNative(ctx context.Context, tx storage.Transaction, r *Re
 			if err != nil {
 				return err
 			}
-			v.edges = append(v.edges, occurrence{relationship: r.issueRelationship(l.Kind), owner: owner, path: path, target: l.Target.ID, payload: string(data)})
+			v.edges = append(v.edges, occurrence{relationship: r.issueRelationship(l.Class), owner: owner, path: path, target: l.Target.ID, payload: string(data)})
 		}
 	}
 	return nil
@@ -573,7 +577,7 @@ func (v *readView) issueGraph(g *DependencyView) error {
 		if err := json.Unmarshal(payload, &l); err != nil {
 			return err
 		}
-		if g.Issues[source].ID == "" || typ != graphTypeKey(v.registry.issueRelationship(l.Kind)) {
+		if l.Class.name == "" || g.Issues[source].ID == "" || typ != graphTypeKey(v.registry.issueRelationship(l.Class)) {
 			return ErrEndpoint
 		}
 		l.Target = IssueRef{target}

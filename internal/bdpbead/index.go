@@ -55,17 +55,63 @@ func (r *Registry) memoryRelationship(owner TypeRef, field string) TypeRef {
 	return TypeRef{authority, name}
 }
 
-func (r *Registry) issueRelationship(kind string) TypeRef {
-	name := "Dependency"
-	switch kind {
-	case "blocks":
-		name = "Blocks"
-	case "conditional-blocks":
-		name = "ConditionalBlocks"
-	case "parent-child":
-		name = "ParentChild"
+// Decode the native row or JSON tag at the boundary. Only concrete Issue
+// descendants are representable. Grouping types never occupy a graph edge.
+type dependencyClass struct{ tag, name string }
+
+var dependencyNames = map[string]string{
+	"blocks":             "Blocks",
+	"conditional-blocks": "ConditionalBlocks",
+	"parent-child":       "ParentChild",
+	"waits-for":          "WaitsFor",
+	"related":            "Related",
+	"discovered-from":    "DiscoveredFrom",
+	"replies-to":         "RepliesTo",
+	"relates-to":         "RelatesTo",
+	"duplicates":         "Duplicates",
+	"supersedes":         "Supersedes",
+	"authored-by":        "AuthoredBy",
+	"assigned-to":        "AssignedTo",
+	"approved-by":        "ApprovedBy",
+	"attests":            "Attests",
+	"tracks":             "Tracks",
+	"until":              "Until",
+	"caused-by":          "CausedBy",
+	"validates":          "Validates",
+	"delegated-from":     "DelegatedFrom",
+}
+
+func dependency(tag string) dependencyClass {
+	return dependencyClass{tag, dependencyNames[tag]}
+}
+func (d dependencyClass) MarshalText() ([]byte, error) {
+	if d.name == "" || dependencyNames[d.tag] != d.name {
+		return nil, ErrInvalidValue
 	}
-	return TypeRef{r.issueBase.Authority, name}
+	return []byte(d.tag), nil
+}
+func (d *dependencyClass) UnmarshalText(text []byte) error {
+	*d = dependency(string(text))
+	if d.name == "" {
+		return ErrInvalidValue
+	}
+	return nil
+}
+func (d dependencyClass) scheduling() bool {
+	return d.name == "Blocks" || d.name == "ConditionalBlocks" || d.name == "ParentChild"
+}
+
+// ValidDependencyBinding checks a compiler-provided tag and its declared ancestry.
+func ValidDependencyBinding(tag, name string, parent TypeRef, authority string) bool {
+	d := dependency(tag)
+	expected := "Dependency"
+	if d.scheduling() {
+		expected = "SchedulingDependency"
+	}
+	return authority != "" && d.name != "" && d.name == name && parent == (TypeRef{authority, expected})
+}
+func (r *Registry) issueRelationship(d dependencyClass) TypeRef {
+	return TypeRef{r.issueBase.Authority, d.name}
 }
 
 func (r *Registry) inventory(ctx context.Context, tx Tx) (inventory, error) {
