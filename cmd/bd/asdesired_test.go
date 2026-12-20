@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -1636,6 +1638,37 @@ func TestRC7DomainProjection(t *testing.T) {
 			t.Fatalf("incomplete projection %v", ids)
 		}
 	}
+	t.Run("local snapshot", func(t *testing.T) {
+		_, digest, err := httpapi.RC7Snapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		if err := os.CopyFS(dir, files); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv(genericSnapshotEnv, dir)
+		t.Setenv("BD_EXPERIMENTAL_GENERIC_SHA256", digest)
+		for _, qualified := range []bool{true, false} {
+			rows, err := operationDeclarations(ops, qualified)
+			if err != nil || len(rows) < len(ops) {
+				t.Fatalf("projection: %d rows, %v", len(rows), err)
+			}
+		}
+		for _, bad := range []string{"", strings.Repeat("0", 64)} {
+			t.Setenv("BD_EXPERIMENTAL_GENERIC_SHA256", bad)
+			if _, err := operationDeclarations(ops, true); err == nil {
+				t.Fatal("accepted missing or unknown pin")
+			}
+		}
+		t.Setenv("BD_EXPERIMENTAL_GENERIC_SHA256", digest)
+		if err := os.WriteFile(filepath.Join(dir, "issue.members.json"), []byte("[]"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := operationDeclarations(ops, false); err == nil {
+			t.Fatal("trusted changed installation")
+		}
+	})
 	changed := bytes.ReplaceAll(ops[0], []byte(`"memberName":`), []byte(`"renamed":`))
 	if _, err := operationDeclarations([]json.RawMessage{changed}, true); err == nil {
 		t.Fatal("accepted a modified descriptor")

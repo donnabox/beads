@@ -1046,7 +1046,35 @@ func liveDeclarations(raw []json.RawMessage) ([]liveMember, error) {
 	return operationDeclarations(raw, false)
 }
 
+// Use only a locally selected snapshot. A remote cannot select a trust root.
+func projectionVerifier() (httpapi.RC7Verifier, error) {
+	dir, pin := os.Getenv(genericSnapshotEnv), os.Getenv("BD_EXPERIMENTAL_GENERIC_SHA256")
+	if dir == "" && pin == "" {
+		return httpapi.VerifiedRC7Operation, nil
+	}
+	if dir == "builtin:rc7" {
+		_, digest, err := httpapi.RC7Snapshot()
+		if err != nil {
+			return nil, err
+		}
+		if pin != "" && pin != digest {
+			return nil, fmt.Errorf("wrong built-in RC7 digest")
+		}
+		return httpapi.VerifiedRC7Operation, nil
+	}
+	if dir == "" || pin == "" {
+		return nil, fmt.Errorf("external RC7 projection requires a local snapshot and SHA256")
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	return httpapi.NewRC7Verifier(root.FS(), pin)
+}
+
 func operationDeclarations(raw []json.RawMessage, qualified bool) ([]liveMember, error) {
+	var verify httpapi.RC7Verifier
 	var rows []liveMember
 	var ops []liveMember
 	routes := map[string]bool{}
@@ -1097,7 +1125,17 @@ func operationDeclarations(raw []json.RawMessage, qualified bool) ([]liveMember,
 			}
 			continue
 		}
-		rc7 := bead.Type == "Operation" && !modelOperation(data) && httpapi.VerifiedRC7Operation(bead.ID.ID, data)
+		rc7 := false
+		if bead.Type == "Operation" && !modelOperation(data) {
+			if verify == nil {
+				var err error
+				verify, err = projectionVerifier()
+				if err != nil {
+					return nil, err
+				}
+			}
+			rc7 = verify(bead.ID.ID, data)
+		}
 		if !rc7 && bead.Type != "operation" && bead.Type != "package/Operation" && !modelOperation(data) {
 			continue
 		}

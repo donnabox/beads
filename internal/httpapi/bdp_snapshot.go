@@ -303,33 +303,43 @@ func RC7Snapshot() (fs.FS, string, error) {
 
 // The RC7 draft identity uses strings where RC6 used authority records.
 // Trust only the exact descriptors installed by this pinned adapter.
-var rc7Projection = sync.OnceValues(func() (map[string]any, error) {
+type RC7Verifier func(string, json.RawMessage) bool
+
+var rc7Projection = sync.OnceValues(func() (RC7Verifier, error) {
 	files, pin, err := RC7Snapshot()
 	if err != nil {
 		return nil, err
 	}
+	return NewRC7Verifier(files, pin)
+})
+
+// NewRC7Verifier binds a single command tree to one trusted installation.
+// Never extend the accepted descriptor set with server-supplied declarations.
+func NewRC7Verifier(files fs.FS, pin string) (RC7Verifier, error) {
+	if !isCombined(pin) {
+		return nil, fmt.Errorf("unsupported RC7 projection digest")
+	}
 	var cfg Config
-	if err = cfg.InstallRC7Operations(files, pin, true); err != nil {
+	if err := cfg.InstallRC7Operations(files, pin, true); err != nil {
 		return nil, err
 	}
 	expected := map[string]any{}
 	for _, op := range cfg.domainOps {
 		var value any
-		if err = json.Unmarshal(op.member, &value); err != nil {
+		if err := json.Unmarshal(op.member, &value); err != nil {
 			return nil, err
 		}
 		expected[op.id] = value
 	}
-	return expected, nil
-})
+	return func(id string, raw json.RawMessage) bool {
+		var value any
+		return expected[id] != nil && json.Unmarshal(raw, &value) == nil && reflect.DeepEqual(expected[id], value)
+	}, nil
+}
 
 func VerifiedRC7Operation(id string, raw json.RawMessage) bool {
-	expected, err := rc7Projection()
-	if err != nil || expected[id] == nil {
-		return false
-	}
-	var value any
-	return json.Unmarshal(raw, &value) == nil && reflect.DeepEqual(expected[id], value)
+	verify, err := rc7Projection()
+	return err == nil && verify(id, raw)
 }
 
 // The adapter implements these two specific families. Verify the complete

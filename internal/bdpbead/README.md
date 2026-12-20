@@ -109,7 +109,7 @@ bd package core update policy/build --authority "$STDLIB_URI" --body '{"kind":"r
 bd reflected list --where "[{\"kind\":\"is-type\",\"type\":{\"authority\":\"$STDLIB_URI\",\"type\":\"KvEntry\"},\"match\":\"exact\"}]"
 ```
 
-## The server graph
+## Beads 1.5 server graph
 
 For the pinned, exclusive loopback profile, `bd serve` builds four temporary
 tables on one dedicated Dolt SQL connection before accepting requests.
@@ -124,7 +124,10 @@ or `1` to require the SQL graph. Embedded stores use the scan by default.
 | `bead_identity` | Native row key, case-sensitive public ID and concrete type key |
 | `bead_refs` | One stored occurrence per owner and escaped property path, with relationship type when known, public target, scope, pin, resolved local key and native relationship payload |
 
-The owner supplies the source. A parent consumes one native row. Computed
+The Model defines relationship semantics. The server computes the source
+from the owning bead, including for nested occurrences. The occurrence path
+locates the stored value. The declared relationship type determines which
+graph constraints apply. A parent consumes one native row. Computed
 inverses consume none. Foreign and pinned values never resolve to a local
 namesake. Registry and inventory validation enforce uniqueness. The tables
 use secondary indexes because temporary primary keys yielded incomplete
@@ -180,7 +183,11 @@ with `BD_EXPERIMENTAL_GENERIC_SNAPSHOT` set to its directory and
 `BD_EXPERIMENTAL_GENERIC_SHA256` set to
 `f13a2f6927674f12f361170bb4e0834e35582eb2fb38c087ba2782cad389e151`.
 The server checks its relationship descriptors before installation. Use
-a fresh store. The built-in snapshot and its client trust list are unchanged.
+a fresh store. In the client shell set those same two variables to the
+local copy of the bundle and its digest. Leave the server mode unset.
+Both `bd package` and `bd reflected` verify the installed descriptors
+against that single selection. An unknown digest or modified member file
+fails projection. Unset both variables to return to the built-in bundle.
 
 Core create accepts exact native names such as `bd-aaa` for `issue/Task`
 in a workspace with prefix `bd`. Supply title, optional priority, description,
@@ -229,7 +236,7 @@ endpoints for writes. Scoped and pinned resource values in generic metadata
 are preserved. Traversals refuse unavailable targets. Calls use JSON.
 
 The Go client projects the installed RC7 descriptors when they match this
-build's verified bundle. From a separate disposable directory, connect once
+client's selected bundle. From a separate disposable directory, connect once
 and call the same server through either command tree.
 
 ```sh
