@@ -191,11 +191,12 @@ func (r *Registry) indexRows(rows []*types.Issue) (inventory, error) {
 }
 
 type readView struct {
-	typeRefs  map[int64]TypeRef
-	terminals map[chainStart]terminal
-	ctx       context.Context
-	registry  *Registry
-	tx        storage.Transaction
+	projectedIssues map[string]Bead
+	typeRefs        map[int64]TypeRef
+	terminals       map[chainStart]terminal
+	ctx             context.Context
+	registry        *Registry
+	tx              storage.Transaction
 
 	sql  *sql.Tx
 	scan *inventory
@@ -222,7 +223,7 @@ func (v *readView) read(id string) (Bead, error) {
 		return Bead{}, err
 	}
 	if row != nil && row.ID == key && row.IssueType != Marker && id == key {
-		return v.registry.projectIssue(v.ctx, v.tx, row)
+		return v.registry.visibleIssue(v.ctx, v.tx, row)
 	}
 	if row == nil || row.ID != key || row.IssueType != Marker {
 		return Bead{}, errors.New("invalid indexed row")

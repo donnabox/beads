@@ -62,3 +62,9 @@ func TestCloneUpdateRequestCarriesForceClosePolicy(t *testing.T) {
 		t.Fatal("CloneUpdateRequest() invented ForceClosePolicy")
 	}
 }
+
+func TestSourceSystemNotInGeneralUpdateFields(t *testing.T) {
+	if IsAllowedUpdateField("source_system") {
+		t.Fatal("the scoped Issue adapter must not widen ordinary updates")
+	}
+}

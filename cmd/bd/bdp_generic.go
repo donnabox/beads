@@ -34,6 +34,7 @@ import (
 // bdpWorkspace is a workspace connected to a native BDP service, as one of
 // these commands uses it.
 type bdpWorkspace struct {
+	installed bool
 	caller    string // Optional provenance for catalog writes.
 	command   string
 	conn      *httpclient.Conn
@@ -170,6 +171,7 @@ func openBDPWorkspaceAt(command string, target httpclient.Target) (*bdpWorkspace
 	if err != nil {
 		return nil, bdpLocalError("%v", err)
 	}
+	installed := target.V0NotOffered && os.Getenv(genericSnapshotEnv) != ""
 	serverURL := target.String()
 	bdpAnswerScope = serverURL
 	target.ExpectProjectID = ""
@@ -180,9 +182,9 @@ func openBDPWorkspaceAt(command string, target httpclient.Target) (*bdpWorkspace
 	if err != nil {
 		return nil, bdpLocalError("%v", err)
 	}
-	ws := &bdpWorkspace{command: command, conn: conn, serverURL: serverURL, out: out}
+	ws := &bdpWorkspace{installed: installed, command: command, conn: conn, serverURL: serverURL, out: out}
 	rec, ok := loadRoutedProfile(serverURL)
-	refreshRead := ok && (command == "count" || command == "search") && (rec.HasCoreReads || rec.HasStdlibReads)
+	refreshRead := ok && (command == "count" || command == "search" || (installed && command == "label list")) && (rec.HasCoreReads || rec.HasStdlibReads)
 	if !ok || refreshRead {
 		if rec, err = discoverRoutedProfile(context.Background(), conn, serverURL); err != nil {
 			return nil, bdpLocalError("reading what %s offers: %v", serverURL, err)
@@ -473,10 +475,9 @@ const (
 
 func (ws *bdpWorkspace) callOp(ctx context.Context, op string, args []wire.CallArgument, out any, policy missingPolicy) (gone bool, err error) {
 	ws.replyMetadata = nil
-	missingOK := policy != rejectMissing && ws.out == ""
 	path := wire.PackagesPath + op
 	call := ws.conn.CallAs
-	for _, name := range []string{"count", "search"} {
+	for _, name := range []string{"count", "groupCount", "search"} {
 		if id := ws.rec.stdlibReads[name]; id != "" && op == strings.TrimPrefix(id, wire.PackagesPath) {
 			path = id
 			call = ws.conn.CallUnkeyed
@@ -484,6 +485,11 @@ func (ws *bdpWorkspace) callOp(ctx context.Context, op string, args []wire.CallA
 		}
 	}
 	res, cerr := call(ctx, path, args, ws.caller)
+	return ws.consumeCall(op, res, cerr, out, policy)
+}
+
+func (ws *bdpWorkspace) consumeCall(op string, res *wire.CallResult, cerr error, out any, policy missingPolicy) (gone bool, err error) {
+	missingOK := policy != rejectMissing && ws.out == ""
 	if cerr != nil {
 		return false, bdpLocalError("%v", cerr)
 	}
@@ -557,4 +563,83 @@ func (ws *bdpWorkspace) written(what string, res *wire.WriteResult, err error) (
 		ws.took(res.Answer)
 	}
 	return res.Status, nil
+}
+
+// installedCall uses the pinned contract for a connected RC7 service.
+// A stale routed profile or a missing member must never select a primitive.
+func (ws *bdpWorkspace) installedCall(ctx context.Context, pkg, member string, args []wire.CallArgument, out any, policy missingPolicy) (bool, error) {
+	id, _, err := ws.resolveInstalled(ctx, pkg, member)
+	if err != nil {
+		return false, err
+	}
+	// A verified previous-generation peer binds this operation to an
+	// Issue only. Choose its argument before sending the single request.
+	if pkg == "annotation" && member == "addComment" && id == wire.PackagesPath+"issue/comment" {
+		args = append([]wire.CallArgument(nil), args...)
+		for i := range args {
+			if args[i].Name == "target" {
+				args[i].Name = "issue"
+			}
+		}
+		pkg = "issue"
+	}
+	return ws.sendInstalled(ctx, id, pkg+"/"+member, args, out, policy)
+}
+
+func (ws *bdpWorkspace) resolveInstalled(ctx context.Context, pkg, member string) (string, json.RawMessage, error) {
+	_, split, err := ws.conn.DiscoveryCapabilities(ctx)
+	if err != nil {
+		return "", nil, bdpLocalError("%v", err)
+	}
+	if !split {
+		return "", nil, ws.refuse("installed commands require operation discovery")
+	}
+	rows, err := discoverOperations(ctx, ws.conn, true, false)
+	if err != nil {
+		return "", nil, bdpLocalError("%v", err)
+	}
+	verify, err := projectionVerifier()
+	if err != nil {
+		return "", nil, bdpLocalError("%v", err)
+	}
+	var descriptor json.RawMessage
+	id, err := installedMemberID(rows, pkg, member, func(address string, raw json.RawMessage) bool {
+		descriptor = raw
+		return verify(address, raw)
+	})
+	if err != nil {
+		return "", nil, ws.refuse(err.Error())
+	}
+	return id, descriptor, nil
+}
+
+func (ws *bdpWorkspace) sendInstalled(ctx context.Context, id, op string, args []wire.CallArgument, out any, policy missingPolicy) (bool, error) {
+	ws.replyMetadata = nil
+	res, cerr := ws.conn.CallUnkeyed(ctx, id, args, currentActor())
+	return ws.consumeCall(op, res, cerr, out, policy)
+}
+
+func installedMemberID(rows []json.RawMessage, pkg, member string, verify func(string, json.RawMessage) bool) (string, error) {
+	var id string
+	for _, raw := range rows {
+		var m struct {
+			ID   wire.Ref
+			Body struct{ MemberName string }
+		}
+		if json.Unmarshal(raw, &m) != nil || m.Body.MemberName != member {
+			continue
+		}
+		legacyComment := pkg == "annotation" && member == "addComment" && m.ID.ID == wire.PackagesPath+"issue/comment"
+		if !legacyComment && !strings.HasPrefix(m.ID.ID, wire.PackagesPath+pkg+"/") {
+			continue
+		}
+		if id != "" || !verify(m.ID.ID, raw) {
+			return "", fmt.Errorf("ambiguous or unverified %s/%s", pkg, member)
+		}
+		id = m.ID.ID
+	}
+	if id == "" {
+		return "", fmt.Errorf("missing installed %s/%s", pkg, member)
+	}
+	return id, nil
 }

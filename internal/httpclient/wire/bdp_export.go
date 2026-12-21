@@ -35,6 +35,8 @@ const BDPHeadHeader = "BDP-Head"
 // ExportParams are the query parameters of one `export` request. A zero
 // field is not sent.
 type ExportParams struct {
+	// History is the Core backup selector. An explicit false must survive.
+	History *bool
 	// Where is the flat-AND Filter, as JSON; Select the selector, as JSON.
 	Where  json.RawMessage
 	Select json.RawMessage
@@ -214,6 +216,9 @@ func (r *exportReader) Read(p []byte) (int, error) {
 // exportRequest is the one `export` request p asks for, and its URL.
 func (c *Client) exportRequest(p ExportParams) (Request, *url.URL, error) {
 	query := url.Values{}
+	if p.History != nil {
+		query.Set("history", strconv.FormatBool(*p.History))
+	}
 	if len(p.Where) > 0 {
 		query.Set("where", string(p.Where))
 	}

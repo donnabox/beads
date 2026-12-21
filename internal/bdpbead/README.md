@@ -177,13 +177,14 @@ returns the installed operation IDs. Use the ID as published for each Call.
 
 ## RC7 Issue and Dependency
 
-The built-in snapshot comes from local BDP compiler revision `c96b5964`
-on Issue `5264e14e` with Annotation and Memory. Regenerate with
-`python3 scripts/set1/rc7.py --issue OUT`, Lumen `aa4f9a25` and PyYAML
-6.0.5. Verify the manifest SHA256
-`bdeadd12a3c8b5d38caab345122f57219264568e07e073a998f7d489723246e8`
-and the payload hashes before refreshing `internal/httpapi/rc7`. The new
-marker requires a fresh workspace. No migration is included.
+The built-in snapshot uses the isolated Annotation and Issue draft over BDP `b5a1e27e` and Lumen `0543994f`.
+The manifest SHA256 is
+`af1de59d8905369f118c559f741e6db8196ded9f66a30d2fe5e16344e8ddc93b`.
+Use a fresh dedicated workspace. This does not migrate an older marker.
+The installed Issue authority and declared ancestry determine which native
+issue enums can round-trip. Native dependency rows own parent and dependency
+edges. Temporary indexes are derived and cannot authorize a second write.
+The dedicated server skips the legacy proposed command inventory.
 
 An external engineering snapshot from BDP #1025 can be supplied instead
 with `BD_EXPERIMENTAL_GENERIC_SNAPSHOT` set to its directory and
@@ -200,8 +201,7 @@ For the 19 concrete Dependency types in BDP #1025 at `f6fbcab9`, the
 isolated combined fixture uses digest
 `f27d1acf5151c07f20b980aaf010effaefd7ed94bd05bd03fd3f6c6f879d4d48`.
 It includes a separate Annotation draft and issue key map. Use this digest
-and its matching directory on both sides. The built-in bundle retains its
-original declarations.
+and its matching directory on both sides. This external profile is distinct from the current built-in bundle.
 
 The adapter decodes each native tag to a concrete type under the installed
 Issue authority. Only Blocks, ConditionalBlocks and ParentChild participate
@@ -210,17 +210,40 @@ The public JSON keeps `kind` as the tag. The owner supplies `source` on the
 outer entry. Remove by source and target alone, including the compact parent.
 Unknown tags and ambiguous pairs fail closed.
 
+The combined RC7 profile exposes the pinned Memory, Issue and Annotation
+BeadType descriptors through `GET /-/types`. Use each descriptor's
+`id.id` for point GET. The same descriptors appear in the Core list.
+These reads do not imply support for creating every declared type.
+
 Core create accepts exact native names such as `bd-aaa` for `issue/Task`
 in a workspace with prefix `bd`. Supply title, optional priority, description,
-assignee, status and parent. Use Core merge or JSON Patch for ordinary edits
-and reparenting. Status transitions, retyping, retirement, revision guards,
+assignee, status and parent. Native Issue columns also carry owner, design,
+acceptance criteria, notes, spec ID, external reference, pin state, estimated
+minutes and timestamps. Source system can be supplied on insert. Metadata
+uses the native JSON column and reserves `$bdp`. The Issue package limits titles to
+255 Unicode code points on both create and update. The native Issue column
+holds 500 characters. Generic Memory rows retain the v1 title overflow
+representation above 500 bytes. An oversized title returns
+`invalid-parameter` before writing. Use Core merge or JSON Patch for ordinary edits
+and reparenting. Status changes follow native validation. Retyping, retirement, revision guards,
 custom Issue fields and other Issue lifecycle operations are outside this
 profile. The server rejects unsupported edits. Native IDs, parent edges and
 dependencies stay in their existing tables. A reference in a Memory property
 does not create a dependency. Memory reference sets normalize local nulls,
-reject duplicate identities and preserve scoped and pinned resource links.
+reject duplicate identities and refuse foreign or historical targets when
+endpoint validation is unavailable.
 
 The server looks up these names through the installed Issue package.
+See the [Issue cutover matrix](issue-cutover.md) for evidence and gaps.
+
+* `compareAndSetMetadata` compares and writes one public key atomically.
+  Omit `--expected` to require an absent key. JSON null is a present value.
+  For example, use `bd package issue metadata compare-and-set --issue bd-aaa --key seen --value true`.
+  The private `$bdp` key is reserved.
+* Issue creates, edits and dependency changes return the graph view inside
+  the write transaction. That currently requires a scan. A native label or
+  comment without a public Annotation identity prevents whole projection.
+  The adapter never invents an identity for either.
 
 * `addDependency` and `removeDependency` take local floating source and
   target references. The default kind is `blocks`. A parent uses the same
@@ -228,13 +251,30 @@ The server looks up these names through the installed Issue package.
 * `listDependencies`, `countDependencyEdges` and `listRelatedIssues` read
   outgoing edges. `getDependencyTree` walks breadth first from the root.
   `listDependencyCycles` reports scheduling cycles. The indexed server joins the installed Issue ancestry to identities and reads stored dependency payloads. Tree and related reads still hydrate Issue bodies.
-* Read mode omits all writers. Annotation definitions supply schema
-  dependencies only.
+* `listReadyWork`, `countReadyWork` and `listBlockedIssues` evaluate the
+  complete scheduling graph before applying filters and limits.
+  Core GET and list compute children, dependents, direct blockers and their
+  inverse, the direct blocker count, inherited blocking and readiness from
+  that same graph. A blocked child may have zero direct blockers. For example,
+  run `bd package issue ready --type Task --limit 5` or
+  `bd reflected ready-count --type Task`. Blocking passes down parent edges.
+  `listBlockingDependencies` reports only direct blocking edges. Use
+  `bd package issue listBlockingDependencies --issue bd-aaa` to inspect one owner.
+* Read mode omits all writers. The RC7 Annotation profile supports comment
+  timelines. Use `bd package annotation comment mem/demo "Looks good"` to append to a live bead. Annotation also accepts label add, remove, literal prefix removal, rename and propagation.
+  Comment and label applications have their own public identities. Issue
+  reads compute references to these resources without changing the Issue row.
 
 ## Built-in Memory operations
 
-This profile binds 18 of 19 Memory operations. The store has no tombstone
-revision to return from `forget`, so that operation stays unavailable.
+Core GET and list project `current`, `isSuperseded` and the immediate
+`supersedes` references from one snapshot. A standalone Memory points to
+itself as current, with `false` and `[]` for the other two fields.
+These values are computed and never written into metadata.
+
+The writable profile binds all 19 Memory operations. The `forget` operation
+uses the Core deletion receipt. It requires a local unpinned Memory target.
+A preview does not mint a tombstone or grant future consent.
 
 * `remember` creates an entry or edits an existing key. An omitted body
   defaults to empty on creation and is preserved on update. `recall` reads
@@ -270,3 +310,56 @@ bd reflected dep count --json
 
 Both command trees send requests to the discovered installation. Client
 and server must use the same verified RC7 snapshot for this preview.
+
+### Optional combined engineering profile
+
+The external manifest
+`af1de59d8905369f118c559f741e6db8196ded9f66a30d2fe5e16344e8ddc93b`
+is a separate opt-in installation. Supply its directory and digest to both
+the server and projected clients. Use a fresh, dedicated store. The built-in
+snapshot has not changed. A supplied operation catalog with an unrecognized
+digest is refused. Use the installed operations to write annotations.
+Direct Core annotation writes remain unavailable. The dedicated store
+serializes selection and mutation together. Label names match exactly.
+Concurrent adds of a name to one target return the same live application.
+Reapplying a retired name creates a new ID. Renaming onto an existing
+application keeps the destination identity. Propagation follows only direct
+parent links. Generic deletion includes attached annotations in its preview
+and retires them with their target. The unversioned store keeps no historical
+pin for a removed label.
+
+The reviewed RC7 Annotation snapshot binds the five installed Core operations
+to the Model and Core URIs in its manifest. Use the same snapshot and digest
+for the CLI and provider. Both native routing and projection verify the
+installed descriptor before selecting its handler. Core show uses GET.
+Markdown keeps the visible title in front matter and repeats a nonempty
+title as a heading. Omitted titles appear in neither place.
+
+The dedicated Issue profile maps Message sender, Event kind, actor, target
+and payload, Gate wait condition and waiters, and Molecule kind, work type
+and template flag to native columns. This does not implement an ephemeral
+plane for Message or Event. Only an adapter write scoped to the target
+issue can change its source system. On Gate rows, the same scoped adapter
+can update the native wait type and timeout. The duration must have a fixed
+length that fits in signed 64-bit nanoseconds. `metadata.$bdp.gateV1` keeps
+the original duration spelling, formula provenance and explicit empty values.
+The adapter checks these against the native columns and strips the private
+extension from public metadata. The Gate remains a native Issue with its
+original ID. Closing a blocked issue or a parent
+with open children rejects the entire edit with a failed precondition.
+
+Memory relationship writes return the changed owner, including its computed
+properties from the writer transaction. Repeating an existing set link also
+returns that whole representation. A containment link updates the child.
+
+Ready and blocked lists use the same complete Issue projection as GET.
+Membership, inherited blocking and computed fields use one graph snapshot
+before filters and limits. Related issues, trees and cycles also return the
+full Issue representation.
+
+On the dedicated RC7 profile, `bd close ID --reason done` and
+`bd reopen ID --reason regression` use the installed Issue operations.
+A Core merge of `{"status":"closed"}` stamps the closure time when omitted.
+Reopening to `open` clears the closure time, close reason and assignment.
+Another actor's active lease prevents closure. The experimental profile
+refuses forced closes because it has no workflow override authorization.

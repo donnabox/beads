@@ -115,6 +115,9 @@ func runExport(cmd *cobra.Command, args []string) error {
 			if cmd.Flags().Changed(f) {
 				why := "asks for part of it"
 				if f == "revisions" {
+					if enabled, err := cmd.Flags().GetBool(f); err == nil && !enabled {
+						continue
+					}
 					why = "asks for every revision, which bd's own format has no place for"
 				}
 				return bdpRefuseBefore("export", target.String(), fmt.Sprintf("--format native converts one whole export, and --%s %s", f, why))

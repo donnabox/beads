@@ -15,8 +15,10 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/steveyegge/beads/internal/bdpbead"
 	"github.com/steveyegge/beads/internal/bdproute"
 	"github.com/steveyegge/beads/internal/config"
+	"github.com/steveyegge/beads/internal/httpapi"
 	"github.com/steveyegge/beads/internal/httpclient"
 	"github.com/steveyegge/beads/internal/httpclient/wire"
 	"github.com/steveyegge/beads/internal/types"
@@ -589,11 +591,21 @@ func bdpBatch(ctx context.Context, ops []batchOp, messageGiven bool) (handled bo
 // bdpImportAck is what import answers (core.lumen#ImportAck), as far as bd
 // reads it.
 type bdpImportAck struct {
+	legacy   bool
 	Complete bool            `json:"complete"`
 	Tallies  bdpImportReport `json:"tallies"`
 }
 
+// Pointers distinguish explicit zeroes from history and older reports.
+type importCounts struct {
+	Created         *int `json:"created,omitempty"`
+	Updated         *int `json:"updated,omitempty"`
+	Unchanged       *int `json:"unchanged,omitempty"`
+	AcceptedThrough *int `json:"acceptedThrough,omitempty"`
+}
+
 type bdpImportReport struct {
+	importCounts
 	Imported  int `json:"imported"`
 	Skipped   int `json:"skipped"`
 	Conflicts []struct {
@@ -607,35 +619,87 @@ type bdpImportReport struct {
 // legacy completion marker as a successful upload.
 func decodeImportAck(raw json.RawMessage) (bdpImportAck, error) {
 	var ack bdpImportAck
+
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return ack, err
 	}
 	if fields["tallies"] != nil {
-		if fields["imported"] != nil || fields["skipped"] != nil || fields["conflicts"] != nil {
+		if fields["imported"] != nil || fields["skipped"] != nil || fields["conflicts"] != nil || fields["created"] != nil || fields["updated"] != nil || fields["unchanged"] != nil {
 			return ack, fmt.Errorf("mixed import acknowledgement and report")
 		}
-		err := json.Unmarshal(raw, &ack)
+		ack.legacy = true
+		if !bdpbead.UniqueJSON(raw) || fields["complete"] == nil || string(fields["complete"]) == "null" {
+			return ack, fmt.Errorf("invalid acknowledgement")
+		}
+		if err := json.Unmarshal(raw, &ack); err != nil {
+			return ack, err
+		}
+		if ack.Tallies.Created != nil || ack.Tallies.Updated != nil || ack.Tallies.Unchanged != nil || ack.Tallies.AcceptedThrough != nil {
+			return ack, fmt.Errorf("unexpected progress in legacy tallies")
+		}
+		return ack, nil
+	}
+	if err := httpapi.ValidateImportReport(raw); err != nil {
 		return ack, err
 	}
 	var report bdpImportReport
 	if err := json.Unmarshal(raw, &report); err != nil {
 		return ack, err
 	}
-	for _, key := range []string{"imported", "skipped", "conflicts"} {
-		if fields[key] == nil || string(fields[key]) == "null" {
-			return ack, fmt.Errorf("missing %s", key)
-		}
+	if report.Imported < 0 || report.Skipped < 0 || (report.AcceptedThrough != nil && *report.AcceptedThrough < 0) {
+		return ack, fmt.Errorf("invalid import totals")
 	}
-	if fields["complete"] != nil || report.Imported < 0 || report.Skipped < 0 {
-		return ack, fmt.Errorf("invalid import report")
+	if report.Created != nil || report.Updated != nil || report.Unchanged != nil {
+		for _, count := range []*int{report.Created, report.Updated, report.Unchanged} {
+			if count == nil || *count < 0 {
+				return ack, fmt.Errorf("invalid current-state import counts")
+			}
+		}
 	}
 	for _, c := range report.Conflicts {
 		if c.Ordinal < 1 || c.Reason == "" {
 			return ack, fmt.Errorf("invalid import conflict")
 		}
 	}
-	return bdpImportAck{Complete: true, Tallies: report}, nil
+	return bdpImportAck{Complete: report.AcceptedThrough == nil, Tallies: report}, nil
+}
+
+// checkBackup validates counters against the committed prefix, or against
+// the entire file for a completed import. Partial progress never means success.
+func (ack bdpImportAck) checkBackup(backup httpapi.RC7Backup) error {
+	n := len(backup.Records)
+	r := ack.Tallies
+	if ack.legacy || backup.History == (r.Created != nil) {
+		return fmt.Errorf("report does not match the backup format")
+	}
+	for _, c := range r.Conflicts {
+		if c.Ordinal > n {
+			return fmt.Errorf("conflict outside the backup")
+		}
+	}
+	if r.AcceptedThrough != nil {
+		if *r.AcceptedThrough > n {
+			return fmt.Errorf("progress exceeds the backup")
+		}
+		n = *r.AcceptedThrough
+	}
+	if r.Imported > n || r.Skipped > n-r.Imported {
+		return fmt.Errorf("totals exceed resolved records")
+	}
+	if backup.History {
+		return nil
+	}
+	for _, count := range []*int{r.Created, r.Updated, r.Unchanged} {
+		if count == nil || *count > n {
+			return fmt.Errorf("counts exceed resolved records")
+		}
+		n -= *count
+	}
+	if ack.Complete && len(r.Conflicts) == 0 && n != 0 {
+		return fmt.Errorf("report leaves records unresolved")
+	}
+	return nil
 }
 
 // bdpImportStream checks that r opens as a BDP export stream, the one bd
@@ -670,11 +734,10 @@ func bdpImportStream(r io.Reader) (stream []byte, projected bool, refusal string
 	return append(first, rest...), begin.Projected, "", nil
 }
 
-// bdpImportResultJSON is what bd import --json prints on a BDP service. It
-// is the native answer with one key renamed: a service counts the records
-// it applied (imported), and cannot say which of them made a new resource
-// and which rewrote one that was there, so bd does not call them created.
+// bdpImportResultJSON preserves the service's current-state breakdown
+// when supplied. Never infer a creation count from imported.
 type bdpImportResultJSON struct {
+	importCounts
 	Source   string `json:"source"`
 	Imported int    `json:"imported"`
 	Skipped  int    `json:"skipped"`
@@ -701,6 +764,16 @@ func bdpImport(ctx context.Context, r io.Reader, source string, dedup, allowStal
 	if refusal != "" {
 		return true, ws.refuse(refusal)
 	}
+	var backup httpapi.RC7Backup
+	if ws.rec.Basis {
+		if dedup || allowStale {
+			return true, ws.refuse("this import does not support --dedup or --allow-stale")
+		}
+		backup, err = httpapi.ParseRC7Backup(stream)
+		if err != nil {
+			return true, bdpLocalError("reading %s: %v", source, err)
+		}
+	}
 	res, err := ws.conn.Import(ctx, stream, wire.ImportOptions{Dedup: dedup, AllowStale: allowStale, DryRun: dryRun})
 	if err == nil && res.Problem != nil && projected {
 		// Whether a projected stream is a source is the service's to say:
@@ -716,7 +789,19 @@ func bdpImport(ctx context.Context, r io.Reader, source string, dedup, allowStal
 	if err != nil {
 		return true, bdpLocalError("import at %s did not answer with an acknowledgement: %s", ws.serverURL, bytes.TrimSpace(res.Answer))
 	}
-	result := bdpImportResultJSON{Source: source, Imported: ack.Tallies.Imported, Skipped: ack.Tallies.Skipped + len(ack.Tallies.Conflicts), DryRun: dryRun}
+	tallies := ack.Tallies
+	if dryRun && tallies.AcceptedThrough != nil {
+		return true, bdpLocalError("import preview reported a committed prefix")
+	}
+	if ws.rec.Basis {
+		if err := ack.checkBackup(backup); err != nil {
+			return true, bdpLocalError("import: %v", err)
+		}
+	}
+	result := bdpImportResultJSON{importCounts: tallies.importCounts, Source: source, Imported: tallies.Imported, Skipped: tallies.Skipped, DryRun: dryRun}
+	if !ws.rec.Basis {
+		result.Skipped += len(tallies.Conflicts)
+	}
 	switch {
 	case ws.out != "":
 		// The acknowledgement is the answer. What bd says about rejected
@@ -734,6 +819,9 @@ func bdpImport(ctx context.Context, r io.Reader, source string, dedup, allowStal
 			verb = "Would import"
 		}
 		summary := fmt.Sprintf("%s %d resources from %s", verb, ack.Tallies.Imported, source)
+		if tallies.Created != nil {
+			summary += fmt.Sprintf(" (%d created, %d updated, %d unchanged)", *tallies.Created, *tallies.Updated, *tallies.Unchanged)
+		}
 		if ack.Tallies.Skipped > 0 {
 			summary += fmt.Sprintf(" (%d already present, skipped)", ack.Tallies.Skipped)
 		}

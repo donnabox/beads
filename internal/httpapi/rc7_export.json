@@ -1,0 +1,37 @@
+{
+  "id": {
+    "id": "sys/packages/core/export"
+  },
+  "type": "Operation",
+  "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
+  "storageClass": "intrinsic",
+  "body": {
+    "memberName": "export",
+    "packageAuthority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:core",
+    "about": "Stream the scope backup as JSONL.",
+    "safe": true,
+    "idempotent": true,
+    "signature": {
+      "parameters": [
+        {
+          "name": "history",
+          "required": false,
+          "type": {
+            "kind": "scalar",
+            "of": "bool"
+          }
+        }
+      ],
+      "success": {
+        "kind": "sequence",
+        "element": {
+          "kind": "json-type",
+          "jsonSchema": {
+            "kind": "inline",
+            "text": "{\"$ref\":\"#/$defs/core.ExportRecord\",\"$defs\":{\"core.ExportRecord\":{\"anyOf\":[{\"$ref\":\"#/$defs/core.ExportBegin\"},{\"$ref\":\"#/$defs/core.Resource\"},{\"$ref\":\"#/$defs/core.ExportEnd\"}]},\"core.ExportBegin\":{\"type\":\"object\",\"properties\":{\"kind\":{\"const\":\"export-begin\"},\"scope\":{\"$ref\":\"#/$defs/core.AbsoluteHttpUrl\"},\"cursor\":{\"$ref\":\"#/$defs/core.Cursor\"},\"history\":{\"type\":\"boolean\"},\"changeOrdinal\":{\"$ref\":\"#/$defs/core.Ordinal\"}},\"additionalProperties\":false,\"required\":[\"kind\",\"scope\",\"cursor\"]},\"core.AbsoluteHttpUrl\":{\"type\":\"string\",\"format\":\"uri\"},\"core.Cursor\":{\"type\":\"string\"},\"core.Ordinal\":{\"$ref\":\"#/$defs/model.integer\"},\"model.integer\":{\"type\":\"integer\",\"multipleOf\":1},\"core.Resource\":{\"$ref\":\"#/$defs/core.rep__any\"},\"core.rep__any\":{\"type\":\"object\",\"properties\":{\"id\":{\"$ref\":\"#/$defs/model.ResourceId\"},\"authority\":{\"$ref\":\"#/$defs/model.Authority\"},\"type\":{\"$ref\":\"#/$defs/model.PathString\"},\"body\":{},\"metadata\":{\"$ref\":\"#/$defs/model.Metadata\"},\"provenance\":{\"$ref\":\"#/$defs/core.Provenance\"},\"createdAt\":{\"$ref\":\"#/$defs/core.Timestamp\"},\"storageClass\":{\"$ref\":\"#/$defs/core.StorageClass\"},\"retired\":{\"type\":\"boolean\"},\"current\":{\"type\":\"boolean\"},\"transaction\":{\"$ref\":\"#/$defs/core.Transaction\"}},\"additionalProperties\":false,\"required\":[\"id\",\"type\",\"body\"]},\"model.ResourceId\":{\"type\":\"object\",\"properties\":{\"scope\":{\"$ref\":\"#/$defs/model.Scope\"},\"id\":{\"type\":\"string\"},\"rev\":{\"$ref\":\"#/$defs/model.Rev\"}},\"additionalProperties\":false,\"required\":[\"id\"]},\"model.Scope\":{\"anyOf\":[{\"type\":\"null\"},{\"$ref\":\"#/$defs/model.BdpScope\"},{\"const\":\"uri\"}]},\"model.BdpScope\":{\"$ref\":\"#/$defs/model.AbsoluteUri\"},\"model.AbsoluteUri\":{\"type\":\"string\",\"format\":\"uri\",\"pattern\":\"^[A-Za-z][A-Za-z0-9+.-]*:\"},\"model.Rev\":{\"type\":\"string\"},\"model.Authority\":{\"$ref\":\"#/$defs/model.AbsoluteUri\"},\"model.PathString\":{\"type\":\"string\"},\"model.Metadata\":{\"type\":\"object\",\"properties\":{},\"additionalProperties\":{}},\"core.Provenance\":{\"type\":\"object\",\"properties\":{\"principals\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/core.Principal\"}},\"inception\":{\"anyOf\":[{\"const\":\"create\"},{\"const\":\"import\"},{\"const\":\"revive\"},{\"const\":\"unknown\"}]},\"committedAt\":{\"$ref\":\"#/$defs/core.Timestamp\"},\"previousRevision\":{\"$ref\":\"#/$defs/model.Rev\"},\"message\":{\"type\":\"string\"},\"metadata\":{\"$ref\":\"#/$defs/model.Metadata\"}},\"additionalProperties\":false,\"required\":[\"principals\",\"inception\",\"committedAt\"]},\"core.Principal\":{\"type\":\"object\",\"properties\":{\"id\":{\"$ref\":\"#/$defs/model.AbsoluteUri\"},\"displayName\":{\"type\":\"string\"},\"roles\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"basis\":{\"$ref\":\"#/$defs/core.IdentityBasis\"},\"authority\":{\"$ref\":\"#/$defs/model.AbsoluteUri\"}},\"additionalProperties\":false,\"required\":[\"id\",\"basis\"]},\"core.IdentityBasis\":{\"anyOf\":[{\"const\":\"writer-supplied\"},{\"const\":\"channel-authenticated\"},{\"const\":\"unknown\"}]},\"core.Timestamp\":{\"type\":\"string\",\"format\":\"date-time\"},\"core.StorageClass\":{\"anyOf\":[{\"const\":\"durable\"},{\"const\":\"ephemeral\"},{\"const\":\"intrinsic\"}]},\"core.Transaction\":{\"type\":\"string\"},\"core.ExportEnd\":{\"type\":\"object\",\"properties\":{\"kind\":{\"const\":\"export-end\"},\"count\":{\"$ref\":\"#/$defs/model.integer\"}},\"additionalProperties\":false,\"required\":[\"kind\",\"count\"]}}}"
+          }
+        }
+      }
+    }
+  }
+}

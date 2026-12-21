@@ -114,6 +114,22 @@ func TestInvalidDefinitions(t *testing.T) {
 	}
 }
 
+func TestV1OverflowTitle(t *testing.T) {
+	r := registry(t)
+	b := Bead{"policy/wide", memory, object(t, `{"heading":"`+strings.Repeat("é", 251)+`"}`), nil}
+	row, err := r.Encode("bd-wide", b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Title != "bd-wide" || !strings.Contains(string(row.Metadata), `"overflow"`) {
+		t.Fatalf("lost v1 overflow: %s", row.Metadata)
+	}
+	got, err := r.Decode(row)
+	if err != nil || string(got.Body["heading"]) != string(b.Body["heading"]) {
+		t.Fatalf("overflow read: %v %v", got, err)
+	}
+}
+
 func TestProjection(t *testing.T) {
 	r := registry(t)
 	for _, s := range []string{`{}`, `{"text":null,"heading":null}`, `{"text":"","heading":""}`, `{"heading":"` + strings.Repeat("é", 251) + `","text":"🌱"}`, `{"text":"---\n# Notes","status":"ratified","n":9007199254740993}`} {
@@ -133,7 +149,7 @@ func TestProjection(t *testing.T) {
 	}
 	body := object(t, `{"heading":"*Plan*\r\nnow","text":"---\n# Test","status":"ratified"}`)
 	out, err := r.Markdown(memory, body)
-	if err != nil || out != "---\n{\"status\":\"ratified\"}\n---\n# \\*Plan\\* now\n\n---\n# Test" || len(body) != 3 {
+	if err != nil || out != "---\n{\"heading\":\"*Plan*\\r\\nnow\",\"status\":\"ratified\"}\n---\n# \\*Plan\\* now\n\n---\n# Test" || len(body) != 3 {
 		t.Fatal(out, err)
 	}
 	if _, err := r.Encode("bd-a", Bead{"policy/build", memory, body, object(t, `{"$bdp":null}`)}); err == nil {
@@ -167,7 +183,7 @@ func TestImmutableRebinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err := next.Markdown(memory, object(t, `{"heading":"old","summary":"new"}`))
-	if err != nil || out != "---\n{\"heading\":\"old\"}\n---\n# new" {
+	if err != nil || out != "---\n{\"heading\":\"old\",\"summary\":\"new\"}\n---\n# new" {
 		t.Fatal(out, err)
 	}
 }
@@ -179,9 +195,9 @@ func TestPresentation(t *testing.T) {
 		{`{}`, `{}`, ""},
 		{`{"heading":null,"text":null}`, `{"heading":null,"text":null}`, ""},
 		{`{"heading":"","text":""}`, `{"heading":""}`, ""},
-		{`{"heading":"Title","text":""}`, `{}`, "# Title"},
+		{`{"heading":"Title","text":""}`, `{"heading":"Title"}`, "# Title"},
 		{`{"heading":null,"text":"---\n*literal*"}`, `{"heading":null}`, "---\n*literal*"},
-		{`{"heading":"A\r\n\n*B*","text":"# Hi\n---\n","extra":[null]}`, `{"extra":[null]}`, "# A \\*B\\*\n\n# Hi\n---\n"},
+		{`{"heading":"A\r\n\n*B*","text":"# Hi\n---\n","extra":[null]}`, `{"extra":[null],"heading":"A\r\n\n*B*"}`, "# A \\*B\\*\n\n# Hi\n---\n"},
 	} {
 		out, err := r.Markdown(memory, object(t, tc.body))
 		if err != nil || out != "---\n"+tc.front+"\n---\n"+tc.text {

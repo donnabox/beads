@@ -1181,6 +1181,20 @@ func (s *Server) bdpPackageMounts() []mount {
 	cat := s.operationCatalog()
 	ops := s.bdpPackageOps()
 	var out []mount
+	if s.offersWorkspaceImport() {
+		name := "bdpCall:" + importMemberID
+		out = append(out, mount{pattern: "POST " + BDPMountPath + "/" + importMemberID + "/-/call", bdpOp: name, handler: s.bdpRoute(name, s.bdpNotOffered("core/import requires POST /-/import"))})
+	}
+	if s.offersWorkspaceExport() {
+		name := "bdpCall:" + exportMemberID
+		out = append(out, mount{pattern: "POST " + BDPMountPath + "/" + exportMemberID + "/-/call", bdpOp: name, handler: s.bdpRoute(name, s.bdpNotOffered("core/export requires GET"))})
+	}
+	for _, m := range s.installedResources() {
+		name := "bdpShow:" + m.id
+		out = append(out, mount{pattern: "GET " + BDPMountPath + "/" + m.id, bdpOp: name, handler: s.bdpRoute(name, func(w http.ResponseWriter, r *http.Request) {
+			s.bdpCoreShow(w, r, m.member)
+		})})
+	}
 	for _, m := range s.cfg.domainOps {
 		get, call := "bdpShow:"+m.id, "bdpCall:"+m.id
 		out = append(out, mount{pattern: "GET " + BDPMountPath + "/" + m.id, bdpOp: get, handler: s.bdpRoute(get, func(w http.ResponseWriter, r *http.Request) { s.bdpCoreShow(w, r, m.member) })}, mount{pattern: "POST " + BDPMountPath + "/" + m.id + "/-/call", bdpOp: call, handler: s.bdpRoute(call, s.domainCall(m))})
@@ -1281,6 +1295,9 @@ func (s *Server) bdpPackageCall(op *bdpcatalog.Operation) http.HandlerFunc {
 			s.failBDPUnsupported(w, r, "operation unavailable in isolated generic workspace")
 			return
 		}
+		if !s.validCallMedia(w, r) {
+			return
+		}
 		req, ok := s.bdpReadCallRequest(w, r, maxBDPCallBodyBytes)
 		if !ok {
 			return
@@ -1313,7 +1330,11 @@ func (s *Server) bdpPackageCall(op *bdpcatalog.Operation) http.HandlerFunc {
 			for _, f := range op.ResponseFormat {
 				offers = append(offers, "application/"+f)
 			}
-			format = bdpCollectionFormat(r.Header.Values("Accept"), offers...)
+			if s.usesSnapshotCore() && op.Path == "core/list" {
+				format = rc7ReadFormat(r, true)
+			} else {
+				format = bdpCollectionFormat(r.Header.Values("Accept"), offers...)
+			}
 			if format == "" {
 				s.failBDP(w, r, "not-acceptable", "no acceptable response format for "+op.Path)
 				return
@@ -1401,6 +1422,15 @@ func bdpBind(op *bdpcatalog.Operation, req bdpCallRequest, base string) (*bdpPkg
 	for _, p := range op.Params {
 		if p.Required && !call.has(p.Name) {
 			return nil, fmt.Sprintf("%s requires argument %q", op.Path, p.Name)
+		}
+	}
+	if op.Path == "core/update" && op.Authority == bdpcatalog.SnapshotCoreURI {
+		var absent, upsert bool
+		if call.decode("ifAbsent", &absent) != nil || call.decode("upsert", &upsert) != nil {
+			return nil, "invalid update guard"
+		}
+		if absent && (!upsert || call.has("precondition") || call.has("ifRevision")) {
+			return nil, "ifAbsent requires upsert and excludes ifRevision and precondition"
 		}
 	}
 	return call, ""
@@ -1621,6 +1651,14 @@ func (s *Server) bdpAnswerFormat(w http.ResponseWriter, r *http.Request, req bdp
 		rec.code = Code(problem.Code)
 		reply.Outcome = bdpPkgFault{Kind: "fault", Problem: problem}
 	}
+	if s.usesSnapshotCore() && format != "application/json" {
+		if success, ok := reply.Outcome.(bdpSuccess); ok {
+			s.writeReadTransfer(w, r, format, reply, success.Value)
+			return
+		}
+		// Failed invocations retain the ordinary JSON Reply and status.
+		format = "application/json"
+	}
 	if format == "application/jsonl" {
 		// Only LF-terminated records are items. The final Reply is the
 		// unterminated tail, including for empty arrays and late faults.
@@ -1784,7 +1822,7 @@ func (s *Server) bdpGateRows(r *http.Request, c *bdpPkgCall) (any, error) {
 		}
 		var predicate bdpResourcePredicate
 		if c.has("where") {
-			predicate, err = parseResourcePredicate(c.raw("where"), 0)
+			predicate, err = parseResourcePredicate(c.raw("where"))
 			if err != nil {
 				return nil, err
 			}

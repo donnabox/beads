@@ -639,3 +639,155 @@ func TestGenericImportReport(t *testing.T) {
 		}
 	}
 }
+
+func TestBasisImportBackup(t *testing.T) {
+	svc := newGenericService(t, writesCore, writesMembers)
+	rec, ok := loadRoutedProfile(svc.service)
+	if !ok {
+		t.Fatal("no recorded service")
+	}
+	rec.Basis = true
+	saveRoutedProfile(rec)
+	const begin = `{"kind":"export-begin","scope":"https://source.invalid/","cursor":"cut","changeOrdinal":0}` + "\n"
+	const row = `{"id":{"id":"notes/a"},"type":"Memory","body":{"token":9007199254740993}}` + "\n"
+	const end = `{"kind":"export-end","count":1}` + "\n"
+	const stream = begin + row + end
+	const result = `{"imported":1,"skipped":0,"conflicts":[],"created":0,"updated":1,"unchanged":0}`
+	run := func(in, reply string, dry bool) ([]string, string, string, int) {
+		svc.answers(200, reply)
+		return svc.run(true, func() (bool, error) { return bdpImport(ctxGeneric, strings.NewReader(in), "backup", false, false, dry) })
+	}
+	for name, in := range map[string]string{
+		"missing end": begin + row, "after end": stream + row, "count": begin + end, "no LF": strings.TrimSuffix(stream, "\n"),
+		"duplicate begin": begin + begin + end, "duplicate end": stream + end, "missing body": begin + `{"id":{"id":"a"},"type":"Memory"}` + "\n" + end,
+		"duplicate field": strings.Replace(stream, `"token":`, `"token":0,"\u0074oken":`, 1),
+		"bad ordinal":     strings.Replace(stream, `"changeOrdinal":0`, `"changeOrdinal":-1`, 1),
+		"filtered":        strings.Replace(stream, `"cursor"`, `"filtered":true,"cursor"`, 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			reqs, _, diag, code := run(in, result, false)
+			if len(reqs) != 0 || code == 0 {
+				t.Fatal(reqs, diag, code)
+			}
+		})
+	}
+	reqs, out, diag, code := run(stream, result, true)
+	if code != 0 || len(reqs) != 1 || reqs[0] != "POST /-/import?dryRun=true "+stream {
+		t.Fatal(reqs, out, diag, code)
+	}
+	var obj map[string]any
+	if json.Unmarshal([]byte(out), &obj) != nil || obj["created"] != float64(0) || obj["updated"] != float64(1) || obj["unchanged"] != float64(0) {
+		t.Fatal(out)
+	}
+	const partial = `{"imported":0,"skipped":0,"conflicts":[],"created":0,"updated":0,"unchanged":0,"acceptedThrough":0}`
+	reqs, out, diag, code = run(stream, partial, false)
+	if code == 0 || len(reqs) != 1 || !strings.Contains(out, `"acceptedThrough": 0`) && !strings.Contains(out, `"acceptedThrough":0`) {
+		t.Fatal(reqs, out, diag, code)
+	}
+	for _, reply := range []string{
+		partial,
+		`{"imported":1,"skipped":0,"conflicts":[]}`,
+		strings.Replace(result, `"updated":1`, `"updated":null`, 1),
+		strings.Replace(result, `"updated":1`, `"updated":-1`, 1),
+		strings.Replace(result, `"updated":1`, `"updated":0`, 1),
+		strings.Replace(result, `"updated":1`, `"updated":2`, 1),
+		strings.Replace(result, `"updated":1`, `"updated":0,"updated":1`, 1),
+	} {
+		reqs, _, _, code = run(stream, reply, true)
+		if code == 0 || len(reqs) != 1 {
+			t.Fatal(reply, reqs, code)
+		}
+	}
+	history := strings.Replace(stream, `"cursor"`, `"history":true,"cursor"`, 1)
+	const historical = `{"imported":1,"skipped":0,"conflicts":[]}`
+	reqs, out, diag, code = run(history, historical, false)
+	if code != 0 || len(reqs) != 1 || reqs[0] != "POST /-/import "+history || strings.Contains(out, "created") {
+		t.Fatal(reqs, out, diag, code)
+	}
+	if reqs, _, _, code = run(history, result, false); code == 0 || len(reqs) != 1 {
+		t.Fatal(reqs, code)
+	}
+	for _, reply := range []string{
+		strings.Replace(result, `"updated":1`, `"updated":1,"acceptedThrough":0`, 1),
+		strings.Replace(result, `"imported":1`, `"imported":2`, 1),
+		strings.Replace(result, `"imported":1`, `"imported":1,"Imported":0`, 1),
+		strings.Replace(result, `"conflicts":[]`, `"conflicts":[{"ordinal":2,"reason":"bad"}]`, 1),
+		`{"complete":true,"tallies":{"imported":1,"skipped":0,"conflicts":[]}}`,
+	} {
+		if reqs, _, _, code = run(stream, reply, false); code == 0 || len(reqs) != 1 {
+			t.Fatal(reqs, reply, code)
+		}
+	}
+}
+
+func TestProjectedBackupControls(t *testing.T) {
+	for _, tc := range []struct {
+		flags                string
+		valid, explicit, dry bool
+		policy               string
+	}{
+		{"--records -", true, false, false, ""},
+		{"--records snapshot --dryRun=false --conflict replace", true, true, false, "replace"},
+		{"--records - --dryRun --conflict=skip", true, true, true, "skip"},
+		{"", false, false, false, ""},
+		{"--records - --records another", false, false, false, ""},
+		{"--records - --dryRun --dryRun=false", false, false, false, ""},
+		{"--records - --conflict skip --conflict skip", false, false, false, ""},
+		{"--records - --conflict bogus", false, false, false, ""},
+		{"--records - --dryRun=no", false, false, false, ""},
+	} {
+		var b projectedBackup
+		c := &cobra.Command{}
+		b.flags(c)
+		if err := c.ParseFlags(strings.Fields(tc.flags)); err != nil {
+			t.Fatal(err)
+		}
+		o, err := b.options()
+		if (err == nil) != tc.valid || tc.valid && (o.ExplicitDryRun != tc.explicit || o.DryRun != tc.dry || o.Conflict != tc.policy) {
+			t.Errorf("%q: %+v, %v", tc.flags, o, err)
+		}
+	}
+}
+
+func TestProjectedImportSkipReport(t *testing.T) {
+	svc := newGenericService(t, writesCore, writesMembers)
+	const stream = `{"kind":"export-begin","scope":"https://source.invalid/","cursor":"cut"}
+{"id":{"id":"a"},"type":"Task","body":{}}
+{"kind":"export-end","count":1}
+`
+	const report = `{"imported":0,"skipped":1,"created":0,"updated":0,"unchanged":0,"conflicts":[{"ordinal":1,"reason":"different stored state"}]}`
+	for _, tc := range []struct {
+		policy string
+		status int
+		reply  string
+		exit   int
+	}{
+		{"skip", 200, report, 0},
+		{"fail", 200, strings.Replace(report, `"skipped":1`, `"skipped":0`, 1), 4},
+		{"skip", 409, `{"code":"conflict","status":409}`, 4},
+		{"skip", 200, strings.Replace(report, `"updated":0,`, "", 1), 5},
+	} {
+		svc.answers(tc.status, tc.reply)
+		reqs, out, diag, code := svc.run(true, func() (bool, error) {
+			ws, err := openBDPWorkspace("import")
+			if err != nil || ws == nil {
+				t.Fatal(err)
+			}
+			cmd := &cobra.Command{}
+			cmd.SetContext(ctxGeneric)
+			cmd.SetIn(strings.NewReader(stream))
+			var b projectedBackup
+			b.flags(cmd)
+			if err := cmd.ParseFlags([]string{"--records", "-", "--conflict", tc.policy}); err != nil {
+				t.Fatal(err)
+			}
+			return true, b.run(cmd, liveMember{conn: ws.conn, checkWrite: func() error { return nil }}, "json")
+		})
+		if code != tc.exit || len(reqs) != 1 || reqs[0] != "POST /-/import?conflict="+tc.policy+" "+stream {
+			t.Errorf("%+v: %d %q %s", tc, code, reqs, diag)
+		}
+		if code == 0 && (strings.TrimSpace(out) != report || diag != "") {
+			t.Errorf("report %s diag %s", out, diag)
+		}
+	}
+}

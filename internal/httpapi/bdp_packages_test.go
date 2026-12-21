@@ -13,9 +13,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/steveyegge/beads/internal/httpapi/bdpcatalog"
+	"github.com/steveyegge/beads/internal/httpapi/bdpcatalog/proposed"
 	"github.com/steveyegge/beads/internal/storage"
 	"github.com/steveyegge/beads/issueops"
 )
+
+func init() { bdpcatalog.RegisterProposedFixture(proposed.Files) }
 
 // bdpPkgCallRaw POSTs a Request to a package operation and returns the
 // status and the decoded body.

@@ -1,0 +1,147 @@
+{
+  "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
+  "body": {
+    "about": "Follow declared references from one or more roots into a `Subgraph`.",
+    "idempotent": true,
+    "limits": {
+      "selector": true
+    },
+    "limitsFor": "0.2.3",
+    "memberName": "graph",
+    "packageAuthority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:stdlib",
+    "safe": true,
+    "signature": {
+      "parameters": [
+        {
+          "about": "Where to start (positional).",
+          "metadata": {
+            "extern.cli": {
+              "positional": 0
+            }
+          },
+          "name": "roots",
+          "required": true,
+          "type": {
+            "element": {
+              "kind": "ref"
+            },
+            "kind": "array"
+          }
+        },
+        {
+          "about": "Reference paths to follow. Absent means all.",
+          "metadata": {
+            "extern.cli": {
+              "flag": "edge-types"
+            }
+          },
+          "name": "edgeTypes",
+          "required": false,
+          "type": {
+            "element": {
+              "kind": "scalar",
+              "of": "string"
+            },
+            "kind": "array"
+          }
+        },
+        {
+          "about": "`out` follows source to target (the default), `in` follows target to source, and `both` follows either.",
+          "default": "out",
+          "metadata": {
+            "extern.cli": {
+              "flag": "direction"
+            }
+          },
+          "name": "direction",
+          "required": false,
+          "type": {
+            "jsonSchema": {
+              "kind": "inline",
+              "text": "{\"anyOf\":[{\"const\":\"out\"},{\"const\":\"in\"},{\"const\":\"both\"}],\"default\":\"out\"}"
+            },
+            "kind": "json-type"
+          }
+        },
+        {
+          "about": "The most hops to take (`-d`). The default is 1.",
+          "default": 1,
+          "metadata": {
+            "extern.cli": {
+              "flag": "depth",
+              "short": "d"
+            }
+          },
+          "name": "depth",
+          "required": false,
+          "type": {
+            "kind": "scalar",
+            "of": "integer"
+          }
+        },
+        {
+          "about": "Expands each node's resource inline.",
+          "metadata": {
+            "extern.cli": {
+              "flag": "select"
+            }
+          },
+          "name": "select",
+          "required": false,
+          "type": {
+            "jsonSchema": {
+              "kind": "inline",
+              "text": "{\"$ref\":\"#/$defs/core.selector\",\"$defs\":{\"core.selector\":{\"type\":\"object\",\"properties\":{\"include\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/core.JsonPointer\"}},\"omit\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/core.JsonPointer\"}},\"expand\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/model.LocalName\"}}},\"additionalProperties\":false},\"core.JsonPointer\":{\"type\":\"string\"},\"model.LocalName\":{\"type\":\"string\",\"pattern\":\"^[A-Za-z][A-Za-z0-9_-]*$\"}}}"
+            },
+            "kind": "json-type"
+          }
+        },
+        {
+          "about": "Override select for roots.",
+          "name": "rootSelect",
+          "required": false,
+          "type": {
+            "jsonSchema": {
+              "kind": "inline",
+              "text": "{\"$ref\":\"#/$defs/core.selector\",\"$defs\":{\"core.selector\":{\"type\":\"object\",\"properties\":{\"include\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/core.JsonPointer\"}},\"omit\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/core.JsonPointer\"}},\"expand\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/model.LocalName\"}}},\"additionalProperties\":false},\"core.JsonPointer\":{\"type\":\"string\"},\"model.LocalName\":{\"type\":\"string\",\"pattern\":\"^[A-Za-z][A-Za-z0-9_-]*$\"}}}"
+            },
+            "kind": "json-type"
+          }
+        },
+        {
+          "about": "Override select for all non-root nodes.",
+          "name": "neighborSelect",
+          "required": false,
+          "type": {
+            "jsonSchema": {
+              "kind": "inline",
+              "text": "{\"$ref\":\"#/$defs/core.selector\",\"$defs\":{\"core.selector\":{\"type\":\"object\",\"properties\":{\"include\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/core.JsonPointer\"}},\"omit\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/core.JsonPointer\"}},\"expand\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/model.LocalName\"}}},\"additionalProperties\":false},\"core.JsonPointer\":{\"type\":\"string\"},\"model.LocalName\":{\"type\":\"string\",\"pattern\":\"^[A-Za-z][A-Za-z0-9_-]*$\"}}}"
+            },
+            "kind": "json-type"
+          }
+        }
+      ],
+      "success": {
+        "jsonSchema": {
+          "kind": "inline",
+          "text": "{\"$ref\":\"#/$defs/stdlib.graph.success\",\"$defs\":{\"stdlib.graph.success\":{\"$ref\":\"#/$defs/stdlib.Subgraph\"},\"stdlib.Subgraph\":{\"type\":\"object\",\"properties\":{\"nodes\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/stdlib.GraphNode\"}},\"edges\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/stdlib.GraphEdge\"}}},\"additionalProperties\":false,\"required\":[\"nodes\",\"edges\"]},\"stdlib.GraphNode\":{\"type\":\"object\",\"properties\":{\"resource\":{\"$ref\":\"#/$defs/core.ref__core.Resource\"},\"depth\":{\"$ref\":\"#/$defs/model.integer\"},\"representation\":{\"$ref\":\"#/$defs/core.ProjectedResource\"}},\"additionalProperties\":false,\"required\":[\"resource\",\"depth\"]},\"core.ref__core.Resource\":{\"$ref\":\"#/$defs/model.ResourceRef\"},\"model.ResourceRef\":{\"$ref\":\"#/$defs/model.ResourceId\"},\"model.ResourceId\":{\"type\":\"object\",\"properties\":{\"scope\":{\"$ref\":\"#/$defs/model.Scope\"},\"id\":{\"type\":\"string\"},\"rev\":{\"$ref\":\"#/$defs/model.Rev\"}},\"additionalProperties\":false,\"required\":[\"id\"]},\"model.Scope\":{\"anyOf\":[{\"type\":\"null\"},{\"$ref\":\"#/$defs/model.BdpScope\"},{\"const\":\"uri\"}]},\"model.BdpScope\":{\"$ref\":\"#/$defs/model.AbsoluteUri\"},\"model.AbsoluteUri\":{\"type\":\"string\",\"format\":\"uri\",\"pattern\":\"^[A-Za-z][A-Za-z0-9+.-]*:\"},\"model.Rev\":{\"type\":\"string\"},\"model.integer\":{\"type\":\"integer\",\"multipleOf\":1},\"core.ProjectedResource\":{\"type\":\"object\",\"properties\":{\"id\":{\"$ref\":\"#/$defs/model.ResourceId\"},\"authority\":{\"$ref\":\"#/$defs/model.Authority\"},\"type\":{\"$ref\":\"#/$defs/model.PathString\"},\"body\":{},\"metadata\":{\"$ref\":\"#/$defs/model.Metadata\"},\"provenance\":{\"$ref\":\"#/$defs/core.Provenance\"},\"createdAt\":{\"$ref\":\"#/$defs/core.Timestamp\"},\"storageClass\":{\"$ref\":\"#/$defs/core.StorageClass\"},\"retired\":{\"type\":\"boolean\"}},\"additionalProperties\":false,\"required\":[\"id\",\"type\"]},\"model.Authority\":{\"$ref\":\"#/$defs/model.AbsoluteUri\"},\"model.PathString\":{\"type\":\"string\"},\"model.Metadata\":{\"type\":\"object\",\"properties\":{},\"additionalProperties\":{}},\"core.Provenance\":{\"type\":\"object\",\"properties\":{\"principals\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/core.Principal\"}},\"inception\":{\"anyOf\":[{\"const\":\"create\"},{\"const\":\"import\"},{\"const\":\"revive\"},{\"const\":\"unknown\"}]},\"committedAt\":{\"$ref\":\"#/$defs/core.Timestamp\"},\"previousRevision\":{\"$ref\":\"#/$defs/model.Rev\"},\"message\":{\"type\":\"string\"},\"metadata\":{\"$ref\":\"#/$defs/model.Metadata\"}},\"additionalProperties\":false,\"required\":[\"principals\",\"inception\",\"committedAt\"]},\"core.Principal\":{\"type\":\"object\",\"properties\":{\"id\":{\"$ref\":\"#/$defs/model.AbsoluteUri\"},\"displayName\":{\"type\":\"string\"},\"roles\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"basis\":{\"$ref\":\"#/$defs/core.IdentityBasis\"},\"authority\":{\"$ref\":\"#/$defs/model.AbsoluteUri\"}},\"additionalProperties\":false,\"required\":[\"id\",\"basis\"]},\"core.IdentityBasis\":{\"anyOf\":[{\"const\":\"writer-supplied\"},{\"const\":\"channel-authenticated\"},{\"const\":\"unknown\"}]},\"core.Timestamp\":{\"type\":\"string\",\"format\":\"date-time\"},\"core.StorageClass\":{\"anyOf\":[{\"const\":\"durable\"},{\"const\":\"ephemeral\"},{\"const\":\"intrinsic\"}]},\"stdlib.GraphEdge\":{\"type\":\"object\",\"properties\":{\"pointer\":{\"type\":\"string\"},\"type\":{\"$ref\":\"#/$defs/model.PathString\"},\"source\":{\"$ref\":\"#/$defs/core.ref__core.Resource\"},\"target\":{\"$ref\":\"#/$defs/core.ref__core.Resource\"}},\"additionalProperties\":false,\"required\":[\"pointer\",\"type\",\"source\",\"target\"]}}}"
+        },
+        "kind": "json-type"
+      }
+    }
+  },
+  "id": {
+    "id": "sys/packages/stdlib/graph"
+  },
+  "metadata": {
+    "extern.cli": {
+      "aliases": [
+        "stdlib/graph"
+      ],
+      "mount": "",
+      "name": "graph"
+    }
+  },
+  "storageClass": "intrinsic",
+  "type": "Operation"
+}

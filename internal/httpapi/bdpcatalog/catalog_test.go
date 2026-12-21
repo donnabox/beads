@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/steveyegge/beads/internal/httpapi/bdpcatalog/proposed"
 )
 
 // TestExperimentalCatalogMatchesPin: every vendored file is byte-identical to
@@ -22,7 +24,13 @@ func TestExperimentalCatalogMatchesPin(t *testing.T) {
 }
 
 func TestProposedCatalogMatchesPin(t *testing.T) {
-	checkCatalogPin(t, "proposed")
+	if _, err := experimentalFiles.ReadFile("proposed/PIN"); err == nil {
+		t.Fatal("production catalog embeds the archived fixture")
+	}
+	checkPinFiles(t, proposed.Files)
+	previous := proposedFixture
+	t.Cleanup(func() { proposedFixture = previous })
+	RegisterProposedFixture(proposed.Files)
 	t.Setenv("BD_EXPERIMENTAL_PROPOSED", "1")
 	c, err := Runtime()
 	if err != nil {
@@ -47,6 +55,19 @@ func checkCatalogPin(t *testing.T, dir string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkPinFiles(t, sub)
+}
+
+func TestProposedSwitchRetired(t *testing.T) {
+	t.Setenv("BD_EXPERIMENTAL_PROPOSED", "1")
+	t.Setenv("BD_EXPERIMENTAL_CORE_WRITES", "")
+	if c, err := Runtime(); c != nil || err == nil || !strings.Contains(err.Error(), "retired") {
+		t.Fatalf("retired switch selected a runtime catalog: %v", err)
+	}
+}
+
+func checkPinFiles(t *testing.T, sub fs.FS) {
+	t.Helper()
 	pin, err := fs.ReadFile(sub, "PIN")
 	if err != nil {
 		t.Fatalf("PIN: %v", err)
@@ -541,5 +562,83 @@ func TestOSSTrackerResultSchema(t *testing.T) {
 	}
 	if err := op.ValidateResult([]byte(`{"org":"example","project":"one","has_token":true,"configured":true,"token":"bad"}`)); err == nil {
 		t.Fatal("accepted undeclared field")
+	}
+}
+
+func TestSnapshotCore(t *testing.T) {
+	base, err := GenericCore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := SnapshotCore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(current.Ops()) != 5 {
+		t.Fatal("unexpected inventory")
+	}
+	for _, op := range current.Ops() {
+		var m struct {
+			Authority string
+			ID        struct{ ID, Rev string }
+			Body      struct{ PackageAuthority, MemberName string }
+		}
+		if err = json.Unmarshal(op.Member, &m); err != nil || m.Authority != SnapshotModelURI || m.Body.PackageAuthority != SnapshotCoreURI || m.Body.MemberName != op.Name || m.ID.ID != op.InstalledID || m.ID.Rev != op.Revision || m.ID.Rev == "" {
+			t.Fatalf("wrong binding %s: %v", op.Path, err)
+		}
+		old := base.Op(op.Path)
+		var fields struct{ Body map[string]json.RawMessage }
+		if err := json.Unmarshal(op.Member, &fields); err != nil {
+			t.Fatal(err)
+		}
+		for _, legacy := range []string{"responseFormat", "requestFormat"} {
+			if _, ok := fields.Body[legacy]; ok {
+				t.Errorf("%s declares %s", op.Path, legacy)
+			}
+		}
+		if !strings.Contains(string(old.Member), `"responseFormat"`) {
+			t.Errorf("%s lost earlier format", op.Path)
+		}
+		if old == op || old.Revision != GenericCoreRevision || old.InstalledID != op.InstalledID || strings.Contains(string(old.Member), SnapshotCoreURI) {
+			t.Fatal("changed earlier catalog")
+		}
+	}
+}
+
+func TestSnapshotAbsentGuard(t *testing.T) {
+	cat, err := SnapshotCore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := GenericCore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	op := cat.Op("core/update")
+	p := op.Param("ifAbsent")
+	if p == nil || p.Required || op.Params[len(op.Params)-1] != p || old.Op("core/update").Param("ifAbsent") != nil {
+		t.Fatal("wrong presence or leaked guard")
+	}
+	for _, value := range []string{"true", "false", "null", "1", `"true"`, "[]"} {
+		if (op.Validate(p, json.RawMessage(value)) == nil) != (value == "true" || value == "false") {
+			t.Fatalf("guard acceptance %s", value)
+		}
+	}
+	var desc struct {
+		Body struct {
+			Signature struct {
+				Parameters []struct {
+					Name     string
+					Required bool
+				}
+			}
+		}
+	}
+	if json.Unmarshal(op.Member, &desc) != nil {
+		t.Fatal("invalid descriptor")
+	}
+	args := desc.Body.Signature.Parameters
+	if len(args) != len(op.Params) || args[len(args)-1].Name != "ifAbsent" || args[len(args)-1].Required {
+		t.Fatal("descriptor and binder disagree")
 	}
 }

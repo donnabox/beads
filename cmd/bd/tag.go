@@ -38,8 +38,7 @@ Examples:
 			return HandleErrorRespectJSON("tag %s: %v", args[0], err)
 		}
 
-		// On a native BDP service the tag is one put
-		// (bdp_generic_cmds.go).
+		// The connected service selects the installed or legacy label path.
 		if handled, err := bdpTag(rootCtx, args[0], label); handled {
 			return err
 		}

@@ -420,3 +420,66 @@ func (t *embeddedTransaction) IsBlockedBatch(ctx context.Context, ids []string) 
 func (t *embeddedTransaction) EventsSince(ctx context.Context, cursor storage.EventCursor, issueID string, limit int) ([]*types.Event, error) {
 	return issueops.EventsSinceInTx(ctx, t.tx, cursor.CreatedAt, cursor.ID, issueID, limit)
 }
+
+// GenericClaim and its companions run only inside the dedicated BDP
+// workspace transaction. Native issueops owns CAS, events and lease rows.
+func (t *embeddedTransaction) GenericClaim(ctx context.Context, id, actor string) error {
+	if !storage.IsGenericWrite(ctx, id) {
+		return storage.ErrNotClaimable
+	}
+	result, err := issueops.ClaimIssueInTx(ctx, t.tx, id, actor)
+	if err != nil {
+		return err
+	}
+	if result.IsWisp {
+		return storage.ErrNotClaimable
+	}
+	t.dirty.MarkDirty("issues")
+	t.dirty.MarkDirty("events")
+	return nil
+}
+func (t *embeddedTransaction) GenericRelease(ctx context.Context, id, actor string) error {
+	if !storage.IsGenericWrite(ctx, id) {
+		return storage.ErrNotOwner
+	}
+	if err := issueops.UnclaimIssueInTx(ctx, t.tx, id, actor, false); err != nil {
+		return err
+	}
+	t.dirty.MarkDirty("issues")
+	t.dirty.MarkDirty("events")
+	return nil
+}
+func (t *embeddedTransaction) GenericHeartbeat(ctx context.Context, id, actor string) error {
+	if !storage.IsGenericWrite(ctx, id) {
+		return storage.ErrNotOwner
+	}
+	return issueops.HeartbeatIssueInTx(ctx, t.tx, id, actor)
+}
+
+// GenericReclaim restricts native recovery to the selected owner. In
+// particular an empty selection must never turn into a global sweep.
+func (t *embeddedTransaction) GenericReclaim(ctx context.Context, id, actor string, cutoff time.Time) (bool, error) {
+	if !storage.IsGenericWrite(ctx, id) {
+		return false, storage.ErrNotOwner
+	}
+	// An unconfigured node cannot establish that a named lease is local.
+	if issueops.NodeID(ctx) == "" {
+		row, e := t.GetIssue(ctx, id)
+		if e != nil {
+			return false, e
+		}
+		if row == nil || row.LeaseGrantedNode != "" {
+			return false, nil
+		}
+	}
+	rows, err := issueops.ReclaimExpiredLeasesInTx(ctx, t.tx, cutoff, types.ReclaimFilter{IDs: []string{id}}, actor)
+	if err != nil || len(rows) == 0 {
+		return false, err
+	}
+	if len(rows) != 1 || rows[0].ID != id {
+		return false, storage.ErrNotOwner
+	}
+	t.dirty.MarkDirty("issues")
+	t.dirty.MarkDirty("events")
+	return true, nil
+}

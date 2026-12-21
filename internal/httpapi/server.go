@@ -273,10 +273,14 @@ type Config struct {
 
 	// GenericReads selects an exclusive, read-only generic data plane. Never
 	// combine with v0, a journal, or legacy package operations.
-	genericCore   *bdpcatalog.Catalog
-	GenericReads  *bdpbead.Workspace
-	domainOps     []domainOp
-	GenericWrites bool // additionally allow exact create, guarded replacement and delete
+	genericCore      *bdpcatalog.Catalog
+	GenericReads     *bdpbead.Workspace
+	domainOps        []domainOp
+	domainTypes      []domainResource
+	domainPackages   []domainResource
+	transferPackages []domainResource // complete only when both transfer primitives are visible
+	GenericImport    bool             // explicit opt-in to atomic dedicated current-state restore
+	GenericWrites    bool             // additionally allow exact create, guarded replacement and delete
 
 	// ReflectedCommands is an optional, immutable snapshot of the serving
 	// binary's CLI. It grants no permission to invoke the listed commands.
@@ -751,7 +755,7 @@ func Listen(cfg Config) (*Server, error) {
 	if cfg.GenericReads != nil && (cfg.Protocol != ServeProtocolBDP || cfg.EventsJournalEnabled || bdpCatalog().Pack != "core" || bdpCatalog().Op("beads-oss/provenance/byRef") != nil) {
 		return nil, errors.New("generic reads require an isolated BDP Core server without a journal")
 	}
-	if cfg.GenericReads != nil {
+	if cfg.GenericReads != nil && cfg.genericCore == nil {
 		cat, err := bdpcatalog.GenericCore()
 		if err != nil {
 			return nil, err

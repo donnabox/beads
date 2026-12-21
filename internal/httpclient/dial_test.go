@@ -4,7 +4,10 @@ package httpclient
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/http/httptrace"
 	"sync"
 	"sync/atomic"
@@ -222,5 +225,64 @@ func TestDialOptionsForFileRefusesTheWrongCAEvenWithAGoodEnv(t *testing.T) {
 	}
 	if h.sawRequest() {
 		t.Error("server saw a request; TLS verification against the wrong CA should have failed first")
+	}
+}
+
+func TestBDPHandshakeBridgeDiscovery(t *testing.T) {
+	clearCAEnvironment(t)
+	const basis = `{"body":{"basis":{"call":{},"operations":{}}}}`
+	const bridge = `{"id":{"id":"sys/packages/asbuilt/getContext"},"type":"Operation","body":{}}`
+	const unrelated = `{"id":{"id":"sys/packages/example/getContext"},"type":"Operation","body":{"memberName":"getContext"}}`
+	for _, tc := range []struct {
+		name, caps, inventory, project string
+		lists, calls                   int32
+		fails                          bool
+	}{
+		{"empty", basis, "[]", "", 1, 0, false},
+		{"unrelated", basis, "[" + unrelated + "]", "", 1, 0, false},
+		{"installed", basis, "[" + unrelated + "," + bridge + "]", "proj", 1, 1, false},
+		{"wrong project", basis, "[" + bridge + "]", "different", 1, 1, true},
+		{"duplicate", basis, "[" + bridge + "," + bridge + "]", "", 1, 0, true},
+		{"invalid", basis, "null", "", 1, 0, true},
+		{"refused", basis, "", "", 1, 0, true},
+		{"no call", `{"body":{"basis":{"operations":{}}}}`, "", "", 0, 0, false},
+		{"legacy", `{"body":{"core":{"call":{}}}}`, "", "proj", 0, 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var lists, calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.Method + " " + r.URL.Path {
+				case "GET /":
+					_, _ = io.WriteString(w, `{"version":"0.2.3"}`)
+				case "GET /sys/capabilities":
+					_, _ = io.WriteString(w, tc.caps)
+				case "GET /-/operations":
+					lists.Add(1)
+					if tc.inventory == "" {
+						w.WriteHeader(http.StatusForbidden)
+						return
+					}
+					_, _ = io.WriteString(w, tc.inventory)
+				case "POST /sys/packages/asbuilt/getContext/-/call":
+					calls.Add(1)
+					if err := json.NewEncoder(w).Encode(map[string]any{"outcome": map[string]any{"kind": "success", "value": v0Context("proj")}}); err != nil {
+						t.Error(err)
+					}
+				default:
+					t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer srv.Close()
+			target := Target{BaseURL: mustParseURL(t, srv.URL), Protocol: "bdp", ExpectProjectID: tc.project}
+			got, err := BDPHandshake(t.Context(), target, DialOptions{})
+			if (err != nil) != tc.fails || calls.Load() != tc.calls || lists.Load() != tc.lists {
+				t.Fatalf("handshake %v, inventories %d, context calls %d", err, lists.Load(), calls.Load())
+			}
+			if !tc.fails && (got.V0NotOffered != (tc.calls == 0) || (got.Context != nil) != (tc.calls == 1)) {
+				t.Fatalf("incorrect bridge state %+v", got)
+			}
+		})
 	}
 }

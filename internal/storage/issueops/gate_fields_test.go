@@ -95,3 +95,11 @@ func assertGateFieldErr(t *testing.T, err error, field string) {
 		t.Fatalf("error = %#v, want a *GateFieldError naming %s", err, field)
 	}
 }
+
+func TestGateAdapterFieldsNotPublic(t *testing.T) {
+	for _, key := range []string{"await_type", "timeout_ns"} {
+		if IsAllowedUpdateField(key) {
+			t.Fatalf("scoped adapter exposed %s", key)
+		}
+	}
+}

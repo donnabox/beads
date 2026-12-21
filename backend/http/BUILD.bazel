@@ -74,6 +74,8 @@ go_test(
         "//backend",
         "//internal/configfile",
         "//internal/httpapi",
+        "//internal/httpapi/bdpcatalog",
+        "//internal/httpapi/bdpcatalog/proposed",
         "//internal/httpclient",
         "//internal/httpclient/encode",
         "//internal/storage",

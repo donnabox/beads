@@ -1,9 +1,9 @@
 package: core
 version: 0.2.3
-authority: urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:core
+authority: urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:core
 imports:
   model:
-    authority: urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model
+    authority: urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model
     version: 0.2.3
 beadTypes:
   Alias:
@@ -171,6 +171,24 @@ beadSchemas:
         optional: true
   ListLimits:
     properties:
+      filterFields:
+        type: array
+        items:
+          type: FieldPath
+        optional: true
+        $metadata:
+          jsonschema:
+            uniqueItems: true
+        uniqueItems: true
+      sortFields:
+        type: array
+        items:
+          type: FieldPath
+        optional: true
+        $metadata:
+          jsonschema:
+            uniqueItems: true
+        uniqueItems: true
       conditions:
         type: array
         items:
@@ -443,6 +461,7 @@ beadSchemas:
     - const: temporarily-unavailable
     - const: not-acceptable
     - const: committed-result-unavailable
+    - const: upstream-failure
   ServiceDescriptor:
     properties:
       version:
@@ -461,11 +480,66 @@ beadSchemas:
       scope:
         type: model.BdpScope
         optional: true
+      authentication:
+        type: Authentication
+        optional: true
       metadata:
         type: model.Metadata
         optional: true
       links:
         type: ServiceLinks
+  Authentication:
+    properties:
+      methods:
+        type: array
+        items:
+          anyOf:
+          - type: ManualBearer
+          - type: DeviceBearer
+        $metadata:
+          jsonschema:
+            minItems: 1
+            uniqueItems: true
+        minItems: 1
+        uniqueItems: true
+  ManualBearer:
+    properties:
+      scheme:
+        const: Bearer
+      flow:
+        const: manual
+      instructions:
+        type: LoginUrl
+        optional: true
+  DeviceBearer:
+    properties:
+      scheme:
+        const: Bearer
+      flow:
+        const: oauth-device
+      issuer:
+        type: LoginUrl
+      clientId:
+        type: string
+        $metadata:
+          jsonschema:
+            pattern: '[^ ]'
+        pattern: '[^ ]'
+      scope:
+        type: string
+        optional: true
+        $metadata:
+          jsonschema:
+            pattern: ^[^ ]+( [^ ]+)*$
+        pattern: ^[^ ]+( [^ ]+)*$
+  LoginUrl:
+    $metadata:
+      jsonschema:
+        format: uri
+        pattern: ^https://[^/?#@ ]+(/[^?# ]*)?$
+    format: uri
+    pattern: ^https://[^/?#@ ]+(/[^?# ]*)?$
+    type: string
   SupportedVersion:
     properties:
       version:
@@ -773,6 +847,41 @@ beadSchemas:
         type: array
         items:
           type: ImportConflict
+      created:
+        type: model.integer
+        optional: true
+        $metadata:
+          jsonschema:
+            minimum: 0
+        minimum: 0
+      updated:
+        type: model.integer
+        optional: true
+        $metadata:
+          jsonschema:
+            minimum: 0
+        minimum: 0
+      unchanged:
+        type: model.integer
+        optional: true
+        $metadata:
+          jsonschema:
+            minimum: 0
+        minimum: 0
+      identities:
+        type: model.integer
+        optional: true
+        $metadata:
+          jsonschema:
+            minimum: 0
+        minimum: 0
+      revisions:
+        type: model.integer
+        optional: true
+        $metadata:
+          jsonschema:
+            minimum: 0
+        minimum: 0
       acceptedThrough:
         type: Ordinal
         optional: true
@@ -844,6 +953,9 @@ operations:
       select:
         type: selector
         optional: true
+        $metadata:
+          extern.cli:
+            flag: select
     success:
       type: ProjectedResource
     safe: true
@@ -864,6 +976,9 @@ operations:
       select:
         type: selector
         optional: true
+        $metadata:
+          extern.cli:
+            flag: select
     success:
       type: sequence
       items:
@@ -948,6 +1063,9 @@ operations:
       ifRevision:
         type: model.Rev
         optional: true
+        $metadata:
+          extern.cli:
+            flag: if-revision
       precondition:
         type: Filter
         optional: true
@@ -972,6 +1090,9 @@ operations:
       ifRevision:
         type: model.Rev
         optional: true
+        $metadata:
+          extern.cli:
+            flag: if-revision
       precondition:
         type: Filter
         optional: true

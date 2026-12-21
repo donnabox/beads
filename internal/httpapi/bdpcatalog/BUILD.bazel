@@ -26,15 +26,6 @@ go_library(
         "oss/core.schema.json",
         "oss/members.json",
         "oss/types.json",
-        "proposed/PIN",
-        "proposed/asdesired.members.json",
-        "proposed/asdesired.schema.json",
-        "proposed/asdesired.types.json",
-        "proposed/core.schema.json",
-        "proposed/issue.schema.json",
-        "proposed/memory.schema.json",
-        "proposed/ops.schema.json",
-        "proposed/stdlib.schema.json",
         "reads/PIN",
         "reads/core.schema.json",
         "reads/members.json",
@@ -48,6 +39,7 @@ go_test(
     name = "bdpcatalog_test",
     srcs = ["catalog_test.go"],
     embed = [":bdpcatalog"],
+    deps = ["//internal/httpapi/bdpcatalog/proposed"],
 )
 
 # --- begin repo_files (managed by tools/bazel/go_srcs.py; run `make bazel-sync`) ---

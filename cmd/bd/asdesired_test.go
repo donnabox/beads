@@ -15,9 +15,12 @@ import (
 	"github.com/spf13/pflag"
 	"github.com/steveyegge/beads/internal/httpapi"
 	"github.com/steveyegge/beads/internal/httpapi/bdpcatalog"
+	"github.com/steveyegge/beads/internal/httpapi/bdpcatalog/proposed"
 	"github.com/steveyegge/beads/internal/httpclient/wire"
 	"github.com/steveyegge/beads/internal/storage/depid"
 )
+
+func init() { bdpcatalog.RegisterProposedFixture(proposed.Files) }
 
 // Test every declaration independently of which handlers a particular
 // server has installed. Discovery and help must not invoke any of them.
@@ -522,6 +525,26 @@ func TestAsdesiredLiveNestedHelp(t *testing.T) {
 	for _, name := range []string{"add", "list", "remove"} {
 		if !strings.Contains(buf.String(), "\n  "+name+" ") {
 			t.Fatalf("missing %s: %s", name, buf.String())
+		}
+	}
+	for _, args := range [][]string{{"dep"}, {"dep", "missing", "--json"}} {
+		group, err := buildLiveTree(members, func(string, []wire.CallArgument, bool) (*wire.CallResult, error) {
+			t.Fatal("group invoked an operation")
+			return nil, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		buf.Reset()
+		group.SetOut(&buf)
+		group.SetArgs(args)
+		err = group.Execute()
+		if len(args) == 1 {
+			if err != nil || !strings.Contains(buf.String(), "add") {
+				t.Fatalf("bare group: %v %s", err, buf.String())
+			}
+		} else if err == nil || !strings.Contains(err.Error(), "missing") {
+			t.Fatalf("unknown command: %v", err)
 		}
 	}
 }
@@ -1566,7 +1589,7 @@ func TestRC7DomainProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	var ops []json.RawMessage
-	for _, file := range []string{"memory.members.json", "issue.members.json"} {
+	for _, file := range []string{"memory.members.json", "issue.members.json", "annotation.members.json"} {
 		f, err := files.Open(file)
 		if err != nil {
 			t.Fatal(err)
@@ -1587,7 +1610,7 @@ func TestRC7DomainProjection(t *testing.T) {
 			}
 		}
 	}
-	if len(ops) != 25 {
+	if len(ops) != 47 {
 		t.Fatalf("verified %d operations", len(ops))
 	}
 	for _, qualified := range []bool{true, false} {
@@ -1597,6 +1620,30 @@ func TestRC7DomainProjection(t *testing.T) {
 		}
 		for _, tc := range []struct{ path, argv, want string }{
 			{"memory/recall", "recall notes/path", `{"key":{"id":"notes/path"}}`},
+			{"issue/metadata/compare-and-set", "metadata compare-and-set --issue bd-aaa --key mode --value true", `{"issue":{"id":"bd-aaa"},"key":"mode","value":true}`},
+			// force has a service default, no extern.cli default. Omission
+			// must stay distinct from either explicit value.
+			{"issue/close", "close bd-aaa --reason done", `{"closeReason":"done","issue":{"id":"bd-aaa"}}`},
+			{"issue/close", "close bd-aaa --reason done --force=false", `{"closeReason":"done","force":false,"issue":{"id":"bd-aaa"}}`},
+			{"issue/close", "close bd-aaa --force=true", `{"force":true,"issue":{"id":"bd-aaa"}}`},
+			{"issue/reopen", "reopen bd-aaa --reason check", `{"issue":{"id":"bd-aaa"},"reason":"check"}`},
+			{"issue/stats", "stats", `{}`},
+			{"issue/context", "context --assignee amy", `{"assignee":"amy"}`},
+			{"issue/reclaim", "reclaim", `{}`},
+			{"issue/reclaim", `reclaim --where [{"kind":"is-type","type":{"type":"Task"}}]`, `{"where":[{"kind":"is-type","type":{"type":"Task"}}]}`},
+			{"issue/claim", "claim bd-aaa", `{"issue":{"id":"bd-aaa"}}`},
+			{"issue/claim-next", "claim-next --type Task", `{"type":"Task"}`},
+			{"issue/unclaim", "unclaim bd-aaa --if-assignee amy", `{"ifAssignee":"amy","issue":{"id":"bd-aaa"}}`},
+			{"issue/heartbeat", "heartbeat bd-aaa", `{"issue":{"id":"bd-aaa"}}`},
+			{"issue/defer", "defer bd-aaa 2035-01-01T00:00:00Z", `{"issue":{"id":"bd-aaa"},"until":"2035-01-01T00:00:00Z"}`},
+			{"annotation/comment", "comment bd-aaa hello", `{"body":"hello","target":{"id":"bd-aaa"}}`},
+			{"annotation/label/add", `label add --refs bd-aaa,bd-bbb --refs bd-ccc --labels red,blue --labels "pool:1,pool:2",green`, `{"labels":["red","blue","pool:1,pool:2","green"],"refs":[{"id":"bd-aaa"},{"id":"bd-bbb"},{"id":"bd-ccc"}]}`},
+			{"annotation/label/remove", `label remove bd-aaa pool:1,pool:2 [brackets]`, `{"labels":["pool:1,pool:2","[brackets]"],"refs":[{"id":"bd-aaa"}]}`},
+			{"annotation/comments", "comments bd-aaa", `{"ref":{"id":"bd-aaa"}}`},
+			{"issue/ready", "ready --type Task --assignee pat --limit 2", `{"assignee":"pat","limit":2,"type":"Task"}`},
+			{"issue/ready-count", "ready-count --type Issue", `{"type":"Issue"}`},
+			{"issue/blocked", "blocked --limit 3", `{"limit":3}`},
+			{"issue/listBlockingDependencies", "blocking-annotations --issue bd-aaa", `{"issue":{"id":"bd-aaa"}}`},
 			{"issue/dep/add", "dep add bd-aaa bd-bbb", `{"source":{"id":"bd-aaa"},"target":{"id":"bd-bbb"}}`},
 		} {
 			calls := 0
@@ -1607,7 +1654,7 @@ func TestRC7DomainProjection(t *testing.T) {
 					got[a.Name] = a.Value
 				}
 				b, err := json.Marshal(got)
-				if err != nil || route != tc.path || string(b) != tc.want || safe != (tc.path == "memory/recall") {
+				if err != nil || route != tc.path || string(b) != tc.want || safe != (tc.path != "annotation/label/add" && tc.path != "annotation/label/remove" && tc.path != "annotation/comment" && tc.path != "issue/dep/add" && tc.path != "issue/metadata/compare-and-set" && tc.path != "issue/close" && tc.path != "issue/reopen" && tc.path != "issue/claim" && tc.path != "issue/claim-next" && tc.path != "issue/unclaim" && tc.path != "issue/heartbeat" && tc.path != "issue/defer" && tc.path != "issue/reclaim") {
 					t.Fatalf("%s %s safe=%t: %v", route, b, safe, err)
 				}
 				return &wire.CallResult{Kind: "success", Outcome: json.RawMessage(`{"value":{}}`)}, nil
@@ -1617,11 +1664,33 @@ func TestRC7DomainProjection(t *testing.T) {
 			}
 			argv := strings.Fields(tc.argv)
 			if qualified {
+				if tc.path == "issue/listBlockingDependencies" {
+					argv[0] = "listBlockingDependencies"
+				}
 				argv = append([]string{strings.Split(tc.path, "/")[0]}, argv...)
 			}
 			tree.SetArgs(append(argv, "--json"))
 			if err := tree.Execute(); err != nil || calls != 1 {
 				t.Fatalf("%v calls=%d err=%v", argv, calls, err)
+			}
+		}
+		for _, bad := range []string{`"unclosed`, `one,t"wo`, "a,b\nc,d", "\nsecond", ""} {
+			calls := 0
+			tree, err := buildLiveTree(rows, func(string, []wire.CallArgument, bool) (*wire.CallResult, error) {
+				calls++
+				return nil, fmt.Errorf("unexpected call")
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			argv := []string{"label", "add", "--refs", "bd-aaa", "--labels", "first", "--labels", bad}
+			if qualified {
+				argv = append([]string{"annotation"}, argv...)
+			}
+			tree.SetArgs(argv)
+			tree.SilenceUsage = true
+			if err = tree.Execute(); err == nil || !strings.Contains(err.Error(), "CSV") || calls != 0 {
+				t.Fatalf("bad CSV %q: %v, calls=%d", bad, err, calls)
 			}
 		}
 		ids := map[string]bool{}
@@ -1634,7 +1703,7 @@ func TestRC7DomainProjection(t *testing.T) {
 				t.Fatal("missing positional hint")
 			}
 		}
-		if len(ids) != 25 || !ids["sys/packages/issue/dep/count"] || !ids["sys/packages/memory/recall"] {
+		if len(ids) != len(ops) || !ids["sys/packages/issue/close"] || !ids["sys/packages/issue/reopen"] || !ids["sys/packages/issue/metadata/compare-and-set"] || !ids["sys/packages/issue/dep/count"] || !ids["sys/packages/memory/recall"] {
 			t.Fatalf("incomplete projection %v", ids)
 		}
 	}
@@ -1935,6 +2004,225 @@ func TestOSSNativeInput(t *testing.T) {
 	for status, want := range map[string]int{syncStatusConflict: ExitSyncConflict, syncStatusRetriesExhausted: ExitSyncRetriesExhausted, syncStatusDirtyStuck: ExitSyncDirtyStuck} {
 		if got, ok := syncStatusExit(status).(*exitError); !ok || got.Code != want {
 			t.Errorf("sync %s exit %v", status, got)
+		}
+	}
+}
+
+func TestRC7LabelPrefixRoute(t *testing.T) {
+	op := liveMember{rc7Verified: true, route: "annotation/label/removeByPrefix"}
+	op.Metadata.Extern.CLI.Binding = op.route
+	invoke := func(m liveMember, argv ...string) ([]wire.CallArgument, error) {
+		cmd := &cobra.Command{}
+		for _, key := range []string{"prefix", "refs", "labels"} {
+			cmd.Flags().Var(&liveFlag{}, key, "")
+		}
+		if err := cmd.ParseFlags(argv); err != nil {
+			return nil, err
+		}
+		return labelPrefixInputs(cmd, cmd.Flags().Args(), []liveMember{m})
+	}
+	args, err := invoke(op, "demo-a", "demo-b", "--prefix", "pool:")
+	if err != nil || len(args) != 2 || args[0].Name != "refs" || args[1].Name != "prefix" || args[1].Value != "pool:" || !reflect.DeepEqual(args[0].Value, []wire.Ref{{ID: "demo-a"}, {ID: "demo-b"}}) {
+		t.Fatal(args, err)
+	}
+	for _, argv := range [][]string{{"--prefix", "p"}, {"a", "--prefix", ""}, {"a", "--prefix", "p", "--labels", "label"}, {"a", "--prefix", "p", "--refs", "b"}, {"a", "--prefix", "p", "--prefix", "p"}, {"a@r1", "--prefix", "p"}, {"//west/a", "--prefix", "p"}} {
+		if _, err := invoke(op, argv...); err == nil {
+			t.Fatalf("accepted %v", argv)
+		}
+	}
+	for _, bad := range []string{"unverified", "binding", "safe"} {
+		m := op
+		switch bad {
+		case "unverified":
+			m.rc7Verified = false
+		case "binding":
+			m.Metadata.Extern.CLI.Binding = "other"
+		case "safe":
+			m.Safe = true
+		}
+		if _, err := invoke(m, "demo-a", "--prefix", "pool:"); err == nil {
+			t.Fatal(bad)
+		}
+	}
+}
+
+func TestRC7NativeInstalledMember(t *testing.T) {
+	files, _, err := httpapi.RC7Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := files.Open("memory.members.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var members []json.RawMessage
+	if err := json.NewDecoder(f).Decode(&members); err != nil {
+		t.Fatal(err)
+	}
+	verify := httpapi.VerifiedRC7Operation
+	id, err := installedMemberID(members, "memory", "remember", verify)
+	if err != nil || id != "sys/packages/memory/remember" {
+		t.Fatal(id, err)
+	}
+	var selected json.RawMessage
+	for _, m := range members {
+		var row struct{ ID wire.Ref }
+		if err := json.Unmarshal(m, &row); err != nil {
+			t.Fatal(err)
+		}
+		if row.ID.ID == id {
+			selected = m
+		}
+	}
+	var altered map[string]any
+	if err := json.Unmarshal(selected, &altered); err != nil {
+		t.Fatal(err)
+	}
+	altered["authority"] = "urn:untrusted"
+	forged, err := json.Marshal(altered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, rows := range map[string][]json.RawMessage{"absent": {}, "duplicate": {selected, selected}, "wrong authority": {forged}, "conflict": {selected, forged}} {
+		if _, err := installedMemberID(rows, "memory", "remember", verify); err == nil {
+			t.Errorf("accepted %s", name)
+		}
+	}
+	if _, err := installedMemberID(members, "issue", "remember", verify); err == nil {
+		t.Fatal("accepted wrong package")
+	}
+}
+
+func TestRC7SingleNativePrefix(t *testing.T) {
+	for _, tc := range []struct {
+		args  []string
+		last  string
+		valid bool
+	}{
+		{[]string{"--prefix", "pool:"}, "pool:", true},
+		{[]string{"--prefix="}, "", false},
+		{[]string{"--prefix", "pool:", "--prefix", "pool:"}, "pool:", false},
+		{[]string{"--prefix=pool:", "--prefix", "pool-"}, "pool-", false},
+		{[]string{"--prefix=", "--prefix=pool-"}, "pool-", false},
+	} {
+		cmd := &cobra.Command{Use: "remove"}
+		cmd.Flags().Var(&labelPrefixValue{}, "prefix", "")
+		if err := cmd.ParseFlags(tc.args); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := cmd.Flags().GetString("prefix"); err != nil || got != tc.last {
+			t.Fatalf("legacy %q: %q %v", tc.args, got, err)
+		}
+		if err := checkInstalledLabelPrefix(cmd); (err == nil) != tc.valid {
+			t.Errorf("%q: %v", tc.args, err)
+		}
+	}
+}
+
+func TestRC7GuardedUndefer(t *testing.T) {
+	const row = `{"id":{"id":"a","rev":"opaque"},"type":"Task","authority":"urn:issue","body":{"status":"deferred"}}`
+	for _, bad := range []string{strings.Replace(row, `"a"`, `"b"`, 1), strings.Replace(row, "Task", "Policy", 1), strings.Replace(row, "urn:issue", "urn:foreign", 1), strings.Replace(row, `"rev"`, `"scope":"elsewhere","rev"`, 1)} {
+		if _, err := undeferPatch("a", "urn:issue", json.RawMessage(bad)); err == nil {
+			t.Fatal(bad)
+		}
+	}
+	for _, c := range []struct{ body, op string }{
+		{`"status":"deferred"`, "replace"},
+		{`"status":"in_progress","deferUntil":"2031-01-01T00:00:00Z"`, "remove"},
+		{`"status":"open"`, ""},
+	} {
+		raw := strings.Replace(row, `"status":"deferred"`, c.body, 1)
+		args, err := undeferPatch("a", "urn:issue", json.RawMessage(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.op == "" {
+			if len(args) != 0 {
+				t.Fatal(args)
+			}
+			continue
+		}
+		if len(args) != 4 || args[3].Name != "ifRevision" || args[3].Value != "opaque" {
+			t.Fatal(args)
+		}
+		guards := args[2].Value.([]map[string]any)
+		if len(guards) != 3 || guards[2]["match"] != "exact" || !reflect.DeepEqual(guards[2]["type"], map[string]string{"type": "Task", "authority": "urn:issue"}) || (guards[1]["kind"] == "missing") != (c.op == "replace") {
+			t.Fatal(guards)
+		}
+		ops := args[1].Value.(map[string]any)["operations"].([]map[string]any)
+		if len(ops) != 1 || ops[0]["op"] != c.op {
+			t.Fatal(ops)
+		}
+	}
+}
+
+func TestLiveStructuredArrayFlags(t *testing.T) {
+	const first = `{"field":["id","id"],"direction":"asc"}`
+	const second = `{"field":["body","title"],"direction":"desc"}`
+	for _, tc := range []struct {
+		name       string
+		structured bool
+		raw, want  []string
+	}{
+		{"repeat sort", true, []string{first, second}, []string{first, second}},
+		{"refs and csv", true, []string{"a,b", `{"id":"c","rev":"r"}`}, []string{"a", "b", `{"id":"c","rev":"r"}`}},
+		{"literal labels", false, []string{`{a,b},c`, `"one,two"`}, []string{"{a", "b}", "c", "one,two"}},
+		{"quoted CSV object", true, []string{`"{""id"":""a""}",b`}, []string{`{"id":"a"}`, "b"}},
+	} {
+		got, err := liveArrayFlags(tc.raw, tc.structured)
+		if err != nil || !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s got %q, %v", tc.name, got, err)
+		}
+	}
+	for _, bad := range []string{`{"field":["id"]`, first + "\n" + second, first + ",junk"} {
+		if _, err := liveArrayFlags([]string{first, bad}, true); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}
+
+func TestRC7PeerReadTransport(t *testing.T) {
+	const authority = "urn:bdp:rc7:252b7e2251de2712cfe189cb801e6b092603dea1d71975ed746530e86be70aa9:core"
+	for _, name := range []string{"list", "show"} {
+		id := "sys/packages/core/" + name
+		raw := json.RawMessage(`{"id":{"id":"` + id + `","rev":"r"},"body":{"packageAuthority":"` + authority + `","memberName":"` + name + `","limitsFor":"0.2.3","limits":{"maxLimit":50}}}`)
+		var verify httpapi.RC7Verifier = func(string, json.RawMessage) bool { return false }
+		if _, err := snapshotCoreBinding(raw, &verify); err == nil {
+			t.Fatal("peer authority bypassed descriptor verification", name)
+		}
+		verify = func(address string, got json.RawMessage) bool { return id == address && string(raw) == string(got) }
+		op, err := snapshotCoreBinding(raw, &verify)
+		if err != nil || op == nil {
+			t.Fatal(name, err)
+		}
+		read, err := boundCoreRead(raw, op)
+		if err != nil || read == nil || read.Name != name || read.Path != id {
+			t.Fatal(name, read, err)
+		}
+		if name == "list" && read.Limits.check([]wire.CallArgument{arg("limit", 51)}) == nil {
+			t.Fatal("lost peer limit")
+		}
+	}
+}
+
+func TestRC7AnnotationWriterChoice(t *testing.T) {
+	old := json.RawMessage(`{"id":{"id":"sys/packages/issue/comment"},"body":{"memberName":"addComment"}}`)
+	now := json.RawMessage(`{"id":{"id":"sys/packages/annotation/comment"},"body":{"memberName":"addComment"}}`)
+	for _, c := range []struct {
+		rows  []json.RawMessage
+		trust bool
+		want  string
+	}{
+		{[]json.RawMessage{old}, true, "sys/packages/issue/comment"},
+		{[]json.RawMessage{now}, true, "sys/packages/annotation/comment"},
+		{[]json.RawMessage{old, now}, true, ""},
+		{[]json.RawMessage{old}, false, ""},
+		{[]json.RawMessage{now}, false, ""},
+	} {
+		got, err := installedMemberID(c.rows, "annotation", "addComment", func(string, json.RawMessage) bool { return c.trust })
+		if got != c.want || (err != nil) != (c.want == "") {
+			t.Fatal(got, err)
 		}
 	}
 }

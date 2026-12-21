@@ -250,6 +250,11 @@ func (ws *bdpWorkspace) recallMemory(ctx context.Context, key string) (value str
 	if err := memoryID(key); err != nil {
 		return "", false, bdpLocalError("%v", err)
 	}
+	if ws.installed {
+		var view memoryView
+		gone, err := ws.installedCall(ctx, "memory", "recall", []wire.CallArgument{arg("key", wire.Ref{ID: key})}, &view, allowMissingInReply)
+		return view.Body, err == nil && !gone, err
+	}
 	c, err := ws.pick(ctx, "memory", "recall", "get")
 	if err != nil {
 		return "", false, err
@@ -289,6 +294,19 @@ func bdpRemember(ctx context.Context, insight string) (handled bool, err error) 
 	}
 	if memoryForceFlag {
 		fmt.Fprintln(os.Stderr, "Note: --force has no effect on a BDP service: bd does not check the memories.budget-chars budget there.")
+	}
+	if ws.installed {
+		args := []wire.CallArgument{arg("title", memoryTitle(insight)), arg("key", wire.Ref{ID: key}), arg("body", insight)}
+		var v memoryView
+		if _, err := ws.installedCall(ctx, "memory", "remember", args, &v, rejectMissing); err != nil {
+			return true, err
+		}
+		return true, ws.print(func() error {
+			if v.Body != insight {
+				return bdpLocalError("stored memory does not match requested content")
+			}
+			return printRememberResult("Remembered", key, v.Body, nil)
+		})
 	}
 	c, err := ws.pick(ctx, "memory", "remember", "put")
 	if err != nil {
@@ -387,6 +405,51 @@ func bdpForget(ctx context.Context, key string) (handled bool, err error) {
 	if err := memoryID(key); err != nil {
 		return true, bdpLocalError("%v", err)
 	}
+	if ws.installed {
+		id, descriptor, err := ws.resolveInstalled(ctx, "memory", "forget")
+		if err != nil {
+			return true, err
+		}
+		// Only inspect a descriptor verified against an installed manifest.
+		// Choose the argument and response contract before sending any write.
+		var desc struct {
+			Body struct {
+				Signature struct{ Parameters []struct{ Name string } }
+			}
+		}
+		if json.Unmarshal(descriptor, &desc) != nil || len(desc.Body.Signature.Parameters) == 0 {
+			return true, ws.refuse("missing Memory forget signature")
+		}
+		var rev string
+		var receipt struct {
+			Affected                []wire.Ref
+			DryRun, CascadeRequired *bool
+		}
+		var out any
+		param := desc.Body.Signature.Parameters[0].Name
+		switch param {
+		case "key":
+			out = &rev
+		case "target":
+			out = &receipt
+		default:
+			return true, ws.refuse("unsupported Memory forget signature")
+		}
+		gone, err := ws.sendInstalled(ctx, id, "memory/forget", []wire.CallArgument{arg(param, wire.Ref{ID: key})}, out, allowMissingInReply)
+		if err != nil {
+			return true, err
+		}
+		if gone {
+			return true, ws.print(func() error { return printForgetNotFound(key) })
+		}
+		if param == "target" && (receipt.DryRun == nil || *receipt.DryRun || receipt.CascadeRequired == nil || *receipt.CascadeRequired || len(receipt.Affected) != 1 || receipt.Affected[0].ID != key) {
+			return true, bdpLocalError("invalid Memory retirement receipt")
+		}
+		if param == "key" && rev == "" {
+			return true, bdpLocalError("missing tombstone revision")
+		}
+		return true, ws.print(func() error { return printForgetResult(key, "", nil) })
+	}
 	c, err := ws.pick(ctx, "memory", "forget", "delete")
 	if err != nil {
 		return true, err
@@ -462,6 +525,12 @@ func bdpComments(ctx context.Context, issueID string, localTime bool) (handled b
 	if ws == nil {
 		return err != nil, err
 	}
+	if ws.installed {
+		if localTime {
+			return true, ws.refuse("the installed timeline does not apply local time conversion")
+		}
+		return true, ws.annotationCall(ctx, "listComments", "ref", []string{issueID})
+	}
 	where, err := ws.annotationFilter(ctx, bdproute.TypeComment, issueID)
 	if err != nil {
 		return true, err
@@ -491,6 +560,13 @@ func bdpCommentAdd(ctx context.Context, command, issueID, author, text string, p
 	ws, err := openBDPWorkspace(command)
 	if ws == nil {
 		return err != nil, err
+	}
+	if ws.installed {
+		args := []wire.CallArgument{arg("body", text)}
+		if author != "" {
+			args = append(args, arg("author", author))
+		}
+		return true, ws.annotationCall(ctx, "addComment", "target", []string{issueID}, args...)
 	}
 	if author != "" {
 		return true, ws.refuse("--author names who wrote the comment, and a BDP service decides who the caller is")
@@ -543,6 +619,13 @@ func bdpLabelEdit(ctx context.Context, command string, issueIDs, labels []string
 	if ws == nil {
 		return err != nil, err
 	}
+	if ws.installed {
+		name := "addLabels"
+		if operation == labelOperationRemoved {
+			name = "removeLabels"
+		}
+		return true, ws.annotationCall(ctx, name, "refs", issueIDs, arg("labels", labels))
+	}
 	if len(issueIDs) != 1 || len(labels) != 1 {
 		return true, ws.labelEditMany(ctx, issueIDs, labels, operation)
 	}
@@ -591,8 +674,61 @@ func bdpLabelEdit(ctx context.Context, command string, issueIDs, labels []string
 	return true, ws.print(func() error { return reportLabelEdit([]labelEditOutcome{outcome}, operation, jsonOutput) })
 }
 
+func (list *coreRead) labelArgs(target string) ([]wire.CallArgument, error) {
+	if target == "" || list == nil || list.Limits == nil || list.Limits.annotationAuthority == "" {
+		return nil, fmt.Errorf("label list requires a target and verified Annotation and Core list bindings")
+	}
+	where := []bdproute.Condition{
+		{"kind": "is-type", "type": map[string]string{"authority": list.Limits.annotationAuthority, "type": "Label"}, "match": "exact"},
+		{"kind": "compare", "field": []string{"body", "target", "id"}, "op": "eq", "value": target},
+	}
+	args := []wire.CallArgument{arg("where", where)}
+	return args, list.Limits.check(args)
+}
+
+func labelApplicationNames(data json.RawMessage, authority, target string) ([]string, error) {
+	var rows []struct {
+		ID              wire.Ref
+		Authority, Type string
+		Body            struct {
+			Target struct{ ID, Scope, Rev string }
+			Name   string
+		}
+	}
+	if json.Unmarshal(data, &rows) != nil || rows == nil {
+		return nil, fmt.Errorf("expected an array of Label applications")
+	}
+	names := make([]string, 0, len(rows))
+	seen := map[string]bool{}
+	for _, row := range rows {
+		r := row.Body.Target
+		if row.ID.ID == "" || row.Type != "Label" || row.Authority != authority || r.ID != target || r.Scope != "" || r.Rev != "" || row.Body.Name == "" || seen[row.Body.Name] {
+			return nil, fmt.Errorf("invalid or duplicate Label application")
+		}
+		seen[row.Body.Name] = true
+		names = append(names, row.Body.Name)
+	}
+	return names, nil
+}
+
 // labelNames lists the labels on target ("" for every label), by name.
 func (ws *bdpWorkspace) labelNames(ctx context.Context, target string) ([]string, error) {
+	if ws.installed && target != "" {
+		list := ws.rec.reads["list"]
+		args, err := list.labelArgs(target)
+		if err != nil {
+			return nil, ws.refuse(err.Error())
+		}
+		res, err := ws.conn.CallUnkeyed(ctx, list.Path, args, "")
+		if _, err = ws.consumeCall("core/list", res, err, nil, rejectMissing); err != nil {
+			return nil, err
+		}
+		names, err := labelApplicationNames(ws.answer, list.Limits.annotationAuthority, target)
+		if err != nil {
+			return nil, bdpLocalError("%v", err)
+		}
+		return names, nil
+	}
 	where, err := ws.annotationFilter(ctx, bdproute.TypeLabel, target)
 	if err != nil {
 		return nil, err
@@ -671,14 +807,15 @@ func bdpLabelRefused(command, reason string) (handled bool, err error) {
 	return true, ws.refuse(reason)
 }
 
-// bdpTag is bd tag ID LABEL: the same put as bd label add, reported the
-// way bd tag reports it. The native JSON is the whole issue, which would
-// be a second request; under --json bd prints nothing, as natively when
-// the issue cannot be read back.
+// The verified Annotation profile returns real label application receipts.
+// Only legacy services use a keyed primitive put.
 func bdpTag(ctx context.Context, issueID, label string) (handled bool, err error) {
 	ws, err := openBDPWorkspace("tag")
 	if ws == nil {
 		return err != nil, err
+	}
+	if ws.installed {
+		return true, ws.annotationCall(ctx, "addLabels", "refs", []string{issueID}, arg("labels", []string{label}))
 	}
 	id, err := bdproute.LabelID(issueID, label)
 	if err != nil {
@@ -721,7 +858,7 @@ func bdpVersions(ctx context.Context, issueID string) (handled bool, err error) 
 		ws.refresh(ctx)
 	}
 	if !ws.profile.Offers("revisions") {
-		return true, HandleErrorRespectJSON("the BDP service at %s keeps no revisions, so it has no versions to list.", ws.serverURL)
+		return true, HandleErrorRespectJSON("the BDP service at %s does not advertise revision history.", ws.serverURL)
 	}
 	missing, ordered := false, false
 	revisions, err := ws.readPages(ctx, "revisions",
@@ -816,4 +953,42 @@ func bdpPing(ctx context.Context) (handled bool, err error) {
 	}
 	fmt.Fprintf(os.Stdout, "%s bd ping: ok (%dms)\n", ui.RenderPass("✓"), totalMs)
 	return true, nil
+}
+
+// The local label printer needs change flags and the comment printer needs
+// numeric IDs. Neither can be inferred from application or Comment reps.
+func (ws *bdpWorkspace) annotationCall(ctx context.Context, member, param string, ids []string, args ...wire.CallArgument) error {
+	if len(ids) == 0 || (param != "refs" && len(ids) != 1) {
+		return ws.refuse("invalid number of targets")
+	}
+	refs := make([]wire.Ref, 0, len(ids))
+	for _, id := range ids {
+		ref, err := wire.ParseRef(id)
+		if err != nil || ref.ID == "" || ref.Pinned() || strings.HasPrefix(id, "//") {
+			return ws.refuse("expected an unpinned local target")
+		}
+		refs = append(refs, ref)
+	}
+	if param == "refs" {
+		args = append(args, arg(param, refs))
+	} else {
+		args = append(args, arg(param, refs[0]))
+	}
+	return ws.printInstalled(ctx, "annotation", member, args)
+}
+
+func (ws *bdpWorkspace) printInstalled(ctx context.Context, pkg, member string, args []wire.CallArgument) error {
+	var value json.RawMessage
+	if _, err := ws.installedCall(ctx, pkg, member, args, &value, rejectMissing); err != nil {
+		return err
+	}
+	if len(value) == 0 || string(value) == "null" {
+		return bdpLocalError("missing %s result", member)
+	}
+	return ws.print(func() error {
+		if jsonOutput {
+			return outputJSON(value)
+		}
+		return bdpPrint(os.Stdout, "text", value, false)
+	})
 }

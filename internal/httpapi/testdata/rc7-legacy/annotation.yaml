@@ -1,0 +1,36 @@
+package: annotation
+version: 0.1.0
+authority: urn:bdp:rc7:6b84a27572ff8e7b789f86023a1f13ecad05568dd2afef451c19c7985ccd5740:annotation
+imports:
+  model:
+    authority: urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model
+    version: 0.2.3
+  core:
+    authority: urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:core
+    version: 0.2.3
+beadTypes:
+  Annotation:
+    refines: model.Bead
+    properties:
+      target:
+        type: ref<core.Resource>
+    abstract: true
+  Comment:
+    refines: Annotation
+    properties:
+      body:
+        type: string
+      author:
+        type: string
+        access: computed
+      inReplyTo:
+        type: ref<Comment>
+        optional: true
+    body: body
+  Label:
+    refines: Annotation
+    properties:
+      name:
+        type: string
+    title: name
+operations: {}

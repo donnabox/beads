@@ -1678,3 +1678,80 @@ func (t *doltTransaction) GenericRoot(ctx context.Context) (string, string, erro
 func (t *doltTransaction) GenericDependencies(ctx context.Context, ids []string) (map[string][]*types.Dependency, error) {
 	return issueops.GetDependencyRecordsForIssuesInTx(ctx, t.regularTx, ids)
 }
+
+// GenericIssueRows hydrates durable Issue identities already selected in
+// this transaction. The shared bulk reader includes labels on each row.
+func (t *doltTransaction) GenericIssueRows(ctx context.Context, ids []string) ([]*types.Issue, map[string]int, error) {
+	if !storage.IsGenericScan(ctx) {
+		return nil, nil, errors.New("generic scan required")
+	}
+	rows, err := issueops.GetIssuesByIDsInTx(ctx, t.regularTx, ids, map[string]struct{}{})
+	if err != nil {
+		return nil, nil, err
+	}
+	counts, err := issueops.GetCommentCountsInTx(ctx, t.regularTx, ids)
+	return rows, counts, err
+}
+
+// GenericClaim and its companions run only inside the dedicated BDP
+// workspace transaction. Native issueops owns CAS, events and lease rows.
+func (t *doltTransaction) GenericClaim(ctx context.Context, id, actor string) error {
+	if !storage.IsGenericWrite(ctx, id) {
+		return storage.ErrNotClaimable
+	}
+	result, err := issueops.ClaimIssueInTx(ctx, t.regularTx, id, actor)
+	if err != nil {
+		return err
+	}
+	if result.IsWisp {
+		return storage.ErrNotClaimable
+	}
+	t.dirty.MarkDirty("issues")
+	t.dirty.MarkDirty("events")
+	return nil
+}
+func (t *doltTransaction) GenericRelease(ctx context.Context, id, actor string) error {
+	if !storage.IsGenericWrite(ctx, id) {
+		return storage.ErrNotOwner
+	}
+	if err := issueops.UnclaimIssueInTx(ctx, t.regularTx, id, actor, false); err != nil {
+		return err
+	}
+	t.dirty.MarkDirty("issues")
+	t.dirty.MarkDirty("events")
+	return nil
+}
+func (t *doltTransaction) GenericHeartbeat(ctx context.Context, id, actor string) error {
+	if !storage.IsGenericWrite(ctx, id) {
+		return storage.ErrNotOwner
+	}
+	return issueops.HeartbeatIssueInTx(ctx, t.regularTx, id, actor)
+}
+
+// GenericReclaim restricts native recovery to the selected owner. In
+// particular an empty selection must never turn into a global sweep.
+func (t *doltTransaction) GenericReclaim(ctx context.Context, id, actor string, cutoff time.Time) (bool, error) {
+	if !storage.IsGenericWrite(ctx, id) {
+		return false, storage.ErrNotOwner
+	}
+	// An unconfigured node cannot establish that a named lease is local.
+	if issueops.NodeID(ctx) == "" {
+		row, e := t.GetIssue(ctx, id)
+		if e != nil {
+			return false, e
+		}
+		if row == nil || row.LeaseGrantedNode != "" {
+			return false, nil
+		}
+	}
+	rows, err := issueops.ReclaimExpiredLeasesInTx(ctx, t.regularTx, cutoff, types.ReclaimFilter{IDs: []string{id}}, actor)
+	if err != nil || len(rows) == 0 {
+		return false, err
+	}
+	if len(rows) != 1 || rows[0].ID != id {
+		return false, storage.ErrNotOwner
+	}
+	t.dirty.MarkDirty("issues")
+	t.dirty.MarkDirty("events")
+	return true, nil
+}

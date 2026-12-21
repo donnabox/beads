@@ -2,6 +2,7 @@ package main
 
 import (
 	_ "embed"
+	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -251,7 +252,7 @@ func reflectedHelp(top *cobra.Command, inherited func(*cobra.Command, []string))
 		} else {
 			fmt.Fprintln(out, "Commands projected from the local BDP catalog snapshot. Use bd reflected --help for the connected service.")
 		}
-		fmt.Fprintf(out, "\nUsage:\n  bd %s <command> [flags]\n", top.Name())
+		fmt.Fprintf(out, "\nUsage:\n  %s <command> [flags]\n", top.CommandPath())
 		rows := reflectedInventory(top)
 		if top.Annotations["bd:live"] == "true" {
 			for i := range rows {
@@ -274,7 +275,10 @@ func reflectedHelp(top *cobra.Command, inherited func(*cobra.Command, []string))
 				}
 			}
 		}
-		fmt.Fprintln(out, "\nUse bd reflected <command> --help for flags. Global flags include --json and --readonly.")
+		fmt.Fprintf(out, "\nUse %s <command> --help for flags.\n", top.CommandPath())
+		if top.Annotations["bd:live"] == "true" {
+			fmt.Fprint(out, "\nGlobal Flags:\n", top.Flags().FlagUsages())
+		}
 	}
 }
 
@@ -294,6 +298,10 @@ type liveParamHints struct {
 
 type liveMode struct{ Of, Flag string }
 type liveMember struct {
+	rc7Verified bool
+	restore     bool
+	checkWrite  func() error
+	graphInline bool
 	read        *coreRead
 	conn        *httpclient.Conn
 	mode        liveMode
@@ -325,6 +333,10 @@ func liveOperationTree(qualified bool) (*cobra.Command, error) {
 	if !ok {
 		return nil, fmt.Errorf("connect a workspace with bd connect --protocol bdp first")
 	}
+	return operationTreeFor(t, qualified, false)
+}
+
+func operationTreeFor(t httpclient.Target, qualified, issueOnly bool) (*cobra.Command, error) {
 	conn, err := httpclient.Dial(t, httpclient.DialOptions{UserAgent: "bd/" + Version + " " + httpclient.WireUserAgentSuffix})
 	if err != nil {
 		return nil, err
@@ -342,6 +354,26 @@ func liveOperationTree(qualified bool) (*cobra.Command, error) {
 	if err != nil {
 		return nil, err
 	}
+	if issueOnly {
+		if !split {
+			return nil, fmt.Errorf("installed Issue requires operation discovery")
+		}
+		verify, err := projectionVerifier()
+		if err != nil {
+			return nil, err
+		}
+		var trusted []json.RawMessage
+		for _, row := range rows {
+			var m struct{ ID wire.Ref }
+			if json.Unmarshal(row, &m) == nil && strings.HasPrefix(m.ID.ID, wire.PackagesPath+"issue/") && verify(m.ID.ID, row) {
+				trusted = append(trusted, row)
+			}
+		}
+		if len(trusted) == 0 {
+			return nil, fmt.Errorf("no verified Issue installation")
+		}
+		rows = trusted
+	}
 	var members []liveMember
 	if !split || len(rows) > 0 {
 		members, err = operationDeclarations(rows, qualified)
@@ -350,7 +382,21 @@ func liveOperationTree(qualified bool) (*cobra.Command, error) {
 		}
 	}
 	targets := map[string]string{}
+	checkWrite := func() error {
+		if t.ExpectProjectID == "" {
+			if !t.V0NotOffered {
+				return fmt.Errorf("writes require a verified project")
+			}
+			_, err := conn.Discover(rootCtx)
+			return err
+		}
+		if !t.V0NotOffered && currentActor() == "" {
+			return fmt.Errorf("writes require an actor (set BEADS_ACTOR)")
+		}
+		return nil
+	}
 	for i := range members {
+		members[i].checkWrite = checkWrite
 		if id := members[i].installedID; id != "" {
 			targets[members[i].route] = id
 		}
@@ -359,20 +405,10 @@ func liveOperationTree(qualified bool) (*cobra.Command, error) {
 	tree, err := buildLiveTree(members, func(member string, args []wire.CallArgument, safe bool) (*wire.CallResult, error) {
 		actor := ""
 		if !safe {
-			if t.ExpectProjectID == "" && !t.V0NotOffered {
-				return nil, fmt.Errorf("writes require a verified project")
-			}
-			if t.ExpectProjectID == "" {
-				// Pure BDP scopes have no Beads project identity. Verify the
-				// connected service before writing, as bd connect does.
-				if _, err := conn.Discover(rootCtx); err != nil {
-					return nil, err
-				}
+			if err := checkWrite(); err != nil {
+				return nil, err
 			}
 			actor = currentActor()
-			if actor == "" && !t.V0NotOffered {
-				return nil, fmt.Errorf("writes require an actor (set BEADS_ACTOR)")
-			}
 		}
 		call := conn.CallAs
 		if split {
@@ -397,7 +433,7 @@ func liveOperationTree(qualified bool) (*cobra.Command, error) {
 		tree.Use = "package"
 		tree.Annotations[cobra.CommandDisplayNameAnnotation] = "bd package"
 	}
-	if err == nil && split {
+	if err == nil && split && !issueOnly {
 		parent := tree
 		if qualified {
 			parent = asbuiltChild(tree, "core", "")
@@ -467,6 +503,68 @@ func runDiscovery(cmd *cobra.Command, kind string, conn *httpclient.Conn, operat
 
 var liveName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_-]*$`)
 
+// The verified Annotation prefix mode consumes every operand as a target.
+// It must never fall back to exact removal after a refused dispatch.
+func labelPrefixInputs(cmd *cobra.Command, argv []string, members []liveMember) ([]wire.CallArgument, error) {
+	available := false
+	for _, op := range members {
+		if op.rc7Verified && op.route == "annotation/label/removeByPrefix" && op.Metadata.Extern.CLI.Binding == op.route && !op.Safe {
+			available = true
+			break
+		}
+	}
+	if !available {
+		return nil, fmt.Errorf("label remove --prefix requires the installed prefix operation")
+	}
+	f, ok := cmd.Flags().Lookup("prefix").Value.(*liveFlag)
+	if !ok || len(f.values) != 1 || f.values[0] == "" || len(argv) == 0 || cmd.Flags().Changed("labels") || cmd.Flags().Changed("refs") {
+		return nil, fmt.Errorf("supply one nonempty --prefix with target IDs only")
+	}
+	refs := make([]wire.Ref, 0, len(argv))
+	for _, word := range argv {
+		ref, err := wire.ParseRef(word)
+		if err != nil || ref.ID == "" || ref.Pinned() || strings.HasPrefix(word, "//") {
+			return nil, fmt.Errorf("label remove --prefix requires local unpinned target IDs")
+		}
+		refs = append(refs, ref)
+	}
+	return []wire.CallArgument{arg("refs", refs), arg("prefix", f.values[0])}, nil
+}
+
+// Core export is an intrinsic JSONL transfer. Do not turn an incomplete
+// stream into a successful value or dispatch a Call on transport failure.
+func projectedExport(cmd *cobra.Command, conn *httpclient.Conn, args []wire.CallArgument, format string) error {
+	if conn == nil {
+		return fmt.Errorf("core/export requires a GET transport")
+	}
+	if cmd.Flags().Changed("json") || (cmd.Flags().Changed("output-mode") && format != "raw") {
+		return fmt.Errorf("core/export requires raw JSONL output")
+	}
+	params := wire.ExportParams{}
+	for _, arg := range args {
+		history, ok := arg.Value.(bool)
+		if arg.Name != "history" || !ok || params.History != nil {
+			return fmt.Errorf("expected one boolean history choice")
+		}
+		params.History = &history
+	}
+	result, err := conn.ExportStream(cmd.Context(), params)
+	if err != nil {
+		return bdpLocalError("export: %v", err)
+	}
+	if result.Problem != nil {
+		return bdpReportProblem(cmd.ErrOrStderr(), format, "export", "connected service", result.Status, result.Problem)
+	}
+	defer func() { _ = result.Lines.Close() }()
+	if result.Cursor != "" {
+		return bdpLocalError("core/export requires a complete backup in one response")
+	}
+	if _, err := io.Copy(cmd.OutOrStdout(), result.Lines); err != nil {
+		return bdpLocalError("export: %v", err)
+	}
+	return nil
+}
+
 func buildLiveTree(members []liveMember, invoke liveInvoke) (*cobra.Command, error) {
 	top := asbuiltGroup("reflected", "bd")
 	top.CompletionOptions.DisableDefaultCmd = true
@@ -501,7 +599,6 @@ func buildLiveTree(members []liveMember, invoke liveInvoke) (*cobra.Command, err
 			}
 			leaf = asbuiltChild(leaf, part, "")
 			if index < len(parts)-2 && !seen[strings.Join(parts[:index+2], "/")] {
-				leaf.RunE = nil
 				leaf.Short = "Commands under " + strings.Join(parts[1:index+2], " ")
 			}
 		}
@@ -521,7 +618,8 @@ func buildLiveTree(members []liveMember, invoke liveInvoke) (*cobra.Command, err
 			continue
 		}
 		if c.Status == "group" {
-			leaf.RunE = nil
+			// Keep asbuiltGroup’s NoArgs and help handler. Cobra skips
+			// argument validation on a command with no run handler.
 			continue
 		}
 		if c.Binding == "" {
@@ -538,6 +636,10 @@ func buildLiveTree(members []liveMember, invoke liveInvoke) (*cobra.Command, err
 			route = m.MemberName
 		}
 		leaf.Long = leaf.Short + "\n\nBDP member: " + route
+		var transfer projectedBackup
+		if m.restore {
+			transfer.flags(leaf)
+		}
 		bind, err := liveParameters(leaf, m)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", m.MemberName, err)
@@ -562,7 +664,21 @@ func buildLiveTree(members []liveMember, invoke liveInvoke) (*cobra.Command, err
 			default:
 				return fmt.Errorf("unknown output mode %q", format)
 			}
-			args, err := bind(argv)
+			if m.restore {
+				if len(argv) != 0 {
+					return fmt.Errorf("use --records FILE or --records -")
+				}
+				return transfer.run(cmd, m, format)
+			}
+			invokeRoute := route
+			var args []wire.CallArgument
+			var err error
+			if m.rc7Verified && route == "annotation/label/remove" && cmd.Flags().Changed("prefix") {
+				invokeRoute = "annotation/label/removeByPrefix"
+				args, err = labelPrefixInputs(cmd, argv, members)
+			} else {
+				args, err = bind(argv)
+			}
 			if err != nil {
 				return err
 			}
@@ -570,6 +686,9 @@ func buildLiveTree(members []liveMember, invoke liveInvoke) (*cobra.Command, err
 				args = append([]wire.CallArgument{arg("scope", nil)}, args...)
 			}
 			if m.read != nil {
+				if m.read.Name == "export" {
+					return projectedExport(cmd, m.conn, args, format)
+				}
 				if m.read.Name == "show" {
 					ref, sel, err := coreShowTarget(args)
 					if err != nil {
@@ -584,7 +703,7 @@ func buildLiveTree(members []liveMember, invoke liveInvoke) (*cobra.Command, err
 					return err
 				}
 			}
-			res, err := invoke(route, args, m.Safe)
+			res, err := invoke(invokeRoute, args, m.Safe)
 			if err != nil {
 				return err
 			}
@@ -828,6 +947,31 @@ func liveFile(leaf *cobra.Command, path string, stdin bool) ([]byte, error) {
 	return data, err
 }
 
+// Each scalar array flag is a single CSV record. Do not split positionals,
+// file contents, stdin IDs or service defaults. Reject a second record
+// rather than silently discarding part of a mutation.
+func liveArrayFlags(values []string, structured bool) ([]string, error) {
+	var parts []string
+	for _, raw := range values {
+		// A single typed JSON object is one element. Preserve nested commas,
+		// escaped quotes and repeated objects. Scalar names still use CSV.
+		if structured && strings.HasPrefix(strings.TrimSpace(raw), "{") {
+			if !json.Valid([]byte(raw)) {
+				return nil, fmt.Errorf("invalid JSON object")
+			}
+			parts = append(parts, raw)
+			continue
+		}
+		r := csv.NewReader(strings.NewReader(raw))
+		fields, err := r.Read()
+		if err != nil || r.InputOffset() != int64(len(raw)) || strings.HasPrefix(raw, "\n") || strings.HasPrefix(raw, "\r\n") {
+			return nil, fmt.Errorf("expected one CSV record per flag")
+		}
+		parts = append(parts, fields...)
+	}
+	return parts, nil
+}
+
 func liveParameters(leaf *cobra.Command, m liveMember) (func([]string) ([]wire.CallArgument, error), error) {
 	type input struct {
 		param reflectedParam
@@ -967,6 +1111,17 @@ func liveParameters(leaf *cobra.Command, m liveMember) (func([]string) ([]wire.C
 		args := []wire.CallArgument{}
 		for _, in := range inputs {
 			values := in.flag.values
+			// Preserve the established JSON spelling for structured inputs
+			// (e.g. reclaim --where). A bracketed label is still a name.
+			structured := in.kind == "" || in.kind == "object" || in.kind == "array" || in.kind == "ref"
+			jsonArray := in.array && structured && len(values) == 1 && strings.HasPrefix(strings.TrimSpace(values[0]), "[")
+			if in.array && len(values) > 0 && !jsonArray {
+				fields, err := liveArrayFlags(values, structured)
+				if err != nil {
+					return nil, fmt.Errorf("--%s: %w", in.name, err)
+				}
+				values = fields
+			}
 			if in.pos >= 0 && in.pos < len(argv) {
 				if len(values) > 0 {
 					return nil, fmt.Errorf("duplicate argument %s", in.name)
@@ -1000,6 +1155,12 @@ func liveParameters(leaf *cobra.Command, m liveMember) (func([]string) ([]wire.C
 				}
 				values = []string{string(data)}
 			}
+			if m.rc7Verified && !m.graphInline && m.route == "stdlib/graph" && len(values) > 0 {
+				switch in.param.Name {
+				case "select", "rootSelect", "neighborSelect":
+					return nil, fmt.Errorf("installed Stdlib graph does not support selectors")
+				}
+			}
 			if len(values) == 0 && len(hint.Default) > 0 {
 				args = append(args, arg(in.param.Name, hint.Default))
 				continue
@@ -1014,7 +1175,7 @@ func liveParameters(leaf *cobra.Command, m liveMember) (func([]string) ([]wire.C
 				return nil, fmt.Errorf("duplicate --%s", in.name)
 			}
 			var val any
-			if in.array && len(values) == 1 && strings.HasPrefix(strings.TrimSpace(values[0]), "[") {
+			if jsonArray || (in.array && in.file != nil && len(in.file.values) > 0 && len(values) == 1 && strings.HasPrefix(strings.TrimSpace(values[0]), "[")) {
 				if !json.Valid([]byte(values[0])) {
 					return nil, fmt.Errorf("invalid JSON array for --%s", in.name)
 				}
@@ -1073,6 +1234,52 @@ func projectionVerifier() (httpapi.RC7Verifier, error) {
 	return httpapi.NewRC7Verifier(root.FS(), pin)
 }
 
+// snapshotCoreBinding checks the full installed member against the operator's
+// pinned catalog. The address alone never identifies a Core operation.
+func snapshotCoreBinding(raw json.RawMessage, verify *httpapi.RC7Verifier) (*bdpcatalog.Operation, error) {
+	var m struct {
+		ID   struct{ ID string }
+		Body struct{ PackageAuthority, MemberName string }
+	}
+	if json.Unmarshal(raw, &m) != nil {
+		return nil, nil
+	}
+	// The previous versioned peer exposes the same Core reads. Only
+	// recognize these candidates for full verification below. In particular
+	// show must never be sent as a Call.
+	const peerCore = "urn:bdp:rc7:252b7e2251de2712cfe189cb801e6b092603dea1d71975ed746530e86be70aa9:core"
+	peerRead := m.Body.PackageAuthority == peerCore && (m.Body.MemberName == "show" || m.Body.MemberName == "list")
+	if m.Body.PackageAuthority != bdpcatalog.SnapshotCoreURI && !peerRead {
+		return nil, nil
+	}
+	if *verify == nil {
+		v, err := projectionVerifier()
+		if err != nil {
+			return nil, err
+		}
+		*verify = v
+	}
+	if !(*verify)(m.ID.ID, raw) {
+		return nil, fmt.Errorf("unverified RC7 Core member %q", m.ID.ID)
+	}
+	if m.Body.MemberName == "import" {
+		return &bdpcatalog.Operation{Name: "import", Path: "core/import", InstalledID: m.ID.ID, Authority: m.Body.PackageAuthority, Member: raw}, nil
+	}
+	if m.Body.MemberName == "export" {
+		// The pinned verifier above checks both the complete signature and installed address.
+		return &bdpcatalog.Operation{Name: "export", Path: "core/export", InstalledID: m.ID.ID, Safe: true, Idempotent: true, Authority: m.Body.PackageAuthority, Member: raw}, nil
+	}
+	cat, err := bdpcatalog.SnapshotCore()
+	if err != nil {
+		return nil, err
+	}
+	op := cat.Op("core/" + m.Body.MemberName)
+	if op == nil || op.InstalledID != m.ID.ID {
+		return nil, fmt.Errorf("invalid RC7 Core installation %q", m.ID.ID)
+	}
+	return op, nil
+}
+
 func operationDeclarations(raw []json.RawMessage, qualified bool) ([]liveMember, error) {
 	var verify httpapi.RC7Verifier
 	var rows []liveMember
@@ -1096,12 +1303,14 @@ func operationDeclarations(raw []json.RawMessage, qualified bool) ([]liveMember,
 			}
 			Body struct {
 				MemberName, About string
+				Limits            struct{ Selector bool }
 				Pure, Safe        bool
 				Signature         struct {
 					Parameters []struct {
 						Name     string
 						Required bool
 						Type     json.RawMessage
+						Default  json.RawMessage
 						Metadata struct {
 							Extern struct{ CLI liveParamHints }
 						}
@@ -1140,8 +1349,15 @@ func operationDeclarations(raw []json.RawMessage, qualified bool) ([]liveMember,
 			continue
 		}
 		route, ok := strings.CutPrefix(bead.ID.ID, wire.PackagesPath)
+		snapshot, err := snapshotCoreBinding(data, &verify)
+		if err != nil {
+			return nil, err
+		}
 		var coreDelete bool
-		if modelOperation(data) {
+		if snapshot != nil {
+			route = snapshot.Path
+			coreDelete = route == "core/delete"
+		} else if modelOperation(data) {
 			id, err := wire.NormalizeCallOp(bead.ID.ID)
 			if err != nil || id != bead.ID.ID {
 				return nil, fmt.Errorf("invalid installed address %q", bead.ID.ID)
@@ -1229,7 +1445,10 @@ func operationDeclarations(raw []json.RawMessage, qualified bool) ([]liveMember,
 		var m liveMember
 		m.route = route
 		m.installedID = bead.ID.ID
-		read, err := installedCoreRead(data)
+		m.rc7Verified = rc7
+		m.restore = snapshot != nil && snapshot.Path == "core/import"
+		m.graphInline = rc7 && route == "stdlib/graph" && bead.Body.Limits.Selector
+		read, err := boundCoreRead(data, snapshot)
 		if err != nil {
 			return nil, err
 		}
@@ -1255,12 +1474,20 @@ func operationDeclarations(raw []json.RawMessage, qualified bool) ([]liveMember,
 			c.Status = "unavailable"
 			c.Implemented = false
 		} else {
+			if m.restore {
+				// The verified intrinsic consumes one backup stream, not Call arguments.
+				ops = append(ops, m)
+				continue
+			}
 			for _, param := range bead.Body.Signature.Parameters {
 				if param.Name == "scope" && liveScopeType(param.Type) {
 					m.localScope = true
 					continue
 				}
 				hint := param.Metadata.Extern.CLI
+				if rc7 && route == "stdlib/graph" {
+					hint.Default = param.Default
+				}
 				// A provider may omit CLI annotations. Core delete still
 				// requires explicit consent to commit in either projection.
 				if coreDelete && param.Name == "dryRun" {
@@ -1268,6 +1495,11 @@ func operationDeclarations(raw []json.RawMessage, qualified bool) ([]liveMember,
 				}
 				m.hints[param.Name] = hint
 				schema, err := liveCoreSchema(param.Type)
+				// The verified unpinned<Memory> record accepts the same
+				// positional ID spelling as other reference parameters.
+				if rc7 && route == "memory/forget" && param.Name == "target" {
+					schema = json.RawMessage(`{"type":"ref"}`)
+				}
 				if err != nil {
 					return nil, fmt.Errorf("%s %s: %w", route, param.Name, err)
 				}
@@ -1417,4 +1649,103 @@ func liveCoreSchema(data json.RawMessage) (json.RawMessage, error) {
 		}
 	}
 	return json.RawMessage(`{}`), nil
+}
+
+// Only an exact pinned Core import descriptor can select this local file
+// binding. Never let provider metadata supply a filename or default to stdin.
+type projectedBackup struct{ records, dry, conflict liveFlag }
+
+func (b *projectedBackup) flags(cmd *cobra.Command) {
+	b.records.label = "file"
+	b.dry.label = "bool"
+	b.conflict.label = "policy"
+	f := cmd.Flags()
+	f.Var(&b.records, "records", "JSONL backup file, or - for stdin (required)")
+	f.Var(&b.dry, "dryRun", "Validate and report without applying")
+	f.Lookup("dryRun").NoOptDefVal = "true"
+	f.Var(&b.conflict, "conflict", "Conflict policy (fail, skip or replace)")
+}
+
+func (b *projectedBackup) options() (wire.ImportOptions, error) {
+	var opts wire.ImportOptions
+	if len(b.records.values) != 1 || b.records.values[0] == "" {
+		return opts, fmt.Errorf("supply exactly one --records file or -")
+	}
+	if len(b.dry.values) > 1 || len(b.conflict.values) > 1 {
+		return opts, fmt.Errorf("duplicate import control")
+	}
+	if len(b.dry.values) == 1 {
+		v := b.dry.values[0]
+		if v != "true" && v != "false" {
+			return opts, fmt.Errorf("expected --dryRun=true or false")
+		}
+		opts.DryRun = v == "true"
+		opts.ExplicitDryRun = true
+	}
+	if len(b.conflict.values) == 1 {
+		switch v := b.conflict.values[0]; v {
+		case "fail", "skip", "replace":
+			opts.Conflict = v
+		default:
+			return opts, fmt.Errorf("expected --conflict fail, skip or replace")
+		}
+	}
+	return opts, nil
+}
+
+func (b *projectedBackup) run(cmd *cobra.Command, m liveMember, format string) error {
+	opts, err := b.options()
+	if err != nil {
+		return err
+	}
+	if m.conn == nil || m.checkWrite == nil {
+		return fmt.Errorf("core/import requires a verified POST transport")
+	}
+	in := cmd.InOrStdin()
+	if path := b.records.values[0]; path != "-" {
+		file, e := os.Open(path) // #nosec G304 -- explicit local --records path
+		if e != nil {
+			return e
+		}
+		defer func() { _ = file.Close() }()
+		in = file
+	}
+	data, err := io.ReadAll(in)
+	if err != nil {
+		return bdpLocalError("import: %v", err)
+	}
+	backup, err := httpapi.ParseRC7Backup(data)
+	if err != nil {
+		return bdpLocalError("import: %v", err)
+	}
+	if err := m.checkWrite(); err != nil {
+		return err
+	}
+	res, err := m.conn.Import(cmd.Context(), data, opts)
+	if err != nil {
+		return bdpLocalError("import: %v", err)
+	}
+	if res.Problem != nil {
+		return bdpReportProblem(cmd.ErrOrStderr(), format, "import", "connected service", res.Status, res.Problem)
+	}
+	ack, err := decodeImportAck(res.Answer)
+	if err == nil {
+		err = ack.checkBackup(backup)
+	}
+	if err != nil {
+		return bdpLocalError("import: %v", err)
+	}
+	if opts.DryRun && !ack.Complete {
+		return bdpLocalError("import preview reported a committed prefix")
+	}
+	if err := json.NewEncoder(cmd.OutOrStdout()).Encode(res.Answer); err != nil {
+		return err
+	}
+	if !ack.Complete {
+		return bdpLocalError("partial import: reconcile accepted records before retrying")
+	}
+	if len(ack.Tallies.Conflicts) > 0 && !(opts.Conflict == "skip" && res.Status == 200) {
+		return &exitError{Code: bdpExitClientError}
+	}
+	return nil
 }

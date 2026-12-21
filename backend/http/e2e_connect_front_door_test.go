@@ -41,11 +41,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/steveyegge/beads/internal/httpapi/bdpcatalog"
+	"github.com/steveyegge/beads/internal/httpapi/bdpcatalog/proposed"
 	"github.com/steveyegge/beads/internal/storage"
 	"github.com/steveyegge/beads/internal/storage/embeddeddolt"
 	"github.com/steveyegge/beads/internal/types"
 	"github.com/steveyegge/beads/issueops"
 )
+
+func init() { bdpcatalog.RegisterProposedFixture(proposed.Files) }
 
 func TestE2E_ConnectFrontDoorMatrixPart1(t *testing.T) { testConnectFrontDoorMatrix(t, 1) }
 func TestE2E_ConnectFrontDoorMatrixPart2(t *testing.T) { testConnectFrontDoorMatrix(t, 2) }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strings"
 
 	"github.com/steveyegge/beads/internal/storage"
 	"github.com/steveyegge/beads/internal/types"
@@ -88,7 +89,10 @@ func (r *Registry) Read(ctx context.Context, tx Tx, public string) (Bead, error)
 
 // Create requires serialized name allocation in a single-writer workspace.
 func (r *Registry) Create(ctx context.Context, tx Tx, id, actor string, b Bead) error {
-	row, err := r.Encode(id, b)
+	return r.createOrdered(ctx, tx, id, actor, b, 0)
+}
+func (r *Registry) createOrdered(ctx context.Context, tx Tx, id, actor string, b Bead, ordinal uint64) error {
+	row, err := r.encodeOrdered(id, b, ordinal)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidValue, err)
 	}
@@ -155,8 +159,40 @@ func (r *Registry) updateResolved(ctx context.Context, tx Tx, id string, current
 
 // Ignore object order and whitespace but never compare via rounded floats.
 func equal(a, b Bead) bool {
+	return equalJSONValues(a, b, false)
+}
+
+// Dolt's JSON column can return 1 for 1.0, including in nested metadata.
+// Only tolerate redundant fractional zeroes when verifying a stored write.
+// Never round through float64 or change comparison policy for CAS or guards.
+func storedIssueEqual(got, want Bead) bool {
+	gm, wm := got.Metadata, want.Metadata
+	got.Metadata, want.Metadata = nil, nil
+	return equal(got, want) && equalJSONValues(Bead{Metadata: gm}, Bead{Metadata: wm}, true)
+}
+
+func stripFractionZeros(value any) any {
+	switch v := value.(type) {
+	case json.Number:
+		s := v.String()
+		if strings.Contains(s, ".") && !strings.ContainsAny(s, "eE") {
+			return json.Number(strings.TrimSuffix(strings.TrimRight(s, "0"), "."))
+		}
+	case map[string]any:
+		for key, item := range v {
+			v[key] = stripFractionZeros(item)
+		}
+	case []any:
+		for i, item := range v {
+			v[i] = stripFractionZeros(item)
+		}
+	}
+	return value
+}
+
+func equalJSONValues(a, b any, storedMetadata bool) bool {
 	var data [2]any
-	for i, v := range []Bead{a, b} {
+	for i, v := range []any{a, b} {
 		raw, err := json.Marshal(v)
 		if err != nil {
 			return false
@@ -165,6 +201,9 @@ func equal(a, b Bead) bool {
 		d.UseNumber()
 		if d.Decode(&data[i]) != nil {
 			return false
+		}
+		if storedMetadata {
+			data[i] = stripFractionZeros(data[i])
 		}
 	}
 	return reflect.DeepEqual(data[0], data[1])

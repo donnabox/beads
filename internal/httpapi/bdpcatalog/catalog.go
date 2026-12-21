@@ -5,10 +5,12 @@ package bdpcatalog
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
 	"embed"
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"strings"
@@ -17,7 +19,7 @@ import (
 
 // experimentalFiles holds independent, pinned catalog profiles.
 //
-//go:embed experimental/asdesired proposed core reads oss
+//go:embed experimental/asdesired core reads oss
 var experimentalFiles embed.FS
 
 const experimentalDir = "experimental/asdesired"
@@ -153,14 +155,23 @@ var Reflected = sync.OnceValues(func() (*Catalog, error) {
 	return &view, nil
 })
 
-// Proposed is generated exclusively from the source recorded in the BDP pin.
-var Proposed = sync.OnceValues(func() (*Catalog, error) {
-	sub, err := fs.Sub(experimentalFiles, "proposed")
-	if err != nil {
-		return nil, err
+// Only compatibility test binaries link the archived catalog. No production
+// flag, filesystem path or connected server can provide its contents.
+var proposedFixture func() (*Catalog, error)
+
+// RegisterProposedFixture is called only at initialization by the test harness.
+func RegisterProposedFixture(files embed.FS) {
+	proposedFixture = sync.OnceValues(func() (*Catalog, error) {
+		return loadCatalog(files, "proposed", "urn:beads:proposed:")
+	})
+}
+
+func Proposed() (*Catalog, error) {
+	if proposedFixture == nil {
+		return nil, fmt.Errorf("BD_EXPERIMENTAL_PROPOSED is retired. Unset it and use the installed BDP packages")
 	}
-	return loadCatalog(sub, "proposed", "urn:beads:proposed:")
-})
+	return proposedFixture()
+}
 
 // The isolated Core fixture has a pinned identity independent of the local
 // installation path and the commit that generated the members.
@@ -224,6 +235,82 @@ var GenericCore = sync.OnceValues(func() (*Catalog, error) {
 		}
 	}
 	return c, nil
+})
+
+// SnapshotCore binds the five generic operations to the reviewed RC7
+// authorities. Keep the other installations immutable even in the same process.
+const (
+	SnapshotModelURI = "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model"
+	SnapshotCoreURI  = "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:core"
+)
+
+var SnapshotCore = sync.OnceValues(func() (*Catalog, error) {
+	base, err := GenericCore()
+	if err != nil {
+		return nil, err
+	}
+	c := *base
+	c.ops = make(map[string]*Operation, len(base.ops))
+	for path, original := range base.ops {
+		op := *original
+		var rep map[string]any
+		if err := json.Unmarshal(original.Member, &rep); err != nil {
+			return nil, err
+		}
+		body, ok := rep["body"].(map[string]any)
+		if !ok || body["memberName"] != op.Name {
+			return nil, fmt.Errorf("invalid Core descriptor %s", path)
+		}
+		rep["authority"] = SnapshotModelURI
+		body["packageAuthority"] = SnapshotCoreURI
+		op.Authority = SnapshotCoreURI
+		// In the RC7 Model the signature determines transport formats.
+		// Remove the old wire fields before hashing this private copy.
+		delete(body, "responseFormat")
+		delete(body, "requestFormat")
+		if path == "core/list" {
+			if err := ReflectProjectedSequence(body, "core.list.success"); err != nil {
+				return nil, err
+			}
+		}
+		// The RC7 declaration adds ifAbsent after upsert. Both are optional
+		// booleans. Extend only the isolated copy, including its binder,
+		// before deriving the descriptor revision.
+		if path == "core/update" {
+			signature, _ := body["signature"].(map[string]any)
+			params, _ := signature["parameters"].([]any)
+			if len(params) == 0 || len(params) != len(op.Params) || op.Param("upsert") == nil || op.Param("ifAbsent") != nil {
+				return nil, fmt.Errorf("unexpected RC7 update signature")
+			}
+			last, _ := params[len(params)-1].(map[string]any)
+			if last["name"] != "upsert" || last["required"] != false {
+				return nil, fmt.Errorf("unexpected Core upsert parameter")
+			}
+			signature["parameters"] = append(params, map[string]any{"name": "ifAbsent", "required": false, "type": last["type"]})
+			guard := *op.Param("upsert")
+			guard.Name = "ifAbsent"
+			guard.Metadata = nil
+			guard.About = ""
+			op.Params = append(op.Params[:len(op.Params):len(op.Params)], &guard)
+			op.byName = maps.Clone(op.byName)
+			op.byName[guard.Name] = &guard
+		}
+		// The installed descriptor revision identifies its own content, not the
+		// revision of the old ResourceRef authority.
+		rep["id"] = map[string]string{"id": op.InstalledID}
+		raw, err := json.Marshal(rep)
+		if err != nil {
+			return nil, err
+		}
+		op.Revision = fmt.Sprintf("%x", sha256.Sum256(raw))
+		rep["id"] = map[string]string{"id": op.InstalledID, "rev": op.Revision}
+		op.Member, err = json.Marshal(rep)
+		if err != nil {
+			return nil, err
+		}
+		c.ops[path] = &op
+	}
+	return &c, nil
 })
 
 func bindTypeAuthority(value any) error {
@@ -543,4 +630,42 @@ func DependencyKind(typ string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// ReflectProjectedSequence upgrades the two pinned RC7 finite resource reads
+// without changing their materialized array validators. It runs only on trusted
+// installation inputs, never on a descriptor supplied by a peer.
+func ReflectProjectedSequence(body map[string]any, slot string) error {
+	signature, _ := body["signature"].(map[string]any)
+	success, _ := signature["success"].(map[string]any)
+	inline, _ := success["jsonSchema"].(map[string]any)
+	text, _ := inline["text"].(string)
+	var schema struct {
+		Ref  string                     `json:"$ref"`
+		Defs map[string]json.RawMessage `json:"$defs"`
+	}
+	if success["kind"] != "json-type" || inline["kind"] != "inline" || json.Unmarshal([]byte(text), &schema) != nil || schema.Ref != "#/$defs/"+slot {
+		return fmt.Errorf("invalid RC7 result slot %s", slot)
+	}
+	var array struct {
+		Type  string
+		Items struct {
+			Ref string `json:"$ref"`
+		}
+	}
+	const item = "core.ProjectedResource"
+	if json.Unmarshal(schema.Defs[slot], &array) != nil || array.Type != "array" || array.Items.Ref != "#/$defs/"+item || schema.Defs[item] == nil {
+		return fmt.Errorf("expected projected resource sequence in %s", slot)
+	}
+	schema.Ref = array.Items.Ref
+	delete(schema.Defs, slot)
+	// The older Core array bundle includes this unused compatibility alias.
+	delete(schema.Defs, "model.ResourceRef")
+	raw, err := json.Marshal(schema)
+	if err != nil {
+		return err
+	}
+	inline["text"] = string(raw)
+	signature["success"] = map[string]any{"kind": "sequence", "element": success}
+	return nil
 }

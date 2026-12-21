@@ -1,12 +1,12 @@
 package: stdlib
 version: 0.2.3
-authority: urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:stdlib
+authority: urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:stdlib
 imports:
   model:
-    authority: urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model
+    authority: urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model
     version: 0.2.3
   core:
-    authority: urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:core
+    authority: urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:core
     version: 0.2.3
 $metadata:
   extern.cli:
@@ -14,6 +14,24 @@ $metadata:
 beadSchemas:
   QueryLimits:
     properties:
+      filterFields:
+        type: array
+        items:
+          type: core.FieldPath
+        optional: true
+        $metadata:
+          jsonschema:
+            uniqueItems: true
+        uniqueItems: true
+      sortFields:
+        type: array
+        items:
+          type: core.FieldPath
+        optional: true
+        $metadata:
+          jsonschema:
+            uniqueItems: true
+        uniqueItems: true
       conditions:
         type: array
         items:
@@ -55,6 +73,15 @@ beadSchemas:
     - const: regex
   SearchLimits:
     properties:
+      filterFields:
+        type: array
+        items:
+          type: core.FieldPath
+        optional: true
+        $metadata:
+          jsonschema:
+            uniqueItems: true
+        uniqueItems: true
       conditions:
         type: array
         items:
@@ -104,11 +131,34 @@ beadSchemas:
           jsonschema:
             minimum: 1
         minimum: 1
+      maxNodes:
+        type: model.integer
+        optional: true
+        $metadata:
+          jsonschema:
+            minimum: 0
+        minimum: 0
+      maxEdges:
+        type: model.integer
+        optional: true
+        $metadata:
+          jsonschema:
+            minimum: 0
+        minimum: 0
       selector:
         type: bool
         optional: true
   CountLimits:
     properties:
+      filterFields:
+        type: array
+        items:
+          type: core.FieldPath
+        optional: true
+        $metadata:
+          jsonschema:
+            uniqueItems: true
+        uniqueItems: true
       conditions:
         type: array
         items:
@@ -231,6 +281,11 @@ beadSchemas:
         type: model.integer
         $metadata:
           description: The fewest hops from any root at which it was found.
+      representation:
+        type: core.ProjectedResource
+        optional: true
+        $metadata:
+          description: The selected representation of this node.
   GraphEdge:
     properties:
       pointer:
@@ -266,6 +321,23 @@ beadSchemas:
         type: array
         items:
           type: GraphEdge
+  CountGroup:
+    properties:
+      key:
+        anyOf:
+        - type: string
+        - type: number
+        - type: bool
+        - type: 'null'
+        $metadata:
+          description: The visible scalar, or null for both missing and null.
+      count:
+        type: model.integer
+        $metadata:
+          description: The number of matching resources in this bucket.
+          jsonschema:
+            minimum: 1
+        minimum: 1
 operations:
   query:
     parameters:
@@ -285,6 +357,8 @@ operations:
         optional: true
         $metadata:
           description: Projects each resource.
+          extern.cli:
+            flag: select
       limit:
         type: model.integer
         optional: true
@@ -407,6 +481,16 @@ operations:
           description: Expands each node's resource inline.
           extern.cli:
             flag: select
+      rootSelect:
+        type: core.selector
+        optional: true
+        $metadata:
+          description: Override select for roots.
+      neighborSelect:
+        type: core.selector
+        optional: true
+        $metadata:
+          description: Override select for all non-root nodes.
     success:
       type: Subgraph
     safe: true
@@ -442,3 +526,29 @@ operations:
     returns:
       $metadata:
         description: The count.
+  groupCount:
+    parameters:
+      by:
+        type: core.FieldPath
+        $metadata:
+          description: The field to group by, starting at the envelope.
+          jsonschema:
+            minItems: 1
+        minItems: 1
+      where:
+        type: QueryExpr
+        optional: true
+        $metadata:
+          description: Restrict matches before grouping.
+    success:
+      type: array
+      items:
+        type: CountGroup
+    safe: true
+    idempotent: true
+    limits:
+      type: CountLimits
+    about: Count visible matches for each distinct field value.
+    returns:
+      $metadata:
+        description: One bucket per distinct key.

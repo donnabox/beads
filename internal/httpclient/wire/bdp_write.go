@@ -193,7 +193,7 @@ func (c *Client) bdpWrite(ctx context.Context, op, method, path string, query ur
 const BDPImportPath = "-/import"
 
 // ImportOptions are Core's ImportStrategy members that travel as query
-// parameters (core.lumen#import). A false field is not sent.
+// parameters (core.lumen#import). Legacy callers omit false values.
 type ImportOptions struct {
 	// Dedup skips a record already present instead of faulting.
 	Dedup bool
@@ -201,6 +201,9 @@ type ImportOptions struct {
 	AllowStale bool
 	// DryRun validates and reports, and writes nothing.
 	DryRun bool
+	// ExplicitDryRun preserves an explicit false on the Core projection.
+	ExplicitDryRun bool
+	Conflict       string
 }
 
 // Import sends stream, the JSON lines of an export (a begin record, one
@@ -216,6 +219,12 @@ func (c *Client) Import(ctx context.Context, stream []byte, o ImportOptions) (*W
 	}
 	if o.DryRun {
 		q.Set("dryRun", "true")
+	}
+	if o.ExplicitDryRun && !o.DryRun {
+		q.Set("dryRun", "false")
+	}
+	if o.Conflict != "" {
+		q.Set("conflict", o.Conflict)
 	}
 	h := http.Header{"Content-Type": {"application/jsonl"}}
 	res, err := c.bdpWrite(ctx, "import", http.MethodPost, BDPImportPath, q, h, stream)

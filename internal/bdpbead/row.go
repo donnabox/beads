@@ -27,8 +27,9 @@ type Bead struct {
 }
 
 type envelope struct {
-	ID string `json:"id"`
-	V  int    `json:"v"`
+	CommentOrder uint64 `json:"commentOrder,omitempty"`
+	ID           string `json:"id"`
+	V            int    `json:"v"`
 	TypeRef
 	TitleState string `json:"titleState"`
 	BodyState  string `json:"bodyState"`
@@ -54,12 +55,17 @@ func slot(f Field, props Object, filler string, title bool) (string, string, err
 	if err := json.Unmarshal(raw, &text); err != nil {
 		return "", "", fmt.Errorf("expected string for %s: %w", f.Name, err)
 	}
-	if title && types.ValidateIssueTitle(text) != nil {
+	// The v1 metadata codec placed titles above 500 bytes in overflow.
+	// Keep that representation stable even though native Issue titles
+	// are measured in characters.
+	if title && !fitsV1Title(text) {
 		return filler, "overflow", nil
 	}
 	delete(props, f.Name)
 	return text, "column", nil
 }
+
+func fitsV1Title(text string) bool { return len(text) > 0 && len(text) <= 500 }
 
 func publicPath(name string) bool {
 	root, _, _ := strings.Cut(name, "/")
@@ -72,6 +78,13 @@ func publicPath(name string) bool {
 }
 
 func (r *Registry) Encode(id string, b Bead) (*types.Issue, error) {
+	return r.encodeOrdered(id, b, 0)
+}
+func (r *Registry) encodeOrdered(id string, b Bead, ordinal uint64) (*types.Issue, error) {
+	if ordinal != 0 && (b.Type != "Comment" || b.Authority != r.prefixes["annotation"]) {
+		return nil, ErrInvalidValue
+	}
+
 	c, ok := r.types[b.TypeRef]
 	if !publicPath(b.ID) || !ok || c.abstract || b.Body == nil || types.ValidateIssueTitle(id) != nil || strings.Contains(id, "/") || strings.TrimSpace(id) != id || !strings.Contains(id, "-") || id == "-" {
 		return nil, fmt.Errorf("invalid bead %q or unavailable concrete type", id)
@@ -81,7 +94,7 @@ func (r *Registry) Encode(id string, b Bead) (*types.Issue, error) {
 	}
 	for _, obj := range []Object{b.Body, b.Metadata} {
 		for k, v := range obj {
-			if !utf8.ValidString(k) || !uniqueJSON(v) {
+			if !utf8.ValidString(k) || !UniqueJSON(v) {
 				return nil, fmt.Errorf("invalid or ambiguous JSON property")
 			}
 		}
@@ -95,7 +108,7 @@ func (r *Registry) Encode(id string, b Bead) (*types.Issue, error) {
 	if err := c.validate(b.Body); err != nil {
 		return nil, err
 	}
-	e := envelope{ID: b.ID, V: 1, TypeRef: b.TypeRef, Properties: maps.Clone(b.Body)}
+	e := envelope{CommentOrder: ordinal, ID: b.ID, V: 1, TypeRef: b.TypeRef, Properties: maps.Clone(b.Body)}
 	row := &types.Issue{ID: id, IssueType: Marker, Priority: 2, Status: types.StatusOpen}
 	var err error
 	row.Title, e.TitleState, err = slot(c.slots[0], e.Properties, id, true)
@@ -125,6 +138,9 @@ func (r *Registry) Decode(row *types.Issue) (Bead, error) {
 	if err != nil || !utf8.ValidString(row.Title) || !utf8.ValidString(row.Description) {
 		return invalid()
 	}
+	if e.CommentOrder != 0 && e.Authority != r.prefixes["annotation"] {
+		return invalid()
+	}
 	c, ok := r.types[e.TypeRef]
 	if !ok || c.abstract {
 		return invalid()
@@ -150,7 +166,7 @@ func (r *Registry) Decode(row *types.Issue) (Bead, error) {
 		}
 		switch state {
 		case "column":
-			if i == 0 && types.ValidateIssueTitle(value) != nil {
+			if i == 0 && !fitsV1Title(value) {
 				return invalid()
 			}
 			text, err := json.Marshal(value)
@@ -169,7 +185,7 @@ func (r *Registry) Decode(row *types.Issue) (Bead, error) {
 			}
 		case "overflow":
 			var text string
-			if i != 0 || string(bytes.TrimSpace(raw)) == "null" || json.Unmarshal(raw, &text) != nil || types.ValidateIssueTitle(text) == nil {
+			if i != 0 || string(bytes.TrimSpace(raw)) == "null" || json.Unmarshal(raw, &text) != nil || fitsV1Title(text) {
 				return invalid()
 			}
 		default:
@@ -204,7 +220,8 @@ func (r *Registry) Markdown(id TypeRef, visible Object) (string, error) {
 		if err := json.Unmarshal(raw, &value); err != nil {
 			return "", err
 		}
-		if !title || value != "" {
+		// A visible title remains in the mapping even when repeated as a heading.
+		if !title {
 			delete(front, f.Name)
 		}
 		return value, nil
@@ -225,21 +242,7 @@ func (r *Registry) Markdown(id TypeRef, visible Object) (string, error) {
 	out.WriteString("---\n" + string(data) + "\n---\n")
 	if title != "" {
 		out.WriteString("# ")
-		newline := false
-		for _, ch := range title {
-			if ch == '\n' || ch == '\r' {
-				if !newline {
-					out.WriteByte(' ')
-				}
-				newline = true
-				continue
-			}
-			newline = false
-			if ch >= '!' && ch <= '/' || ch >= ':' && ch <= '@' || ch >= '[' && ch <= '`' || ch >= '{' && ch <= '~' {
-				out.WriteByte('\\')
-			}
-			out.WriteRune(ch)
-		}
+		out.WriteString(MarkdownInline(title))
 		if body != "" {
 			out.WriteString("\n\n")
 		}
@@ -248,9 +251,9 @@ func (r *Registry) Markdown(id TypeRef, visible Object) (string, error) {
 	return out.String(), nil
 }
 
-// Reject duplicate keys before encoding/json can silently replace an ID,
+// UniqueJSON rejects duplicate keys before encoding/json can silently replace an ID,
 // a user property or a private envelope. UseNumber keeps large integers exact.
-func uniqueJSON(raw []byte) bool {
+func UniqueJSON(raw []byte) bool {
 	if !utf8.Valid(raw) || !json.Valid(raw) {
 		return false
 	}
@@ -291,16 +294,37 @@ func uniqueJSON(raw []byte) bool {
 func privateData(raw []byte) (Object, envelope, error) {
 	var md, fields Object
 	var e envelope
-	if uniqueJSON(raw) && json.Unmarshal(raw, &md) == nil && json.Unmarshal(md[privateKey], &fields) == nil && len(fields) == 7 {
+	if UniqueJSON(raw) && json.Unmarshal(raw, &md) == nil && json.Unmarshal(md[privateKey], &fields) == nil && (len(fields) == 7 || len(fields) == 8 && fields["commentOrder"] != nil) {
 		for _, name := range []string{"id", "type", "authority", "titleState", "bodyState", "properties", "v"} {
 			if fields[name] == nil {
 				return nil, e, fmt.Errorf("missing private field %s", name)
 			}
 		}
-		if json.Unmarshal(md[privateKey], &e) == nil && e.V == 1 && publicPath(e.ID) && e.Properties != nil {
+		if json.Unmarshal(md[privateKey], &e) == nil && (len(fields) == 7 || e.CommentOrder > 0 && e.Type == "Comment") && e.V == 1 && publicPath(e.ID) && e.Properties != nil {
 			delete(md, privateKey)
 			return md, e, nil
 		}
 	}
 	return nil, e, fmt.Errorf("invalid private metadata")
+}
+
+// MarkdownInline escapes plain text for a heading or link label.
+func MarkdownInline(title string) string {
+	var out strings.Builder
+	newline := false
+	for _, ch := range title {
+		if ch == '\n' || ch == '\r' {
+			if !newline {
+				out.WriteByte(' ')
+			}
+			newline = true
+			continue
+		}
+		newline = false
+		if ch >= '!' && ch <= '/' || ch >= ':' && ch <= '@' || ch >= '[' && ch <= '`' || ch >= '{' && ch <= '~' {
+			out.WriteByte('\\')
+		}
+		out.WriteRune(ch)
+	}
+	return out.String()
 }

@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -353,6 +354,22 @@ func (c *Client) doRequest(ctx context.Context, method, path string, requestBody
 	requestURL := path
 	if !strings.HasPrefix(requestURL, "http://") && !strings.HasPrefix(requestURL, "https://") {
 		requestURL = strings.TrimSuffix(c.BaseURL, "/") + path
+	}
+
+	// Fixture mode is deliberately not a general endpoint override. Never
+	// forward configured credentials to a fixture or the sentinel to Notion.
+	const fixtureToken = "notion-fixture-only"
+	if port, enabled := os.LookupEnv("BD_EXPERIMENTAL_OSS_NOTION_FIXTURE_PORT"); enabled || c.Token == fixtureToken {
+		n, err := strconv.ParseUint(port, 10, 16)
+		if !enabled || err != nil || n < 1024 || strconv.FormatUint(n, 10) != port || c.Token != fixtureToken || !strings.HasPrefix(path, "/") {
+			return nil, fmt.Errorf("Notion fixture requires a loopback port (1024–65535), relative path and disposable fixture token")
+		}
+		requestURL = "http://127.0.0.1:" + port + "/v1" + path
+		httpClient = &http.Client{
+			Timeout:       DefaultTimeout,
+			Transport:     &http.Transport{DisableKeepAlives: true},
+			CheckRedirect: func(*http.Request, []*http.Request) error { return fmt.Errorf("Notion fixture redirects disabled") },
+		}
 	}
 
 	// Notion enforces ~3 requests/second per connection and answers 429 with a

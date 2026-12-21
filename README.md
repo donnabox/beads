@@ -90,6 +90,21 @@ that a duration is unsigned and counts back from now (`updated>7d` means
 updated in the last 7 days). Any other input that starts with a dashed date
 (`2025-1-15`, `01-15-2025`, `2025-01-15 10:00 PM`) is rejected.
 
+## Connected BDP services
+
+When a BDP service advertises Core list without issue-type filtering,
+plain `bd list` returns its unfiltered inventory. Explicit filters still
+require service support. A missing pinned revision fails the read without
+retrying against the current version.
+
+On a connected RC7 workspace with the verified Issue package, native
+`bd undefer ID...` takes exact local IDs. Each change checks the observed
+type, status, defer timestamp and available revision in one Core update.
+A timed deferral on an otherwise active issue clears only the timestamp.
+When Annotation is installed, `bd tag ID LABEL` uses the same operation as
+`bd label add` and returns the service's label application receipts.
+The command checks all IDs first. Writes are atomic per issue.
+
 ## 🔗 Hierarchy & Workflow
 
 Beads supports hierarchical IDs for epics:
@@ -232,7 +247,24 @@ Connect tries v0 first and selects BDP if the service offers BDP instead.
 With `bd serve --protocol both`, pass `--protocol bdp` to `bd connect` to
 choose BDP explicitly.
 
-For isolated RC7 generic storage experiments, see the [adapter setup and limitations](internal/bdpbead/README.md). Use a separate workspace for the OSS pilot.
+For isolated RC7 generic storage experiments, see the [adapter setup and limitations](internal/bdpbead/README.md). For the dedicated Issue workflow, see [claiming, deferring and releasing work](internal/bdpbead/issue-cutover.md#connected-cli). Set `BEADS_ACTOR` for claim operations. Use `bd stats` for queue totals and `bd package issue context --assignee NAME` for the projected working set. Bare `bd context` remains local. In this profile `bd reclaim` releases expired local claims and returns the affected Issues. Use a separate workspace for the OSS pilot.
+
+On a BDP-only connection with `BD_EXPERIMENTAL_GENERIC_SNAPSHOT=builtin:rc7`,
+native Memory, label and comment commands require matching installed members.
+For example, `bd remember "Release notes" --key notes` stores the text as
+content, and `bd label add demo-a demo-b red,blue` applies both labels to
+both targets. Use `bd label remove demo-a demo-b --prefix team:` for literal
+prefix removal. Projected array flags accept one CSV record per occurrence.
+For example, `bd package annotation label add --refs demo-a,demo-b --labels red,blue --labels '"one,two"'`
+adds three labels to each target. A positional value containing a comma
+stays one element in the projected CLI. Annotation commands print the service results, including
+public IDs. The server decides whether to allow `comments add --author`.
+In the dedicated Go profile, use `bd comments add demo-a "Reviewed"` and
+`bd comments demo-a`. Comments have separate public IDs and appear in
+append order. An explicit author must match the caller. A label application
+has its own ID. Repeating an add keeps that ID. Preview a rename with
+`bd label rename urgent critical --dry-run`. Use `bd label propagate demo-a urgent`
+for direct children only. Memory forget still needs a compatible provider.
 
 For the disposable Beads OSS pilot, set `BD_EXPERIMENTAL_CORE_WRITES=1`,
 `BD_EXPERIMENTAL_STDLIB_READS=1` and `BD_EXPERIMENTAL_BEADS_OSS=1` on both
@@ -436,6 +468,12 @@ use `bd package stdlib` or `bd reflected` and take a JSON predicate for
 is invalid. Lexical search ranks matches in string values and returns
 references. Native display fetches those resources with GET. Use
 `bd graph demo-one` to traverse issue dependencies through `stdlib/graph`.
+On the reviewed versioned RC7 peer, native graph needs one Issue root and
+reads each node at the returned revision. It checks parent and dependency
+links against those revisions. Use `bd package stdlib graph demo-one` or
+`bd reflected graph demo-one` for the generic graph (one outgoing hop by
+default). That installation disables selectors. Native `--all` requires
+additional query support and is unavailable on this peer.
 The new relationship command family remains outside this profile. Currently,
 grouped counts, inline search expansion and semantic search are unavailable.
 
@@ -484,53 +522,51 @@ When converting BDP backups to native JSONL, bd checks the closing
 record and its count before returning any rows. A truncated stream or
 a record after the closing line fails conversion. BDP imports accept
 both a direct import report and the older acknowledgement with tallies.
+For services advertising the Basis import primitive, `bd import` checks the
+complete backup before upload. Current-state reports preserve `created`,
+`updated` and `unchanged`, including zeroes. A partial commit exits nonzero
+and includes `acceptedThrough` in JSON output. Check the destination before
+retrying. On disposable dedicated stores, start the writable `builtin:rc7` server
+with `BD_EXPERIMENTAL_GENERIC_IMPORT=1` to enable atomic current-state
+import. The restore profile also exposes the complete Core and Stdlib
+binding maps at `sys/packages/core` and `sys/packages/stdlib`. The default
+profile withholds these maps when Core import is unavailable.
+Use `bd import --dry-run snapshot.jsonl --json` before applying
+with `bd import snapshot.jsonl --json`. The default stops on the first
+conflict. When the service advertises Core import, preview the same file with
+`bd package core import --records snapshot.jsonl --dryRun` or
+`bd reflected import --records - --dryRun < snapshot.jsonl`. Omitting
+`--dryRun` applies the import. Use `--conflict skip` to leave conflicting
+records untouched or `--conflict replace` to overwrite supported records.
+A completed skip prints the JSON report, including skipped positions,
+and exits successfully. Restored replies must refer to a comment on the
+same target. Parent comments may follow replies in the file. The service
+requires a matching principal for comment imports. The CLI does not
+supply comment attribution for backups.
+Check the target before retrying an
+interrupted upload.
+History, foreign identities and source provenance are unsupported. Do
+not use this experimental mode for disaster recovery.
+
+With the RC7 Annotation package installed, `bd label list ID --json`
+lists the names of live Label applications for that target using Core list.
+It requires type and comparison filters. It never derives IDs from names.
 
 Run `bd package --help` to browse the connected service's `sys/packages`.
 The path after `package` names the package and operation, including any nested
 segments. Try `bd package issue dep --help` and `bd package stdlib list --json`.
 Unavailable members are listed for discovery and refuse execution locally.
 
-To exercise the pinned BDP `proposed` operations, start the server with
-`BD_EXPERIMENTAL_PROPOSED=1 bd serve --protocol bdp --addr 127.0.0.1:12345`.
-In a separate client workspace, run `bd connect http://127.0.0.1:12345`,
-then `BD_EXPERIMENTAL_PROPOSED=1 bd list --json`. Use the same setting for
-other native commands. Supported commands call the declared operations
-directly. Project identity verification can still use `asbuilt/getContext`.
-An unsupported data operation fails without a local retry. Coverage is
-partial and the experiment is opt-in.
+> **Superseded — `proposed.lumen.md` and its generated catalogs.**
+> Use Core, Stdlib, Issue, Annotation and Memory for current contracts.
+> The byte-locked vendor snapshot and the test fixtures under
+> `internal/httpapi/bdpcatalog/proposed` preserve earlier behavior for comparison.
 
-This build uses the RC6 candidate's named call arguments. Upgrade both
-ends together. A request with no parameters sends `"arguments": {}`.
-The server rejects the old array form and duplicate parameter names before
-dispatch. Calls carry caller provenance in the request body. Every call requires
-an idempotency key. For a proposed package write, retry the same request
-with the same key against the same running server within ten minutes to
-recover the original reply. Use a new key for a new edit. After a restart
-or once the window expires, check the stored state before retrying.
-The legacy `asbuilt` bridge does not provide this protection.
-
-For the live projection, set `BD_EXPERIMENTAL_PROPOSED=1` on both sides
-and try `bd reflected list --limit 10 --json` in the connected workspace.
-Use `bd reflected --help` to see the commands the service advertises and
-`bd package stdlib list --help` to inspect the qualified operation.
-
-The proposed service supports guarded edits such as
-`bd reflected update-issue ID --ifAssignee alex --assignee worker --status in_progress --json`.
-Check each result's `status` before assuming an edit succeeded. A service can
-reject individual updates even when it accepts the request. String choices
-such as `--type human` on `gate create` accept ordinary shell words.
-
-CI runs native and live reflected commands against separate copies of the
-same fixture. It compares the full named request and caller provenance for
-80 remote cases and six variants across 52 operations. Each invocation must
-use a fresh key. The projected CLI must discover the operation, print its
-returned value and produce the expected stored effects. A separate live
-suite checks refusals, label and memory enumeration, and verifies that every
-advertised command binding has a successful live call. The native suite also covers
-18 client-only cases that have no corresponding service call.
-
-For proposed writes, including config changes and memory removal, set
-`BEADS_ACTOR` when your environment does not supply an actor.
+The production binary has retired the `BD_EXPERIMENTAL_PROPOSED=1`
+switch. Unset it before running either the client or the server. Stale
+launch scripts fail before workspace selection. Only the Bazel compatibility
+fixtures include the frozen proposal. Those tests still compare native and
+projected commands against the old contract separately from RC7.
 
 The earlier local projection experiment uses `BD_EXPERIMENTAL_ASDESIRED=1`
 separately. Its tests exercise a different catalog.
@@ -867,3 +903,191 @@ This is useful for:
 * [Documentation site](https://beads.gascity.com/) | [Installing](docs/getting-started/installation.md) | [Sync Concepts](docs/core-concepts/sync-concepts.md) | [Agent Setup](docs/getting-started/ide-setup.md) | [Copilot CLI Setup](docs/integrations/copilot-cli.md) | [Copilot VS Code MCP](docs/integrations/github-copilot.md) | [Articles](ARTICLES.md) | [Sync Branch Mode](docs/reference/protected-branches.md) | [Troubleshooting](docs/reference/troubleshooting.md) | [FAQ](docs/reference/faq.md)
 * Contributing: [CONTRIBUTING.md](CONTRIBUTING.md) (Bazel builds and tests beads: install [Bazelisk](https://github.com/bazelbuild/bazelisk), then `make test`) | [Roadmap](ROADMAP.md) | [Contributor agent instructions](AGENTS.md)
 * [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/gastownhall/beads)
+
+### Local Notion qualification
+
+For disposable workspaces only, start a local fixture on an unprivileged
+port and set `BD_EXPERIMENTAL_OSS_NOTION_FIXTURE_PORT` to that decimal port
+and `NOTION_TOKEN=notion-fixture-only` in the process making Notion requests.
+The client uses HTTP on 127.0.0.1 under /v1, disables redirects and proxies,
+and refuses any other credential in this mode. The dummy token alone also
+fails closed. Existing server authentication and tracker write permissions
+still apply. Use synthetic data only.
+
+### Gate fields in the dedicated RC7 profile
+
+Core create and update accept a Gate body with `awaitType`, `awaitId`,
+`waiters`, `timeout`, `sourceFormula` and `sourceLocation`. For example,
+`"timeout": "PT15M"` represents 15 minutes. Use fixed durations, since
+calendar years and months have no fixed native timeout. An empty waiter list
+is preserved. Use JSON Patch remove to omit it. These edits require the
+dedicated provider. They do not change the ordinary native update flags.
+
+### Export a dedicated RC7 workspace
+
+With the combined Issue, Annotation and Memory profile, use a connected
+client and run `bd export --all --format bdp --output snapshot.jsonl`.
+The installed Core member also supports `bd package core export`,
+`bd reflected export`.
+These commands stream the whole backup as JSONL via GET. Omit `--history`
+or use `--history=false`. A request for history fails on this profile.
+Explicit native `--all=false` keeps the default Issue filter, which this profile
+refuses. Check the exit status before using the file. The service reads all live
+durable resources in one transaction and writes them in public ID order.
+The file includes whole resources and computed fields. Retired records,
+installed descriptors and private storage metadata are excluded.
+
+This profile offers current state only. The service holds the snapshot
+in memory and does not support filters, pagination, history or import.
+Use a fresh output path so an interrupted transfer leaves any earlier
+backup intact.
+
+### Read the installed Annotation and Memory packages
+
+On the writable dedicated RC7 service, GET `/sys/packages/annotation`
+returns the pinned Package. Resolve each name through `body.members`
+and read its local ID. The map is also in Protocol and Core list results.
+Only descriptors appear in the types and operations inventories.
+The read-only profile withholds the map because its write operations
+are unavailable. The writable profile also exposes the complete
+`/sys/packages/memory` map. Issue has incomplete bindings, so its installed
+members remain discoverable individually.
+
+On the new profile, `bd forget KEY` retires that Memory, even if it has
+a successor. Preview with `bd package memory forget KEY --dryRun=true`.
+The default commits without cascade consent. Incoming managed links can
+prevent retirement. This unversioned service rejects revision guards.
+
+### Create only when absent on a dedicated RC7 service
+
+Use Core update with `upsert: true`, `ifAbsent: true`, a local target ID,
+a declared type and a complete initial state. A live ID fails with 412
+without changing the target. An omitted or false `ifAbsent` applies normal
+update semantics to a live resource. Creation accepts replace or merge
+edits, with merge starting from an empty object. JSON Patch needs a live
+resource. Do not combine an absence guard with a revision or predicate
+guard. This unversioned workspace does not provide historical revival.
+
+On a dedicated RC7 service, follow the Annotation package's Model import
+to `/sys/packages/model`. Both read-only and writable services expose its
+five BeadType bindings. Resolve each local ID through the members map.
+This installation is generated from the pinned Model distribution with
+`python3.11 internal/httpapi/generate_rc7_model.py` and PyYAML 6.0.5.
+The compiler bundle stays unchanged. The Core import still lacks a
+complete installed Package.
+
+Dedicated RC7 Issue writes store UTC seconds in native DATETIME columns.
+For fractional instants the adapter also stores the exact timestamp in
+private metadata. Reads verify the native second before restoring precision.
+This applies to dueAt, startedAt, closedAt and deferUntil. Existing rows
+that lost precision in earlier builds cannot recover the discarded fraction.
+
+For JSON Patch, use canonical decimal array indexes such as `/items/1`.
+The path `/items/01` is valid only when `items` is an object with key
+`01`. Use an empty path to replace the entire metadata object.
+
+### Retire an Issue on a dedicated RC7 service
+
+Preview Core delete with `dryRun: true`. A surviving Issue's dependency or
+parent link blocks preview and commit, even with `cascade: true`. Unlink it
+first. Deleting the source removes its outgoing links and keeps their targets.
+Live labels and comments appear in the preview. Committing their retirement
+requires explicit cascade consent. The service checks the full set again
+inside the write transaction.
+
+### Traverse references on a dedicated RC7 service
+
+Use `bd graph demo-aaa --json` for an Issue component. The client requests
+parent and dependency occurrences with their owner bodies in one snapshot.
+A versioned peer that lacks inline selection must supply pinned nodes.
+
+For other types, use `bd package stdlib graph demo-aaa --direction both --depth 2 --json`.
+Each edge identifies its source, declared field path, JSON Pointer into that
+source, and target. The service follows stored references between visible
+local resources. Computed inverses do not create extra occurrences. Use
+`--select '{}'` on the dedicated Go service to include entire reached resources.
+The current implementation scans the visible snapshot for each traversal.
+
+Memory reference, referenced-by and subject lists return complete resources
+including computed fields. An ordinary citation survives retirement of its
+target, which then drops out of live traversal.
+
+### Release a claimed Issue
+
+On a dedicated RC7 service, the current holder can pass `ifAssignee` on
+`issue/unclaim`. A stale value returns HTTP 412 with `precondition-failed`.
+A different actor who supplies the current assignee still receives HTTP 409
+with `not-owner`. Both refusals leave the claim and lease intact.
+
+### Read the dedicated RC7 inventory
+
+The discovery root, capabilities, types and operations default to Markdown.
+Ask for `application/json` to read the descriptor or the inventories in code.
+Types and operations also support `application/jsonl`. Protocol List keeps
+its JSON default. Point reads link back to the mounted discovery root.
+
+When reading an installed workspace bead over HTTP, omitting `Accept`
+selects Markdown. Use `Accept: application/json` for the machine-readable
+representation. An explicit `*/*` also selects JSON. Projection applies
+before rendering, and validators are specific to the returned bytes.
+
+Send installed RC7 Calls with `Content-Type: application/json`. A missing
+or unsupported request media type returns HTTP 415 before dispatch.
+Core list and Stdlib query support JSON, Markdown, JSON Lines and
+server-sent events. Both advertise a finite sequence with a ProjectedResource
+element schema. Their JSON results remain arrays.
+Stdlib count supports JSON and Markdown. JSON is
+the default. Markdown contains only the successful value. For JSON Lines
+and server-sent events, wait for the final Reply before treating the result
+as complete. The separate import endpoint still takes JSON Lines.
+
+Connected native commands use the installed Issue hierarchy. For example,
+`bd query 'type=task'`, `bd count --type task` and `bd search launch` read
+Issues. A projected command can also read Memory and system resources.
+To count only matching resources, use a wire predicate.
+
+```sh
+bd package stdlib count --where '{"kind":"cond","condition":{"kind":"is-type","type":{"type":"issue/Task"}}}' --json
+bd reflected search launch --limit 5 --json
+```
+
+Connected native `bd show` and `bd list` can read visible linked resources
+from the verified Issue and Annotation packages. For linked Issues,
+`--json` retains the original body and adds `issueDetails` with label names
+and counts. Show includes outgoing records. Use `--include-dependents`
+on show for incoming records and `--include-comments` on either command
+for comment bodies. List counts blocks edges even when a blocker is closed.
+Each extra GET uses the same connection. The reads do not share a snapshot.
+Pinned show never joins current records to historical data. Use projected
+Core commands for the original resource without the native details.
+
+Use `bd count --by-status --json` for grouped Issue counts. The installed
+`groupCount` operation takes a nonempty field path and an optional predicate.
+Missing and null share one bucket. A label collection is not a scalar key.
+
+Query orders matches before applying a positive limit. Search ranks lexical
+matches and returns resource references with scores. This profile supports
+substring and glob matching. It refuses regex, relationship traversal via
+a predicate, and inline selectors on query and search. Use graph for traversal.
+
+In the dedicated RC7 workspace, read `sys/capabilities` for service limits.
+Its type is `Capabilities` under the installed Core authority. The workspace
+stores durable resources and exposes intrinsics separately. Read the two
+Core type descriptors at `sys/packages/core/Capabilities` and
+`sys/packages/core/Alias`. Visibility of the Alias definition alone does
+not advertise alias support. Request `text/markdown` on `sys/capabilities`
+for a summary. Intrinsics with no declared options appear as supported.
+
+Core update and delete preconditions in this workspace see the same computed
+fields as a whole resource read. The service checks those fields inside the
+transaction for each edit, deletion preview and committed deletion.
+
+On first connection to a BDP service advertising an operation inventory,
+`bd connect` checks that inventory before calling the legacy
+`asbuilt/getContext` bridge. A service without that entry can be used directly
+through its packages. It cannot confirm a v0 project pin.
+
+In this dedicated workspace, a Task with status `in_progress` can be
+unassigned. To take a lease on that Task, use `bd claim ID` with an explicit
+ID. The Task must have no owner or lease. Automatic selection with
+`bd claim-next` continues to use the ready queue.

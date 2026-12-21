@@ -401,9 +401,17 @@ func updateIssueInTx(ctx context.Context, tx DBTX, id string, updates map[string
 		return nil, err
 	}
 
+	// Native callers treat an empty waiter list and an absent one as
+	// equivalent. JSON Patch remove must actually erase a stored [].
+	waiters, supplied := updates["waiters"].([]string)
+	clearWaiters := supplied && waiters == nil && oldIssue.Waiters != nil &&
+		oldIssue.IssueType == types.TypeGate && storage.IsGenericWrite(ctx, id)
 	updates, err = DiscardNoopIssueUpdates(oldIssue, updates)
 	if err != nil {
 		return nil, err
+	}
+	if clearWaiters {
+		updates["waiters"] = waiters
 	}
 	if len(updates) == 0 {
 		return &UpdateResult{OldIssue: oldIssue, IsWisp: isWisp, Changed: false}, nil
@@ -416,7 +424,22 @@ func updateIssueInTx(ctx context.Context, tx DBTX, id string, updates map[string
 	// bypasses the two close-policy refusals and nothing else. A refusal
 	// returns here, before any write, and aborts the caller's transaction.
 	//
-	// Close policy is ALL it answers to. The pin guard and the assignee
+	// A generic Issue transition must also respect the active lease.
+	// Assignment alone is not a claim. Use the same transaction as the
+	// subsequent update and lease removal, never a cached graph read.
+	if storage.IsGenericWrite(ctx, id) && ManageLeaseOnUpdate(oldIssue, updates) {
+		var conflicts int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM leases
+			WHERE issue_id = ? AND lease_expires_at >= ? AND BINARY holder <> BINARY ?`,
+			id, time.Now().UTC(), actor).Scan(&conflicts); err != nil {
+			return nil, fmt.Errorf("check active claim: %w", err)
+		}
+		if conflicts != 0 {
+			return nil, storage.ErrAlreadyClaimed
+		}
+	}
+
+	// For ordinary native updates close policy is ALL it answers to. The pin guard and the assignee
 	// authority fence, which CloseIssueCheckedInTx applies to the close verbs,
 	// are deliberately not run here: a crossing still closes a pinned issue or
 	// a bead another actor holds on every update leg (`bd update -s closed`,
@@ -442,7 +465,22 @@ func updateIssueInTx(ctx context.Context, tx DBTX, id string, updates map[string
 	args := []interface{}{time.Now().UTC()}
 
 	for key, value := range updates {
-		if !IsAllowedUpdateField(key) {
+		// Keep adapter-only fields out of ordinary updates. A Gate edit
+		// must address this same existing Gate and fit its native columns.
+		allowed := IsAllowedUpdateField(key)
+		if !allowed && storage.IsGenericWrite(ctx, id) {
+			switch key {
+			case "source_system":
+				allowed = true
+			case "await_type":
+				x, ok := value.(string)
+				allowed = ok && oldIssue.IssueType == types.TypeGate && validateAwaitType(x) == nil
+			case "timeout_ns":
+				x, ok := value.(int64)
+				allowed = ok && oldIssue.IssueType == types.TypeGate && validateGateTimeout(time.Duration(x)) == nil
+			}
+		}
+		if !allowed {
 			return nil, fmt.Errorf("invalid field for update: %s", key)
 		}
 
@@ -708,6 +746,8 @@ func issueFieldMatches(issue *types.Issue, key string, value interface{}) (bool,
 		return matchesString(issue.AcceptanceCriteria, value), nil
 	case "notes":
 		return matchesString(issue.Notes, value), nil
+	case "source_system":
+		return matchesString(issue.SourceSystem, value), nil
 	case "spec_id":
 		return matchesString(issue.SpecID, value), nil
 	case "await_id":
