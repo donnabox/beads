@@ -81,9 +81,14 @@ Current PR-related workflow names:
   `BAZEL_RELEASE_CROSS`, `BAZEL_EMBEDDED`, `BAZEL_INTEGRATION`,
   `BAZEL_DOLTSERVER`, `BAZEL_PROXIED` and `BAZEL_SERVER_STORAGE` (on a
   merge group `bazel-gate.sh` excuses the Dolt-tier ids, `BAZEL_EMBEDDED`,
-  `BAZEL_DOLTSERVER`, `BAZEL_PROXIED`, `BAZEL_SERVER_STORAGE` and
-  `BAZEL_CMD_DOLT`, exactly when the scope turned the tiers off and the call
-  reports its `dolt-tiers` output `off`). These lanes are the only CI run of the Linux Go
+  `BAZEL_SERVED_BDP`, `BAZEL_DOLTSERVER`, `BAZEL_PROXIED`,
+  `BAZEL_SERVER_STORAGE` and `BAZEL_CMD_DOLT`, exactly when the scope turned
+  the tiers off and the call reports its `dolt-tiers` output `off`).
+  `bazel-served-bdp` (`BAZEL_SERVED_BDP`: the four served targets a second
+  time, with `BEADS_TEST_PROTOCOL=bdp`) is advisory: job-level
+  `continue-on-error`, and the gate requires its id only once `pr.yml`'s
+  committed `BAZEL_SERVED_BDP_REQUIRED` flag is `"true"`
+  (`scripts/bazel_served_bdp_test.go`). These lanes are the only CI run of the Linux Go
   test tiers: the legacy jobs they mirrored in `pr.yml` and `pr-risk.yml`
   are retired (ga-96smfk.22; see
   [Legacy Tier Retirement](#legacy-tier-retirement-d2)), so the gate also
@@ -91,7 +96,7 @@ Current PR-related workflow names:
   `fork-rw`. `.github/scripts/bazel-gate.sh` reads the exported mode, never
   the variable or the fork flag: mode `skip` allows every Bazel id to skip,
   mode `cache` (`rbe=cache` dispatches) the remote-only `BAZEL_EMBEDDED`,
-  `BAZEL_PROXIED` and `BAZEL_SERVER_STORAGE`, mode `local` (`rbe=off`
+  `BAZEL_SERVED_BDP`, `BAZEL_PROXIED` and `BAZEL_SERVER_STORAGE`, mode `local` (`rbe=off`
   dispatches, fork and Dependabot PRs while rbe-fork is closed, a fork
   repository's own CI) those and `BAZEL_INTEGRATION`, and modes `remote`, `fork-ro` and `fork-rw` none;
   on `pr.yml` the first three are red anyway through `BAZEL_REMOTE`.
@@ -1910,8 +1915,8 @@ workflows run on that commit like a same-repo PR, but only the fast set.
     `pr-risk.yml`'s `test-nix`.
   - `linux`: `fast-checks`, `check-doc-flags` and the `bazel` call.
   - `dolt-tiers`: passed to the `bazel` call. `off` skips
-    `bazel-embedded`, `bazel-dolt-race` and `bazel-dolt-int` (outside mode
-    `remote` their members `bazel-doltserver`, `bazel-proxied`,
+    `bazel-embedded`, `bazel-served-bdp`, `bazel-dolt-race` and
+    `bazel-dolt-int` (outside mode `remote` their members `bazel-doltserver`, `bazel-proxied`,
     `bazel-server-storage` and `bazel-cmd-dolt`), and the call reports
     what it ran as its `dolt-tiers` output. Anything but `off` (every other
     caller, push and dispatch) runs every lane. With `cmd-dolt-required`
@@ -1952,8 +1957,8 @@ workflows run on that commit like a same-repo PR, but only the fast set.
   passed (`BAZEL_REMOTE`), exactly as on a PR: with the farm switch off
   (mode `skip`) or a missing executor secret (mode `local`) it is red.
   `bazel-integration` and the package gates run as on a PR. The Dolt-tier
-  ids (`BAZEL_EMBEDDED`, `BAZEL_DOLTSERVER`, `BAZEL_PROXIED`,
-  `BAZEL_SERVER_STORAGE`, `BAZEL_CMD_DOLT`) may skip only because
+  ids (`BAZEL_EMBEDDED`, `BAZEL_SERVED_BDP`, `BAZEL_DOLTSERVER`,
+  `BAZEL_PROXIED`, `BAZEL_SERVER_STORAGE`, `BAZEL_CMD_DOLT`) may skip only because
   `bazel-gate.sh` sees both halves: the scope turned the tiers off and the
   call reports `dolt-tiers` `off`. A Dolt-tier lane that ran anyway and
   failed still reds the gate.

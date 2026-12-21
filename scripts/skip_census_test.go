@@ -70,6 +70,12 @@ func TestSkipCensusRunsInEveryDoltTierLane(t *testing.T) {
 			continue
 		}
 		local := bazelJobRunsLocally(t, job)
+		// The one lane whose census reports where it executes remotely: the
+		// served tiers over BDP, while advisory
+		// (TestBazelServedBDPCensusReportsOnlyWhileAdvisory pins its switch).
+		if name == bazelServedBDPJobName && bazelServedBDPCensusReportsOnly() {
+			continue
+		}
 		for _, s := range checks {
 			if !strings.Contains(s.Run, " "+bazelSkipCensusArg) {
 				t.Errorf("%s step %q does not pass %s:\n%s", name, s.Name, bazelSkipCensusArg, s.Run)
