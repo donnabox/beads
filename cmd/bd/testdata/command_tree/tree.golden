@@ -396,6 +396,13 @@ bd auth
   hidden: false
   runnable: false
 
+bd auth discover
+  use: "discover NAME_OR_URL"
+  short: "Inspect public OAuth resource metadata without signing in"
+  hidden: false
+  runnable: true
+  annotations: {bd:skip_store="1"}
+
 bd auth status
   use: "status NAME_OR_URL"
   short: "Show local account selection without reading secrets"

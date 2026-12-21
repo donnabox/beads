@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"net/http"
@@ -414,5 +415,62 @@ func TestNamedRemoteKeyring(t *testing.T) {
 	}
 	if _, err := after(); err == nil {
 		t.Fatal("logged out credential available")
+	}
+}
+
+func TestRemoteOAuthDiscovery(t *testing.T) {
+	isolateBeadsDirForTest(t)
+	bin := buildBDUnderTest(t)
+	dir, home := t.TempDir(), t.TempDir()
+	var calls atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Method != "GET" || r.Header.Get("Accept") != "application/json" || r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" {
+			t.Error("expected anonymous metadata GET")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/.well-known/oauth-protected-resource/tasks":
+			fmt.Fprintf(w, `{"resource":"https://%s/tasks","authorization_servers":["https://id.example.org"],"dpop_bound_access_tokens_required":true,"unknown":"ignore"}`, r.Host)
+		case "/.well-known/oauth-protected-resource/wrong":
+			fmt.Fprintf(w, `{"resource":"https://%s/tasks"}`, r.Host)
+		case "/.well-known/oauth-protected-resource/move":
+			http.Redirect(w, r, "/protected", 302)
+		case "/.well-known/oauth-protected-resource/bad":
+			fmt.Fprintf(w, `{"resource":"https://%s/bad","authorization_servers":["http://id.example.org"]}`, r.Host)
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	ca := filepath.Join(home, "ca.pem")
+	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	host := strings.TrimPrefix(server.URL, "https://")
+	env := []string{"HOME=" + home, "XDG_CONFIG_HOME=" + home, "BD_REMOTE=", "BD_NO_UPDATE=1", "BEADS_HTTP_CA_FILE=" + host + "=" + ca, "BEADS_HTTP_TOKEN=" + host + "=fixture"}
+	runBDCommand(t, bin, dir, env, "remote", "add", "east", server.URL+"/tasks")
+	out := runBDCommand(t, bin, dir, env, "auth", "discover", "east")
+	if !strings.Contains(string(out), `"dpop_bound_access_tokens_required":true`) || strings.Contains(string(out), "unknown") {
+		t.Fatalf("unexpected discovery %s", out)
+	}
+	for _, tc := range []struct{ url, want string }{
+		{server.URL + "/tasks/", "exactly match"},
+		{server.URL + "/wrong", "exactly match"},
+		{server.URL + "/move", "HTTP 302"},
+		{server.URL + "/bad", "HTTPS issuer"},
+		{server.URL + "/../other", "dot segments"},
+		{"http://localhost", "HTTPS resource"},
+	} {
+		c := exec.CommandContext(t.Context(), bin, "auth", "discover", tc.url)
+		c.Dir = dir
+		c.Env = append(os.Environ(), env...)
+		out, err := c.CombinedOutput()
+		if err == nil || !strings.Contains(string(out), tc.want) {
+			t.Fatalf("%s: %v %s", tc.url, err, out)
+		}
+	}
+	if calls.Load() != 5 {
+		t.Fatalf("expected only five anonymous requests, got %d", calls.Load())
 	}
 }

@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -14,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/zalando/go-keyring"
@@ -230,6 +233,7 @@ func init() {
 	for _, op := range []struct{ name, help string }{
 		{"login", "Save a bearer login for a remote or HTTP(S) base URL"},
 		{"logout", "Remove a local login for this URL and account"},
+		{"discover", "Inspect public OAuth resource metadata without signing in"},
 		{"status", "Show local account selection without reading secrets"},
 		{"switch", "Select a saved account for a remote or URL"},
 	} {
@@ -274,7 +278,7 @@ func runRemoteAuth(cmd *cobra.Command, arg string) error {
 	if err != nil {
 		return err
 	}
-	if op != "status" {
+	if op != "status" && op != "discover" {
 		if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
 			return err
 		}
@@ -302,6 +306,9 @@ func runRemoteAuth(cmd *cobra.Command, arg string) error {
 	target, err := remoteEndpoint(entry)
 	if err != nil {
 		return err
+	}
+	if op == "discover" {
+		return discoverOAuth(cmd, entry.URL, target)
 	}
 	if requiresPlaintextConsent(target.BaseURL) {
 		return fmt.Errorf("use HTTPS for a saved login outside loopback")
@@ -418,4 +425,90 @@ func runRemoteAuth(cmd *cobra.Command, arg string) error {
 		fmt.Println("Saved accounts:", strings.Join(labels, ", "))
 	}
 	return nil
+}
+
+// Inspect only the selected mount. This path never opens the login book,
+// invokes a credential provider or follows an advertised issuer.
+func discoverOAuth(cmd *cobra.Command, resource string, target httpclient.Target) error {
+	u := *target.BaseURL
+	if u.Scheme != "https" || u.String() != resource {
+		return fmt.Errorf("OAuth discovery requires an exact HTTPS resource URL")
+	}
+	// Reuse path validation only. OAuth identifier comparison is literal.
+	if _, err := loginScope(&u); err != nil {
+		return err
+	}
+	transport, err := httpclient.TransportFor(target)
+	if err != nil {
+		return err
+	}
+	const prefix = "/.well-known/oauth-protected-resource"
+	path := strings.TrimSuffix(u.EscapedPath(), "/")
+	endpoint := "https://" + u.Host + prefix + path
+	req, err := http.NewRequestWithContext(cmd.Context(), http.MethodGet, endpoint, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "application/json")
+	client := http.Client{Transport: transport, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req) // #nosec G704 -- explicit CLI HTTPS destination or personal alias, fixed discovery path, no credentials or redirects
+	if err != nil {
+		return fmt.Errorf("fetch public OAuth metadata: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("OAuth metadata at %s returned HTTP %d, check the mount and RFC 9728 support", endpoint, resp.StatusCode)
+	}
+	media, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if err != nil || media != "application/json" {
+		return fmt.Errorf("expected application/json for OAuth metadata")
+	}
+	const limit = 64 << 10
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return err
+	}
+	if len(data) > limit {
+		return fmt.Errorf("OAuth metadata exceeds 64 KiB")
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(data, &fields) != nil {
+		return fmt.Errorf("invalid OAuth metadata JSON")
+	}
+	var id string
+	if json.Unmarshal(fields["resource"], &id) != nil || id != resource {
+		return fmt.Errorf("OAuth resource does not exactly match %s, check the mount and trailing slash", resource)
+	}
+	result := map[string]any{"resource": id}
+	for _, k := range []string{"authorization_servers", "scopes_supported", "dpop_signing_alg_values_supported", "dpop_bound_access_tokens_required"} {
+		raw, ok := fields[k]
+		if !ok {
+			continue
+		}
+		if k == "dpop_bound_access_tokens_required" {
+			var required *bool
+			if json.Unmarshal(raw, &required) != nil || required == nil {
+				return fmt.Errorf("invalid OAuth metadata field %s", k)
+			}
+			result[k] = *required
+			continue
+		}
+		var values []string
+		if json.Unmarshal(raw, &values) != nil || values == nil {
+			return fmt.Errorf("invalid OAuth metadata field %s", k)
+		}
+		for _, v := range values {
+			if v == "" {
+				return fmt.Errorf("empty value in OAuth metadata field %s", k)
+			}
+			if k == "authorization_servers" {
+				issuer, err := url.Parse(v)
+				if err != nil || issuer.Scheme != "https" || issuer.Hostname() == "" || issuer.User != nil || strings.ContainsAny(v, "?#") {
+					return fmt.Errorf("expected an HTTPS issuer without user information, query or fragment")
+				}
+			}
+		}
+		result[k] = values
+	}
+	return json.NewEncoder(cmd.OutOrStdout()).Encode(result)
 }

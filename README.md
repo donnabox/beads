@@ -133,6 +133,15 @@ These names select live data. Writes affect that workspace or database.
 Direct addresses stay local to the client and cannot be passed as BDP scope
 URLs. Dolt sync destinations such as `file://` remain under `bd dolt remote`.
 
+### Inspect an OAuth service
+
+Run `bd auth discover east` or `bd auth discover https://api.example.org/tasks`
+to inspect public RFC 9728 metadata as JSON. Use the exact HTTPS resource
+identifier, including any trailing slash. The command sends no service
+credentials, refuses redirects and checks the returned resource identifier.
+The reported issuers, scopes and DPoP settings are advertisements. Discovery
+does not establish trust, sign in, enforce proof policy or change local state.
+
 ### Use two accounts on one HTTP service
 
 Register two names for the same base URL. Enter each bearer at the hidden
