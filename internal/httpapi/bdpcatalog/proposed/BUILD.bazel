@@ -4,7 +4,17 @@ go_library(
     name = "proposed",
     testonly = True,
     srcs = ["fixture.go"],
-    embedsrcs = glob(["*.json"]) + ["PIN"],
+    embedsrcs = [
+        "PIN",
+        "asdesired.members.json",
+        "asdesired.schema.json",
+        "asdesired.types.json",
+        "core.schema.json",
+        "issue.schema.json",
+        "memory.schema.json",
+        "ops.schema.json",
+        "stdlib.schema.json",
+    ],
     importpath = "github.com/steveyegge/beads/internal/httpapi/bdpcatalog/proposed",
     visibility = ["//:__subpackages__"],
 )

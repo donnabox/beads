@@ -593,10 +593,6 @@ go_binary(
     name = "bd_for_tests",
     testonly = True,
     srcs = ["testdata/proposed-fixture.go"],
-    deps = [
-        "//internal/httpapi/bdpcatalog",
-        "//internal/httpapi/bdpcatalog/proposed",
-    ],
     out = "bd_for_tests/bd",
     embed = [":bd_lib"],
     race = "off",
@@ -611,6 +607,10 @@ go_binary(
         "//tests/migration:__pkg__",
         "//tests/regression:__pkg__",
         "//tests/upgrade_smoke:__pkg__",
+    ],
+    deps = [
+        "//internal/httpapi/bdpcatalog",
+        "//internal/httpapi/bdpcatalog/proposed",
     ],
 )
 
