@@ -1444,6 +1444,12 @@ var rootCmd = &cobra.Command{
 			return HandleError("%v", err)
 		}
 
+		if err := selectPersonalRemote(cmd); err != nil {
+			return err
+		}
+		if path := commandRegistryPath(cmd); isLoginCommand(path) || path == "remote" || strings.HasPrefix(path, "remote ") || path == "connect" && cmd.Flags().Changed("name") {
+			return nil
+		}
 		loadSelectionEnvironment()
 
 		// Apply viper configuration if flags weren't explicitly set
@@ -3143,6 +3149,21 @@ func main() {
 	// bd's own error printers (HandleError), since an error can repeat a value
 	// a cloned repository sets.
 	rootCmd.SetErr(remedy.TextWriter(os.Stderr))
+	httpclient.RegisterPersonalBearer(personalBearer)
+	calls, err := remoteInvocation(os.Args[1:])
+	if err != nil {
+		if !isReportedExit(err) {
+			fmt.Fprintln(rootCmd.ErrOrStderr(), "Error:", err)
+		}
+		os.Exit(1)
+	}
+	if len(calls) > 1 {
+		if err := runScopedReads(calls); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
+	rootCmd.SetArgs(calls[0])
 	executedCmd, err := rootCmd.ExecuteC()
 
 	// Let this command's fire-and-forget hooks finish, for the same

@@ -23,6 +23,7 @@ bd
   persistent-flag --no-color type=bool default="false" usage="Disable color output (also: NO_COLOR=1 or CLICOLOR=0)"
   persistent-flag --quiet -q type=bool default="false" usage="Suppress non-essential output (errors only)"
   persistent-flag --readonly type=bool default="false" usage="Read-only mode: block write operations (for worker sandboxes)"
+  persistent-flag --remote -R type=string default="" usage="Use a named service for this command"
   persistent-flag --sandbox type=bool default="false" usage="Sandbox mode: disables Dolt auto-push"
   persistent-flag --verbose -v type=bool default="false" usage="Enable verbose/debug output"
   flag --version -V type=bool default="false" usage="Print version information"
@@ -387,6 +388,35 @@ bd audit record
   flag --response type=string default="" usage="Response text (llm_call)"
   flag --stdin type=bool default="false" usage="Read a JSON object from stdin (must match audit.Entry schema)"
   flag --tool-name type=string default="" usage="Tool name (tool_call)"
+
+bd auth
+  use: "auth"
+  short: "Inspect and switch HTTP accounts"
+  group: "setup"
+  hidden: false
+  runnable: false
+
+bd auth discover
+  use: "discover NAME_OR_URL"
+  short: "Inspect public OAuth resource metadata without signing in"
+  hidden: false
+  runnable: true
+  annotations: {bd:skip_store="1"}
+
+bd auth status
+  use: "status NAME_OR_URL"
+  short: "Show local account selection without reading secrets"
+  hidden: false
+  runnable: true
+  annotations: {bd:skip_store="1"}
+
+bd auth switch
+  use: "switch NAME_OR_URL"
+  short: "Select a saved account for a remote or URL"
+  hidden: false
+  runnable: true
+  annotations: {bd:skip_store="1"}
+  flag --account type=string default="" usage="Local account label (required)"
 
 bd backup
   use: "backup"
@@ -1748,7 +1778,11 @@ bd connect
     | protocol on the same url keeps the project pin. --bdp and --v0 are short for
     | --protocol bdp and --protocol v0.
     |
+    | With --name, save a personal remote instead of attaching this workspace.
+    | Add --default to use it outside existing workspaces.
+    |
     | Examples:
+    |   bd connect https://bd.example.com --name work --default
     |   bd connect http://127.0.0.1:8080                         # loopback, no TLS needed
     |   bd connect https://bd.example.com --expect-project-id p1 # pin workspace identity
     |   bd connect https://bd.example.com --ca-file ./ca.pem     # trust only this CA
@@ -1761,8 +1795,10 @@ bd connect
   flag --bdp type=bool default="false" usage="same as --protocol bdp"
   flag --ca-file type=string default="" usage="trust ONLY this PEM file for this server (resolved and recorded as an absolute path)"
   flag --clear type=bool default="false" usage="remove this workspace's http activation sidecar and restore its previous backend selection in metadata.json"
+  flag --default type=bool default="false" usage="Make the new --name remote the user default"
   flag --expect-project-id type=string default="" usage="pin the workspace identity the server must present at every handshake"
   flag --force type=bool default="false" usage="allow switching a workspace that already selects a different backend"
+  flag --name type=string default="" usage="Verify and save a new personal remote without changing the workspace"
   flag --protocol type=string default="" usage="the wire to speak: v0 (the bd serve HTTP routes) or bdp (every operation as a BDP call); default: detected"
   flag --v0 type=bool default="false" usage="same as --protocol v0"
 
@@ -5154,6 +5190,27 @@ bd list
   flag --where type=stringArray default="[]" usage="Keep the issues that pass this test on one property, written FIELD OP VALUE (repeatable; all must hold). BDP services only, for now. OP is one of = != < <= > >= in matches contains excludes; \"has FIELD\" and \"missing FIELD\" test whether a property is there. FIELD is a property of the issue (priority, assignee), or a path from the resource's root when it starts with / (/type, /createdAt, /metadata/team). VALUE is a number, true, false or null when it reads as one, and text otherwise; quote it to keep it text (title='\"42\"'). Examples: --where 'priority<=1' --where 'status in open,blocked' --where 'missing assignee' --where 'title matches importer'. A test on status or closedAt shows closed issues too. != does not match an issue that lacks the property"
   flag --wisp-type type=string default="" usage="Filter by wisp type: heartbeat, ping, patrol, gc_report, recovery, error, escalation"
 
+bd login
+  use: "login NAME_OR_URL"
+  short: "Save a bearer login for a remote or HTTP(S) base URL"
+  group: "setup"
+  hidden: false
+  runnable: true
+  annotations: {bd:skip_store="1"}
+  long:
+    | Save a login for an existing HTTP remote or a base URL. Use --account LABEL and enter the bearer at the hidden prompt, or select a token source below. Reusing a URL and label updates all callers of that account.
+  flag --account type=string default="" usage="Local account label (required)"
+  flag --token-env type=string default="" annotations={cobra_annotation_mutually_exclusive=["with-token token-env"]} usage="Read the bearer at use time from a BD_TOKEN_ variable"
+  flag --with-token type=bool default="false" annotations={cobra_annotation_mutually_exclusive=["with-token token-env"]} usage="Read one bearer from stdin and store in the OS keyring"
+
+bd logout
+  use: "logout NAME_OR_URL"
+  short: "Remove a local login for this URL and account"
+  group: "setup"
+  hidden: false
+  runnable: true
+  annotations: {bd:skip_store="1"}
+
 bd mail
   use: "mail [subcommand] [args...]"
   short: "Delegate to mail provider (e.g., gt mail)"
@@ -7053,6 +7110,51 @@ bd remember
   flag --force type=bool default="false" usage="Store even when the write would cross the memories.budget-chars corpus budget (no effect when the budget is unset)"
   flag --key type=string default="" usage="Explicit key for the memory (auto-generated from content if not set). If a memory with this key already exists, it will be updated in place"
   flag --output-mode type=string default="" usage="How a BDP service's answer is printed: text (this command's own output), json (the service's answer itself, pretty) or raw (the same, compact); default: the bdp.output-mode setting, else text"
+
+bd remote
+  use: "remote [NAME [COMMAND ...]]"
+  short: "Manage personal services or run a service's projected CLI"
+  group: "setup"
+  hidden: false
+  runnable: true
+  disable-flag-parsing: true
+  annotations: {bd:skip_store="1"}
+  long:
+    | Manage personal services. Use bd remote NAME --help to discover a BDP service's commands.
+
+bd remote add
+  use: "add NAME URL"
+  short: "Register a personal service without contacting it"
+  hidden: false
+  runnable: true
+  flag --default type=bool default="false" usage="Make this remote the user default"
+  flag --protocol type=string default="" usage="Force v0 or bdp instead of detecting on first use"
+
+bd remote default
+  use: "default [NAME]"
+  short: "Show or set the fallback outside Beads workspaces"
+  hidden: false
+  runnable: true
+  flag --clear type=bool default="false" usage="Clear the user default"
+
+bd remote list
+  use: "list"
+  short: "List personal services"
+  hidden: false
+  runnable: true
+
+bd remote remove
+  use: "remove NAME"
+  short: "Forget a personal service"
+  hidden: false
+  runnable: true
+  flag --force type=bool default="false" usage="Also clear the user default if it names this remote"
+
+bd remote show
+  use: "show NAME"
+  short: "Inspect a personal service"
+  hidden: false
+  runnable: true
 
 bd rename
   use: "rename <old-id> <new-id>"
