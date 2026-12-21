@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/steveyegge/beads/internal/storage"
 	"github.com/steveyegge/beads/internal/storage/embeddeddolt"
@@ -497,5 +498,163 @@ func TestDependencyClasses(t *testing.T) {
 	}
 	if _, err := nativeLinks([]*types.Dependency{{DependsOnID: "b", Type: "related"}, {DependsOnID: "b", Type: "blocks"}}); err == nil {
 		t.Fatal("accepted ambiguous pair")
+	}
+}
+
+func TestIssueWorkSnapshot(t *testing.T) {
+	now := time.Date(2026, 12, 19, 21, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name, metadata string
+		closed         int
+		want           bool
+	}{
+		{"all incomplete", "", 1, true},
+		{"all complete", "", 2, false},
+		{"any incomplete", `{"gate":"any-children"}`, 0, true},
+		{"any complete", `{"gate":"any-children"}`, 1, false},
+		{"also blocks", `{"also_blocks":true}`, 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := DependencyView{Issues: map[string]Bead{}, order: []string{"a", "b", "c", "d", "e", "f"}, links: map[string][]Link{}}
+			for _, id := range g.order {
+				g.Issues[id] = Bead{ID: id, Body: Object{"status": json.RawMessage(`"open"`)}}
+			}
+			for _, id := range []string{"c", "d"}[:tc.closed] {
+				g.Issues[id].Body["closedAt"] = json.RawMessage(`"2026-12-19T20:00:00Z"`)
+			}
+			parent := func(id string) []Link { return []Link{{Target: IssueRef{id}, Class: dependency("parent-child")}} }
+			g.links["c"], g.links["d"] = parent("b"), parent("b")
+			g.links["e"] = parent("a")
+			g.links["a"] = []Link{{Target: IssueRef{"b"}, Class: dependency("waits-for"), Metadata: json.RawMessage(tc.metadata)}}
+			g.Issues["a"].Body["assignee"] = json.RawMessage(`"pat"`)
+			g.Issues["b"].Body["deferUntil"] = json.RawMessage(`"2026-12-19T21:00:01Z"`)
+			q, err := g.Work(now)
+			if err != nil || (len(q.Direct) == 1) != tc.want || (len(q.Blocked) == 2) != tc.want {
+				t.Fatalf("unexpected block state %v %v", q, err)
+			}
+			ids := func(q WorkQueue) string {
+				var s string
+				for _, b := range q.Ready {
+					s += b.ID
+				}
+				return s
+			}
+			want := "aef"
+			if tc.want {
+				want = "f"
+			}
+			if ids(q) != want {
+				t.Fatalf("ready %s, want %s", ids(q), want)
+			}
+			q, err = g.Work(now.Add(time.Second))
+			if err != nil || !strings.Contains(ids(q), "b") {
+				t.Fatalf("expired deferral: %v %v", q, err)
+			}
+			delete(g.Issues, "b")
+			if _, err = g.Work(now); !errors.Is(err, ErrMissing) {
+				t.Fatalf("missing hop: %v", err)
+			}
+		})
+	}
+}
+
+func TestIssueNativeVocabulary(t *testing.T) {
+	base := TypeRef{Authority: "urn:test:issue", Type: "Issue"}
+	r := Registry{issueBase: base, types: map[TypeRef]compiled{}}
+	for _, enum := range append(append([]types.IssueType{}, types.AllIssueTypes...), types.TypeEvent) {
+		name := issueTypes[enum]
+		if name == "" || strings.ToLower(name) != string(enum) {
+			t.Fatal(enum, name)
+		}
+		ref := TypeRef{Authority: base.Authority, Type: name}
+		r.types[ref] = compiled{ancestors: map[TypeRef]bool{base: true, ref: true}}
+		got, err := r.nativeType(&types.Issue{IssueType: enum})
+		if err != nil || got != ref {
+			t.Fatal(enum, got, err)
+		}
+		back, err := r.issueEnum(ref)
+		if err != nil || back != enum {
+			t.Fatal(ref, back, err)
+		}
+	}
+	for _, bad := range []TypeRef{base, {Authority: "urn:other", Type: "Task"}, {Authority: base.Authority, Type: "task"}, {Authority: base.Authority, Type: "Custom"}} {
+		r.types[bad] = compiled{ancestors: map[TypeRef]bool{base: true}}
+		if _, err := r.issueEnum(bad); err == nil {
+			t.Fatal(bad)
+		}
+	}
+	if _, err := r.nativeType(&types.Issue{IssueType: "custom"}); err == nil {
+		t.Fatal("accepted unknown enum")
+	}
+}
+
+func TestStoredIssueDecimal(t *testing.T) {
+	value := func(s string) Bead { return Bead{Metadata: Object{"k": json.RawMessage(s)}} }
+	for _, pair := range [][2]string{{"0", "0.0"}, {"100", "100.000"}, {`[{"n":1.5}]`, `[{"n":1.500}]`}} {
+		a, b := value(pair[0]), value(pair[1])
+		if !storedIssueEqual(a, b) || equal(a, b) {
+			t.Fatal(pair)
+		}
+	}
+	for _, pair := range [][2]string{{"10", "1.0"}, {"9007199254740992", "9007199254740993.0"}, {"1", "1.00000000000000001"}, {"1.0", `"1.0"`}, {"1e10", "1e1"}} {
+		if storedIssueEqual(value(pair[0]), value(pair[1])) {
+			t.Fatal(pair)
+		}
+	}
+}
+
+func TestGateDurationAndPresence(t *testing.T) {
+	for raw, want := range map[string]time.Duration{
+		"P1W": 168 * time.Hour, "PT0S": 0, "P1DT2H3M4.000000001S": 26*time.Hour + 3*time.Minute + 4*time.Second + 1,
+		"PT9223372036.854775807S": 1<<63 - 1,
+	} {
+		if got, err := gateTimeout(raw); err != nil || got != want {
+			t.Fatal(raw, got, err)
+		}
+	}
+	for _, bad := range []string{"", "P", "PT", "P1DT", "PT1M2H", "P1M", "P1Y", "PT-1S", "PT1.0000000001S", "PT9223372036.854775808S", "P9999999999999999999999D"} {
+		if _, err := gateTimeout(bad); err == nil {
+			t.Fatal("accepted", bad)
+		}
+	}
+	row := &types.Issue{IssueType: types.TypeGate, Timeout: 15 * time.Minute}
+	for _, bad := range []string{`{"gateV1":{"title":"injected"}}`, `{"gateV1":{"timeout":"PT0S"}}`, `{"gateV1":{"waiters":["a"]}}`, `{"gateV1":{"awaitId":"b"}}`, `{"gateV1":{"sourceFormula":null}}`, `{"gateV1":{},"v":1}`} {
+		if readGateExtension(row, Object{privateKey: json.RawMessage(bad)}, map[string]any{}) == nil {
+			t.Fatal("accepted", bad)
+		}
+	}
+}
+
+func TestIssueTimeExtension(t *testing.T) {
+	instant := time.Date(2099, 3, 4, 5, 6, 7, 123456789, time.UTC)
+	md := Object{privateKey: json.RawMessage(`{"gateV1":{"timeout":"PT0S"}}`), "dueAt": json.RawMessage(`"public"`)}
+	encoded, err := addIssueTimes(md, map[string]time.Time{"dueAt": instant})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := map[string]any{"dueAt": instant.Truncate(time.Second)}
+	if err := restoreIssueTimes(encoded, fields); err != nil || fields["dueAt"] != instant || string(encoded[privateKey]) != string(md[privateKey]) || string(encoded["dueAt"]) != `"public"` {
+		t.Fatalf("private extension: %v %v %v", err, fields, encoded)
+	}
+	for _, field := range []map[string]any{{}, {"dueAt": instant.Add(time.Second).Truncate(time.Second)}} {
+		var invalid Object
+		if err := json.Unmarshal(raw, &invalid); err != nil {
+			t.Fatal(err)
+		}
+		if restoreIssueTimes(invalid, field) == nil {
+			t.Fatal("accepted stale timestamp")
+		}
+	}
+	updates := map[string]any{}
+	if err := workflowTime(&types.Issue{Metadata: raw}, updates, "dueAt", nil); err != nil {
+		t.Fatal(err)
+	}
+	var cleared Object
+	if json.Unmarshal(updates["metadata"].(json.RawMessage), &cleared) != nil || string(cleared[privateKey]) != string(md[privateKey]) || string(cleared["dueAt"]) != `"public"` {
+		t.Fatal("clearing affected other metadata")
 	}
 }

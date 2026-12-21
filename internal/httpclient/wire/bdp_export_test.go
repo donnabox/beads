@@ -267,3 +267,24 @@ func TestBDPExportWholeFile(t *testing.T) {
 		})
 	}
 }
+
+func TestBDPExportHistoryChoice(t *testing.T) {
+	c, rec := newTestClient(t, Options{Protocol: ProtocolBDP}, nil, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/jsonl")
+	})
+	no, yes := false, true
+	for i, tc := range []struct {
+		history *bool
+		query   string
+	}{{nil, ""}, {&no, "history=false"}, {&yes, "history=true"}} {
+		res, err := c.ExportStream(t.Context(), ExportParams{History: tc.history})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Lines.Close()
+		got := rec.at(t, i)
+		if got.method != http.MethodGet || got.rawPath != "/-/export" || got.rawQuery != tc.query {
+			t.Errorf("request %d got %s %s?%s, want GET /-/export query %q", i, got.method, got.rawPath, got.rawQuery, tc.query)
+		}
+	}
+}

@@ -109,6 +109,13 @@ func claimIssueInTx(ctx context.Context, tx DBTX, id string, actor string, mintV
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve claimable statuses: %w", err)
 	}
+	// The dedicated Issue adapter permits an in-progress status without
+	// an owner. Only direct claims can reach such a row (claim-next selects
+	// ready work). Keep the native policy, existing lease and row CAS intact.
+	if !isWisp && storage.IsGenericWrite(ctx, id) && oldIssue.Status == types.StatusInProgress &&
+		oldIssue.Assignee == "" && oldIssue.LeaseExpiresAt == nil {
+		claimableStatuses = append(claimableStatuses, string(types.StatusInProgress))
+	}
 	statusPlaceholders, statusArgs := buildSQLInClause(claimableStatuses)
 
 	// Pool-aware claim (bd-bguz6): a dispatcher may pre-assign issues to a

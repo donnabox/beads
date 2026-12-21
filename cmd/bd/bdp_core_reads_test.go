@@ -396,3 +396,238 @@ func TestCoreMarkdownGET(t *testing.T) {
 		}
 	}
 }
+
+func TestInstalledIssueListTypes(t *testing.T) {
+	for _, tc := range []struct{ flag, want string }{{"", "Issue"}, {"task", "Task"}, {"milestone", "Milestone"}, {"bogus", ""}} {
+		flags := map[string][]string{"status": {"open"}}
+		if tc.flag != "" {
+			flags["type"] = []string{tc.flag}
+		}
+		limits := coreListLimits{issueAuthority: "urn:example:issue"}
+		args, err := limits.nativeArgs(bdproute.Input{Command: "list", Flags: flags})
+		if tc.want == "" {
+			if err == nil {
+				t.Fatal("accepted unknown type")
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(args[0].Value)
+		if err != nil || !strings.Contains(string(raw), `"authority":"urn:example:issue"`) || !strings.Contains(string(raw), `"type":"`+tc.want+`"`) || !strings.Contains(string(raw), `"value":"open"`) {
+			t.Fatal(tc, string(raw), err)
+		}
+		if tc.flag == "" && (!strings.Contains(string(raw), `"value":"Gate"`) || !strings.Contains(string(raw), `"value":"Message"`)) {
+			t.Fatal(string(raw))
+		}
+	}
+}
+
+func TestInstalledIssueRoot(t *testing.T) {
+	save := bdpNativeTarget
+	defer func() { bdpNativeTarget = save }()
+	connected := true
+	bdpNativeTarget = func() (httpclient.Target, bool) {
+		return httpclient.Target{Protocol: "bdp", V0NotOffered: true}, connected
+	}
+	t.Setenv(genericSnapshotEnv, "builtin:rc7")
+	for _, line := range []string{"dep add a b --type blocks", "dep count --json", "ready", "ready-count", "blocked", "stats", "reclaim", "claim a", "claim-next", "unclaim a", "heartbeat a", "defer a", "close a --reason done", "reopen a", "blocking-annotations --issue a", "metadata compare-and-set --issue a --key x --value false"} {
+		argv := strings.Fields(line)
+		if got := strings.Join(installedIssueInvocation(argv), " "); got != "package issue "+line {
+			t.Fatal(got)
+		}
+	}
+	for _, line := range []string{"context", "show a", "dep a --blocks b", "remote east ready", "package issue ready", "-R east dep count", "reflected ready", "metadata get a"} {
+		if got := strings.Join(installedIssueInvocation(strings.Fields(line)), " "); got != line {
+			t.Fatal(got)
+		}
+	}
+	connected = false
+	if got := installedIssueInvocation([]string{"ready"}); len(got) != 1 {
+		t.Fatal(got)
+	}
+	connected = true
+	t.Setenv(genericSnapshotEnv, "")
+	if got := installedIssueInvocation([]string{"ready"}); len(got) != 1 {
+		t.Fatal(got)
+	}
+}
+
+func TestRC7GraphOccurrence(t *testing.T) {
+	root := wire.Ref{ID: "a", Rev: "r1"}
+	raw := json.RawMessage(`{"id":{"id":"a","rev":"r1"},"authority":"trusted","type":"Task","body":{"parent":{"id":"b"},"dependencies":[{"kind":"related","target":{"id":"b"}}]}}`)
+	row, issue, err := graphIssue(raw, root, "trusted", false)
+	if err != nil || issue.ID != "a" || issue.IssueType != "task" {
+		t.Fatal(issue, err)
+	}
+	if _, _, err := graphIssue(raw, root, "other", false); err == nil {
+		t.Fatal("foreign type")
+	}
+	nodes := map[string]bdpResource{"a": row, "b": {}, "c": {}}
+	e := graphEdge{Type: "dependencies/target", Pointer: "/dependencies/0/target"}
+	e.Source.Ref = root
+	e.Target.ID = "b"
+	if k, ok := graphOccurrence(e, nodes, false); !ok || k != "related" {
+		t.Fatal(k, ok)
+	}
+	for _, ptr := range []string{"/dependencies/01/target", "/dependencies/1/target", "/parent", "/dependencies/0"} {
+		bad := e
+		bad.Pointer = ptr
+		if _, ok := graphOccurrence(bad, nodes, false); ok {
+			t.Fatal(ptr)
+		}
+	}
+	e.Pointer = "/parent"
+	e.Type = "parent"
+	if k, ok := graphOccurrence(e, nodes, false); !ok || k != "parent-child" {
+		t.Fatal(k, ok)
+	}
+	for _, change := range []func(*graphEdge){
+		func(x *graphEdge) { x.Source.Rev = "r2" }, func(x *graphEdge) { x.Target.ID = "c" },
+		func(x *graphEdge) { x.Target.Scope = json.RawMessage(`"foreign"`) }, func(x *graphEdge) { x.Target.Rev = "r5" },
+	} {
+		bad := e
+		change(&bad)
+		if _, ok := graphOccurrence(bad, nodes, false); ok {
+			t.Fatalf("accepted %+v", bad)
+		}
+	}
+}
+
+func TestRC7InlineGraphOccurrence(t *testing.T) {
+	ref := wire.Ref{ID: "a"}
+	raw := json.RawMessage(`{"id":{"id":"a"},"authority":"trusted","type":"Task","body":{"parent":{"id":"b"}}}`)
+	row, _, err := graphIssue(raw, ref, "trusted", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = graphIssue(raw, ref, "trusted", false); err == nil {
+		t.Fatal("accepted unpinned GET")
+	}
+	if _, _, err = graphIssue(nil, ref, "trusted", true); err == nil {
+		t.Fatal("missing inline body")
+	}
+	nodes := map[string]bdpResource{"a": row, "b": {}}
+	edge := graphEdge{Type: "parent", Pointer: "/parent"}
+	edge.Source.ID = "a"
+	edge.Target.ID = "b"
+	if _, ok := graphOccurrence(edge, nodes, true); !ok {
+		t.Fatal("missing parent")
+	}
+	if _, ok := graphOccurrence(edge, nodes, false); ok {
+		t.Fatal("accepted unpinned source on versioned peer")
+	}
+}
+
+func TestRC7NativeReadTypes(t *testing.T) {
+	rec := routedProfileRecord{rc7Stdlib: map[string]bool{"query": true}}
+	ref := map[string]any{"type": "issue/task"}
+	cond := bdproute.Condition{"kind": "is-type", "type": ref}
+	n := bdproute.Node{"kind": "not", "expr": bdproute.Node{"kind": "any", "of": []bdproute.Node{{"kind": "cond", "condition": cond}}}}
+	if _, err := rec.bindStdlibIssue("query", n); err == nil {
+		t.Fatal("accepted unverified Issue")
+	}
+	rec.reads = map[string]*coreRead{"list": {Limits: &coreListLimits{issueAuthority: "urn:test"}}}
+	if _, err := rec.bindStdlibIssue("query", n); err != nil || ref["type"] != "Task" || ref["authority"] != "urn:test" {
+		t.Fatal(ref, err)
+	}
+}
+
+func TestInstalledLabelListing(t *testing.T) {
+	l := &coreRead{Limits: &coreListLimits{annotationAuthority: "urn:labels"}}
+	args, err := l.labelArgs("task/a")
+	if err != nil || len(args) != 1 || args[0].Name != "where" {
+		t.Fatal(args, err)
+	}
+	raw, _ := json.Marshal(args[0].Value)
+	if string(raw) != `[{"kind":"is-type","match":"exact","type":{"authority":"urn:labels","type":"Label"}},{"field":["body","target","id"],"kind":"compare","op":"eq","value":"task/a"}]` {
+		t.Fatal(string(raw))
+	}
+	for _, limits := range []*coreListLimits{nil, {}, {annotationAuthority: "urn:labels", Conditions: []string{"compare"}}, {annotationAuthority: "urn:labels", Conditions: []string{"is-type"}}} {
+		l.Limits = limits
+		if _, err := l.labelArgs("task/a"); err == nil {
+			t.Fatal("unverified or unsupported list allowed")
+		}
+	}
+	const row = `{"id":{"id":"opaque"},"type":"Label","authority":"urn:labels","body":{"target":{"id":"task/a"},"name":"red,blue"}}`
+	names, err := labelApplicationNames(json.RawMessage("["+row+"]"), "urn:labels", "task/a")
+	if err != nil || len(names) != 1 || names[0] != "red,blue" {
+		t.Fatal(names, err)
+	}
+	for _, bad := range []string{row + "," + row, strings.Replace(row, "task/a", "task/b", 1), strings.Replace(row, "urn:labels", "urn:other", 1), strings.Replace(row, `"id":"task/a"`, `"id":"task/a","scope":"https://foreign.invalid/"`, 1)} {
+		if _, err := labelApplicationNames(json.RawMessage("["+bad+"]"), "urn:labels", "task/a"); err == nil {
+			t.Fatal(bad)
+		}
+	}
+}
+
+func TestRC7NativeIssueDetail(t *testing.T) {
+	const src = `{"id":{"id":"task"},"authority":"urn:issue","type":"Task","body":{"priority":9007199254740993,"labels":[{"id":"tag"}],"comments":[{"id":"note"}],"parent":{"id":"parent"},"dependencies":[{"kind":"blocks","target":{"id":"closed","rev":"r"}}],"blockedByCount":0,"blocks":[{"id":"child"}],"dependents":[{"id":"child"}]}}`
+	seen := make(chan string, 16)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- r.Method + " " + r.URL.RequestURI()
+		w.Header().Set("Content-Type", "application/json")
+		rows := map[string]string{
+			"/tag":               `{"id":{"id":"tag"},"type":"Label","authority":"urn:annotation","body":{"name":"violet","target":{"id":"task"}}}`,
+			"/note":              `{"id":{"id":"note"},"type":"Comment","authority":"urn:annotation","body":{"body":"story","author":"amy","target":{"id":"task"}}}`,
+			"/parent":            `{"id":{"id":"parent"},"type":"Epic","authority":"urn:issue","body":{"title":"parent title"}}`,
+			"/closed?revision=r": `{"id":{"id":"closed","rev":"r"},"type":"Task","authority":"urn:issue","body":{"title":"closed title","description":"closed detail"}}`,
+			"/child":             `{"id":{"id":"child"},"type":"Task","authority":"urn:issue","body":{"dependencies":[{"kind":"blocks","target":{"id":"task"}}]}}`,
+		}
+		if r.Method != "GET" || rows[r.URL.RequestURI()] == "" {
+			t.Errorf("unexpected request %s", r.URL)
+			w.WriteHeader(404)
+			return
+		}
+		fmt.Fprint(w, rows[r.URL.RequestURI()])
+	}))
+	defer server.Close()
+	base, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := httpclient.Dial(httpclient.Target{BaseURL: base, Protocol: "bdp", V0NotOffered: true}, httpclient.DialOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := &coreRead{Limits: &coreListLimits{issueAuthority: "urn:issue", annotationAuthority: "urn:annotation"}}
+	in := bdproute.Input{Command: "show", Flags: map[string][]string{"include-comments": {"true"}, "include-dependents": {"true"}}}
+	v := nativeIssueView(in, "raw", list)
+	for i := 0; i < 2; i++ {
+		raw, err := v.enrich(t.Context(), conn, json.RawMessage(src))
+		var result struct{ IssueDetails issueDetail }
+		if err != nil || json.Unmarshal(raw, &result) != nil || !bytes.Contains(raw, []byte("9007199254740993")) {
+			t.Fatal(string(raw), err)
+		}
+		d := result.IssueDetails
+		if d.DependencyCount != 2 || d.DependentCount != 1 || len(d.Dependencies) != 2 || len(d.Dependents) != 1 || len(d.Comments) != 1 || d.CommentsOmitted || strings.Join(d.LabelNames, ",") != "violet" {
+			t.Fatal(string(raw))
+		}
+		var out bytes.Buffer
+		if err := printIssueView(&out, "markdown", raw); err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range []string{"violet", "parent title", "closed title", "story", "amy"} {
+			if !strings.Contains(out.String(), s) {
+				t.Fatal(s, out.String())
+			}
+		}
+	}
+	if len(seen) != 5 {
+		t.Fatal(len(seen))
+	}
+	page := nativeIssueView(bdproute.Input{Command: "list"}, "json", list)
+	raw, err := page.enrich(t.Context(), conn, json.RawMessage(src))
+	if err != nil || !bytes.Contains(raw, []byte(`"dependencyCount":1,"dependentCount":1,"commentCount":1,"commentsOmitted":true`)) || len(seen) != 6 {
+		t.Fatal(string(raw), err)
+	}
+	for _, bad := range []string{strings.Replace(src, `"id":"tag"`, `"scope":"foreign","id":"tag"`, 1), strings.Replace(src, `"id":"task"`, `"id":"other"`, 1)} {
+		if _, err := v.enrich(t.Context(), conn, json.RawMessage(bad)); err == nil {
+			t.Fatal("accepted wrong target", bad)
+		}
+	}
+	if len(seen) != 6 {
+		t.Fatal("unexpected request")
+	}
+}

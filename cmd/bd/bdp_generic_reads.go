@@ -244,7 +244,7 @@ func bdpCount(ctx context.Context, cmd *cobra.Command) (handled bool, err error)
 		switch {
 		case groupBy == nil:
 			return true, ws.refuse(fmt.Sprintf("--by-%s groups by something the issue package does not project yet: a label is a resource beside the issue, not a property of it", by))
-		case !bdpCountGroupByOn():
+		case !ws.rec.rc7Stdlib["groupCount"] && !bdpCountGroupByOn():
 			return true, ws.refuse(fmt.Sprintf("--by-%s needs a grouped count, and the standard library's count takes no groupBy yet (gastownhall/bdp#810, gap 1). The setting %s=on sends one as a trial, to a service that takes it", by, bdpCountGroupByKey))
 		}
 	}
@@ -256,10 +256,18 @@ func bdpCount(ctx context.Context, cmd *cobra.Command) (handled bool, err error)
 	}
 	var op string
 	if path := ws.rec.stdlibReads["count"]; path != "" {
+		name := "count"
 		if groupBy != nil {
-			return true, ws.refuse("Stdlib count does not support grouping")
+			name = "groupCount"
+			path = ws.rec.stdlibReads[name]
+			if path == "" || !ws.rec.rc7Stdlib[name] {
+				return true, ws.refuse("missing installed Stdlib groupCount")
+			}
 		}
 		stdlibIssueFrame(&req)
+		if _, err := ws.rec.bindStdlibIssue(name, req.Query); err != nil {
+			return true, ws.refuse(err.Error())
+		}
 		if include, _ := cmd.Flags().GetBool("include-ephemeral"); !include {
 			req.Query = bdproute.Node{"kind": "all", "of": []bdproute.Node{req.Query, {"kind": "cond", "condition": bdproute.Condition{"kind": "compare", "field": []string{"storageClass"}, "op": "eq", "value": "durable"}}}}
 		}
@@ -285,6 +293,28 @@ func bdpCount(ctx context.Context, cmd *cobra.Command) (handled bool, err error)
 			fmt.Println(total)
 			return nil
 		})
+	}
+	if ws.rec.rc7Stdlib["groupCount"] {
+		var buckets []struct {
+			Key   json.RawMessage
+			Count int
+		}
+		if err := ws.callWrite(ctx, op, append(args, arg("by", groupBy)), &buckets); err != nil {
+			return true, err
+		}
+		if buckets == nil {
+			return true, bdpLocalError("expected Stdlib groupCount array")
+		}
+		var total int64
+		groups := make(map[string]int)
+		for _, b := range buckets {
+			if len(b.Key) == 0 || b.Count <= 0 || b.Key[0] == '{' || b.Key[0] == '[' {
+				return true, bdpLocalError("invalid Stdlib groupCount bucket")
+			}
+			total += int64(b.Count)
+			groups[bdpGroupName(by, b.Key)] += b.Count
+		}
+		return true, ws.print(func() error { return printCountGroups(total, groups) })
 	}
 	total, groups, err := ws.groupedCount(ctx, op, append(args, arg("groupBy", groupBy)), by)
 	if err != nil {
@@ -689,6 +719,10 @@ func (ws *bdpWorkspace) stdlibSearch(ctx context.Context, path, text string, fla
 		return nil, err
 	}
 	stdlibIssueFrame(&req)
+	authority, err := ws.rec.bindStdlibIssue("search", req.Query)
+	if err != nil {
+		return nil, ws.refuse(err.Error())
+	}
 	args := []wire.CallArgument{arg("text", text), arg("where", req.Query)}
 	if limit > 0 {
 		args = append(args, arg("limit", limit))
@@ -726,7 +760,15 @@ func (ws *bdpWorkspace) stdlibSearch(ctx context.Context, path, text string, fla
 			return nil, ws.problem("get", res.Status, res.Problem)
 		}
 		var row bdpResource
-		if json.Unmarshal(res.Representation, &row) != nil || row.ID.ID != ref.ID || !strings.HasPrefix(row.typeName(), "issue/") {
+		if authority != "" {
+			key := wire.Ref{ID: ref.ID, Rev: ref.Rev}
+			resource, issue, err := graphIssue(res.Representation, key, authority, !key.Pinned())
+			if err != nil {
+				return nil, err
+			}
+			resource.Type, _ = json.Marshal("issue/" + string(issue.IssueType))
+			row = resource
+		} else if json.Unmarshal(res.Representation, &row) != nil || row.ID.ID != ref.ID || !strings.HasPrefix(row.typeName(), "issue/") {
 			return nil, bdpLocalError("unexpected search resource for %s", ref.ID)
 		}
 		rows = append(rows, row)

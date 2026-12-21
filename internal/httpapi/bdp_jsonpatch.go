@@ -108,6 +108,12 @@ func bdpApplyPatch(doc map[string]any, ops []bdpPatchOp) (map[string]any, error)
 		case "remove":
 			cur, _, err = bdpPatchRemove(cur, path)
 		case "replace":
+			// The empty pointer selects the whole document. Replacing it
+			// does not require an intermediate removal of the root.
+			if len(path) == 0 {
+				cur = value
+				break
+			}
 			if cur, _, err = bdpPatchRemove(cur, path); err == nil {
 				cur, err = bdpPatchAdd(cur, path, value)
 			}
@@ -159,6 +165,13 @@ func bdpTokensHavePrefix(path, prefix []string) bool {
 	return true
 }
 
+// JSON Pointer array tokens use canonical unsigned decimal. Apply
+// this rule only when indexing an array, never to object member names.
+func bdpIndexToken(tok string) (int, bool) {
+	n, err := strconv.Atoi(tok)
+	return n, err == nil && n >= 0 && strconv.Itoa(n) == tok
+}
+
 func bdpLookupTokens(doc any, path []string) (any, bool) {
 	cur := doc
 	for _, tok := range path {
@@ -170,8 +183,8 @@ func bdpLookupTokens(doc any, path []string) (any, bool) {
 			}
 			cur = v
 		case []any:
-			i, err := strconv.Atoi(tok)
-			if err != nil || i < 0 || i >= len(node) || (len(tok) > 1 && tok[0] == '0') {
+			i, ok := bdpIndexToken(tok)
+			if !ok || i >= len(node) {
 				return nil, false
 			}
 			cur = node[i]
@@ -200,8 +213,8 @@ func bdpPatchAdd(doc any, path []string, value any) (any, error) {
 	case []any:
 		i := len(node)
 		if last != "-" {
-			n, err := strconv.Atoi(last)
-			if err != nil || n < 0 || n > len(node) {
+			n, valid := bdpIndexToken(last)
+			if !valid || n > len(node) {
 				return nil, fmt.Errorf("index %q is out of range", last)
 			}
 			i = n
@@ -232,8 +245,8 @@ func bdpPatchRemove(doc any, path []string) (any, any, error) {
 		delete(node, last)
 		return doc, v, nil
 	case []any:
-		n, err := strconv.Atoi(last)
-		if err != nil || n < 0 || n >= len(node) {
+		n, valid := bdpIndexToken(last)
+		if !valid || n >= len(node) {
 			return nil, nil, fmt.Errorf("index %q is out of range", last)
 		}
 		v := node[n]

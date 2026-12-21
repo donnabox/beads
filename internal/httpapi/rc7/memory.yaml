@@ -1,99 +1,69 @@
 package: memory
 version: 0.1.0-draft.1
-authority: urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory
+authority: urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory
 imports:
   model:
-    authority: urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model
+    authority: urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model
     version: 0.2.3
   core:
-    authority: urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:core
+    authority: urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:core
     version: 0.2.3
 $metadata:
   extern.cli:
     mount: /memory
-beadTypes:
-  Memory:
-    $metadata:
-      description: Durable Markdown content with an optional replacement.
-    refines: model.Bead
-    properties:
-      title:
-        type: string
-        optional: true
-        $metadata:
-          extern.cli:
-            flag: title
-          jsonschema:
-            minLength: 1
-        minLength: 1
-      body:
-        type: model.Markdown
-        $metadata:
-          extern.cli:
-            flag: body
-      status:
-        type: string
-        optional: true
-        $metadata:
-          extern.cli:
-            flag: status
-          jsonschema:
-            minLength: 1
-        minLength: 1
-      supersededBy:
-        type: ref<Memory>
-        optional: true
-      supersedes:
-        type: set<ref<Memory>>
-        access: computed
-      isSuperseded:
-        type: bool
-        access: computed
-      current:
-        type: ref<Memory>
-        access: computed
-      references:
-        type: set<model.ResourceRef>
-        optional: true
-      externalSources:
-        type: set<model.ResourceRef>
-        optional: true
-      subjectTo:
-        type: set<ref<Constraint>>
-        optional: true
-    title: title
-    body: body
-  Constraint:
-    $metadata:
-      description: An obligation. Only concrete refinements can be instantiated.
-    refines: Memory
-    properties:
-      requirements:
-        type: set<ref<Constraint>>
-        optional: true
-      subrequirementOf:
-        type: ref<Constraint>
-        optional: true
-      requiredBy:
-        type: set<ref<Constraint>>
-        access: computed
-      subrequirements:
-        type: set<ref<Constraint>>
-        access: computed
-    abstract: true
-  Policy:
-    refines: Constraint
-    properties: {}
-  Requirement:
-    refines: Constraint
-    properties: {}
-  Scenario:
-    refines: Constraint
-    properties: {}
-  Specification:
-    refines: Constraint
-    properties: {}
 beadSchemas:
+  Supersession:
+    $metadata:
+      extern.bdp.acyclic: true
+    refines: model.Relationship
+    properties:
+      source:
+        type: core.ref
+        arguments:
+        - type: Memory
+        access: computed
+      target:
+        type: core.ref
+        arguments:
+        - type: Memory
+  Containment:
+    $metadata:
+      extern.bdp.acyclic: true
+    refines: model.Relationship
+    properties:
+      source:
+        type: core.ref
+        arguments:
+        - type: Constraint
+        access: computed
+      target:
+        type: core.ref
+        arguments:
+        - type: Constraint
+  Governance:
+    refines: model.Relationship
+    properties:
+      source:
+        type: core.ref
+        arguments:
+        - type: Memory
+        access: computed
+      target:
+        type: core.ref
+        arguments:
+        - type: Constraint
+  Requires:
+    refines: model.Relationship
+    properties:
+      source:
+        type: core.ref
+        arguments:
+        - type: Constraint
+        access: computed
+      target:
+        type: core.ref
+        arguments:
+        - type: Constraint
   MemorySummary:
     properties:
       ref:
@@ -174,6 +144,96 @@ beadSchemas:
     - const: ownership-unsupported
       $metadata:
         description: '`subject`''s installed type does not support owning this link.'
+beadTypes:
+  Memory:
+    $metadata:
+      description: Durable Markdown content with an optional replacement.
+    refines: model.Bead
+    properties:
+      title:
+        type: string
+        optional: true
+        $metadata:
+          extern.cli:
+            flag: title
+          jsonschema:
+            minLength: 1
+        minLength: 1
+      body:
+        type: model.Markdown
+        $metadata:
+          extern.cli:
+            flag: body
+      status:
+        type: string
+        optional: true
+        $metadata:
+          extern.cli:
+            flag: status
+          jsonschema:
+            minLength: 1
+        minLength: 1
+      supersededBy:
+        type: ref<Memory>
+        optional: true
+        $metadata:
+          extern.bdp.relationship: Supersession
+      supersedes:
+        type: set<ref<Memory>>
+        access: computed
+      isSuperseded:
+        type: bool
+        access: computed
+      current:
+        type: ref<Memory>
+        access: computed
+      references:
+        type: set<model.ResourceRef>
+        optional: true
+      externalSources:
+        type: set<model.ResourceRef>
+        optional: true
+      subjectTo:
+        type: set<ref<Constraint>>
+        optional: true
+        $metadata:
+          extern.bdp.relationship: Governance
+    title: title
+    body: body
+  Constraint:
+    $metadata:
+      description: An obligation. Only concrete refinements can be instantiated.
+    refines: Memory
+    properties:
+      requirements:
+        type: set<ref<Constraint>>
+        optional: true
+        $metadata:
+          extern.bdp.relationship: Requires
+      subrequirementOf:
+        type: ref<Constraint>
+        optional: true
+        $metadata:
+          extern.bdp.relationship: Containment
+      requiredBy:
+        type: set<ref<Constraint>>
+        access: computed
+      subrequirements:
+        type: set<ref<Constraint>>
+        access: computed
+    abstract: true
+  Policy:
+    refines: Constraint
+    properties: {}
+  Requirement:
+    refines: Constraint
+    properties: {}
+  Scenario:
+    refines: Constraint
+    properties: {}
+  Specification:
+    refines: Constraint
+    properties: {}
 operations:
   createReference:
     parameters:
@@ -629,26 +689,38 @@ operations:
         description: Its content as a `MemoryView`, without the provenance envelope.
   forget:
     parameters:
-      key:
-        type: core.ref
+      target:
+        type: core.unpinned
         arguments:
         - type: Memory
         $metadata:
-          description: The Memory's id (positional 0).
           extern.cli:
             positional: 0
+      ifRevision:
+        type: model.Rev
+        optional: true
+        $metadata:
+          extern.cli:
+            flag: if-revision
+      precondition:
+        type: core.Filter
+        optional: true
+      cascade:
+        type: bool
+        optional: true
+      dryRun:
+        type: bool
+        optional: true
     success:
-      type: model.Rev
-    about: Retire a Memory and return its tombstone revision.
+      type: core.DeleteResult
+    limits:
+      type: core.DeleteLimits
+    about: Retire the requested Memory under Core deletion rules.
     $metadata:
       extern.cli:
         aliases:
         - /forget
         name: forget
-    returns:
-      $metadata:
-        description: The tombstone `Rev`.
-    idempotent: true
   memories:
     parameters:
       searchText:

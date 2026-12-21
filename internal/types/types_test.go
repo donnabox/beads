@@ -68,6 +68,17 @@ func TestNormalizeOptionalTimestampsToUTCCoversEveryPointerTimestamp(t *testing.
 	t.Logf("pinned %d pointer timestamps: %v", len(pinned), pinned)
 }
 
+func TestIssueTitleCodePoints(t *testing.T) {
+	for _, glyph := range []string{"x", "λ", "語", "🙂"} {
+		if err := ValidateIssueTitle(strings.Repeat(glyph, 500)); err != nil {
+			t.Fatal(err)
+		}
+		if err := ValidateIssueTitle(strings.Repeat(glyph, 501)); err == nil || !strings.Contains(err.Error(), "got 501") {
+			t.Fatalf("wrong length error: %v", err)
+		}
+	}
+}
+
 func TestIssueValidation(t *testing.T) {
 	tests := []struct {
 		name    string

@@ -562,6 +562,33 @@ func TestGenericLabels(t *testing.T) {
 	}
 }
 
+func TestUnadvertisedRevisionHistory(t *testing.T) {
+	svc := newGenericService(t, `{"get":{}}`, nil)
+	reqs, _, errOut, code := svc.run(false, func() (bool, error) { return bdpVersions(ctxGeneric, "bd-1") })
+	if code == 0 || !strings.Contains(errOut, "does not advertise revision history") || strings.Contains(errOut, "keeps no revisions") {
+		t.Fatalf("exit %d, error %q", code, errOut)
+	}
+	for _, request := range reqs {
+		if strings.Contains(request, "/-/revisions") {
+			t.Fatal(request)
+		}
+	}
+}
+
+func TestInstalledTagNeverFallsBackToPut(t *testing.T) {
+	svc := newGenericService(t, `{"get":{},"put":{}}`, nil)
+	t.Setenv(genericSnapshotEnv, "builtin:rc7")
+	reqs, _, _, code := svc.run(false, func() (bool, error) { return bdpTag(ctxGeneric, "bd-1", "urgent") })
+	if code == 0 {
+		t.Fatal("tag succeeded without an installed Annotation operation")
+	}
+	for _, request := range reqs {
+		if strings.HasPrefix(request, "PUT ") {
+			t.Fatal(request)
+		}
+	}
+}
+
 // bd versions lists the resource's revisions, read to the end, in the
 // native shape.
 func TestGenericVersions(t *testing.T) {

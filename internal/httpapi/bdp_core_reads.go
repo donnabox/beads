@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"mime"
 	"net/http"
 	"net/url"
@@ -90,10 +91,32 @@ func (s *Server) bdpCoreShow(w http.ResponseWriter, r *http.Request, intrinsic a
 	selected := sel.project(rep)
 
 	w.Header().Add("Vary", "Accept")
-	format := bdpCollectionFormat(r.Header.Values("Accept"), "application/json", "text/markdown")
+	accept := r.Header.Values("Accept")
+	format := bdpCollectionFormat(accept, "application/json", "text/markdown")
+	// Only the absent header gets the installed bead presentation default.
+	// An explicit wildcard still uses the machine-first tie order.
+	_, caps := intrinsic.(bdpCapabilitiesRep)
+	if s.usesSnapshotCore() {
+		w.Header().Add("Link", "<"+bdpBase(r)+`/>; rel="service"`)
+	}
+	if len(accept) == 0 && (genericType.Type != "" || caps) && s.usesSnapshotCore() {
+		format = "text/markdown"
+	}
 	if format == "" {
 		s.failBDP(w, r, "not-acceptable", "expected JSON or Markdown")
 		return
+	}
+	// Empty records in basis declare support. The generic Markdown renderer
+	// omits empty objects, so label only the visible offers in this request's
+	// projected copy. Neither JSON nor user resources get this treatment.
+	if _, ok := intrinsic.(bdpCapabilitiesRep); ok && format == "text/markdown" && s.usesSnapshotCore() {
+		body, _ := selected["body"].(map[string]any)
+		basis, _ := body["basis"].(map[string]any)
+		for name, value := range basis {
+			if limits, ok := value.(map[string]any); ok && len(limits) == 0 {
+				basis[name] = "supported"
+			}
+		}
 	}
 	var raw []byte
 	if format == "text/markdown" && genericType.Type != "" {
@@ -308,17 +331,114 @@ func (s *Server) bdpCoreList(r *http.Request, c *bdpPkgCall) (any, error) {
 
 // Query, count and search evaluate the same predicate on whole resources,
 // including system resources. Never apply a storage limit before filtering.
+type stdlibRestriction string
+
+func (e stdlibRestriction) Error() string { return string(e) }
+
+func failStdlib(w http.ResponseWriter, r *http.Request, reason, detail string) {
+	const code = "invalid-parameter"
+	writeProblemReason(w, r, http.StatusBadRequest, code, bdpCodes[code].title, detail, reason)
+}
+
+func (s *Server) domainRead(w http.ResponseWriter, r *http.Request, req bdpCallRequest, op domainOp, format string) {
+	c := &bdpPkgCall{op: &bdpcatalog.Operation{Path: "stdlib/" + op.name}, args: req.Arguments, base: bdpBase(r)}
+	var limit int
+	if c.has("limit") && (c.decode("limit", &limit) != nil || limit <= 0) {
+		s.failBDP(w, r, "invalid-parameter", "expected positive limit")
+		return
+	}
+	if c.has("select") {
+		failStdlib(w, r, "query-capability-unsupported", "selectors unavailable")
+		return
+	}
+	var mode string
+	if c.decode("mode", &mode) != nil || c.has("mode") && mode != "lexical" {
+		failStdlib(w, r, "search-mode-unsupported", "only lexical search is available")
+		return
+	}
+	value, err := s.bdpStdlibRead(r, c)
+	var restriction stdlibRestriction
+	if errors.As(err, &restriction) {
+		failStdlib(w, r, string(restriction), err.Error())
+		return
+	}
+	var fault *bdpFaultError
+	if errors.As(err, &fault) && fault.code == "invalid-parameter" {
+		s.failBDP(w, r, fault.code, fault.detail)
+		return
+	}
+	if err == nil {
+		if data, e := json.Marshal(value); e != nil || op.success(data) != nil {
+			err = bdpFail("temporarily-unavailable", "invalid Stdlib read result")
+		}
+	}
+	s.bdpAnswerFormat(w, r, req, value, err, format)
+}
+
+// Keep JSON kinds distinct. Normalize a decimal as signed digits and
+// a base-ten exponent without rounding large integers or expanding powers.
+func countKey(value any) (any, error) {
+	switch n := value.(type) {
+	case nil, bool, string:
+		return n, nil
+	case json.Number:
+		mantissa, exponent, hasExp := strings.Cut(strings.ToLower(n.String()), "e")
+		power := new(big.Int)
+		if hasExp {
+			if _, ok := power.SetString(exponent, 10); !ok {
+				return nil, bdpInvalid("by", "invalid numeric key")
+			}
+		}
+		whole, frac, _ := strings.Cut(mantissa, ".")
+		digits := strings.TrimLeft(strings.TrimPrefix(whole, "-")+frac, "0")
+		if digits == "" {
+			return json.Number("0"), nil
+		}
+		significant := strings.TrimRight(digits, "0")
+		power.Add(power, big.NewInt(int64(len(digits)-len(significant)-len(frac))))
+		if strings.HasPrefix(whole, "-") {
+			significant = "-" + significant
+		}
+		return json.Number(significant + "e" + power.String()), nil
+	default:
+		return nil, bdpInvalid("by", "grouping requires scalar keys")
+	}
+}
+
 func (s *Server) bdpStdlibRead(r *http.Request, c *bdpPkgCall) (any, error) {
 	match := bdpResourcePredicate(func(map[string]any) bool { return true })
 	if c.has("where") {
 		var err error
-		match, err = parseResourcePredicate(c.raw("where"), 0)
+		if s.cfg.GenericReads != nil {
+			match, err = parseBoundPredicate(c.raw("where"), 0, s)
+			var restriction stdlibRestriction
+			if err != nil && !errors.As(err, &restriction) {
+				return nil, stdlibRestriction("malformed-query")
+			}
+		} else {
+			match, err = parseResourcePredicate(c.raw("where"))
+		}
 		if err != nil {
 			return nil, err
 		}
 	}
 	if c.op.Path == "stdlib/query" {
 		return s.bdpOrderedResources(r, c, match)
+	}
+	grouping := c.op.Path == "stdlib/groupCount"
+	var by []string
+	type bucket struct {
+		Key   any `json:"key"`
+		Count int `json:"count"`
+	}
+	var groups []bucket
+	var positions map[any]int
+	if grouping {
+		if err := c.decode("by", &by); err != nil || len(by) == 0 {
+			return nil, bdpInvalid("by", "expected nonempty grouping path")
+		}
+		groups = make([]bucket, 0)
+		positions = make(map[any]int)
 	}
 	search := c.op.Path == "stdlib/search"
 	var text, mode string
@@ -331,7 +451,7 @@ func (s *Server) bdpStdlibRead(r *http.Request, c *bdpPkgCall) (any, error) {
 			return nil, err
 		}
 		if mode != "" && mode != "lexical" {
-			return nil, bdpFail("search-mode-unsupported", "only lexical search is available")
+			return nil, bdpInvalid("mode", "only lexical search is available")
 		}
 		if c.has("select") {
 			return nil, bdpFail("capability-not-supported", "inline search hits are unavailable")
@@ -359,6 +479,21 @@ func (s *Server) bdpStdlibRead(r *http.Request, c *bdpPkgCall) (any, error) {
 		if !match(rep) {
 			return nil
 		}
+		if grouping {
+			value, _ := bdpLookup(rep, by)
+			key, e := countKey(value)
+			if e != nil {
+				return e
+			}
+			pos, found := positions[key]
+			if !found {
+				pos = len(groups)
+				positions[key] = pos
+				groups = append(groups, bucket{Key: value})
+			}
+			groups[pos].Count++
+			return nil
+		}
 		count++
 		if search {
 			if score := bdpTextScore(rep["body"], text); score > 0 {
@@ -369,6 +504,9 @@ func (s *Server) bdpStdlibRead(r *http.Request, c *bdpPkgCall) (any, error) {
 	})
 	if err != nil {
 		return nil, err
+	}
+	if grouping {
+		return groups, nil
 	}
 	if !search {
 		return count, nil
@@ -448,10 +586,12 @@ func (s *Server) bdpOrderedResources(r *http.Request, c *bdpPkgCall, match bdpRe
 	keys = append(keys, bdpCoreSortKey{Field: []string{"id", "id"}})
 	slices.SortFunc(rows, func(a, b map[string]any) int {
 		for _, key := range keys {
-			x, _ := bdpLookup(a, key.Field)
-			y, _ := bdpLookup(b, key.Field)
+			x, xok := bdpLookup(a, key.Field)
+			y, yok := bdpLookup(b, key.Field)
 			order, ok := bdpOrder(x, y)
-			if !ok {
+			if c.op.Path == "stdlib/query" && s.cfg.GenericReads != nil {
+				order = queryOrder(x, xok, y, yok)
+			} else if !ok {
 				// Keep heterogeneous values deterministic across packages.
 				order = strings.Compare(fmt.Sprintf("%T", x), fmt.Sprintf("%T", y))
 			}
@@ -471,6 +611,34 @@ func (s *Server) bdpOrderedResources(r *http.Request, c *bdpPkgCall, match bdpRe
 		rows[i] = sel.project(row)
 	}
 	return rows, nil
+}
+
+// Stdlib query-order distinguishes absent paths from explicit JSON null.
+// Structured values tie with absent paths and fall through to the next key.
+func queryOrder(x any, xok bool, y any, yok bool) int {
+	rank := func(v any, found bool) int {
+		if !found {
+			return 0
+		}
+		switch v.(type) {
+		case nil:
+			return 1
+		case bool:
+			return 2
+		case json.Number:
+			return 3
+		case string:
+			return 4
+		default:
+			return 0
+		}
+	}
+	a, b := rank(x, xok), rank(y, yok)
+	if a != b {
+		return a - b
+	}
+	order, _ := bdpOrder(x, y)
+	return order
 }
 
 // bdpVisitResources gives Core List and Protocol List the same live inventory.
@@ -531,6 +699,11 @@ func (s *Server) bdpVisitPrefix(r *http.Request, prefix int, add func(string, an
 			return err
 		}
 	}
+	for _, m := range s.installedResources() {
+		if err := add(m.id, m.member); err != nil {
+			return err
+		}
+	}
 	for _, m := range s.cfg.domainOps {
 		if err := add(m.id, m.member); err != nil {
 			return err
@@ -551,7 +724,19 @@ func (s *Server) bdpVisitPrefix(r *http.Request, prefix int, add func(string, an
 // package schema definitions are not installations of BeadType resources.
 func (s *Server) bdpInstalledItems(kind string) []json.RawMessage {
 	items := make([]json.RawMessage, 0)
+	if kind == "types" {
+		for _, m := range s.cfg.domainTypes {
+			items = append(items, m.member)
+		}
+		return items
+	}
 	if cat := s.operationCatalog(); kind == "operations" && cat.Pack == "core" {
+		if s.offersWorkspaceExport() {
+			items = append(items, rc7Export)
+		}
+		if s.offersWorkspaceImport() {
+			items = append(items, rc7Import)
+		}
 		for _, m := range s.cfg.domainOps {
 			items = append(items, m.member)
 		}
@@ -569,8 +754,11 @@ func (s *Server) bdpInstalledCollection(kind string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Add("Vary", "Accept")
 		format := bdpListFormat(r.Header.Values("Accept"))
+		if s.usesSnapshotCore() {
+			format = discoveryFormat(r, true)
+		}
 		if format == "" {
-			s.failBDP(w, r, "not-acceptable", kind+" offers application/json and application/jsonl")
+			s.failBDP(w, r, "not-acceptable", "no acceptable format for "+kind)
 			return
 		}
 		if _, err := url.ParseQuery(r.URL.RawQuery); err != nil {
@@ -582,6 +770,15 @@ func (s *Server) bdpInstalledCollection(kind string) http.HandlerFunc {
 			return
 		}
 		items := s.bdpInstalledItems(kind)
+		if s.usesSnapshotCore() {
+			raw, err := encodeDiscoveryIndex(r, kind, format, items)
+			if err != nil {
+				s.failBDP(w, r, "temporarily-unavailable", "invalid installed member")
+				return
+			}
+			sendDiscovery(w, r, format, raw)
+			return
+		}
 		if format == "application/jsonl" {
 			w.Header().Set("Content-Type", format)
 			w.WriteHeader(http.StatusOK)
@@ -725,6 +922,9 @@ func bdpGenericResource(b bdpbead.Bead) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Workspace beads come from the durable issue table. Native count
+	// explicitly filters on this field, so absence would silently lose rows.
+	rep["storageClass"] = "durable"
 	rep["id"] = map[string]any{"id": b.ID}
 	return rep, nil
 }
@@ -753,4 +953,256 @@ func (s *Server) ossTrackerInstalled(path string) bool {
 	}
 	member, tracker := strings.CutPrefix(path, "beads-oss/synchronization/")
 	return !tracker || s.cfg.OSSTrackerReads[member] != nil || s.cfg.OSSTrackerWrites[member] != nil
+}
+
+// RC7 installed Calls take a JSON Request. The intrinsic import route has
+// its own request format. Reject other media before binding or dispatch.
+func (s *Server) validCallMedia(w http.ResponseWriter, r *http.Request) bool {
+	if !s.usesSnapshotCore() {
+		return true
+	}
+	values := r.Header.Values("Content-Type")
+	media, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if len(values) != 1 || err != nil || media != "application/json" || (len(params) != 0 && (len(params) != 1 || !strings.EqualFold(params["charset"], "utf-8"))) {
+		s.failBDP(w, r, "unsupported-media-type", "expected application/json")
+		return false
+	}
+	return true
+}
+
+// These installed reads have direct seq<ProjectedResource> results.
+// Ordinary arrays do not acquire stream offers from their JSON shape.
+func rc7ReadFormat(r *http.Request, sequence bool) string {
+	offers := []string{"application/json", "text/markdown"}
+	if sequence {
+		offers = append(offers, "application/jsonl", "text/event-stream")
+	}
+	return bdpCollectionFormat(r.Header.Values("Accept"), offers...)
+}
+
+// The finite read has already settled. Frame only the authorized value,
+// keeping the final Reply metadata out of the provisional opening.
+func (s *Server) writeReadTransfer(w http.ResponseWriter, r *http.Request, format string, reply bdpReply, value json.RawMessage) {
+	var data []byte
+	var err error
+	if format == "text/markdown" {
+		data, err = s.readMarkdown(r, value)
+	} else {
+		data, err = frameReadSequence(format, reply, value)
+	}
+	if err != nil {
+		s.failBDP(w, r, "temporarily-unavailable", "cannot encode read result")
+		return
+	}
+	w.Header().Set("Content-Type", format)
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if format == "text/markdown" {
+		w.Header().Set("Content-Disposition", "attachment; filename=beads.md")
+	}
+	//nolint:gosec // G705: typed JSON records or a Markdown attachment, never HTML.
+	_, _ = w.Write(data)
+}
+
+func frameReadSequence(format string, reply bdpReply, value json.RawMessage) ([]byte, error) {
+	var rows []json.RawMessage
+	if json.Unmarshal(value, &rows) != nil || rows == nil {
+		return nil, fmt.Errorf("expected finite sequence")
+	}
+	reply.Outcome = bdpSuccess{Kind: "success", Value: json.RawMessage("null")}
+	tail, err := json.Marshal(reply)
+	if err != nil {
+		return nil, err
+	}
+	reply.Metadata = nil
+	start, err := json.Marshal(reply)
+	if err != nil {
+		return nil, err
+	}
+	var out strings.Builder
+	if format == "text/event-stream" {
+		out.WriteString("event: start\ndata: " + string(start) + "\n\n")
+		for _, row := range rows {
+			out.WriteString("data: " + string(row) + "\n\n")
+		}
+		out.WriteString("event: reply\ndata: " + string(tail) + "\n\n")
+	} else {
+		out.Write(start)
+		out.WriteByte('\n')
+		for _, row := range rows {
+			out.Write(row)
+			out.WriteByte('\n')
+		}
+		out.Write(tail)
+	}
+	return []byte(out.String()), nil
+}
+
+type readMarkdownRow struct {
+	ID        bdpRef
+	Type      string
+	Authority string
+	Body      bdpbead.Object
+}
+
+func (s *Server) readMarkdown(r *http.Request, value json.RawMessage) ([]byte, error) {
+	// Stdlib count is a scalar. List and query return projected resources.
+	if len(value) > 0 && value[0] != '[' {
+		return value, nil
+	}
+	var rows []readMarkdownRow
+	if err := json.Unmarshal(value, &rows); err != nil {
+		return nil, err
+	}
+	var out strings.Builder
+	for _, row := range rows {
+		title := s.cfg.GenericReads.ListTitle(bdpbead.TypeRef{Type: row.Type, Authority: row.Authority})
+		line, err := row.inline(bdpBase(r), title)
+		if err != nil {
+			return nil, err
+		}
+		out.WriteString("- " + line + "\n")
+	}
+	return []byte(out.String()), nil
+}
+
+func (row readMarkdownRow) inline(base, title string) (string, error) {
+	if title == "" {
+		return inlineReadFields(row.Body)
+	}
+	raw, ok := row.Body[title]
+	if !ok {
+		return "{}", nil
+	}
+	if string(raw) == "null" {
+		return "null", nil
+	}
+	var label string
+	if err := json.Unmarshal(raw, &label); err != nil {
+		return "", err
+	}
+	label = bdpbead.MarkdownInline(label)
+	if row.ID.ID == "" {
+		return label, nil
+	}
+	dst := readAddress(base, row.ID.ID)
+	if row.ID.Rev != "" {
+		dst += "?revision=" + url.QueryEscape(row.ID.Rev)
+	}
+	return "[" + label + "](" + dst + ")", nil
+}
+
+func inlineReadFields(body bdpbead.Object) (string, error) {
+	if len(body) == 0 {
+		return "{}", nil
+	}
+	names := make([]string, 0, len(body))
+	for key := range body {
+		names = append(names, key)
+	}
+	slices.Sort(names)
+	fields := make([]string, 0, len(names))
+	for _, key := range names {
+		raw := body[key]
+		text := string(raw)
+		if len(raw) > 0 && raw[0] == '"' {
+			if err := json.Unmarshal(raw, &text); err != nil {
+				return "", err
+			}
+			text = bdpbead.MarkdownInline(text)
+		} else if len(raw) > 0 && (raw[0] == '[' || raw[0] == '{') {
+			text = bdpbead.MarkdownInline(text)
+		}
+		fields = append(fields, bdpbead.MarkdownInline(key)+": "+text)
+	}
+	return strings.Join(fields, " · "), nil
+}
+
+func readAddress(base, id string) string {
+	parts := strings.Split(id, "/")
+	for i, part := range parts {
+		if part == "-" {
+			parts[i] = "%2D"
+		} else {
+			parts[i] = bdpEscapeSegment(part)
+		}
+	}
+	return base + "/" + strings.Join(parts, "/")
+
+}
+
+// Discovery defaults to a human-readable overview. An explicit wildcard
+// follows the JSON-first tie order. Protocol List has a separate default.
+func discoveryFormat(r *http.Request, index bool) string {
+	accept := r.Header.Values("Accept")
+	if len(accept) == 0 {
+		return "text/markdown"
+	}
+	if index {
+		return bdpCollectionFormat(accept, "application/json", "application/jsonl", "text/markdown")
+	}
+	return bdpCollectionFormat(accept, "application/json", "text/markdown")
+}
+
+func encodeDiscoveryIndex(r *http.Request, kind, format string, items []json.RawMessage) ([]byte, error) {
+	if format == "application/json" {
+		data, err := json.Marshal(items)
+		return append(data, '\n'), err
+	}
+	var b strings.Builder
+	if format == "application/jsonl" {
+		enc := json.NewEncoder(&b)
+		for _, item := range items {
+			if err := enc.Encode(item); err != nil {
+				return nil, err
+			}
+		}
+		return []byte(b.String()), nil
+	}
+	title, fallback := "Types", "Installed type"
+	if kind == "operations" {
+		title, fallback = "Operations", "Installed operation"
+	}
+	b.WriteString("# " + title + "\n\n")
+	for _, item := range items {
+		var entry struct {
+			ID   bdpRef
+			Body struct{ MemberName, About string }
+		}
+		if err := json.Unmarshal(item, &entry); err != nil || entry.ID.ID == "" {
+			return nil, fmt.Errorf("invalid installed %s descriptor", kind)
+		}
+		label := strings.TrimSpace(entry.Body.MemberName)
+		if label == "" {
+			label = entry.ID.ID
+		}
+		about := strings.Join(strings.Fields(entry.Body.About), " ")
+		if about == "" {
+			about = fallback
+		}
+		if summary := []rune(about); len(summary) > 180 {
+			about = string(summary[:179]) + "…"
+		}
+		b.WriteString("- [" + bdpbead.MarkdownInline(label) + "](" + readAddress(bdpBase(r), entry.ID.ID) + ") — " + bdpbead.MarkdownInline(about) + "\n")
+	}
+	return []byte(b.String()), nil
+}
+
+func sendDiscovery(w http.ResponseWriter, r *http.Request, format string, data []byte) {
+	w.Header().Set("Content-Type", format)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, no-cache")
+	tag := fmt.Sprintf(`"%x"`, sha256.Sum256([]byte(format+"\n"+string(data))))
+	w.Header().Set("ETag", tag)
+	for _, line := range r.Header.Values("If-None-Match") {
+		for _, part := range strings.Split(line, ",") {
+			token := strings.TrimSpace(part)
+			if token == "*" || strings.TrimPrefix(token, "W/") == tag {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+		}
+	}
+	//nolint:gosec // G705: explicit negotiated types with nosniff and escaped Markdown.
+	_, _ = w.Write(data)
 }

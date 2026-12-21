@@ -2,6 +2,7 @@ package httpclient
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -21,11 +22,10 @@ type HandshakeResult struct {
 }
 
 // BDPHandshake is `bd connect --protocol bdp`'s handshake. BDP discovery
-// (GET /) must answer, or it fails. Then, if the capabilities advertise
-// `call` (or cannot be read), `call sys/packages/asbuilt/getContext` runs the usual api_version
-// and project-pin checks. A service that does not advertise `call`, or
-// answers that it has no sys/packages/asbuilt/getContext, still handshakes: the result has no
-// Context and says V0NotOffered.
+// (GET /) must answer. A Basis service with an operation inventory must
+// advertise the exact bridge address before we send a context Call. Legacy
+// services retain the direct probe. An available bridge still enforces API
+// version and project identity through ServerContext.
 func BDPHandshake(ctx context.Context, target Target, opts DialOptions) (HandshakeResult, error) {
 	var r HandshakeResult
 	conn, err := Dial(target, opts)
@@ -40,7 +40,11 @@ func BDPHandshake(ctx context.Context, target Target, opts DialOptions) (Handsha
 	if err := CheckBDPVersion(sd.Version); err != nil {
 		return r, err
 	}
-	if callOK, capErr := conn.CallAdvertised(ctx); capErr == nil && !callOK {
+	offered, err := contextOffered(ctx, conn)
+	if err != nil {
+		return r, err
+	}
+	if !offered {
 		r.V0NotOffered = true
 		return r, nil
 	}
@@ -54,6 +58,34 @@ func BDPHandshake(ctx context.Context, target Target, opts DialOptions) (Handsha
 	}
 	r.Context = snapshot
 	return r, nil
+}
+
+func contextOffered(ctx context.Context, conn *Conn) (bool, error) {
+	caps, basis, err := conn.DiscoveryCapabilities(ctx)
+	if err != nil {
+		// Older endpoints can support the bridge without serving capabilities.
+		return true, nil
+	}
+	if _, ok := caps["call"]; !ok {
+		return false, nil
+	}
+	if _, indexed := caps["operations"]; !basis || !indexed {
+		return true, nil
+	}
+	rows, err := conn.Installed(ctx, "operations")
+	if err != nil {
+		return false, fmt.Errorf("BDP operation discovery: %w", err)
+	}
+	for _, raw := range rows {
+		var descriptor struct{ ID struct{ ID string } }
+		if err := json.Unmarshal(raw, &descriptor); err != nil {
+			return false, err
+		}
+		if descriptor.ID.ID == wire.CallPath(wire.OpGetContext) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // CheckBDPVersion refuses a service whose BDP major.minor this bd does not

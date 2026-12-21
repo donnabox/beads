@@ -4,11 +4,14 @@ go_library(
     name = "bdpbead",
     srcs = [
         "adapter.go",
+        "gate.go",
         "graph.go",
         "index.go",
         "issue.go",
+        "labels.go",
         "memory.go",
         "registry.go",
+        "restore.go",
         "row.go",
         "succession.go",
         "workspace.go",
@@ -17,7 +20,9 @@ go_library(
     visibility = ["//:__subpackages__"],
     deps = [
         "//internal/storage",
+        "//internal/storage/issueops",
         "//internal/types",
+        "//issueops",
     ],
 )
 

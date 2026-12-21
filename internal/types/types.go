@@ -411,13 +411,13 @@ func CheckTextLen(name, val string) error {
 }
 
 // ValidateIssueTitle checks the canonical issue-title requirements. The title
-// must be nonempty and at most 500 bytes.
+// must be nonempty and fit VARCHAR(500), measured in Unicode code points.
 func ValidateIssueTitle(title string) error {
 	if len(title) == 0 {
 		return fmt.Errorf("title is required")
 	}
-	if len(title) > 500 {
-		return fmt.Errorf("title must be 500 characters or less (got %d)", len(title))
+	if n := utf8.RuneCountInString(title); n > 500 {
+		return fmt.Errorf("title must be 500 characters or less (got %d)", n)
 	}
 	return nil
 }

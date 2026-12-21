@@ -834,6 +834,7 @@ func configureGenericServe(ctx context.Context, cfg *httpapi.Config, src storage
 	}
 	cfg.GenericReads = ws
 	cfg.GenericWrites = mode != "read"
+	cfg.GenericImport = cfg.GenericWrites && dir == "builtin:rc7" && config.PrivateGetenv("BD_EXPERIMENTAL_GENERIC_IMPORT") == "1"
 	return nil
 }
 
@@ -928,7 +929,9 @@ func serveListen(opts serveOptions, cfg httpapi.Config) error {
 	if cfg.GenericReads != nil {
 		defer cfg.GenericReads.CloseIndex()
 	}
-	if cfg.Protocol != httpapi.ServeProtocolV0 {
+	// A dedicated store publishes only its verified installation. Never build
+	// the legacy command tree for an installed RC7 profile.
+	if cfg.GenericReads == nil && cfg.Protocol != httpapi.ServeProtocolV0 {
 		if os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {
 			// Publish declarations only. The installed operations determine
 			// which commands can actually run.

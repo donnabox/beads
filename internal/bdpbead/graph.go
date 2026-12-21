@@ -560,18 +560,45 @@ func (v *readView) issueGraph(g *DependencyView) error {
 		return err
 	}
 	sort.Strings(g.order)
-	for _, id := range g.order {
-		if _, dup := g.Issues[id]; dup {
-			return errors.New("ambiguous Issue identity")
-		}
-		b, err := v.read(id)
+	g.Issues, err = v.registry.loadNativeIssues(v.ctx, v.tx, g.order)
+	if err != nil {
+		return err
+	}
+	if authority := v.registry.prefixes["annotation"]; authority != "" {
+		typ := TypeRef{Authority: authority, Type: "Annotation"}
+		keys, err := v.sql.QueryContext(v.ctx, `SELECT i.issue_id FROM bead_identity i
+ JOIN bead_type_ancestors a ON a.type_id=i.bdp_type_id
+ JOIN bead_types t ON t.type_id=a.ancestor_id
+ WHERE t.type_id=? AND t.authority=? AND t.type_path=?`, graphTypeKey(typ), authority, typ.Type)
 		if err != nil {
 			return err
 		}
-		if !v.registry.native(b.TypeRef) {
-			return ErrEndpoint
+		var selected []string
+		for keys.Next() {
+			var key string
+			if e := keys.Scan(&key); e != nil {
+				_ = keys.Close()
+				return e
+			}
+			selected = append(selected, key)
 		}
-		g.Issues[id] = b
+		if e := keys.Close(); e != nil {
+			return e
+		}
+		if e := keys.Err(); e != nil {
+			return e
+		}
+		var annotations []*types.Issue
+		for _, key := range selected {
+			row, e := v.tx.GetIssue(v.ctx, key)
+			if e != nil {
+				return e
+			}
+			annotations = append(annotations, row)
+		}
+		if e := v.registry.projectAnnotations(annotations, g.Issues); e != nil {
+			return e
+		}
 	}
 	edges, err := v.sql.QueryContext(v.ctx, "SELECT source_id,target_id,edge_type_id,metadata FROM bead_refs WHERE metadata IS NOT NULL ORDER BY source_id,target_id")
 	if err != nil {

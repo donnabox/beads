@@ -32,6 +32,7 @@ import (
 	"github.com/steveyegge/beads/internal/debug"
 	"github.com/steveyegge/beads/internal/doltserver"
 	"github.com/steveyegge/beads/internal/hooks"
+	"github.com/steveyegge/beads/internal/httpapi/bdpcatalog"
 	"github.com/steveyegge/beads/internal/httpclient"
 	"github.com/steveyegge/beads/internal/initprocs"
 	"github.com/steveyegge/beads/internal/metrics"
@@ -1751,6 +1752,30 @@ var rootCmd = &cobra.Command{
 			}
 		}
 
+		if cmd == undeferCmd && os.Getenv(genericSnapshotEnv) != "" {
+			if target, ok := bdpNativeTarget(); ok && target.V0NotOffered {
+				if err := bdpFlagGate(cmd, "undefer"); err != nil {
+					return err
+				}
+				if err := bdpReadonlyRefusal("undefer"); err != nil {
+					return err
+				}
+				if err := migrationFreezeGateFor(cmd, "undefer"); err != nil {
+					return err
+				}
+				previous := cmd.RunE
+				cmd.RunE = func(c *cobra.Command, args []string) error {
+					defer func() { c.RunE = previous }()
+					ws, err := openBDPWorkspaceAt("undefer", target)
+					if err != nil {
+						return err
+					}
+					return ws.undeferInstalled(rootCtx, args)
+				}
+				return nil
+			}
+		}
+
 		if routed, err := bindOSSNative(cmd); routed || err != nil {
 			return err
 		}
@@ -3153,6 +3178,14 @@ func main() {
 	// bd's own error printers (HandleError), since an error can repeat a value
 	// a cloned repository sets.
 	rootCmd.SetErr(remedy.TextWriter(os.Stderr))
+	// Reject stale launch scripts before dispatch or local writes.
+	if os.Getenv("BD_EXPERIMENTAL_PROPOSED") == "1" {
+		if _, err := bdpcatalog.Proposed(); err != nil {
+			fmt.Fprintln(rootCmd.ErrOrStderr(), "Error:", err)
+			os.Exit(1)
+		}
+	}
+	rootCmd.SetArgs(installedIssueInvocation(os.Args[1:]))
 	executedCmd, err := rootCmd.ExecuteC()
 
 	// Let this command's fire-and-forget hooks finish, for the same

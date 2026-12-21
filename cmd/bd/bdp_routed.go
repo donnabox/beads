@@ -18,6 +18,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/steveyegge/beads/internal/bdproute"
+	"github.com/steveyegge/beads/internal/httpapi"
 	"github.com/steveyegge/beads/internal/httpclient"
 	"github.com/steveyegge/beads/internal/httpclient/wire"
 	"github.com/steveyegge/beads/internal/remedy"
@@ -71,6 +72,9 @@ type routedProfileRecord struct {
 	HasCoreReads   bool `json:"hasCoreReads,omitempty"`
 	reads          map[string]*coreRead
 	stdlibReads    map[string]string
+	rc7Stdlib      map[string]bool
+	rc7Graph       bool
+	graphInline    bool
 	HasStdlibReads bool `json:"hasStdlibReads,omitempty"`
 }
 
@@ -107,10 +111,38 @@ func discoverRoutedProfile(ctx context.Context, conn *httpclient.Conn, serverURL
 		members = append(members, m)
 	}
 	rec.Reflect = true
+	var verify httpapi.RC7Verifier
 	for _, m := range members {
 		installed, err := installedRead(m.raw, true)
 		if err != nil {
 			return rec, err
+		}
+		if installed == nil {
+			var member struct {
+				ID   wire.Ref
+				Type string
+				Body struct{ Limits struct{ Selector bool } }
+			}
+			if json.Unmarshal(m.raw, &member) == nil && member.Type == "Operation" && strings.HasPrefix(member.ID.ID, "sys/packages/stdlib/") {
+				if verify == nil {
+					verify, err = projectionVerifier()
+					if err != nil {
+						return rec, err
+					}
+				}
+				if verify(member.ID.ID, m.raw) {
+					name := strings.TrimPrefix(member.ID.ID, "sys/packages/stdlib/")
+					installed = &coreRead{Name: name, Path: member.ID.ID}
+					if rec.rc7Stdlib == nil {
+						rec.rc7Stdlib = map[string]bool{}
+					}
+					rec.rc7Stdlib[name] = true
+					if name == "graph" {
+						rec.rc7Graph = true
+						rec.graphInline = member.Body.Limits.Selector
+					}
+				}
+			}
 		}
 		if installed != nil {
 			if rec.stdlibReads == nil {
@@ -120,10 +152,16 @@ func discoverRoutedProfile(ctx context.Context, conn *httpclient.Conn, serverURL
 				return rec, fmt.Errorf("ambiguous Stdlib %s installation", installed.Name)
 			}
 			rec.stdlibReads[installed.Name] = installed.Path
-			rec.HasStdlibReads = true
+			if installed.Name != "graph" || !rec.rc7Graph {
+				rec.HasStdlibReads = true
+			}
 			continue
 		}
-		read, err := installedCoreRead(m.raw)
+		snapshot, err := snapshotCoreBinding(m.raw, &verify)
+		if err != nil {
+			return rec, err
+		}
+		read, err := boundCoreRead(m.raw, snapshot)
 		if err != nil {
 			return rec, err
 		}
@@ -139,6 +177,13 @@ func discoverRoutedProfile(ctx context.Context, conn *httpclient.Conn, serverURL
 		}
 		if split {
 			name, path, err := installedCoreWriter(m.raw)
+			if snapshot != nil {
+				// Import uses the intrinsic JSONL endpoint, never a Call target.
+				if read != nil || snapshot.Path == "core/import" {
+					continue
+				}
+				name, path = snapshot.Path, snapshot.InstalledID
+			}
 			if err != nil {
 				return rec, err
 			}
@@ -171,6 +216,30 @@ func discoverRoutedProfile(ctx context.Context, conn *httpclient.Conn, serverURL
 			continue
 		}
 		rec.Members = append(rec.Members, bdproute.Member{Authority: m.PackageAuthority.ID, Name: m.MemberName})
+	}
+	// The Core package can be installed without Issue. Bind this vocabulary
+	// only when the same local verifier accepts both installed descriptors.
+	if list := rec.reads["list"]; list != nil && list.Limits != nil && verify != nil {
+		for _, m := range members {
+			var d struct {
+				ID   wire.Ref
+				Body struct{ MemberName, PackageAuthority string }
+			}
+			if json.Unmarshal(m.raw, &d) != nil {
+				continue
+			}
+			switch d.Body.MemberName {
+			case "listReadyWork":
+				if verify(d.ID.ID, m.raw) {
+					list.Limits.issueAuthority = d.Body.PackageAuthority
+				}
+			case "addLabels":
+				// Bind the type to the same verified Annotation package as the writer.
+				if verify(d.ID.ID, m.raw) {
+					list.Limits.annotationAuthority = d.Body.PackageAuthority
+				}
+			}
+		}
 	}
 	return rec, nil
 }
@@ -355,11 +424,11 @@ func routedRunInput(mode, command string, in bdproute.Input, planFlags []string,
 		if path == "" {
 			return bdpLocalError("missing installed Stdlib query")
 		}
-		return runStdlibQuery(ctx, conn, mode, serverURL, path, in)
+		return runStdlibQuery(ctx, conn, mode, serverURL, path, in, rec)
 	}
 	if reading && rec.HasCoreReads {
 		if op := rec.reads[command]; op != nil {
-			return op.run(ctx, conn, mode, serverURL, in)
+			return op.run(ctx, conn, mode, serverURL, in, nativeIssueView(in, mode, rec.reads["list"]))
 		}
 		return bdpLocalError("missing Core %s operation", command)
 	}
@@ -481,8 +550,9 @@ func routedInput(cmd *cobra.Command, command string, args []string) (in bdproute
 		if of, isAlias := bdproute.Aliases[command][name]; isAlias {
 			name = of
 		}
-		// A disabled delete flag needs no provider capability.
-		if command == "delete" && f.Value.Type() == "bool" && f.Value.String() == "false" {
+		// These default-off flags are lowered by presence. Passing false
+		// must not widen an export or request a delete capability.
+		if (command == "delete" || command == "export") && f.Value.Type() == "bool" && f.Value.String() == "false" {
 			return
 		}
 		planFlags = append(planFlags, name)

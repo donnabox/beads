@@ -212,6 +212,33 @@ func asdesiredCountArgs(includeEphemeral bool) []wire.CallArgument {
 	}}}
 }
 
+// These are projected package commands on a dedicated RC7 connection.
+// Keep global selectors, named remotes, v0 and local commands on their
+// existing paths. Never retry an unsupported option as a native operation.
+func installedIssueInvocation(argv []string) []string {
+	if len(argv) == 0 || os.Getenv(genericSnapshotEnv) == "" {
+		return argv
+	}
+	switch argv[0] {
+	case "dep":
+		if len(argv) < 2 || !slices.Contains([]string{"add", "remove", "edges", "list", "count", "cycles", "tree"}, argv[1]) {
+			return argv
+		}
+	case "metadata":
+		if len(argv) < 2 || argv[1] != "compare-and-set" {
+			return argv
+		}
+	case "stats", "reclaim", "claim", "claim-next", "unclaim", "heartbeat", "defer", "close", "reopen", "ready", "ready-count", "blocked", "blocking-annotations":
+	default:
+		return argv
+	}
+	target, ok := bdpNativeTarget()
+	if !ok || !target.V0NotOffered {
+		return argv
+	}
+	return append([]string{"package", "issue"}, argv...)
+}
+
 func init() {
 	bdpClassify(bdpClassBDP, "", "package", "operations")
 	operations := discoveryCommand("operations", nil, nil)
@@ -222,7 +249,17 @@ func init() {
 		Annotations:        map[string]string{skipStoreAnnotation: "1"},
 		DisableFlagParsing: true, Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			tree, err := liveOperationTree(true)
+			var tree *cobra.Command
+			var err error
+			if len(args) > 0 && args[0] == "issue" && os.Getenv(genericSnapshotEnv) != "" {
+				target, ok := packageTarget()
+				if !ok {
+					return HandleErrorRespectJSON("Issue projection requires a BDP connection")
+				}
+				tree, err = operationTreeFor(target, true, true)
+			} else {
+				tree, err = liveOperationTree(true)
+			}
 			if err != nil {
 				return HandleErrorRespectJSON("package discovery: %v", err)
 			}

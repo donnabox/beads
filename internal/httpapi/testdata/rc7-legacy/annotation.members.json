@@ -1,0 +1,165 @@
+[
+  {
+    "id": {
+      "id": "sys/packages/annotation"
+    },
+    "type": "Package",
+    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+    "body": {
+      "name": "annotation",
+      "version": "0.1.0",
+      "packageAuthority": "urn:bdp:rc7:6b84a27572ff8e7b789f86023a1f13ecad05568dd2afef451c19c7985ccd5740:annotation",
+      "imports": {
+        "model": {
+          "id": "sys/packages/model"
+        },
+        "core": {
+          "id": "sys/packages/core"
+        }
+      },
+      "members": {
+        "Annotation": {
+          "id": "sys/packages/annotation/Annotation"
+        },
+        "Comment": {
+          "id": "sys/packages/annotation/Comment"
+        },
+        "Label": {
+          "id": "sys/packages/annotation/Label"
+        }
+      }
+    },
+    "metadata": {}
+  },
+  {
+    "id": {
+      "id": "sys/packages/annotation/Annotation"
+    },
+    "type": "BeadType",
+    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+    "body": {
+      "packageAuthority": "urn:bdp:rc7:6b84a27572ff8e7b789f86023a1f13ecad05568dd2afef451c19c7985ccd5740:annotation",
+      "memberName": "Annotation",
+      "refines": {
+        "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+        "type": "Bead"
+      },
+      "supertypes": [
+        {
+          "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+          "type": "Bead"
+        }
+      ],
+      "abstract": true,
+      "bodySchema": {
+        "kind": "record",
+        "properties": [
+          {
+            "name": "target",
+            "type": {
+              "kind": "ref"
+            },
+            "required": true
+          }
+        ],
+        "open": false
+      }
+    }
+  },
+  {
+    "id": {
+      "id": "sys/packages/annotation/Comment"
+    },
+    "type": "BeadType",
+    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+    "body": {
+      "packageAuthority": "urn:bdp:rc7:6b84a27572ff8e7b789f86023a1f13ecad05568dd2afef451c19c7985ccd5740:annotation",
+      "memberName": "Comment",
+      "refines": {
+        "authority": "urn:bdp:rc7:6b84a27572ff8e7b789f86023a1f13ecad05568dd2afef451c19c7985ccd5740:annotation",
+        "type": "Annotation"
+      },
+      "supertypes": [
+        {
+          "authority": "urn:bdp:rc7:6b84a27572ff8e7b789f86023a1f13ecad05568dd2afef451c19c7985ccd5740:annotation",
+          "type": "Annotation"
+        },
+        {
+          "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+          "type": "Bead"
+        }
+      ],
+      "bodySchema": {
+        "kind": "record",
+        "properties": [
+          {
+            "name": "body",
+            "type": {
+              "kind": "scalar",
+              "of": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "author",
+            "access": "computed",
+            "type": {
+              "kind": "scalar",
+              "of": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "inReplyTo",
+            "type": {
+              "kind": "ref"
+            },
+            "required": false
+          }
+        ],
+        "open": false,
+        "body": "body"
+      }
+    }
+  },
+  {
+    "id": {
+      "id": "sys/packages/annotation/Label"
+    },
+    "type": "BeadType",
+    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+    "body": {
+      "packageAuthority": "urn:bdp:rc7:6b84a27572ff8e7b789f86023a1f13ecad05568dd2afef451c19c7985ccd5740:annotation",
+      "memberName": "Label",
+      "refines": {
+        "authority": "urn:bdp:rc7:6b84a27572ff8e7b789f86023a1f13ecad05568dd2afef451c19c7985ccd5740:annotation",
+        "type": "Annotation"
+      },
+      "supertypes": [
+        {
+          "authority": "urn:bdp:rc7:6b84a27572ff8e7b789f86023a1f13ecad05568dd2afef451c19c7985ccd5740:annotation",
+          "type": "Annotation"
+        },
+        {
+          "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+          "type": "Bead"
+        }
+      ],
+      "bodySchema": {
+        "kind": "record",
+        "properties": [
+          {
+            "name": "name",
+            "type": {
+              "kind": "scalar",
+              "of": "string"
+            },
+            "required": true
+          }
+        ],
+        "open": false,
+        "title": "name"
+      }
+    }
+  }
+]

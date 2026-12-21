@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"runtime"
 	"sort"
 	"strings"
@@ -527,6 +528,43 @@ var labelAddCmd = &cobra.Command{
 	},
 }
 
+// Keep the legacy string flag and last-value semantics, but remember
+// multiplicity for the RC7 bulk operation. Two different prefixes can
+// select disjoint sets and even identical repeats are ambiguous input.
+type labelPrefixValue struct {
+	value string
+	count int
+}
+
+func (v *labelPrefixValue) String() string { return v.value }
+func (*labelPrefixValue) Type() string     { return "string" }
+func (v *labelPrefixValue) Set(s string) error {
+	v.value = s
+	v.count++
+	return nil
+}
+
+func checkInstalledLabelPrefix(cmd *cobra.Command) error {
+	p, ok := cmd.Flags().Lookup("prefix").Value.(*labelPrefixValue)
+	if !ok || p.count != 1 || p.value == "" {
+		return fmt.Errorf("supply exactly one nonempty --prefix")
+	}
+	return nil
+}
+
+// Only the explicit RC7 snapshot on a BDP-only connection selects
+// these bindings. Local, v0 and standalone OSS keep their own commands.
+func installedLabelWorkspace(command string) (*bdpWorkspace, error) {
+	if os.Getenv(genericSnapshotEnv) == "" {
+		return nil, nil
+	}
+	target, ok := bdpNativeTarget()
+	if !ok || !target.V0NotOffered {
+		return nil, nil
+	}
+	return openBDPWorkspaceAt(command, target)
+}
+
 //nolint:dupl // labelRemoveCmd and labelAddCmd are similar but serve different operations
 var labelRemoveCmd = &cobra.Command{
 	Use:   "remove [issue-id...] [label[,label...]]",
@@ -553,6 +591,18 @@ var labelRemoveCmd = &cobra.Command{
 		}()
 
 		prefix, _ := cmd.Flags().GetString("prefix")
+		if cmd.Flags().Changed("prefix") && os.Getenv(genericSnapshotEnv) != "" {
+			if target, ok := bdpNativeTarget(); ok && target.V0NotOffered {
+				if err := checkInstalledLabelPrefix(cmd); err != nil {
+					return HandleErrorRespectJSON("%v", err)
+				}
+				ws, err := openBDPWorkspaceAt("label remove --prefix", target)
+				if err != nil {
+					return err
+				}
+				return ws.annotationCall(rootCtx, "removeLabelsByPrefix", "refs", args, arg("prefix", prefix))
+			}
+		}
 		if prefix != "" {
 			if t, ok := asdesiredTarget(); ok {
 				actor := currentActor()
@@ -744,6 +794,15 @@ var labelPropagateCmd = &cobra.Command{
 			}
 		}()
 
+		if ws, err := installedLabelWorkspace("label propagate"); err != nil {
+			return err
+		} else if ws != nil {
+			label := strings.TrimSpace(args[1])
+			if label == "" || strings.HasPrefix(label, "provides:") {
+				return ws.refuse("expected a nonempty, non-reserved label")
+			}
+			return ws.annotationCall(rootCtx, "propagateLabel", "parent", args[:1], arg("label", label))
+		}
 		if target, ok := ossDetailTarget(); ok {
 			label := strings.TrimSpace(args[1])
 			rows, err := ossWriteWorkflow[[]ossLabelChange](target, "label/propagate", ossArg("parentId", args[0]), ossArg("label", label))
@@ -866,6 +925,16 @@ var labelRenameCmd = &cobra.Command{
 			}
 		}()
 
+		if ws, err := installedLabelWorkspace("label rename"); err != nil {
+			return err
+		} else if ws != nil {
+			oldLabel, newLabel, err := validateLabelRename(args[0], args[1])
+			if err != nil {
+				return HandleErrorRespectJSON("%v", err)
+			}
+			warnLabelsContainingWhitespace([]string{oldLabel, newLabel})
+			return ws.printInstalled(rootCtx, "annotation", "renameLabel", []wire.CallArgument{arg("oldLabel", oldLabel), arg("newLabel", newLabel), arg("dryRun", dryRun)})
+		}
 		if target, ok := ossDetailTarget(); ok {
 			oldLabel, newLabel, err := validateLabelRename(args[0], args[1])
 			if err != nil {
@@ -1160,7 +1229,7 @@ func init() {
 	labelListCmd.ValidArgsFunction = issueIDCompletion
 	labelPropagateCmd.ValidArgsFunction = issueIDCompletion
 
-	labelRemoveCmd.Flags().String("prefix", "", "Remove every label matching this prefix instead of an exact label (e.g., 'pool:refused:' removes all pool:refused:* labels). No label positional argument is needed when set. CAUTION: a short prefix removes every match on an issue in a single edit, including labels you may not have meant to touch (e.g. --prefix t removes both 'tier:opus' and 'test-needed') — check `bd label list <issue-id>` first if unsure. State-dimension labels (e.g. 'launch:', 'scalegate:') should move via `bd set-state` instead, which this flag bypasses without its event-bead audit trail.")
+	labelRemoveCmd.Flags().Var(&labelPrefixValue{}, "prefix", "Remove every label matching this prefix instead of an exact label (e.g., 'pool:refused:' removes all pool:refused:* labels). No label positional argument is needed when set. CAUTION: a short prefix removes every match on an issue in a single edit, including labels you may not have meant to touch (e.g. --prefix t removes both 'tier:opus' and 'test-needed') — check `bd label list <issue-id>` first if unsure. State-dimension labels (e.g. 'launch:', 'scalegate:') should move via `bd set-state` instead, which this flag bypasses without its event-bead audit trail.")
 
 	labelRenameCmd.Flags().Bool("dry-run", false, "Preview the blast radius without renaming anything (merged count is a snapshot intersection, not authoritative - see --help)")
 

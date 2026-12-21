@@ -1,15 +1,15 @@
 package: issue
 version: 0.1.0-draft.1
-authority: urn:bdp:rc7:6c769d302be1049e6ba5154136e02f5068478409c5e6280a0880b02ae2b39e4b:issue
+authority: urn:bdp:rc7:feac3a8600663a4ca5f7c09d637218ca97d67cc3941419da121c7a0a61e75f13:issue
 imports:
   model:
-    authority: urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model
+    authority: urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model
     version: 0.2.3
   core:
-    authority: urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:core
+    authority: urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:core
     version: 0.2.3
   annotation:
-    authority: urn:bdp:rc7:6b84a27572ff8e7b789f86023a1f13ecad05568dd2afef451c19c7985ccd5740:annotation
+    authority: urn:bdp:rc7:68b5188b862cb84494f003bf899e057e12690bb99ae580a1bd47f89a1b248739:annotation
     version: 0.1.0
 $metadata:
   extern.cli:
@@ -40,9 +40,15 @@ beadSchemas:
     arguments:
     - type: Issue
   Dependency:
+    $metadata:
+      extern.bdp.unique: true
+    refines: model.Relationship
     properties:
-      kind:
-        type: DependencyKind
+      source:
+        type: core.ref
+        arguments:
+        - type: Issue
+        access: computed
       target:
         type: core.ref
         arguments:
@@ -61,7 +67,73 @@ beadSchemas:
         type: core.Timestamp
         optional: true
         access: readonly
-  DependencyKind:
+    abstract: true
+  SchedulingDependency:
+    $metadata:
+      extern.bdp.acyclic: true
+    refines: Dependency
+    properties: {}
+    abstract: true
+  Blocks:
+    refines: SchedulingDependency
+    properties: {}
+  ConditionalBlocks:
+    refines: SchedulingDependency
+    properties: {}
+  ParentChild:
+    refines: SchedulingDependency
+    properties: {}
+  WaitsFor:
+    refines: Dependency
+    properties: {}
+  Related:
+    refines: Dependency
+    properties: {}
+  DiscoveredFrom:
+    refines: Dependency
+    properties: {}
+  RepliesTo:
+    refines: Dependency
+    properties: {}
+  RelatesTo:
+    refines: Dependency
+    properties: {}
+  Duplicates:
+    refines: Dependency
+    properties: {}
+  Supersedes:
+    refines: Dependency
+    properties: {}
+  AuthoredBy:
+    refines: Dependency
+    properties: {}
+  AssignedTo:
+    refines: Dependency
+    properties: {}
+  ApprovedBy:
+    refines: Dependency
+    properties: {}
+  Attests:
+    refines: Dependency
+    properties: {}
+  Tracks:
+    refines: Dependency
+    properties: {}
+  Until:
+    refines: Dependency
+    properties: {}
+  CausedBy:
+    refines: Dependency
+    properties: {}
+  Validates:
+    refines: Dependency
+    properties: {}
+  DelegatedFrom:
+    refines: Dependency
+    properties: {}
+  DependencyTypeName:
+    $metadata:
+      description: External spellings for concrete dependency types in Issue operations.
     anyOf:
     - const: blocks
     - const: conditional-blocks
@@ -455,6 +527,7 @@ beadTypes:
         optional: true
         $metadata:
           description: Set or clear this issue's parent.
+          extern.bdp.relationship: ParentChild
       dependencies:
         type: set<Dependency>
         access: readonly
@@ -1105,33 +1178,6 @@ operations:
     returns:
       $metadata:
         description: The reclaimed issues.
-  addComment:
-    parameters:
-      issue:
-        type: core.ref
-        arguments:
-        - type: Issue
-        $metadata:
-          description: The issue to comment on.
-          extern.cli:
-            positional: 0
-      body:
-        type: text
-        $metadata:
-          description: The comment text (or read it from `-f FILE`).
-          extern.cli:
-            positional: 1
-    success:
-      type: core.rep
-      arguments:
-      - type: annotation.Comment
-    about: Append a comment to an issue.
-    $metadata:
-      extern.cli:
-        name: comment
-    returns:
-      $metadata:
-        description: The new comment.
   compareAndSetMetadata:
     parameters:
       issue:
@@ -1209,10 +1255,10 @@ operations:
           extern.cli:
             positional: 1
       type:
-        type: DependencyKind
+        type: DependencyTypeName
         optional: true
         $metadata:
-          description: The dependency kind. Defaults to blocks.
+          description: Concrete dependency type. Defaults to blocks.
           extern.cli:
             flag: type
             short: t
@@ -1278,10 +1324,10 @@ operations:
           extern.cli:
             positional: 0
       type:
-        type: DependencyKind
+        type: DependencyTypeName
         optional: true
         $metadata:
-          description: Only edges of this type.
+          description: Only edges of this exact concrete type.
           extern.cli:
             flag: type
             short: t
@@ -1305,10 +1351,10 @@ operations:
         $metadata:
           description: Only edges from this issue.
       type:
-        type: DependencyKind
+        type: DependencyTypeName
         optional: true
         $metadata:
-          description: Only edges of this type.
+          description: Only edges of this exact concrete type.
     success:
       type: model.integer
     safe: true
@@ -1331,10 +1377,10 @@ operations:
           extern.cli:
             positional: 0
       type:
-        type: DependencyKind
+        type: DependencyTypeName
         optional: true
         $metadata:
-          description: Only follow edges of this type.
+          description: Only follow edges of this exact concrete type.
           extern.cli:
             flag: type
             short: t
@@ -1402,7 +1448,7 @@ operations:
     $metadata:
       extern.cli:
         name: dep cycles
-  listBlockingAnnotations:
+  listBlockingDependencies:
     parameters:
       issue:
         type: core.ref

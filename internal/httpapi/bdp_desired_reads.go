@@ -464,7 +464,7 @@ func proposedDependencyRows(c *bdpPkgCall, req issueops.RelatedRequest, rows []*
 	var predicate bdpResourcePredicate
 	if c.has("where") {
 		var err error
-		predicate, err = parseResourcePredicate(c.raw("where"), 0)
+		predicate, err = parseResourcePredicate(c.raw("where"))
 		if err != nil {
 			return nil, err
 		}
@@ -558,7 +558,7 @@ func (s *Server) proposedExport(r *http.Request, c *bdpPkgCall, limit *int, read
 	var predicate bdpResourcePredicate
 	if c.has("where") {
 		var err error
-		predicate, err = parseResourcePredicate(c.raw("where"), 0)
+		predicate, err = parseResourcePredicate(c.raw("where"))
 		if err != nil {
 			return nil, err
 		}
@@ -1087,7 +1087,7 @@ func (s *Server) proposedList(r *http.Request, c *bdpPkgCall, limit *int) (any, 
 	var predicate bdpResourcePredicate
 	if c.has("where") {
 		var err error
-		predicate, err = parseResourcePredicate(c.raw("where"), 0)
+		predicate, err = parseResourcePredicate(c.raw("where"))
 		if err != nil {
 			return nil, err
 		}
@@ -1227,7 +1227,11 @@ func proposedRows(rows issueops.IssuePage, predicate bdpResourcePredicate, limit
 
 type bdpResourcePredicate func(map[string]any) bool
 
-func parseResourcePredicate(raw json.RawMessage, depth int) (bdpResourcePredicate, error) {
+func parseResourcePredicate(raw json.RawMessage) (bdpResourcePredicate, error) {
+	return parseBoundPredicate(raw, 0, nil)
+}
+
+func parseBoundPredicate(raw json.RawMessage, depth int, s *Server) (bdpResourcePredicate, error) {
 	if depth > 64 {
 		return nil, bdpInvalid("where", "query expression is too deep")
 	}
@@ -1246,9 +1250,23 @@ func parseResourcePredicate(raw json.RawMessage, depth int) (bdpResourcePredicat
 		if err != nil {
 			return nil, bdpInvalid("where", "%v", err)
 		}
+		if s != nil {
+			c := condition
+			for c.kind == "not" {
+				c = c.negated
+			}
+			if c.kind == "matches" && c.using == "regex" {
+				return nil, stdlibRestriction("match-mode-unsupported")
+			}
+			filter := bdpFilter{condition}
+			if err := s.bindGenericTypes(filter); err != nil {
+				return nil, err
+			}
+			return func(rep map[string]any) bool { return s.bdpWorkspaceMatch(filter, rep) }, nil
+		}
 		return func(rep map[string]any) bool { return condition.match(rep, bdpSupertypes) }, nil
 	case "not":
-		child, err := parseResourcePredicate(node.Expr, depth+1)
+		child, err := parseBoundPredicate(node.Expr, depth+1, s)
 		if err != nil {
 			return nil, err
 		}
@@ -1256,7 +1274,7 @@ func parseResourcePredicate(raw json.RawMessage, depth int) (bdpResourcePredicat
 	case "all", "any":
 		children := make([]bdpResourcePredicate, 0, len(node.Of))
 		for _, v := range node.Of {
-			p, err := parseResourcePredicate(v, depth+1)
+			p, err := parseBoundPredicate(v, depth+1, s)
 			if err != nil {
 				return nil, err
 			}
@@ -1271,6 +1289,11 @@ func parseResourcePredicate(raw json.RawMessage, depth int) (bdpResourcePredicat
 			}
 			return all
 		}, nil
+	case "via":
+		if s != nil {
+			return nil, stdlibRestriction("query-capability-unsupported")
+		}
+		fallthrough
 	default:
 		return nil, bdpInvalid("where", "unsupported query expression %q", node.Kind)
 	}

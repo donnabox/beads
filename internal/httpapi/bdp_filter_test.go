@@ -181,3 +181,39 @@ func TestBDPISODuration(t *testing.T) {
 		}
 	}
 }
+
+func TestBDPJSONPatchArrayTokensAndRoot(t *testing.T) {
+	doc := map[string]any{"items": []any{"one", "two"}}
+	for _, token := range []string{"01", "00", "-0", "+1", " 1", "99999999999999999999999999999"} {
+		for _, raw := range []string{
+			`{"op":"remove","path":"/items/` + token + `"}`,
+			`{"op":"add","path":"/items/` + token + `","value":"x"}`,
+			`{"op":"replace","path":"/items/` + token + `","value":"x"}`,
+			`{"op":"move","from":"/items/` + token + `","path":"/x"}`,
+			`{"op":"copy","from":"/items/` + token + `","path":"/x"}`,
+		} {
+			ops, err := bdpParsePatch([]byte(`[{"op":"remove","path":"/items/1"},` + raw + `]`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := bdpApplyPatch(doc, ops[1:]); err == nil {
+				t.Fatalf("accepted %s", raw)
+			}
+			if _, err := bdpApplyPatch(doc, ops); err == nil {
+				t.Fatalf("accepted partial edit %s", raw)
+			}
+		}
+	}
+	ops, err := bdpParsePatch([]byte(`[{"op":"replace","path":"","value":{"01":"a"}},{"op":"replace","path":"/01","value":"b"}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := bdpApplyPatch(doc, ops)
+	if err != nil || len(out) != 1 || out["01"] != "b" {
+		t.Fatalf("root and literal key: %v %v", out, err)
+	}
+	raw, err := json.Marshal(doc)
+	if err != nil || string(raw) != `{"items":["one","two"]}` {
+		t.Fatal("changed input")
+	}
+}

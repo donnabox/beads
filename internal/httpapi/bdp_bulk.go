@@ -3,14 +3,17 @@ package httpapi
 import (
 	"bufio"
 	"bytes"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"math"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"unicode/utf8"
 
+	"github.com/steveyegge/beads/internal/bdpbead"
 	"github.com/steveyegge/beads/internal/types"
 	"github.com/steveyegge/beads/issueops"
 )
@@ -38,6 +41,61 @@ type bdpExportBegin struct {
 type bdpExportEnd struct {
 	Kind  string `json:"kind"`
 	Count int    `json:"count"`
+}
+
+type bdpBasisExport struct {
+	History bool `json:"history"`
+}
+
+// bdpWorkspaceExport returns one unversioned snapshot. ListCurrent with no
+// limit hydrates the whole durable inventory in a single transaction, then
+// computes Memory projections from that cut. Do not page or append the
+// intrinsic resources that Protocol List also serves.
+func (s *Server) bdpWorkspaceExport(w http.ResponseWriter, r *http.Request) {
+	w.Header().Add("Vary", "Accept")
+	if bdpCollectionFormat(r.Header.Values("Accept"), "application/jsonl") == "" {
+		s.failBDP(w, r, "not-acceptable", "export offers application/jsonl")
+		return
+	}
+	if _, err := url.ParseQuery(r.URL.RawQuery); err != nil {
+		s.failBDP(w, r, "invalid-parameter", "invalid export query encoding")
+		return
+	}
+	q, err := bdpQuery(r, "export", "history")
+	if err != nil {
+		s.bdpWriteProblem(w, r, err)
+		return
+	}
+	if history, given := q["history"]; given && history != "false" {
+		s.failBDP(w, r, "invalid-parameter", "export: this scope supports only history=false")
+		return
+	}
+	ctx := r.Context()
+	rows, err := s.cfg.GenericReads.ListCurrent(ctx, s.cfg.domainOps[0].base, 256, 0)
+	if err != nil {
+		s.bdpWriteProblem(w, r, errors.New("cannot read complete workspace snapshot"))
+		return
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
+	w.Header().Set("Content-Type", "application/jsonl")
+	w.Header().Set("Cache-Control", "no-store")
+	enc := json.NewEncoder(w)
+	// An opaque cut token only. There is no change log or continuation.
+	if ctx.Err() != nil || enc.Encode(bdpExportBegin{Kind: "export-begin", Scope: bdpBase(r), Cursor: rand.Text()}) != nil {
+		return
+	}
+	for _, row := range rows {
+		if ctx.Err() != nil {
+			return
+		}
+		rep, err := bdpGenericResource(row)
+		if err != nil || enc.Encode(rep) != nil {
+			return
+		}
+	}
+	if ctx.Err() == nil {
+		_ = enc.Encode(bdpExportEnd{Kind: "export-end", Count: len(rows)})
+	}
 }
 
 // bdpExport answers GET /-/export (core.lumen#export): every issue, as a
@@ -460,4 +518,111 @@ func bdpCheckFraming(lines []json.RawMessage) error {
 		}
 	}
 	return nil
+}
+
+type bdpBasisImport struct {
+	History bool `json:"history"`
+	Atomic  bool `json:"atomic"`
+}
+
+func (s *Server) offersWorkspaceImport() bool {
+	return s.cfg.GenericImport && s.cfg.GenericWrites && s.offersWorkspaceExport()
+}
+
+// bdpWorkspaceImport deliberately has no path to the legacy Issue importer.
+func (s *Server) bdpWorkspaceImport(w http.ResponseWriter, r *http.Request) {
+	w.Header().Add("Vary", "Accept")
+	w.Header().Set("Cache-Control", "no-store")
+	if bdpMediaType(r) != "application/jsonl" {
+		s.failBDP(w, r, "unsupported-media-type", "import requires application/jsonl")
+		return
+	}
+	if bdpCollectionFormat(r.Header.Values("Accept"), "application/json") == "" {
+		s.failBDP(w, r, "not-acceptable", "import returns application/json")
+		return
+	}
+	if _, err := url.ParseQuery(r.URL.RawQuery); err != nil {
+		s.failBDP(w, r, "invalid-parameter", "invalid query encoding")
+		return
+	}
+	q, err := bdpQuery(r, "import", "conflict", "dryRun")
+	if err != nil {
+		s.bdpWriteProblem(w, r, err)
+		return
+	}
+	dry, ok := q["dryRun"]
+	if ok && dry != "true" && dry != "false" {
+		s.failBDP(w, r, "invalid-parameter", "expected boolean dryRun")
+		return
+	}
+	policy, ok := q["conflict"]
+	if !ok {
+		policy = "fail"
+	}
+	if policy != "skip" && policy != "fail" && policy != "replace" {
+		s.failBDP(w, r, "invalid-parameter", "unknown conflict policy")
+		return
+	}
+	actor, err := bdpActor(r)
+	if err != nil {
+		s.bdpWriteProblem(w, r, err)
+		return
+	}
+	raw, err := bdpReadBody(w, r, maxBDPImportBodyBytes)
+	if err != nil {
+		s.bdpWriteProblem(w, r, err)
+		return
+	}
+	file, err := ParseRC7Backup(raw)
+	if err != nil {
+		s.failBDP(w, r, "malformed-request", err.Error())
+		return
+	}
+	if file.History {
+		s.failBDPUnsupported(w, r, "history restore is unavailable")
+		return
+	}
+	if len(file.Records) > bdpImportMaxRecords {
+		s.failBDP(w, r, "limit-exceeded", "too many resources")
+		return
+	}
+	records := make([]bdpbead.Bead, 0, len(file.Records))
+	for _, raw := range file.Records {
+		var row struct {
+			ID                            struct{ Scope, ID, Rev string }
+			Type, Authority, StorageClass string
+			Body, Metadata                bdpbead.Object
+			Retired                       bool
+			Current                       *bool
+			Provenance                    json.RawMessage
+		}
+		if json.Unmarshal(raw, &row) != nil || row.ID.Scope != "" || row.Retired || (row.Current != nil && !*row.Current) || (row.StorageClass != "" && row.StorageClass != "durable") || row.Authority == "" {
+			s.failBDP(w, r, "invalid-parameter", "expected a live local declared durable resource")
+			return
+		}
+		if row.Provenance != nil {
+			s.failBDPUnsupported(w, r, "source provenance cannot be retained in this store")
+			return
+		}
+		if row.Authority == annotationProfileAuthority && row.Type == "Comment" {
+			if _, err := bdpActorOr(r, ""); err != nil {
+				s.bdpWriteProblem(w, r, err)
+				return
+			}
+		}
+		records = append(records, bdpbead.Bead{ID: row.ID.ID, TypeRef: bdpbead.TypeRef{Authority: row.Authority, Type: row.Type}, Body: row.Body, Metadata: row.Metadata})
+	}
+	report, err := s.cfg.GenericReads.RestoreCurrent(r.Context(), actor, policy, dry == "true", records)
+	if err != nil {
+		switch {
+		case errors.Is(err, bdpbead.ErrCycle), errors.Is(err, bdpbead.ErrExistingSuccessor), errors.Is(err, bdpbead.ErrEndpoint):
+			s.failBDP(w, r, "referential-integrity", "invalid restore relationship")
+		case errors.Is(err, bdpbead.ErrBudget):
+			s.failBDP(w, r, "limit-exceeded", "succession chain exceeds the traversal budget")
+		default:
+			s.bdpWriteProblem(w, r, genericWriteError(err))
+		}
+		return
+	}
+	writeJSON(w, report)
 }

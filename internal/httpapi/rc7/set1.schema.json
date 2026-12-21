@@ -34,6 +34,11 @@
     "model.Markdown": {
       "type": "string"
     },
+    "model.Relationship": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
     "model.Content": {
       "type": "object",
       "properties": {},
@@ -353,6 +358,26 @@
           },
           "additionalProperties": false,
           "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "relationship": {
+              "$ref": "#/$defs/model.TypeRef"
+            },
+            "compact": {
+              "type": "boolean"
+            },
+            "kind": {
+              "const": "link"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "relationship",
+            "compact",
             "kind"
           ]
         },
@@ -1527,6 +1552,20 @@
     "core.ListLimits": {
       "type": "object",
       "properties": {
+        "filterFields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/core.FieldPath"
+          },
+          "uniqueItems": true
+        },
+        "sortFields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/core.FieldPath"
+          },
+          "uniqueItems": true
+        },
         "conditions": {
           "type": "array",
           "items": {
@@ -1831,6 +1870,9 @@
         },
         {
           "const": "committed-result-unavailable"
+        },
+        {
+          "const": "upstream-failure"
         }
       ]
     },
@@ -1854,6 +1896,9 @@
         },
         "scope": {
           "$ref": "#/$defs/model.BdpScope"
+        },
+        "authentication": {
+          "$ref": "#/$defs/core.Authentication"
         },
         "metadata": {
           "$ref": "#/$defs/model.Metadata"
@@ -1882,6 +1927,83 @@
       "required": [
         "version",
         "spec"
+      ]
+    },
+    "core.Authentication": {
+      "type": "object",
+      "properties": {
+        "methods": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/core.ManualBearer"
+              },
+              {
+                "$ref": "#/$defs/core.DeviceBearer"
+              }
+            ]
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "methods"
+      ]
+    },
+    "core.ManualBearer": {
+      "type": "object",
+      "properties": {
+        "scheme": {
+          "const": "Bearer"
+        },
+        "flow": {
+          "const": "manual"
+        },
+        "instructions": {
+          "$ref": "#/$defs/core.LoginUrl"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "scheme",
+        "flow"
+      ]
+    },
+    "core.LoginUrl": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https://[^/?#@ ]+(/[^?# ]*)?$"
+    },
+    "core.DeviceBearer": {
+      "type": "object",
+      "properties": {
+        "scheme": {
+          "const": "Bearer"
+        },
+        "flow": {
+          "const": "oauth-device"
+        },
+        "issuer": {
+          "$ref": "#/$defs/core.LoginUrl"
+        },
+        "clientId": {
+          "type": "string",
+          "pattern": "[^ ]"
+        },
+        "scope": {
+          "type": "string",
+          "pattern": "^[^ ]+( [^ ]+)*$"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "scheme",
+        "flow",
+        "issuer",
+        "clientId"
       ]
     },
     "core.ServiceLinks": {
@@ -2630,6 +2752,26 @@
             "$ref": "#/$defs/core.ImportConflict"
           }
         },
+        "created": {
+          "$ref": "#/$defs/model.integer",
+          "minimum": 0
+        },
+        "updated": {
+          "$ref": "#/$defs/model.integer",
+          "minimum": 0
+        },
+        "unchanged": {
+          "$ref": "#/$defs/model.integer",
+          "minimum": 0
+        },
+        "identities": {
+          "$ref": "#/$defs/model.integer",
+          "minimum": 0
+        },
+        "revisions": {
+          "$ref": "#/$defs/model.integer",
+          "minimum": 0
+        },
         "acceptedThrough": {
           "$ref": "#/$defs/core.Ordinal"
         }
@@ -2802,6 +2944,20 @@
     "stdlib.QueryLimits": {
       "type": "object",
       "properties": {
+        "filterFields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/core.FieldPath"
+          },
+          "uniqueItems": true
+        },
+        "sortFields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/core.FieldPath"
+          },
+          "uniqueItems": true
+        },
         "conditions": {
           "type": "array",
           "items": {
@@ -2848,6 +3004,13 @@
     "stdlib.SearchLimits": {
       "type": "object",
       "properties": {
+        "filterFields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/core.FieldPath"
+          },
+          "uniqueItems": true
+        },
         "conditions": {
           "type": "array",
           "items": {
@@ -2902,6 +3065,14 @@
           "$ref": "#/$defs/model.integer",
           "minimum": 1
         },
+        "maxNodes": {
+          "$ref": "#/$defs/model.integer",
+          "minimum": 0
+        },
+        "maxEdges": {
+          "$ref": "#/$defs/model.integer",
+          "minimum": 0
+        },
         "selector": {
           "type": "boolean"
         }
@@ -2911,6 +3082,13 @@
     "stdlib.CountLimits": {
       "type": "object",
       "properties": {
+        "filterFields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/core.FieldPath"
+          },
+          "uniqueItems": true
+        },
         "conditions": {
           "type": "array",
           "items": {
@@ -3068,6 +3246,9 @@
         },
         "depth": {
           "$ref": "#/$defs/model.integer"
+        },
+        "representation": {
+          "$ref": "#/$defs/core.ProjectedResource"
         }
       },
       "additionalProperties": false,
@@ -3120,6 +3301,90 @@
       "required": [
         "nodes",
         "edges"
+      ]
+    },
+    "stdlib.CountGroup": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "count": {
+          "$ref": "#/$defs/model.integer",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "count"
+      ]
+    },
+    "memory.Supersession": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/core.ref__memory.Memory"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "target"
+      ]
+    },
+    "core.ref__memory.Memory": {
+      "$ref": "#/$defs/model.ResourceRef"
+    },
+    "memory.Containment": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/core.ref__memory.Constraint"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "target"
+      ]
+    },
+    "core.ref__memory.Constraint": {
+      "$ref": "#/$defs/model.ResourceRef"
+    },
+    "memory.Governance": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/core.ref__memory.Constraint"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "target"
+      ]
+    },
+    "memory.Requires": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/core.ref__memory.Constraint"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "target"
       ]
     },
     "memory.MemorySummary": {
@@ -3260,12 +3525,6 @@
       "required": [
         "body"
       ]
-    },
-    "core.ref__memory.Memory": {
-      "$ref": "#/$defs/model.ResourceRef"
-    },
-    "core.ref__memory.Constraint": {
-      "$ref": "#/$defs/model.ResourceRef"
     },
     "memory.Constraint": {
       "type": "object",
@@ -3537,11 +3796,11 @@
         "body"
       ]
     },
-    "annotation.Annotation": {
+    "annotation.AnnotationTarget": {
       "type": "object",
       "properties": {
         "target": {
-          "$ref": "#/$defs/core.ref__core.Resource"
+          "$ref": "#/$defs/core.ref__model.Bead"
         }
       },
       "additionalProperties": false,
@@ -3549,33 +3808,64 @@
         "target"
       ]
     },
-    "annotation.Comment": {
+    "core.ref__model.Bead": {
+      "$ref": "#/$defs/model.ResourceRef"
+    },
+    "annotation.LabelRenameResult": {
       "type": "object",
       "properties": {
-        "target": {
-          "$ref": "#/$defs/core.ref__core.Resource"
+        "renamed": {
+          "$ref": "#/$defs/model.integer"
         },
-        "body": {
-          "type": "string"
+        "merged": {
+          "$ref": "#/$defs/model.integer"
         },
-        "inReplyTo": {
-          "$ref": "#/$defs/core.ref__annotation.Comment"
+        "issues": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/annotation.LabelRenamePreview"
+          }
         }
       },
       "additionalProperties": false,
       "required": [
-        "target",
-        "body"
+        "renamed",
+        "merged"
       ]
     },
-    "core.ref__annotation.Comment": {
-      "$ref": "#/$defs/model.ResourceRef"
+    "annotation.LabelRenamePreview": {
+      "type": "object",
+      "properties": {
+        "issue": {
+          "$ref": "#/$defs/core.ref__model.Bead"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "issue",
+        "title"
+      ]
+    },
+    "annotation.Annotation": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/core.ref__model.Bead"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "target"
+      ]
     },
     "annotation.Label": {
       "type": "object",
       "properties": {
         "target": {
-          "$ref": "#/$defs/core.ref__core.Resource"
+          "$ref": "#/$defs/core.ref__model.Bead"
         },
         "name": {
           "type": "string"
@@ -3586,6 +3876,32 @@
         "target",
         "name"
       ]
+    },
+    "annotation.Comment": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/core.ref__model.Bead"
+        },
+        "body": {
+          "type": "string"
+        },
+        "author": {
+          "type": "string"
+        },
+        "inReplyTo": {
+          "$ref": "#/$defs/core.ref__annotation.Comment"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "body",
+        "author"
+      ]
+    },
+    "core.ref__annotation.Comment": {
+      "$ref": "#/$defs/model.ResourceRef"
     },
     "issue.text": {
       "type": "string"
@@ -3623,7 +3939,7 @@
       "type": "object",
       "properties": {
         "kind": {
-          "$ref": "#/$defs/issue.DependencyKind"
+          "$ref": "#/$defs/issue.DependencyTypeName"
         },
         "target": {
           "$ref": "#/$defs/core.ref__issue.Issue"
@@ -3647,7 +3963,7 @@
         "target"
       ]
     },
-    "issue.DependencyKind": {
+    "issue.DependencyTypeName": {
       "anyOf": [
         {
           "const": "blocks"
@@ -3706,6 +4022,570 @@
         {
           "const": "delegated-from"
         }
+      ]
+    },
+    "issue.SchedulingDependency": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "blocks",
+            "conditional-blocks",
+            "parent-child"
+          ]
+        },
+        "target": {
+          "$ref": "#/$defs/core.ref__issue.Issue"
+        },
+        "threadId": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "metadata": {
+          "$ref": "#/$defs/model.Metadata"
+        },
+        "createdBy": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/core.Timestamp"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "target"
+      ]
+    },
+    "issue.Blocks": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "blocks"
+        },
+        "target": {
+          "$ref": "#/$defs/core.ref__issue.Issue"
+        },
+        "threadId": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "metadata": {
+          "$ref": "#/$defs/model.Metadata"
+        },
+        "createdBy": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/core.Timestamp"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "target"
+      ]
+    },
+    "issue.ConditionalBlocks": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "conditional-blocks"
+        },
+        "target": {
+          "$ref": "#/$defs/core.ref__issue.Issue"
+        },
+        "threadId": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "metadata": {
+          "$ref": "#/$defs/model.Metadata"
+        },
+        "createdBy": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/core.Timestamp"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "target"
+      ]
+    },
+    "issue.ParentChild": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "parent-child"
+        },
+        "target": {
+          "$ref": "#/$defs/core.ref__issue.Issue"
+        },
+        "threadId": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "metadata": {
+          "$ref": "#/$defs/model.Metadata"
+        },
+        "createdBy": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/core.Timestamp"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "target"
+      ]
+    },
+    "issue.WaitsFor": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "waits-for"
+        },
+        "target": {
+          "$ref": "#/$defs/core.ref__issue.Issue"
+        },
+        "threadId": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "metadata": {
+          "$ref": "#/$defs/model.Metadata"
+        },
+        "createdBy": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/core.Timestamp"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "target"
+      ]
+    },
+    "issue.Related": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "related"
+        },
+        "target": {
+          "$ref": "#/$defs/core.ref__issue.Issue"
+        },
+        "threadId": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "metadata": {
+          "$ref": "#/$defs/model.Metadata"
+        },
+        "createdBy": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/core.Timestamp"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "target"
+      ]
+    },
+    "issue.DiscoveredFrom": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "discovered-from"
+        },
+        "target": {
+          "$ref": "#/$defs/core.ref__issue.Issue"
+        },
+        "threadId": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "metadata": {
+          "$ref": "#/$defs/model.Metadata"
+        },
+        "createdBy": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/core.Timestamp"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "target"
+      ]
+    },
+    "issue.RepliesTo": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "replies-to"
+        },
+        "target": {
+          "$ref": "#/$defs/core.ref__issue.Issue"
+        },
+        "threadId": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "metadata": {
+          "$ref": "#/$defs/model.Metadata"
+        },
+        "createdBy": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/core.Timestamp"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "target"
+      ]
+    },
+    "issue.RelatesTo": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "relates-to"
+        },
+        "target": {
+          "$ref": "#/$defs/core.ref__issue.Issue"
+        },
+        "threadId": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "metadata": {
+          "$ref": "#/$defs/model.Metadata"
+        },
+        "createdBy": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/core.Timestamp"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "target"
+      ]
+    },
+    "issue.Duplicates": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "duplicates"
+        },
+        "target": {
+          "$ref": "#/$defs/core.ref__issue.Issue"
+        },
+        "threadId": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "metadata": {
+          "$ref": "#/$defs/model.Metadata"
+        },
+        "createdBy": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/core.Timestamp"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "target"
+      ]
+    },
+    "issue.Supersedes": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "supersedes"
+        },
+        "target": {
+          "$ref": "#/$defs/core.ref__issue.Issue"
+        },
+        "threadId": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "metadata": {
+          "$ref": "#/$defs/model.Metadata"
+        },
+        "createdBy": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/core.Timestamp"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "target"
+      ]
+    },
+    "issue.AuthoredBy": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "authored-by"
+        },
+        "target": {
+          "$ref": "#/$defs/core.ref__issue.Issue"
+        },
+        "threadId": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "metadata": {
+          "$ref": "#/$defs/model.Metadata"
+        },
+        "createdBy": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/core.Timestamp"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "target"
+      ]
+    },
+    "issue.AssignedTo": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "assigned-to"
+        },
+        "target": {
+          "$ref": "#/$defs/core.ref__issue.Issue"
+        },
+        "threadId": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "metadata": {
+          "$ref": "#/$defs/model.Metadata"
+        },
+        "createdBy": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/core.Timestamp"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "target"
+      ]
+    },
+    "issue.ApprovedBy": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "approved-by"
+        },
+        "target": {
+          "$ref": "#/$defs/core.ref__issue.Issue"
+        },
+        "threadId": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "metadata": {
+          "$ref": "#/$defs/model.Metadata"
+        },
+        "createdBy": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/core.Timestamp"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "target"
+      ]
+    },
+    "issue.Attests": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "attests"
+        },
+        "target": {
+          "$ref": "#/$defs/core.ref__issue.Issue"
+        },
+        "threadId": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "metadata": {
+          "$ref": "#/$defs/model.Metadata"
+        },
+        "createdBy": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/core.Timestamp"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "target"
+      ]
+    },
+    "issue.Tracks": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "tracks"
+        },
+        "target": {
+          "$ref": "#/$defs/core.ref__issue.Issue"
+        },
+        "threadId": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "metadata": {
+          "$ref": "#/$defs/model.Metadata"
+        },
+        "createdBy": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/core.Timestamp"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "target"
+      ]
+    },
+    "issue.Until": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "until"
+        },
+        "target": {
+          "$ref": "#/$defs/core.ref__issue.Issue"
+        },
+        "threadId": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "metadata": {
+          "$ref": "#/$defs/model.Metadata"
+        },
+        "createdBy": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/core.Timestamp"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "target"
+      ]
+    },
+    "issue.CausedBy": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "caused-by"
+        },
+        "target": {
+          "$ref": "#/$defs/core.ref__issue.Issue"
+        },
+        "threadId": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "metadata": {
+          "$ref": "#/$defs/model.Metadata"
+        },
+        "createdBy": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/core.Timestamp"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "target"
+      ]
+    },
+    "issue.Validates": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "validates"
+        },
+        "target": {
+          "$ref": "#/$defs/core.ref__issue.Issue"
+        },
+        "threadId": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "metadata": {
+          "$ref": "#/$defs/model.Metadata"
+        },
+        "createdBy": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/core.Timestamp"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "target"
+      ]
+    },
+    "issue.DelegatedFrom": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "delegated-from"
+        },
+        "target": {
+          "$ref": "#/$defs/core.ref__issue.Issue"
+        },
+        "threadId": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "metadata": {
+          "$ref": "#/$defs/model.Metadata"
+        },
+        "createdBy": {
+          "$ref": "#/$defs/issue.text"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/core.Timestamp"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "target"
       ]
     },
     "issue.DependencyEntry": {
@@ -6050,6 +6930,12 @@
         },
         "select": {
           "$ref": "#/$defs/core.selector"
+        },
+        "rootSelect": {
+          "$ref": "#/$defs/core.selector"
+        },
+        "neighborSelect": {
+          "$ref": "#/$defs/core.selector"
         }
       },
       "additionalProperties": false,
@@ -6076,6 +6962,31 @@
       "$ref": "#/$defs/model.integer"
     },
     "stdlib.count.limits": {
+      "$ref": "#/$defs/stdlib.CountLimits"
+    },
+    "stdlib.groupCount.arguments": {
+      "type": "object",
+      "properties": {
+        "by": {
+          "$ref": "#/$defs/core.FieldPath",
+          "minItems": 1
+        },
+        "where": {
+          "$ref": "#/$defs/stdlib.QueryExpr"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "by"
+      ]
+    },
+    "stdlib.groupCount.success": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/stdlib.CountGroup"
+      }
+    },
+    "stdlib.groupCount.limits": {
       "$ref": "#/$defs/stdlib.CountLimits"
     },
     "memory.createReference.arguments": {
@@ -6469,9 +7380,6 @@
     "memory.createSubrequirement.success": {
       "$ref": "#/$defs/core.rep__memory.Constraint__read"
     },
-    "core.ref__model.Bead": {
-      "$ref": "#/$defs/model.ResourceRef"
-    },
     "memory.createSubjectTo.arguments": {
       "type": "object",
       "properties": {
@@ -6768,20 +7676,53 @@
     "memory.recall.success": {
       "$ref": "#/$defs/memory.MemoryView"
     },
-    "memory.forget.arguments": {
+    "core.unpinned__memory.Memory": {
       "type": "object",
       "properties": {
-        "key": {
-          "$ref": "#/$defs/core.ref__memory.Memory"
+        "scope": {
+          "$ref": "#/$defs/model.Scope"
+        },
+        "id": {
+          "type": "string"
+        },
+        "rev": {
+          "type": "null"
         }
       },
       "additionalProperties": false,
       "required": [
-        "key"
+        "id"
+      ]
+    },
+    "memory.forget.arguments": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/core.unpinned__memory.Memory"
+        },
+        "ifRevision": {
+          "$ref": "#/$defs/model.Rev"
+        },
+        "precondition": {
+          "$ref": "#/$defs/core.Filter"
+        },
+        "cascade": {
+          "type": "boolean"
+        },
+        "dryRun": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "target"
       ]
     },
     "memory.forget.success": {
-      "$ref": "#/$defs/model.Rev"
+      "$ref": "#/$defs/core.DeleteResult"
+    },
+    "memory.forget.limits": {
+      "$ref": "#/$defs/core.DeleteLimits"
     },
     "memory.memories.arguments": {
       "type": "object",
@@ -6796,6 +7737,310 @@
       "type": "array",
       "items": {
         "$ref": "#/$defs/memory.MemorySummary"
+      }
+    },
+    "annotation.addComment.arguments": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/core.ref__model.Bead"
+        },
+        "body": {
+          "type": "string"
+        },
+        "author": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "body"
+      ]
+    },
+    "annotation.Comment__read": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "target": {
+              "$ref": "#/$defs/core.ref__model.Bead"
+            },
+            "body": {
+              "type": "string"
+            },
+            "author": {
+              "type": "string"
+            },
+            "inReplyTo": {
+              "$ref": "#/$defs/core.ref__annotation.Comment"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "target",
+            "body",
+            "author"
+          ]
+        }
+      ]
+    },
+    "core.rep__annotation.Comment__read": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/model.ResourceId"
+        },
+        "authority": {
+          "$ref": "#/$defs/model.Authority"
+        },
+        "type": {
+          "$ref": "#/$defs/model.PathString"
+        },
+        "body": {
+          "$ref": "#/$defs/annotation.Comment__read"
+        },
+        "metadata": {
+          "$ref": "#/$defs/model.Metadata"
+        },
+        "provenance": {
+          "$ref": "#/$defs/core.Provenance"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/core.Timestamp"
+        },
+        "storageClass": {
+          "$ref": "#/$defs/core.StorageClass"
+        },
+        "retired": {
+          "type": "boolean"
+        },
+        "current": {
+          "type": "boolean"
+        },
+        "transaction": {
+          "$ref": "#/$defs/core.Transaction"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "body"
+      ]
+    },
+    "annotation.addComment.success": {
+      "$ref": "#/$defs/core.rep__annotation.Comment__read"
+    },
+    "annotation.listComments.arguments": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "$ref": "#/$defs/core.ref__model.Bead"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotation.listComments.success": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/core.rep__annotation.Comment__read"
+      }
+    },
+    "annotation.addLabels.arguments": {
+      "type": "object",
+      "properties": {
+        "refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/core.ref__model.Bead"
+          }
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "refs",
+        "labels"
+      ]
+    },
+    "annotation.Label__read": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "target": {
+              "$ref": "#/$defs/core.ref__model.Bead"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "target",
+            "name"
+          ]
+        }
+      ]
+    },
+    "core.rep__annotation.Label__read": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/model.ResourceId"
+        },
+        "authority": {
+          "$ref": "#/$defs/model.Authority"
+        },
+        "type": {
+          "$ref": "#/$defs/model.PathString"
+        },
+        "body": {
+          "$ref": "#/$defs/annotation.Label__read"
+        },
+        "metadata": {
+          "$ref": "#/$defs/model.Metadata"
+        },
+        "provenance": {
+          "$ref": "#/$defs/core.Provenance"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/core.Timestamp"
+        },
+        "storageClass": {
+          "$ref": "#/$defs/core.StorageClass"
+        },
+        "retired": {
+          "type": "boolean"
+        },
+        "current": {
+          "type": "boolean"
+        },
+        "transaction": {
+          "$ref": "#/$defs/core.Transaction"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "body"
+      ]
+    },
+    "annotation.addLabels.success": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/core.rep__annotation.Label__read"
+      }
+    },
+    "annotation.removeLabels.arguments": {
+      "type": "object",
+      "properties": {
+        "refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/core.ref__model.Bead"
+          }
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "prefix": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "refs",
+        "labels"
+      ]
+    },
+    "core.ref__annotation.Label": {
+      "$ref": "#/$defs/model.ResourceRef"
+    },
+    "annotation.removeLabels.success": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/core.ref__annotation.Label"
+      }
+    },
+    "annotation.renameLabel.arguments": {
+      "type": "object",
+      "properties": {
+        "oldLabel": {
+          "type": "string"
+        },
+        "newLabel": {
+          "type": "string"
+        },
+        "dryRun": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "oldLabel",
+        "newLabel"
+      ]
+    },
+    "annotation.renameLabel.success": {
+      "$ref": "#/$defs/annotation.LabelRenameResult"
+    },
+    "annotation.propagateLabel.arguments": {
+      "type": "object",
+      "properties": {
+        "parent": {
+          "$ref": "#/$defs/core.ref__model.Bead"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "parent",
+        "label"
+      ]
+    },
+    "annotation.propagateLabel.success": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/core.rep__annotation.Label__read"
+      }
+    },
+    "annotation.removeLabelsByPrefix.arguments": {
+      "type": "object",
+      "properties": {
+        "refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/core.ref__model.Bead"
+          }
+        },
+        "prefix": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "refs",
+        "prefix"
+      ]
+    },
+    "annotation.removeLabelsByPrefix.success": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/core.ref__annotation.Label"
       }
     },
     "issue.listReadyWork.arguments": {
@@ -8031,9 +9276,6 @@
         }
       ]
     },
-    "core.ref__annotation.Label": {
-      "$ref": "#/$defs/model.ResourceRef"
-    },
     "core.rep__issue.Issue__read": {
       "type": "object",
       "properties": {
@@ -8285,95 +9527,6 @@
         "$ref": "#/$defs/core.rep__issue.Issue__read"
       }
     },
-    "issue.addComment.arguments": {
-      "type": "object",
-      "properties": {
-        "issue": {
-          "$ref": "#/$defs/core.ref__issue.Issue"
-        },
-        "body": {
-          "$ref": "#/$defs/issue.text"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "issue",
-        "body"
-      ]
-    },
-    "annotation.Comment__read": {
-      "anyOf": [
-        {
-          "type": "object",
-          "properties": {
-            "target": {
-              "$ref": "#/$defs/core.ref__core.Resource"
-            },
-            "body": {
-              "type": "string"
-            },
-            "author": {
-              "type": "string"
-            },
-            "inReplyTo": {
-              "$ref": "#/$defs/core.ref__annotation.Comment"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "target",
-            "body"
-          ]
-        }
-      ]
-    },
-    "core.rep__annotation.Comment__read": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "$ref": "#/$defs/model.ResourceId"
-        },
-        "authority": {
-          "$ref": "#/$defs/model.Authority"
-        },
-        "type": {
-          "$ref": "#/$defs/model.PathString"
-        },
-        "body": {
-          "$ref": "#/$defs/annotation.Comment__read"
-        },
-        "metadata": {
-          "$ref": "#/$defs/model.Metadata"
-        },
-        "provenance": {
-          "$ref": "#/$defs/core.Provenance"
-        },
-        "createdAt": {
-          "$ref": "#/$defs/core.Timestamp"
-        },
-        "storageClass": {
-          "$ref": "#/$defs/core.StorageClass"
-        },
-        "retired": {
-          "type": "boolean"
-        },
-        "current": {
-          "type": "boolean"
-        },
-        "transaction": {
-          "$ref": "#/$defs/core.Transaction"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "id",
-        "type",
-        "body"
-      ]
-    },
-    "issue.addComment.success": {
-      "$ref": "#/$defs/core.rep__annotation.Comment__read"
-    },
     "issue.compareAndSetMetadata.arguments": {
       "type": "object",
       "properties": {
@@ -8421,7 +9574,7 @@
           "$ref": "#/$defs/core.ref__issue.Issue"
         },
         "type": {
-          "$ref": "#/$defs/issue.DependencyKind"
+          "$ref": "#/$defs/issue.DependencyTypeName"
         },
         "threadId": {
           "$ref": "#/$defs/issue.text"
@@ -8465,7 +9618,7 @@
           "$ref": "#/$defs/core.ref__issue.Issue"
         },
         "type": {
-          "$ref": "#/$defs/issue.DependencyKind"
+          "$ref": "#/$defs/issue.DependencyTypeName"
         }
       },
       "additionalProperties": false
@@ -8483,7 +9636,7 @@
           "$ref": "#/$defs/core.ref__issue.Issue"
         },
         "type": {
-          "$ref": "#/$defs/issue.DependencyKind"
+          "$ref": "#/$defs/issue.DependencyTypeName"
         }
       },
       "additionalProperties": false
@@ -8498,7 +9651,7 @@
           "$ref": "#/$defs/core.ref__issue.Issue"
         },
         "type": {
-          "$ref": "#/$defs/issue.DependencyKind"
+          "$ref": "#/$defs/issue.DependencyTypeName"
         }
       },
       "additionalProperties": false,
@@ -8547,7 +9700,7 @@
         }
       }
     },
-    "issue.listBlockingAnnotations.arguments": {
+    "issue.listBlockingDependencies.arguments": {
       "type": "object",
       "properties": {
         "issue": {
@@ -8556,7 +9709,7 @@
       },
       "additionalProperties": false
     },
-    "issue.listBlockingAnnotations.success": {
+    "issue.listBlockingDependencies.success": {
       "type": "array",
       "items": {
         "$ref": "#/$defs/issue.DependencyEntry"

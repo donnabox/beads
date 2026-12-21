@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sort"
 
 	"github.com/steveyegge/beads/internal/storage"
 	"github.com/steveyegge/beads/internal/types"
@@ -217,10 +218,46 @@ func (w *Workspace) Replace(ctx context.Context, actor string, before Bead, guar
 // ReplaceAs validates the resulting concrete type and projection in the
 // same transaction as the guard. It cannot rename the public or private ID.
 func (w *Workspace) ReplaceAs(ctx context.Context, actor string, before Bead, guard, typ TypeRef, body, metadata Object) error {
-	if c, ok := w.registry.types[typ]; !ok || c.abstract {
-		return ErrInvalidValue
+	_, err := w.ReplaceAndRead(ctx, actor, before, guard, typ, body, metadata, nil)
+	return err
+}
+
+// StateGuard tests the public view of a bead in the mutation transaction.
+// It must not re-enter the workspace. A nil guard skips graph projection.
+type StateGuard func(Bead) (bool, error)
+
+func (w *Workspace) checkState(ctx context.Context, tx storage.Transaction, b Bead, check StateGuard) error {
+	if check == nil {
+		return nil
 	}
-	return w.runOwned(ctx, "update generic bead", &graphOwner{public: before.ID}, func(tx storage.Transaction) error {
+	// Incoming links and blocker state can change without changing the
+	// owner's stored value. Use the same transaction-local views as receipts.
+	var err error
+	if w.NativeIssue(b.TypeRef) {
+		b, err = w.registry.issueReceipt(ctx, tx, b.ID)
+	} else {
+		b, err = w.memoryReceipt(ctx, tx, b)
+	}
+	if err != nil {
+		return err
+	}
+	ok, err := check(b)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrPrecondition
+	}
+	return nil
+}
+
+// ReplaceAndRead projects the resulting Issue graph before committing.
+func (w *Workspace) ReplaceAndRead(ctx context.Context, actor string, before Bead, guard, typ TypeRef, body, metadata Object, check StateGuard) (Bead, error) {
+	after := Bead{ID: before.ID, TypeRef: typ, Body: body, Metadata: metadata}
+	if c, ok := w.registry.types[typ]; !ok || c.abstract {
+		return Bead{}, ErrInvalidValue
+	}
+	err := w.runOwned(ctx, "update generic bead", &graphOwner{public: before.ID}, func(tx storage.Transaction) error {
 		current, err := w.registry.Read(ctx, tx, before.ID)
 		if err != nil {
 			return err
@@ -228,14 +265,29 @@ func (w *Workspace) ReplaceAs(ctx context.Context, actor string, before Bead, gu
 		if !equal(current, before) || !w.registry.Is(current.TypeRef, guard) {
 			return fmt.Errorf("%w for %s", ErrPrecondition, before.ID)
 		}
+		if err := w.checkState(ctx, tx, current, check); err != nil {
+			return err
+		}
 		if w.NativeIssue(current.TypeRef) || w.NativeIssue(typ) {
-			return w.registry.editIssue(ctx, tx, actor, current, Bead{ID: before.ID, TypeRef: typ, Body: body, Metadata: metadata})
+			if err := w.registry.editIssue(ctx, tx, actor, current, after); err != nil {
+				return err
+			}
+			after, err = w.registry.issueReceipt(ctx, tx, before.ID)
+			return err
 		}
 		if err = w.registry.prepareReferences(ctx, tx, Bead{ID: before.ID, TypeRef: typ, Body: body}); err != nil {
 			return err
 		}
-		return w.registry.updateAs(ctx, tx, before.ID, actor, guard, typ, body, metadata)
+		if err = w.registry.updateAs(ctx, tx, before.ID, actor, guard, typ, body, metadata); err != nil {
+			return err
+		}
+		after, err = w.memoryReceipt(ctx, tx, after)
+		return err
 	})
+	if err != nil {
+		return Bead{}, err
+	}
+	return after, nil
 }
 
 // Snapshot includes native Issues only for the combined profile. Lite rows
@@ -266,6 +318,17 @@ func (w *Workspace) snapshot(ctx context.Context, tx storage.Transaction) ([]Bea
 	if err != nil {
 		return nil, err
 	}
+	ids, err := nativeIDs(rows)
+	if err != nil {
+		return nil, err
+	}
+	native, err := w.registry.loadNativeIssues(ctx, tx, ids)
+	if err != nil {
+		return nil, err
+	}
+	if err = w.registry.projectAnnotations(rows, native); err != nil {
+		return nil, err
+	}
 	out := make([]Bead, 0, len(rows))
 	names := make(map[string]bool, len(rows))
 	for _, row := range rows {
@@ -274,14 +337,7 @@ func (w *Workspace) snapshot(ctx context.Context, tx storage.Transaction) ([]Bea
 		}
 		var b Bead
 		if row.IssueType != Marker {
-			full, loadErr := tx.GetIssue(ctx, row.ID)
-			if loadErr != nil {
-				return nil, loadErr
-			}
-			if full == nil || full.ID != row.ID {
-				return nil, ErrMissing
-			}
-			b, err = w.registry.projectIssue(ctx, tx, full)
+			b = native[row.ID]
 		} else {
 			b, err = w.registry.Decode(row)
 		}
@@ -321,6 +377,34 @@ func (w *Workspace) MatchesType(actual, want TypeRef, exact bool) bool {
 // Insert allocates the physical key independently of the caller's public ID.
 // All types in this private workspace are visible to its sole principal.
 func (w *Workspace) Insert(ctx context.Context, actor string, b Bead) (Bead, error) {
+	return w.insert(ctx, actor, b, insertExact)
+}
+
+// Mint assigns a public name in the same transaction as identity checks and
+// creation. For native Issues the public name must also be a valid row key.
+func (w *Workspace) Mint(ctx context.Context, actor string, b Bead, prefix string) (Bead, error) {
+	if b.ID != "" {
+		return Bead{}, ErrInvalidValue
+	}
+	b.ID = prefix
+	return w.insert(ctx, actor, b, insertMint)
+}
+
+// InsertAbsent commits a fresh update only while its public ID is free.
+// The caller's earlier read chooses an edit shape, never authorizes a write.
+func (w *Workspace) InsertAbsent(ctx context.Context, actor string, b Bead) (Bead, error) {
+	return w.insert(ctx, actor, b, insertAbsent)
+}
+
+type insertMode int
+
+const (
+	insertExact insertMode = iota
+	insertMint
+	insertAbsent
+)
+
+func (w *Workspace) insert(ctx context.Context, actor string, b Bead, mode insertMode) (Bead, error) {
 	found, err := w.registry.ResolveType(b.TypeRef)
 	if err != nil || w.registry.types[found].abstract {
 		return Bead{}, ErrInvalidValue
@@ -328,6 +412,33 @@ func (w *Workspace) Insert(ctx context.Context, actor string, b Bead) (Bead, err
 	b.TypeRef = found
 	owner := graphOwner{public: b.ID}
 	err = w.runOwned(ctx, "insert generic bead", &owner, func(tx storage.Transaction) error {
+		if mode == insertAbsent {
+			prior, e := w.registry.lookup(ctx, tx, b.ID)
+			if e != nil {
+				return e
+			}
+			if prior != nil {
+				return ErrPrecondition
+			}
+		}
+		if mode == insertMint {
+			if b.ID == "" {
+				prefix, e := tx.GetConfig(ctx, "issue_prefix")
+				if e != nil {
+					return e
+				}
+				if prefix == "" {
+					return ErrInvalidValue
+				}
+				b.ID = prefix + "-"
+			}
+			var suffix [12]byte
+			if _, e := rand.Read(suffix[:]); e != nil {
+				return e
+			}
+			b.ID += fmt.Sprintf("%x", suffix)
+			owner.public = b.ID
+		}
 		if w.registry.native(found) {
 			owner.key = b.ID
 			var insertErr error
@@ -350,7 +461,11 @@ func (w *Workspace) Insert(ctx context.Context, actor string, b Bead) (Bead, err
 		if err := w.registry.prepareReferences(ctx, tx, b); err != nil {
 			return err
 		}
-		return w.registry.Create(ctx, tx, key, actor, b)
+		if err = w.registry.Create(ctx, tx, key, actor, b); err != nil {
+			return err
+		}
+		b, err = w.memoryReceipt(ctx, tx, b)
+		return err
 	})
 	if err != nil {
 		return Bead{}, err
@@ -364,22 +479,255 @@ var ErrMissing = errors.New("generic bead not found")
 // Delete rechecks the complete incoming managed graph in the writer
 // snapshot for both preview and commit. Ordinary citations can dangle.
 func (w *Workspace) Delete(ctx context.Context, before Bead, preview bool) error {
-	return w.runOwned(ctx, "delete generic bead", &graphOwner{public: before.ID, remove: true}, func(tx storage.Transaction) error {
+	_, err := w.DeleteWithAttachments(ctx, before, preview, false, nil)
+	return err
+}
+
+func (w *Workspace) DeleteWithAttachments(ctx context.Context, before Bead, preview, cascade bool, check StateGuard) ([]IssueRef, error) {
+	var affected []IssueRef
+	err := w.run(ctx, "delete generic bead", func(tx storage.Transaction) error {
 		row, err := w.registry.lookup(ctx, tx, before.ID)
 		if err != nil {
 			return err
 		}
-		if row == nil || row.IssueType != Marker {
+		if row == nil {
 			return ErrMissing
 		}
-		current, err := w.registry.Decode(row)
+		plan := retirement{preview: preview, cascade: cascade}
+		var current Bead
+		if row.IssueType == Marker {
+			current, err = w.registry.Decode(row)
+		} else {
+			if !w.NativeIssue(before.TypeRef) || row.ID != before.ID {
+				return ErrPrecondition
+			}
+			// Check for private annotations that cannot be disclosed in affected.
+			if _, err := w.registry.visibleIssue(ctx, tx, row); err != nil {
+				return err
+			}
+			current, err = w.registry.projectIssue(ctx, tx, row)
+			plan.issue = row.ID
+		}
 		if err != nil {
 			return err
 		}
 		if !equal(current, before) {
 			return ErrPrecondition
 		}
+		if err := w.checkState(ctx, tx, current, check); err != nil {
+			return err
+		}
+		affected, err = w.retire(ctx, tx, []string{before.ID}, plan)
+		return err
+	})
+	return affected, err
+}
+
+var ErrCascadeRequired = errors.New("retiring attachments requires cascade consent")
+
+var ErrRestricted = errors.New("surviving relationship targets this bead")
+
+var ErrUnmappedAnnotation = errors.New("native annotation has no public identity")
+
+var ErrLinked = errors.New("generic bead has native links")
+
+// Markdown renders only the properties remaining after selection.
+func (w *Workspace) Markdown(id TypeRef, visible Object) (string, error) {
+	return w.registry.Markdown(id, visible)
+}
+
+// Comment order is a private append position, never a public identity,
+// timestamp or target revision. The writer serializes allocation with the
+// endpoint check. The scan also serves as the reference implementation for
+// the temporary index, where identity rows can be selected by type.
+type discussionEntry struct {
+	ordinal             uint64
+	public, target, key string
+}
+
+func (r *Registry) discussionRows(rows []*types.Issue) ([]discussionEntry, error) {
+	typ := TypeRef{Authority: r.prefixes["annotation"], Type: "Comment"}
+	if typ.Authority == "" {
+		return nil, nil
+	}
+	var entries []discussionEntry
+	seen := map[uint64]bool{}
+	for _, row := range rows {
+		if row == nil {
+			return nil, ErrInvalidValue
+		}
+		if row.IssueType != Marker {
+			continue
+		}
+		_, e, err := privateData(row.Metadata)
+		if err != nil {
+			return nil, err
+		}
+		if !r.Is(e.TypeRef, typ) {
+			continue
+		}
+		var target struct{ ID, Scope, Rev string }
+		if e.CommentOrder == 0 || seen[e.CommentOrder] || json.Unmarshal(e.Properties["target"], &target) != nil || target.ID == "" || target.Scope != "" || target.Rev != "" {
+			return nil, ErrInvalidValue
+		}
+		seen[e.CommentOrder] = true
+		entries = append(entries, discussionEntry{e.CommentOrder, e.ID, target.ID, row.ID})
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].ordinal < entries[j].ordinal })
+	return entries, nil
+}
+
+func (r *Registry) projectAnnotations(rows []*types.Issue, issues map[string]Bead) error {
+	entries, err := r.discussionRows(rows)
+	if err != nil {
+		return err
+	}
+	refs := map[string][]IssueRef{}
+	for _, entry := range entries {
+		if _, ok := issues[entry.target]; ok {
+			refs[entry.target] = append(refs[entry.target], IssueRef{ID: entry.public})
+		}
+	}
+	for id, ids := range refs {
+		data, err := json.Marshal(ids)
+		if err != nil {
+			return err
+		}
+		issues[id].Body["comments"] = data
+	}
+	labels := map[string][]IssueRef{}
+	typ := TypeRef{Authority: r.prefixes["annotation"], Type: "Label"}
+	for _, row := range rows {
+		if row.IssueType != Marker || typ.Authority == "" {
+			continue
+		}
+		_, e, err := privateData(row.Metadata)
+		if err != nil {
+			return err
+		}
+		if !r.Is(e.TypeRef, typ) {
+			continue
+		}
+		var target IssueRef
+		if json.Unmarshal(e.Properties["target"], &target) != nil || target.ID == "" {
+			return ErrInvalidValue
+		}
+		if _, ok := issues[target.ID]; ok {
+			labels[target.ID] = append(labels[target.ID], IssueRef{ID: e.ID})
+		}
+	}
+	for id, ids := range labels {
+		sort.Slice(ids, func(i, j int) bool { return ids[i].ID < ids[j].ID })
+		data, err := json.Marshal(ids)
+		if err != nil {
+			return err
+		}
+		issues[id].Body["labels"] = data
+	}
+	return nil
+}
+
+// AppendIssueComment only accepts native Issues in the dedicated profile.
+// The target row is never updated. Attribution defaults to the caller.
+func (w *Workspace) AppendIssueComment(ctx context.Context, actor, target, body, author string, check func(Bead) error) error {
+	return w.appendComment(ctx, actor, target, body, author, true, check)
+}
+
+// AppendComment accepts a public bead identity. The older Issue operation
+// continues to require a native Issue even when a generic target exists.
+func (w *Workspace) AppendComment(ctx context.Context, actor, target, body, author string, check func(Bead) error) error {
+	return w.appendComment(ctx, actor, target, body, author, false, check)
+}
+
+func (w *Workspace) appendComment(ctx context.Context, actor, target, body, author string, issueOnly bool, check func(Bead) error) error {
+	typ := TypeRef{Authority: w.registry.prefixes["annotation"], Type: "Comment"}
+	if actor == "" || target == "" || typ.Authority == "" || author != "" && author != actor {
+		return ErrInvalidValue
+	}
+	owner := graphOwner{}
+	return w.runOwned(ctx, "append comment", &owner, func(tx storage.Transaction) error {
+		row, err := w.registry.lookup(ctx, tx, target)
+		if err != nil {
+			return err
+		}
+		if row == nil || issueOnly && row.IssueType == Marker {
+			return ErrMissing
+		}
+		if row.IssueType == Marker {
+			if _, err := w.registry.Decode(row); err != nil {
+				return err
+			}
+		} else if _, err = w.registry.visibleIssue(ctx, tx, row); err != nil {
+			return err
+		}
 		rows, err := identityRows(ctx, tx)
+		if err != nil {
+			return err
+		}
+		entries, err := w.registry.discussionRows(rows)
+		if err != nil {
+			return err
+		}
+		var n uint64 = 1
+		if len(entries) > 0 {
+			n = entries[len(entries)-1].ordinal + 1
+		}
+		if n == 0 {
+			return ErrInvalidValue
+		}
+		prefix, err := tx.GetConfig(ctx, "issue_prefix")
+		if err != nil {
+			return err
+		}
+		if prefix == "" {
+			return ErrInvalidValue
+		}
+		var nonce [28]byte
+		if _, err = rand.Read(nonce[:]); err != nil {
+			return err
+		}
+		ref, err := json.Marshal(IssueRef{ID: target})
+		if err != nil {
+			return err
+		}
+		attribution, err := json.Marshal(actor)
+		if err != nil {
+			return err
+		}
+		text, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		b := Bead{ID: fmt.Sprintf("%s-%x", prefix, nonce[:12]), TypeRef: typ, Body: Object{"target": ref, "author": attribution, "body": text}}
+		key := fmt.Sprintf("%s-%x", prefix, nonce[12:])
+		owner.public = b.ID
+		owner.key = key
+		if err = w.registry.createOrdered(ctx, tx, key, actor, b, n); err != nil {
+			return err
+		}
+		persisted, err := tx.GetIssue(ctx, key)
+		if err != nil {
+			return err
+		}
+		if persisted == nil {
+			return ErrMissing
+		}
+		_, saved, err := privateData(persisted.Metadata)
+		if err != nil || saved.CommentOrder != n {
+			return ErrInvalidValue
+		}
+		return check(b)
+	})
+}
+
+func (w *Workspace) Comments(ctx context.Context, target string) ([]Bead, error) {
+	results := []Bead{}
+	err := w.run(ctx, "read Annotation comments", func(tx storage.Transaction) error {
+		rows, err := identityRows(ctx, tx)
+		if err != nil {
+			return err
+		}
+		entries, err := w.registry.discussionRows(rows)
 		if err != nil {
 			return err
 		}
@@ -387,44 +735,36 @@ func (w *Workspace) Delete(ctx context.Context, before Bead, preview bool) error
 		if err != nil {
 			return err
 		}
-		for _, e := range inv.edges {
-			if e.relationship.Type != "" && e.owner != row.ID && e.scope == "" && e.rev == "" && e.target == before.ID {
-				return ErrRestricted
-			}
+		if target != "" && inv.ids[target] == "" {
+			return ErrMissing
 		}
-		for _, candidate := range rows {
-			links, err := tx.GetDependencyRecords(ctx, candidate.ID)
+		for _, entry := range entries {
+			if target != "" && entry.target != target {
+				continue
+			}
+			if inv.ids[entry.target] == "" || inv.ids[entry.public] != entry.key {
+				return ErrMissing
+			}
+			row, err := tx.GetIssue(ctx, entry.key)
 			if err != nil {
 				return err
 			}
-			for _, link := range links {
-				if candidate.ID == row.ID || link.DependsOnID == row.ID {
-					return ErrLinked
-				}
+			b, err := w.registry.Decode(row)
+			if err != nil || b.ID != entry.public {
+				return ErrInvalidValue
 			}
-		}
-		if preview {
-			return nil
-		}
-		if err := tx.DeleteIssue(storage.WithGenericWrite(ctx, row.ID), row.ID); err != nil {
-			return err
-		}
-		remaining, err := w.registry.lookup(ctx, tx, before.ID)
-		if err != nil {
-			return err
-		}
-		if remaining != nil {
-			return errors.New("generic deletion did not persist")
+			results = append(results, b)
 		}
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return results, nil
 }
 
-var ErrRestricted = errors.New("surviving relationship targets this bead")
-
-var ErrLinked = errors.New("generic bead has native links")
-
-// Markdown renders only the properties remaining after selection.
-func (w *Workspace) Markdown(id TypeRef, visible Object) (string, error) {
-	return w.registry.Markdown(id, visible)
+// ListTitle returns the designated title slot after inheritance. It never
+// fetches a value the caller did not select.
+func (w *Workspace) ListTitle(id TypeRef) string {
+	return w.registry.types[id].slots[0].Name
 }

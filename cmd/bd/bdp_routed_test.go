@@ -444,6 +444,34 @@ func TestRoutedProfileRecord(t *testing.T) {
 // routedInput reads a parsed command line: aliases become their flags,
 // client-only flags stay out of the request, and ids and the title come
 // from the arguments.
+func TestRoutedExportBooleanFlags(t *testing.T) {
+	previous := routedExportOutput
+	t.Cleanup(func() { routedExportOutput = previous })
+	for _, name := range []string{"all", "include-infra", "revisions"} {
+		for _, value := range []string{"false", "true"} {
+			t.Run(name+"="+value, func(t *testing.T) {
+				cmd := &cobra.Command{Use: "export"}
+				cmd.Flags().Bool(name, false, "")
+				cmd.Flags().String("output", "", "")
+				if err := cmd.ParseFlags([]string{"--" + name + "=" + value}); err != nil {
+					t.Fatal(err)
+				}
+				in, plan, err := routedInput(cmd, "export", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if value == "false" {
+					if len(in.Flags) != 0 || len(plan) != 0 {
+						t.Fatalf("disabled export flag reached router: %v %v", in.Flags, plan)
+					}
+				} else if len(plan) != 1 || plan[0] != name || strings.Join(in.Flags[name], ",") != "true" {
+					t.Fatalf("lost enabled export flag: %v %v", in.Flags, plan)
+				}
+			})
+		}
+	}
+}
+
 func TestRoutedInput(t *testing.T) {
 	parse := func(t *testing.T, command string, argv ...string) (*cobra.Command, []string) {
 		t.Helper()

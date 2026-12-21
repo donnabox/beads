@@ -1,0 +1,107 @@
+[
+  {
+    "id": {
+      "id": "sys/packages/core/Alias"
+    },
+    "type": "BeadType",
+    "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
+    "body": {
+      "memberName": "Alias",
+      "packageAuthority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:core",
+      "bodySchema": {
+        "kind": "record",
+        "properties": [
+          {
+            "name": "target",
+            "type": {
+              "kind": "ref"
+            },
+            "required": true
+          }
+        ],
+        "open": false
+      },
+      "supertypes": [
+        {
+          "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
+          "type": "Bead"
+        }
+      ],
+      "refines": {
+        "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
+        "type": "Bead"
+      }
+    }
+  },
+  {
+    "id": {
+      "id": "sys/packages/core/Capabilities"
+    },
+    "type": "BeadType",
+    "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
+    "body": {
+      "memberName": "Capabilities",
+      "packageAuthority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:core",
+      "bodySchema": {
+        "kind": "record",
+        "properties": [
+          {
+            "name": "scope",
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"$ref\":\"#/$defs/core.ScopeCapabilities\",\"$defs\":{\"core.ScopeCapabilities\":{\"type\":\"object\",\"properties\":{\"storageClasses\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/core.StorageClass\"}},\"revisionModel\":{\"$ref\":\"#/$defs/core.RevisionModel\"},\"idModel\":{\"$ref\":\"#/$defs/core.IdModel\"},\"aliases\":{\"$ref\":\"#/$defs/core.AliasCaps\"}},\"additionalProperties\":false,\"required\":[\"storageClasses\",\"revisionModel\",\"idModel\"]},\"core.StorageClass\":{\"anyOf\":[{\"const\":\"durable\"},{\"const\":\"ephemeral\"},{\"const\":\"intrinsic\"}]},\"core.RevisionModel\":{\"anyOf\":[{\"const\":\"versioned\"},{\"const\":\"unversioned\"}]},\"core.IdModel\":{\"anyOf\":[{\"const\":\"permanent\"},{\"const\":\"reusable\"}]},\"core.AliasCaps\":{\"type\":\"object\",\"properties\":{},\"additionalProperties\":false}}}"
+              }
+            },
+            "required": true
+          },
+          {
+            "name": "basis",
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"$ref\":\"#/$defs/core.BasisCapabilities\",\"$defs\":{\"core.BasisCapabilities\":{\"type\":\"object\",\"properties\":{\"show\":{\"type\":\"object\",\"properties\":{},\"additionalProperties\":false},\"list\":{\"$ref\":\"#/$defs/core.ReadLimits\"},\"revisions\":{\"$ref\":\"#/$defs/core.ReadLimits\"},\"changes\":{\"type\":\"object\",\"properties\":{\"sse\":{\"type\":\"boolean\"},\"tracing\":{\"type\":\"boolean\"}},\"additionalProperties\":false,\"required\":[\"sse\"]},\"types\":{\"type\":\"object\",\"properties\":{},\"additionalProperties\":false},\"operations\":{\"type\":\"object\",\"properties\":{},\"additionalProperties\":false},\"export\":{\"type\":\"object\",\"properties\":{\"history\":{\"type\":\"boolean\"},\"continuation\":{\"type\":\"boolean\"}},\"additionalProperties\":false,\"required\":[\"history\"]},\"import\":{\"type\":\"object\",\"properties\":{\"history\":{\"type\":\"boolean\"},\"atomic\":{\"type\":\"boolean\"}},\"additionalProperties\":false,\"required\":[\"history\"]},\"call\":{\"type\":\"object\",\"properties\":{},\"additionalProperties\":false}},\"additionalProperties\":false,\"required\":[\"show\",\"list\",\"types\",\"operations\"]},\"core.ReadLimits\":{\"type\":\"object\",\"properties\":{\"maxLimit\":{\"$ref\":\"#/$defs/model.integer\"}},\"additionalProperties\":false},\"model.integer\":{\"type\":\"integer\",\"multipleOf\":1}}}"
+              }
+            },
+            "required": true
+          },
+          {
+            "name": "requestMetadata",
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/model.ParameterDeclaration\"},\"$defs\":{\"model.ParameterDeclaration\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"type\":{\"$ref\":\"#/$defs/model.BeadSchema\"},\"default\":{},\"required\":{\"type\":\"boolean\"},\"about\":{\"$ref\":\"#/$defs/model.Markdown\"},\"metadata\":{\"$ref\":\"#/$defs/model.Metadata\"}},\"additionalProperties\":false,\"required\":[\"name\",\"type\"]},\"model.BeadSchema\":{\"oneOf\":[{\"type\":\"object\",\"properties\":{\"of\":{\"anyOf\":[{\"const\":\"string\"},{\"const\":\"number\"},{\"const\":\"integer\"},{\"const\":\"bool\"},{\"const\":\"bytes\"}]},\"constraints\":{\"type\":\"object\",\"properties\":{\"minimum\":{\"type\":\"number\"},\"maximum\":{\"type\":\"number\"},\"exclusiveMinimum\":{\"type\":\"number\"},\"exclusiveMaximum\":{\"type\":\"number\"},\"multipleOf\":{\"type\":\"number\"},\"minLength\":{\"$ref\":\"#/$defs/model.integer\"},\"maxLength\":{\"$ref\":\"#/$defs/model.integer\"},\"pattern\":{\"type\":\"string\"},\"format\":{\"type\":\"string\"}},\"additionalProperties\":false},\"kind\":{\"const\":\"scalar\"}},\"additionalProperties\":false,\"required\":[\"of\",\"kind\"]},{\"type\":\"object\",\"properties\":{\"kind\":{\"const\":\"any\"}},\"additionalProperties\":false,\"required\":[\"kind\"]},{\"type\":\"object\",\"properties\":{\"value\":{},\"kind\":{\"const\":\"literal\"}},\"additionalProperties\":false,\"required\":[\"value\",\"kind\"]},{\"type\":\"object\",\"properties\":{\"properties\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"type\":{\"$ref\":\"#/$defs/model.BeadSchema\"},\"required\":{\"type\":\"boolean\"},\"access\":{\"anyOf\":[{\"const\":\"computed\"},{\"const\":\"readonly\"}]},\"about\":{\"$ref\":\"#/$defs/model.Markdown\"},\"metadata\":{\"$ref\":\"#/$defs/model.Metadata\"}},\"additionalProperties\":false,\"required\":[\"name\",\"type\",\"required\"]}},\"open\":{\"type\":\"boolean\"},\"title\":{\"$ref\":\"#/$defs/model.LocalName\"},\"body\":{\"$ref\":\"#/$defs/model.LocalName\"},\"show\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/model.LocalName\"}},\"list\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/model.LocalName\"}},\"kind\":{\"const\":\"record\"}},\"additionalProperties\":false,\"required\":[\"properties\",\"open\",\"kind\"]},{\"type\":\"object\",\"properties\":{\"arms\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"tag\":{\"type\":\"string\"},\"payload\":{\"$ref\":\"#/$defs/model.BeadSchema\"}},\"additionalProperties\":false,\"required\":[\"tag\"]}},\"kind\":{\"const\":\"d-u\"}},\"additionalProperties\":false,\"required\":[\"arms\",\"kind\"]},{\"type\":\"object\",\"properties\":{\"options\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/model.BeadSchema\"}},\"kind\":{\"const\":\"union\"}},\"additionalProperties\":false,\"required\":[\"options\",\"kind\"]},{\"type\":\"object\",\"properties\":{\"element\":{\"$ref\":\"#/$defs/model.BeadSchema\"},\"constraints\":{\"type\":\"object\",\"properties\":{\"minItems\":{\"$ref\":\"#/$defs/model.integer\"},\"maxItems\":{\"$ref\":\"#/$defs/model.integer\"},\"uniqueItems\":{\"type\":\"boolean\"}},\"additionalProperties\":false},\"kind\":{\"const\":\"array\"}},\"additionalProperties\":false,\"required\":[\"element\",\"kind\"]},{\"type\":\"object\",\"properties\":{\"element\":{\"$ref\":\"#/$defs/model.BeadSchema\"},\"kind\":{\"const\":\"sequence\"}},\"additionalProperties\":false,\"required\":[\"element\",\"kind\"]},{\"type\":\"object\",\"properties\":{\"element\":{\"$ref\":\"#/$defs/model.BeadSchema\"},\"kind\":{\"const\":\"stream\"}},\"additionalProperties\":false,\"required\":[\"element\",\"kind\"]},{\"type\":\"object\",\"properties\":{\"element\":{\"$ref\":\"#/$defs/model.BeadSchema\"},\"on\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/model.LocalName\"}},\"kind\":{\"const\":\"set\"}},\"additionalProperties\":false,\"required\":[\"element\",\"kind\"]},{\"type\":\"object\",\"properties\":{\"to\":{\"$ref\":\"#/$defs/model.TypeRef\"},\"kind\":{\"const\":\"ref\"}},\"additionalProperties\":false,\"required\":[\"kind\"]},{\"type\":\"object\",\"properties\":{\"relationship\":{\"$ref\":\"#/$defs/model.TypeRef\"},\"compact\":{\"type\":\"boolean\"},\"kind\":{\"const\":\"link\"}},\"additionalProperties\":false,\"required\":[\"relationship\",\"compact\",\"kind\"]},{\"type\":\"object\",\"properties\":{\"jsonSchema\":{\"$ref\":\"#/$defs/model.JsonSchemaSource\"},\"id\":{\"type\":\"string\"},\"kind\":{\"const\":\"json-type\"}},\"additionalProperties\":false,\"required\":[\"jsonSchema\",\"kind\"]}]},\"model.integer\":{\"type\":\"integer\",\"multipleOf\":1},\"model.Markdown\":{\"type\":\"string\"},\"model.Metadata\":{\"type\":\"object\",\"properties\":{},\"additionalProperties\":{}},\"model.LocalName\":{\"type\":\"string\",\"pattern\":\"^[A-Za-z][A-Za-z0-9_-]*$\"},\"model.TypeRef\":{\"type\":\"object\",\"properties\":{\"authority\":{\"$ref\":\"#/$defs/model.Authority\"},\"type\":{\"$ref\":\"#/$defs/model.PathString\"}},\"additionalProperties\":false,\"required\":[\"type\"]},\"model.Authority\":{\"$ref\":\"#/$defs/model.AbsoluteUri\"},\"model.AbsoluteUri\":{\"type\":\"string\",\"format\":\"uri\",\"pattern\":\"^[A-Za-z][A-Za-z0-9+.-]*:\"},\"model.PathString\":{\"type\":\"string\"},\"model.JsonSchemaSource\":{\"oneOf\":[{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"},\"kind\":{\"const\":\"inline\"}},\"additionalProperties\":false,\"required\":[\"text\",\"kind\"]},{\"type\":\"object\",\"properties\":{\"url\":{\"type\":\"string\"},\"kind\":{\"const\":\"url\"}},\"additionalProperties\":false,\"required\":[\"url\",\"kind\"]}]}}}"
+              }
+            },
+            "required": false
+          },
+          {
+            "name": "replyMetadata",
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/model.ParameterDeclaration\"},\"$defs\":{\"model.ParameterDeclaration\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"type\":{\"$ref\":\"#/$defs/model.BeadSchema\"},\"default\":{},\"required\":{\"type\":\"boolean\"},\"about\":{\"$ref\":\"#/$defs/model.Markdown\"},\"metadata\":{\"$ref\":\"#/$defs/model.Metadata\"}},\"additionalProperties\":false,\"required\":[\"name\",\"type\"]},\"model.BeadSchema\":{\"oneOf\":[{\"type\":\"object\",\"properties\":{\"of\":{\"anyOf\":[{\"const\":\"string\"},{\"const\":\"number\"},{\"const\":\"integer\"},{\"const\":\"bool\"},{\"const\":\"bytes\"}]},\"constraints\":{\"type\":\"object\",\"properties\":{\"minimum\":{\"type\":\"number\"},\"maximum\":{\"type\":\"number\"},\"exclusiveMinimum\":{\"type\":\"number\"},\"exclusiveMaximum\":{\"type\":\"number\"},\"multipleOf\":{\"type\":\"number\"},\"minLength\":{\"$ref\":\"#/$defs/model.integer\"},\"maxLength\":{\"$ref\":\"#/$defs/model.integer\"},\"pattern\":{\"type\":\"string\"},\"format\":{\"type\":\"string\"}},\"additionalProperties\":false},\"kind\":{\"const\":\"scalar\"}},\"additionalProperties\":false,\"required\":[\"of\",\"kind\"]},{\"type\":\"object\",\"properties\":{\"kind\":{\"const\":\"any\"}},\"additionalProperties\":false,\"required\":[\"kind\"]},{\"type\":\"object\",\"properties\":{\"value\":{},\"kind\":{\"const\":\"literal\"}},\"additionalProperties\":false,\"required\":[\"value\",\"kind\"]},{\"type\":\"object\",\"properties\":{\"properties\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"type\":{\"$ref\":\"#/$defs/model.BeadSchema\"},\"required\":{\"type\":\"boolean\"},\"access\":{\"anyOf\":[{\"const\":\"computed\"},{\"const\":\"readonly\"}]},\"about\":{\"$ref\":\"#/$defs/model.Markdown\"},\"metadata\":{\"$ref\":\"#/$defs/model.Metadata\"}},\"additionalProperties\":false,\"required\":[\"name\",\"type\",\"required\"]}},\"open\":{\"type\":\"boolean\"},\"title\":{\"$ref\":\"#/$defs/model.LocalName\"},\"body\":{\"$ref\":\"#/$defs/model.LocalName\"},\"show\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/model.LocalName\"}},\"list\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/model.LocalName\"}},\"kind\":{\"const\":\"record\"}},\"additionalProperties\":false,\"required\":[\"properties\",\"open\",\"kind\"]},{\"type\":\"object\",\"properties\":{\"arms\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"tag\":{\"type\":\"string\"},\"payload\":{\"$ref\":\"#/$defs/model.BeadSchema\"}},\"additionalProperties\":false,\"required\":[\"tag\"]}},\"kind\":{\"const\":\"d-u\"}},\"additionalProperties\":false,\"required\":[\"arms\",\"kind\"]},{\"type\":\"object\",\"properties\":{\"options\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/model.BeadSchema\"}},\"kind\":{\"const\":\"union\"}},\"additionalProperties\":false,\"required\":[\"options\",\"kind\"]},{\"type\":\"object\",\"properties\":{\"element\":{\"$ref\":\"#/$defs/model.BeadSchema\"},\"constraints\":{\"type\":\"object\",\"properties\":{\"minItems\":{\"$ref\":\"#/$defs/model.integer\"},\"maxItems\":{\"$ref\":\"#/$defs/model.integer\"},\"uniqueItems\":{\"type\":\"boolean\"}},\"additionalProperties\":false},\"kind\":{\"const\":\"array\"}},\"additionalProperties\":false,\"required\":[\"element\",\"kind\"]},{\"type\":\"object\",\"properties\":{\"element\":{\"$ref\":\"#/$defs/model.BeadSchema\"},\"kind\":{\"const\":\"sequence\"}},\"additionalProperties\":false,\"required\":[\"element\",\"kind\"]},{\"type\":\"object\",\"properties\":{\"element\":{\"$ref\":\"#/$defs/model.BeadSchema\"},\"kind\":{\"const\":\"stream\"}},\"additionalProperties\":false,\"required\":[\"element\",\"kind\"]},{\"type\":\"object\",\"properties\":{\"element\":{\"$ref\":\"#/$defs/model.BeadSchema\"},\"on\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/model.LocalName\"}},\"kind\":{\"const\":\"set\"}},\"additionalProperties\":false,\"required\":[\"element\",\"kind\"]},{\"type\":\"object\",\"properties\":{\"to\":{\"$ref\":\"#/$defs/model.TypeRef\"},\"kind\":{\"const\":\"ref\"}},\"additionalProperties\":false,\"required\":[\"kind\"]},{\"type\":\"object\",\"properties\":{\"relationship\":{\"$ref\":\"#/$defs/model.TypeRef\"},\"compact\":{\"type\":\"boolean\"},\"kind\":{\"const\":\"link\"}},\"additionalProperties\":false,\"required\":[\"relationship\",\"compact\",\"kind\"]},{\"type\":\"object\",\"properties\":{\"jsonSchema\":{\"$ref\":\"#/$defs/model.JsonSchemaSource\"},\"id\":{\"type\":\"string\"},\"kind\":{\"const\":\"json-type\"}},\"additionalProperties\":false,\"required\":[\"jsonSchema\",\"kind\"]}]},\"model.integer\":{\"type\":\"integer\",\"multipleOf\":1},\"model.Markdown\":{\"type\":\"string\"},\"model.Metadata\":{\"type\":\"object\",\"properties\":{},\"additionalProperties\":{}},\"model.LocalName\":{\"type\":\"string\",\"pattern\":\"^[A-Za-z][A-Za-z0-9_-]*$\"},\"model.TypeRef\":{\"type\":\"object\",\"properties\":{\"authority\":{\"$ref\":\"#/$defs/model.Authority\"},\"type\":{\"$ref\":\"#/$defs/model.PathString\"}},\"additionalProperties\":false,\"required\":[\"type\"]},\"model.Authority\":{\"$ref\":\"#/$defs/model.AbsoluteUri\"},\"model.AbsoluteUri\":{\"type\":\"string\",\"format\":\"uri\",\"pattern\":\"^[A-Za-z][A-Za-z0-9+.-]*:\"},\"model.PathString\":{\"type\":\"string\"},\"model.JsonSchemaSource\":{\"oneOf\":[{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"},\"kind\":{\"const\":\"inline\"}},\"additionalProperties\":false,\"required\":[\"text\",\"kind\"]},{\"type\":\"object\",\"properties\":{\"url\":{\"type\":\"string\"},\"kind\":{\"const\":\"url\"}},\"additionalProperties\":false,\"required\":[\"url\",\"kind\"]}]}}}"
+              }
+            },
+            "required": false
+          }
+        ],
+        "open": false
+      },
+      "supertypes": [
+        {
+          "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
+          "type": "Bead"
+        }
+      ],
+      "refines": {
+        "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
+        "type": "Bead"
+      }
+    }
+  }
+]

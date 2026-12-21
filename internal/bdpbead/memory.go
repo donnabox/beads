@@ -62,6 +62,15 @@ func (w *Workspace) LinkMemory(ctx context.Context, base TypeRef, actor, name st
 		default:
 			return ErrInvalidValue
 		}
+		// The receipt, including computed fields, belongs to this writer's
+		// snapshot. Never use a cached view or the input body as the reply.
+		receipt := func() error {
+			b, err := w.memoryReceipt(ctx, tx, owner)
+			if err != nil {
+				return err
+			}
+			return check(b)
+		}
 		if field == "subrequirementOf" {
 			if owner.Body[field] != nil {
 				return errors.New("existing-parent")
@@ -85,7 +94,7 @@ func (w *Workspace) LinkMemory(ctx context.Context, base TypeRef, actor, name st
 						return err
 					}
 					if ref.ID == target.ID && ref.Scope == "" && ref.Rev == "" {
-						return check(owner)
+						return receipt()
 					}
 				}
 			}
@@ -102,7 +111,7 @@ func (w *Workspace) LinkMemory(ctx context.Context, base TypeRef, actor, name st
 		if err = w.registry.updateAs(ctx, tx, owner.ID, actor, base, owner.TypeRef, owner.Body, nil); err != nil {
 			return err
 		}
-		return check(owner)
+		return receipt()
 	})
 }
 
@@ -216,7 +225,15 @@ func (w *Workspace) MemoryLinks(ctx context.Context, base TypeRef, name, root st
 						continue
 					}
 					seen[target] = true
-					b, err := v.read(target)
+					// Whole-resource results use the same projection as GET, inside
+					// this traversal snapshot. Summary paths need only stored fields.
+					var b Bead
+					switch name {
+					case "listReferences", "listReferencedBy", "listSubjects":
+						b, err = v.readCurrent(base, target, 256)
+					default:
+						b, err = v.read(target)
+					}
 					if errors.Is(err, ErrMissing) && (name == "listReferences" || name == "listReferencedBy") {
 						continue
 					}

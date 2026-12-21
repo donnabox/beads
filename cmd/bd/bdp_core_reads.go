@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/steveyegge/beads/internal/bdpbead"
 	"github.com/steveyegge/beads/internal/bdproute"
 	"github.com/steveyegge/beads/internal/httpapi/bdpcatalog"
 	"github.com/steveyegge/beads/internal/httpclient"
@@ -24,10 +25,12 @@ import (
 )
 
 type coreListLimits struct {
-	Conditions []string `json:"conditions"`
-	Sort       *bool    `json:"sort"`
-	Selector   *bool    `json:"selector"`
-	MaxLimit   *int     `json:"maxLimit"`
+	issueAuthority      string
+	annotationAuthority string
+	Conditions          []string `json:"conditions"`
+	Sort                *bool    `json:"sort"`
+	Selector            *bool    `json:"selector"`
+	MaxLimit            *int     `json:"maxLimit"`
 }
 
 var coreConditionKinds = []string{"compare", "matches", "has", "missing", "contains", "contains-any", "excludes", "is-type", "not"}
@@ -42,6 +45,32 @@ type coreRead struct {
 // the installation's restrictions. Never fetch a remote authority URL.
 func installedCoreRead(raw json.RawMessage) (*coreRead, error) {
 	return installedRead(raw, false)
+}
+
+func boundCoreRead(raw json.RawMessage, snapshot *bdpcatalog.Operation) (*coreRead, error) {
+	if snapshot == nil {
+		return installedCoreRead(raw)
+	}
+	switch snapshot.Path {
+	case "core/export":
+		return &coreRead{Name: snapshot.Name, Path: snapshot.InstalledID}, nil
+	case "core/show", "core/list":
+		var m struct {
+			ID   wire.Ref
+			Body struct {
+				LimitsFor string
+				Limits    json.RawMessage
+			}
+		}
+		if err := json.Unmarshal(raw, &m); err != nil {
+			return nil, err
+		}
+		return readBinding(snapshot.Name, m.ID, m.Body.LimitsFor, m.Body.Limits)
+	case "core/create", "core/update", "core/delete", "core/import":
+		return nil, nil
+	default:
+		return nil, fmt.Errorf("unsupported RC7 Core operation %s", snapshot.Path)
+	}
 }
 
 // A Model operation names its defining type and installed package separately.
@@ -157,15 +186,20 @@ func installedRead(raw json.RawMessage, stdlib bool) (*coreRead, error) {
 	if !compatibleSignature(prefix+b.MemberName, known.Body.Signature, b.Signature) {
 		return nil, fmt.Errorf("inconsistent %s signature", prefix+b.MemberName)
 	}
-	read := &coreRead{Name: b.MemberName, Path: m.ID.ID}
-	if b.MemberName == "list" {
-		if b.LimitsFor == "" && (len(b.Limits) == 0 || string(b.Limits) == "null") {
+	return readBinding(b.MemberName, m.ID, b.LimitsFor, b.Limits)
+}
+
+func readBinding(name string, id wire.Ref, limitsFor string, limits json.RawMessage) (*coreRead, error) {
+	var err error
+	read := &coreRead{Name: name, Path: id.ID}
+	if name == "list" {
+		if limitsFor == "" && (len(limits) == 0 || string(limits) == "null") {
 			return read, nil
 		}
-		if b.LimitsFor != "0.2.3" || m.ID.Rev == "" {
+		if limitsFor != "0.2.3" || id.Rev == "" {
 			return nil, fmt.Errorf("unverified Core list limits")
 		}
-		read.Limits, err = parseCoreLimits(b.Limits)
+		read.Limits, err = parseCoreLimits(limits)
 		if err != nil {
 			return nil, err
 		}
@@ -358,6 +392,9 @@ func coreShowTarget(args []wire.CallArgument) (wire.Ref, json.RawMessage, error)
 // Validate every operand before issuing the first GET. A miss is an
 // individual result in a plural read. Never retry a pin at current.
 func coreShow(ctx context.Context, conn *httpclient.Conn, out io.Writer, mode, service string, refs []wire.Ref, sel json.RawMessage) error {
+	return showWithView(ctx, conn, out, mode, service, refs, sel, nil)
+}
+func showWithView(ctx context.Context, conn *httpclient.Conn, out io.Writer, mode, service string, refs []wire.Ref, sel json.RawMessage, view *issueView) error {
 	for _, ref := range refs {
 		if _, err := wire.ParsePathID(ref.ID); err != nil {
 			return err
@@ -365,7 +402,7 @@ func coreShow(ctx context.Context, conn *httpclient.Conn, out io.Writer, mode, s
 	}
 	var rows []json.RawMessage
 	for _, ref := range refs {
-		res, err := conn.GetDocument(ctx, ref, sel, mode == "markdown" && len(refs) == 1)
+		res, err := conn.GetDocument(ctx, ref, sel, mode == "markdown" && len(refs) == 1 && (view == nil || ref.Pinned()))
 		if err != nil {
 			return bdpLocalError("%v", err)
 		}
@@ -386,7 +423,16 @@ func coreShow(ctx context.Context, conn *httpclient.Conn, out io.Writer, mode, s
 		if !bdpIsResource(res.Representation) {
 			return bdpLocalError("core/show returned an invalid resource")
 		}
+		if view != nil && !ref.Pinned() {
+			res.Representation, err = view.enrich(ctx, conn, res.Representation)
+			if err != nil {
+				return bdpLocalError("%v", err)
+			}
+		}
 		if len(refs) == 1 {
+			if view != nil && !ref.Pinned() {
+				return printIssueView(out, mode, res.Representation)
+			}
 			return bdpPrint(out, mode, res.Representation, false)
 		}
 		rows = append(rows, res.Representation)
@@ -435,6 +481,11 @@ func (l *coreListLimits) nativeArgs(in bdproute.Input) ([]wire.CallArgument, err
 		return nil, err
 	}
 	coreIssueFilter(in, req.Where)
+	if l.issueAuthority != "" {
+		if err := bindNativeListTypes(req.Where, l.issueAuthority); err != nil {
+			return nil, err
+		}
+	}
 	args := []wire.CallArgument{arg("where", req.Where)}
 	if len(req.Sort) > 0 {
 		args = append(args, arg("sort", req.Sort))
@@ -469,13 +520,25 @@ func coreListResult(raw json.RawMessage) error {
 	return nil
 }
 
-func (read *coreRead) run(ctx context.Context, conn *httpclient.Conn, mode, service string, in bdproute.Input) error {
+func (read *coreRead) run(ctx context.Context, conn *httpclient.Conn, mode, service string, in bdproute.Input, view *issueView) error {
+	if view != nil {
+		flags := make(map[string][]string)
+		for k, values := range in.Flags {
+			if k != "include-comments" && k != "include-dependents" {
+				flags[k] = values
+			}
+		}
+		in.Flags = flags
+	}
 	if read.Name == "show" {
 		var refs []wire.Ref
 		for _, id := range in.IDs {
 			ref, err := wire.ParseRef(id)
 			if err != nil {
 				return bdpLocalError("%v", err)
+			}
+			if view != nil && ref.Pinned() && (view.explicitComments || view.explicitIncoming) {
+				return bdpLocalError("cannot expand a pinned Issue with current data")
 			}
 			refs = append(refs, ref)
 		}
@@ -490,7 +553,7 @@ func (read *coreRead) run(ctx context.Context, conn *httpclient.Conn, mode, serv
 		if err != nil {
 			return err
 		}
-		return coreShow(ctx, conn, os.Stdout, mode, service, refs, routedShowSelector(req))
+		return showWithView(ctx, conn, os.Stdout, mode, service, refs, routedShowSelector(req), view)
 	}
 	args, err := read.Limits.nativeArgs(in)
 	if err != nil {
@@ -509,6 +572,22 @@ func (read *coreRead) run(ctx context.Context, conn *httpclient.Conn, mode, serv
 	}
 	if err := coreListResult(outcome.Value); err != nil {
 		return err
+	}
+	if view != nil {
+		var rows []json.RawMessage
+		if err := json.Unmarshal(outcome.Value, &rows); err != nil {
+			return err
+		}
+		for i, row := range rows {
+			rows[i], err = view.enrich(ctx, conn, row)
+			if err != nil {
+				return bdpLocalError("%v", err)
+			}
+		}
+		outcome.Value, err = json.Marshal(rows)
+		if err != nil {
+			return err
+		}
 	}
 	if mode == "text" || mode == "markdown" {
 		page, err := json.Marshal(map[string]any{"items": outcome.Value})
@@ -584,7 +663,43 @@ func stdlibQueryFrame(req *bdproute.Request) {
 	}
 }
 
-func runStdlibQuery(ctx context.Context, conn *httpclient.Conn, mode, service, path string, in bdproute.Input) error {
+// Translate only the AST generated by the native CLI. Projected predicates
+// already carry wire names. Require an independently verified Issue binding.
+func (rec routedProfileRecord) bindStdlibIssue(name string, n bdproute.Node) (string, error) {
+	if !rec.rc7Stdlib[name] {
+		return "", nil
+	}
+	list := rec.reads["list"]
+	if list == nil || list.Limits == nil || list.Limits.issueAuthority == "" {
+		return "", fmt.Errorf("native %s requires a verified Issue installation", name)
+	}
+	authority := list.Limits.issueAuthority
+	var walk func(bdproute.Node) error
+	walk = func(node bdproute.Node) error {
+		switch node["kind"] {
+		case "all", "any":
+			terms, _ := node["of"].([]bdproute.Node)
+			for _, term := range terms {
+				if err := walk(term); err != nil {
+					return err
+				}
+			}
+		case "not":
+			term, _ := node["expr"].(bdproute.Node)
+			return walk(term)
+		case "cond":
+			c, _ := node["condition"].(bdproute.Condition)
+			if c["kind"] == "is-type" {
+				return bindNativeListTypes([]bdproute.Condition{c}, authority)
+			}
+			bindNativeExclusion(c)
+		}
+		return nil
+	}
+	return authority, walk(n)
+}
+
+func runStdlibQuery(ctx context.Context, conn *httpclient.Conn, mode, service, path string, in bdproute.Input, rec routedProfileRecord) error {
 	if _, ok := in.Flags["cursor"]; ok {
 		return bdpLocalError("Stdlib query returns a complete array and has no cursor")
 	}
@@ -593,6 +708,9 @@ func runStdlibQuery(ctx context.Context, conn *httpclient.Conn, mode, service, p
 		return bdpLocalError("%v", err)
 	}
 	stdlibQueryFrame(&req)
+	if _, err := rec.bindStdlibIssue("query", req.Query); err != nil {
+		return bdpLocalError("%v", err)
+	}
 	args := []wire.CallArgument{arg("where", req.Query), arg("sort", sortArgument(req.Sort))}
 	if req.Limit > 0 {
 		args = append(args, arg("limit", req.Limit))
@@ -615,6 +733,75 @@ func runStdlibQuery(ctx context.Context, conn *httpclient.Conn, mode, service, p
 		return routedPrintQueryPage(mode, req, out.Value, "")
 	}
 	return bdpPrint(os.Stdout, mode, out.Value, false)
+}
+
+type graphRef struct {
+	wire.Ref
+	Scope json.RawMessage
+}
+
+type graphEdge struct {
+	Source, Target graphRef
+	Edge           graphRef
+	Type, Pointer  string
+}
+
+// Versioned Stdlib edges describe reference occurrences. A path alone does
+// not distinguish blocking dependencies from other links. Read the serial
+// kind from the exact owner revision and verify the target at that pointer.
+func graphOccurrence(e graphEdge, nodes map[string]bdpResource, inline bool) (string, bool) {
+	owner, ok := nodes[e.Source.ID]
+	target, found := nodes[e.Target.ID]
+	if !ok || !found || e.Source.Pinned() == inline || owner.ID.Rev != e.Source.Rev || e.Target.Pinned() && target.ID.Rev != e.Target.Rev || e.Source.Scope != nil || e.Target.Scope != nil || e.Edge.ID != "" || e.Edge.Rev != "" || e.Edge.Scope != nil {
+		return "", false
+	}
+	var ref graphRef
+	if e.Type == "parent" && e.Pointer == "/parent" {
+		return "parent-child", json.Unmarshal(owner.Body["parent"], &ref) == nil && ref.Scope == nil && ref.Ref == e.Target.Ref
+	}
+	if e.Type != "dependencies/target" {
+		return "", false
+	}
+	prefix, index, ok := strings.Cut(e.Pointer, "/dependencies/")
+	if !ok || prefix != "" {
+		return "", false
+	}
+	index, ok = strings.CutSuffix(index, "/target")
+	i, err := strconv.Atoi(index)
+	if !ok || err != nil || i < 0 || strconv.Itoa(i) != index {
+		return "", false
+	}
+	var ds []struct {
+		Kind   string
+		Target graphRef
+	}
+	if json.Unmarshal(owner.Body["dependencies"], &ds) != nil || i >= len(ds) {
+		return "", false
+	}
+	d := ds[i]
+	_, known := bdpcatalog.DependencyType(d.Kind)
+	return d.Kind, known && d.Kind != "parent-child" && d.Target.Scope == nil && d.Target.Ref == e.Target.Ref
+}
+
+func graphIssue(raw json.RawMessage, ref wire.Ref, authority string, inline bool) (bdpResource, *types.Issue, error) {
+	var row struct {
+		bdpResource
+		Authority string
+	}
+	var address struct {
+		ID   graphRef
+		Type string
+	}
+	if json.Unmarshal(raw, &row) != nil || json.Unmarshal(raw, &address) != nil || address.ID.Scope != nil || ref.Pinned() == inline || address.ID.Ref != ref || authority == "" || row.Authority != authority || row.Body == nil {
+		return bdpResource{}, nil, fmt.Errorf("expected a matching local Issue at %s", ref)
+	}
+	enum := types.IssueType(strings.ToLower(address.Type))
+	if name, ok := bdpbead.NativeIssueName(enum); !ok || name != address.Type {
+		return bdpResource{}, nil, fmt.Errorf("unsupported graph node type %q", address.Type)
+	}
+	issue := bdpIssueOf(row.bdpResource)
+	issue.IssueType = enum
+	return row.bdpResource, issue, nil
 }
 
 // A single graph asks for the entire connected component. For --all,
@@ -667,19 +854,22 @@ func stdlibGraph(ctx context.Context, target httpclient.Target, ids []string) (*
 		graph.IssueMap[issue.ID] = &issue
 		return nil
 	}
-	type graphRef struct {
-		wire.Ref
-		Scope json.RawMessage
-	}
-
-	type edge struct {
-		Source, Target graphRef
-		Edge           graphRef
-		Type           string
-	}
 	var result struct {
-		Nodes []struct{ Resource graphRef }
-		Edges []edge
+		Nodes []struct {
+			Resource       graphRef
+			Representation json.RawMessage
+		}
+		Edges []graphEdge
+	}
+	var authority string
+	nodes := map[string]bdpResource{}
+	if rec.rc7Graph {
+		if list := rec.reads["list"]; list != nil && list.Limits != nil {
+			authority = list.Limits.issueAuthority
+		}
+		if authority == "" || len(ids) == 0 {
+			return nil, fmt.Errorf("native RC7 graph requires a verified Issue installation and a single root")
+		}
 	}
 	var roots []wire.Ref
 	direction, depth := "both", 2147483647
@@ -710,6 +900,11 @@ func stdlibGraph(ctx context.Context, target httpclient.Target, ids []string) (*
 		roots = []wire.Ref{root}
 	}
 	args := []wire.CallArgument{arg("roots", roots), arg("direction", direction), arg("depth", depth)}
+	if rec.graphInline {
+		// The unversioned service must deliver owners and occurrences in
+		// one snapshot. Never join their pointers to subsequent GETs.
+		args = append(args, arg("edgeTypes", []string{"parent", "dependencies/target"}), arg("select", map[string]any{}))
+	}
 	if err := call("graph", args, &result); err != nil {
 		return nil, err
 	}
@@ -735,13 +930,32 @@ func stdlibGraph(ctx context.Context, target httpclient.Target, ids []string) (*
 			}
 			continue
 		}
-		response, err := conn.GetRef(ctx, ref)
-		if err != nil {
-			return nil, err
+		var representation json.RawMessage
+		if rec.graphInline {
+			representation = n.Representation
+		} else {
+			response, err := conn.GetRef(ctx, ref)
+			if err != nil {
+				return nil, err
+			}
+			if response.Status != 200 {
+				return nil, fmt.Errorf("graph node %s returned HTTP %d", ref, response.Status)
+			}
+			representation = response.Representation
+		}
+		if rec.rc7Graph {
+			row, issue, err := graphIssue(representation, ref, authority, rec.graphInline)
+			if err != nil {
+				return nil, err
+			}
+			nodes[ref.ID] = row
+			graph.Issues = append(graph.Issues, issue)
+			graph.IssueMap[ref.ID] = issue
+			continue
 		}
 		var rep proposedIssueResource
-		if response.Status != 200 || json.Unmarshal(response.Representation, &rep) != nil || rep.ID.ID != ref.ID || ref.Pinned() && rep.ID.Rev != ref.Rev {
-			return nil, fmt.Errorf("invalid graph node %s (HTTP %d)", ref.ID, response.Status)
+		if json.Unmarshal(representation, &rep) != nil || rep.ID.ID != ref.ID || ref.Pinned() && rep.ID.Rev != ref.Rev {
+			return nil, fmt.Errorf("invalid graph node %s", ref.ID)
 		}
 		if err := addIssue(rep); err != nil {
 			return nil, err
@@ -761,7 +975,12 @@ func stdlibGraph(ctx context.Context, target httpclient.Target, ids []string) (*
 			return nil, fmt.Errorf("invalid dependency %q", e.Edge.ID)
 		}
 		kind, ok := bdpcatalog.DependencyKind(e.Type)
-		if !ok || len(e.Source.Scope) > 0 || len(e.Target.Scope) > 0 || e.Edge.ID == "" || e.Source.ID == "" || e.Target.ID == "" || e.Source.Pinned() || e.Target.Pinned() {
+		if rec.rc7Graph {
+			kind, ok = graphOccurrence(e, nodes, rec.graphInline)
+			if !ok {
+				return nil, fmt.Errorf("unverified graph occurrence %s at %s", e.Pointer, e.Source.ID)
+			}
+		} else if !ok || len(e.Source.Scope) > 0 || len(e.Target.Scope) > 0 || e.Edge.ID == "" || e.Source.ID == "" || e.Target.ID == "" || e.Source.Pinned() || e.Target.Pinned() {
 			return nil, fmt.Errorf("unrepresentable dependency %s", e.Edge.ID)
 		}
 		if graph.IssueMap[e.Source.ID] == nil || graph.IssueMap[e.Target.ID] == nil {
@@ -1238,4 +1457,187 @@ func ossNativeParameters(cmd *cobra.Command, row liveMember, args []string) ([]w
 		}
 	}
 	return bind(args)
+}
+
+// Lower only native list's generated type terms. An arbitrary user query
+// or a different installation must keep its original vocabulary.
+func bindNativeListTypes(where []bdproute.Condition, authority string) error {
+	if len(where) == 0 {
+		return fmt.Errorf("missing native Issue condition")
+	}
+	ref, ok := where[0]["type"].(map[string]any)
+	if !ok || where[0]["kind"] != "is-type" {
+		return fmt.Errorf("missing native Issue TypeRef")
+	}
+	path, _ := ref["type"].(string)
+	name := "Issue"
+	if path != "issue/issue" {
+		var found bool
+		name, found = bdpbead.NativeIssueName(types.IssueType(strings.TrimPrefix(path, "issue/")))
+		if !found {
+			return fmt.Errorf("unknown native Issue type %q", path)
+		}
+	}
+	ref["type"], ref["authority"] = name, authority
+	for _, term := range where[1:] {
+		bindNativeExclusion(term)
+	}
+	return nil
+}
+func bindNativeExclusion(term bdproute.Condition) {
+	field, _ := term["field"].([]string)
+	if term["kind"] != "compare" || term["op"] != "ne" || len(field) != 1 || field[0] != "type" {
+		return
+	}
+	v, _ := term["value"].(string)
+	if name, ok := bdpbead.NativeIssueName(types.IssueType(strings.TrimPrefix(v, "issue/"))); ok {
+		term["value"] = name
+	}
+}
+
+// The installed profile has no undefer member. Use a single guarded Core
+// update per target. Resolve every operand before the first write.
+func (ws *bdpWorkspace) undeferInstalled(ctx context.Context, ids []string) error {
+	_, split, err := ws.conn.DiscoveryCapabilities(ctx)
+	if err != nil {
+		return bdpLocalError("%v", err)
+	}
+	if !split {
+		return ws.refuse("undefer requires operation discovery")
+	}
+	rows, err := discoverOperations(ctx, ws.conn, true, false)
+	if err != nil {
+		return bdpLocalError("%v", err)
+	}
+	verify, err := projectionVerifier()
+	if err != nil {
+		return bdpLocalError("%v", err)
+	}
+	updateID, err := installedMemberID(rows, "core", "update", verify)
+	if err != nil {
+		return ws.refuse(err.Error())
+	}
+	issue, err := installedMemberID(rows, "issue", "deferIssue", verify)
+	if err != nil {
+		return ws.refuse(err.Error())
+	}
+	var authority string
+	for _, raw := range rows {
+		var m struct {
+			ID   wire.Ref
+			Body struct{ PackageAuthority string }
+		}
+		if json.Unmarshal(raw, &m) == nil && m.ID.ID == issue && verify(issue, raw) {
+			authority = m.Body.PackageAuthority
+			break
+		}
+	}
+	type change struct {
+		id   string
+		args []wire.CallArgument
+	}
+	var changes []change
+	seen := map[string]bool{}
+	for _, id := range ids {
+		ref, err := wire.ParseRef(id)
+		if err != nil || ref.ID != id || ref.Pinned() || strings.HasPrefix(id, "//") || seen[id] {
+			return ws.refuse("undefer requires distinct exact local IDs")
+		}
+		seen[id] = true
+		_, found, err := ws.get(ctx, id)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return bdpLocalError("issue %s not found", id)
+		}
+		args, err := undeferPatch(id, authority, ws.answer)
+		if err != nil {
+			return ws.refuse(err.Error())
+		}
+		if args != nil {
+			changes = append(changes, change{id, args})
+		}
+	}
+	results := make([]json.RawMessage, 0, len(changes))
+	failed := false
+	for _, c := range changes {
+		var raw json.RawMessage
+		res, callErr := ws.conn.CallUnkeyed(ctx, updateID, c.args, currentActor())
+		if _, err := ws.consumeCall("core/update", res, callErr, &raw, rejectMissing); err != nil {
+			failed = true
+			continue
+		}
+		var result bdpResource
+		if json.Unmarshal(raw, &result) != nil || result.ID.ID != c.id {
+			return bdpLocalError("invalid undefer receipt for %s", c.id)
+		}
+		results = append(results, raw)
+		if !jsonOutput && ws.out == "" {
+			fmt.Printf("Undeferred %s (status: %s)\n", c.id, result.text("status"))
+		}
+	}
+	if failed {
+		return SilentExit()
+	}
+	if ws.out != "" {
+		data, err := json.Marshal(results)
+		if err != nil {
+			return bdpLocalError("encoding undefer results: %v", err)
+		}
+		ws.took(data)
+		return ws.printAnswer()
+	}
+	if jsonOutput {
+		return outputJSON(results)
+	}
+	return nil
+}
+
+func undeferPatch(id, authority string, raw json.RawMessage) ([]wire.CallArgument, error) {
+	var r struct {
+		bdpResource
+		Authority string
+	}
+	var loc struct {
+		ID struct{ Scope json.RawMessage }
+	}
+	if json.Unmarshal(raw, &r) != nil || json.Unmarshal(raw, &loc) != nil || (loc.ID.Scope != nil && string(loc.ID.Scope) != "null") {
+		return nil, fmt.Errorf("invalid local Issue at %s", id)
+	}
+
+	var name string
+	_ = json.Unmarshal(r.Type, &name)
+	native, ok := bdpbead.NativeIssueName(types.IssueType(strings.ToLower(name)))
+	if !ok || native != name || r.ID.ID != id || authority == "" || r.Authority != authority {
+		return nil, fmt.Errorf("expected a local installed Issue at %s", id)
+	}
+	status := r.text("status")
+	if status == "" {
+		return nil, fmt.Errorf("missing status for %s", id)
+	}
+	var patch []map[string]any
+	guards := []map[string]any{{"kind": "compare", "field": []string{"body", "status"}, "op": "eq", "value": status}}
+	if status == "deferred" {
+		patch = append(patch, map[string]any{"op": "replace", "path": "/status", "value": "open"})
+	}
+	field := []string{"body", "deferUntil"}
+	if until, present := r.Body["deferUntil"]; present {
+		if r.text("deferUntil") == "" {
+			return nil, fmt.Errorf("invalid deferUntil for %s", id)
+		}
+		patch = append(patch, map[string]any{"op": "remove", "path": "/deferUntil"})
+		guards = append(guards, map[string]any{"kind": "compare", "field": field, "op": "eq", "value": until})
+	} else {
+		guards = append(guards, map[string]any{"kind": "missing", "field": field})
+	}
+	if len(patch) == 0 {
+		return nil, nil
+	}
+	guards = append(guards, map[string]any{"kind": "is-type", "type": map[string]string{"type": name, "authority": authority}, "match": "exact"})
+	args := []wire.CallArgument{arg("target", wire.Ref{ID: id}), arg("body", map[string]any{"kind": "jsonpatch", "operations": patch}), arg("precondition", guards)}
+	if r.ID.Rev != "" {
+		args = append(args, arg("ifRevision", r.ID.Rev))
+	}
+	return args, nil
 }

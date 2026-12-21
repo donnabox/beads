@@ -4,11 +4,11 @@
       "id": "sys/packages/memory"
     },
     "type": "Package",
-    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+    "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
     "body": {
       "name": "memory",
       "version": "0.1.0-draft.1",
-      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+      "packageAuthority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
       "imports": {
         "model": {
           "id": "sys/packages/model"
@@ -106,18 +106,18 @@
       "id": "sys/packages/memory/Memory"
     },
     "type": "BeadType",
-    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+    "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+      "packageAuthority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
       "memberName": "Memory",
       "about": "Durable Markdown content with an optional replacement.",
       "refines": {
-        "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+        "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
         "type": "Bead"
       },
       "supertypes": [
         {
-          "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+          "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
           "type": "Bead"
         }
       ],
@@ -178,9 +178,17 @@
           {
             "name": "supersededBy",
             "type": {
-              "kind": "ref"
+              "kind": "link",
+              "compact": true,
+              "relationship": {
+                "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
+                "type": "Supersession"
+              }
             },
-            "required": false
+            "required": false,
+            "metadata": {
+              "extern.bdp.relationship": "Supersession"
+            }
           },
           {
             "name": "supersedes",
@@ -235,10 +243,18 @@
             "type": {
               "kind": "set",
               "element": {
-                "kind": "ref"
+                "kind": "link",
+                "compact": true,
+                "relationship": {
+                  "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
+                  "type": "Governance"
+                }
               }
             },
-            "required": false
+            "required": false,
+            "metadata": {
+              "extern.bdp.relationship": "Governance"
+            }
           }
         ],
         "open": false,
@@ -252,22 +268,22 @@
       "id": "sys/packages/memory/Constraint"
     },
     "type": "BeadType",
-    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+    "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+      "packageAuthority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
       "memberName": "Constraint",
       "about": "An obligation. Only concrete refinements can be instantiated.",
       "refines": {
-        "authority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+        "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
         "type": "Memory"
       },
       "supertypes": [
         {
-          "authority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+          "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
           "type": "Memory"
         },
         {
-          "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+          "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
           "type": "Bead"
         }
       ],
@@ -280,17 +296,33 @@
             "type": {
               "kind": "set",
               "element": {
-                "kind": "ref"
+                "kind": "link",
+                "compact": true,
+                "relationship": {
+                  "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
+                  "type": "Requires"
+                }
               }
             },
-            "required": false
+            "required": false,
+            "metadata": {
+              "extern.bdp.relationship": "Requires"
+            }
           },
           {
             "name": "subrequirementOf",
             "type": {
-              "kind": "ref"
+              "kind": "link",
+              "compact": true,
+              "relationship": {
+                "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
+                "type": "Containment"
+              }
             },
-            "required": false
+            "required": false,
+            "metadata": {
+              "extern.bdp.relationship": "Containment"
+            }
           },
           {
             "name": "requiredBy",
@@ -324,25 +356,25 @@
       "id": "sys/packages/memory/Policy"
     },
     "type": "BeadType",
-    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+    "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+      "packageAuthority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
       "memberName": "Policy",
       "refines": {
-        "authority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+        "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
         "type": "Constraint"
       },
       "supertypes": [
         {
-          "authority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+          "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
           "type": "Constraint"
         },
         {
-          "authority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+          "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
           "type": "Memory"
         },
         {
-          "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+          "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
           "type": "Bead"
         }
       ],
@@ -358,25 +390,25 @@
       "id": "sys/packages/memory/Requirement"
     },
     "type": "BeadType",
-    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+    "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+      "packageAuthority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
       "memberName": "Requirement",
       "refines": {
-        "authority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+        "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
         "type": "Constraint"
       },
       "supertypes": [
         {
-          "authority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+          "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
           "type": "Constraint"
         },
         {
-          "authority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+          "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
           "type": "Memory"
         },
         {
-          "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+          "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
           "type": "Bead"
         }
       ],
@@ -392,25 +424,25 @@
       "id": "sys/packages/memory/Scenario"
     },
     "type": "BeadType",
-    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+    "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+      "packageAuthority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
       "memberName": "Scenario",
       "refines": {
-        "authority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+        "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
         "type": "Constraint"
       },
       "supertypes": [
         {
-          "authority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+          "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
           "type": "Constraint"
         },
         {
-          "authority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+          "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
           "type": "Memory"
         },
         {
-          "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+          "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
           "type": "Bead"
         }
       ],
@@ -426,25 +458,25 @@
       "id": "sys/packages/memory/Specification"
     },
     "type": "BeadType",
-    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+    "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+      "packageAuthority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
       "memberName": "Specification",
       "refines": {
-        "authority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+        "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
         "type": "Constraint"
       },
       "supertypes": [
         {
-          "authority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+          "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
           "type": "Constraint"
         },
         {
-          "authority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+          "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
           "type": "Memory"
         },
         {
-          "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+          "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
           "type": "Bead"
         }
       ],
@@ -460,9 +492,9 @@
       "id": "sys/packages/memory/reference"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+    "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+      "packageAuthority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
       "memberName": "createReference",
       "signature": {
         "parameters": [
@@ -608,7 +640,12 @@
                       {
                         "name": "supersededBy",
                         "type": {
-                          "kind": "ref"
+                          "kind": "link",
+                          "compact": true,
+                          "relationship": {
+                            "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
+                            "type": "Supersession"
+                          }
                         },
                         "required": false
                       },
@@ -665,7 +702,12 @@
                         "type": {
                           "kind": "set",
                           "element": {
-                            "kind": "ref"
+                            "kind": "link",
+                            "compact": true,
+                            "relationship": {
+                              "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
+                              "type": "Governance"
+                            }
                           }
                         },
                         "required": false
@@ -709,7 +751,12 @@
                       {
                         "name": "supersededBy",
                         "type": {
-                          "kind": "ref"
+                          "kind": "link",
+                          "compact": true,
+                          "relationship": {
+                            "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
+                            "type": "Supersession"
+                          }
                         },
                         "required": false
                       },
@@ -766,7 +813,12 @@
                         "type": {
                           "kind": "set",
                           "element": {
-                            "kind": "ref"
+                            "kind": "link",
+                            "compact": true,
+                            "relationship": {
+                              "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
+                              "type": "Governance"
+                            }
                           }
                         },
                         "required": false
@@ -776,7 +828,12 @@
                         "type": {
                           "kind": "set",
                           "element": {
-                            "kind": "ref"
+                            "kind": "link",
+                            "compact": true,
+                            "relationship": {
+                              "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
+                              "type": "Requires"
+                            }
                           }
                         },
                         "required": false
@@ -784,7 +841,12 @@
                       {
                         "name": "subrequirementOf",
                         "type": {
-                          "kind": "ref"
+                          "kind": "link",
+                          "compact": true,
+                          "relationship": {
+                            "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
+                            "type": "Containment"
+                          }
                         },
                         "required": false
                       },
@@ -1060,9 +1122,9 @@
       "id": "sys/packages/memory/supersede"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+    "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+      "packageAuthority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
       "memberName": "supersedeMemory",
       "signature": {
         "parameters": [
@@ -1208,7 +1270,12 @@
                       {
                         "name": "supersededBy",
                         "type": {
-                          "kind": "ref"
+                          "kind": "link",
+                          "compact": true,
+                          "relationship": {
+                            "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
+                            "type": "Supersession"
+                          }
                         },
                         "required": false
                       },
@@ -1265,7 +1332,12 @@
                         "type": {
                           "kind": "set",
                           "element": {
-                            "kind": "ref"
+                            "kind": "link",
+                            "compact": true,
+                            "relationship": {
+                              "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
+                              "type": "Governance"
+                            }
                           }
                         },
                         "required": false
@@ -1309,7 +1381,12 @@
                       {
                         "name": "supersededBy",
                         "type": {
-                          "kind": "ref"
+                          "kind": "link",
+                          "compact": true,
+                          "relationship": {
+                            "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
+                            "type": "Supersession"
+                          }
                         },
                         "required": false
                       },
@@ -1366,7 +1443,12 @@
                         "type": {
                           "kind": "set",
                           "element": {
-                            "kind": "ref"
+                            "kind": "link",
+                            "compact": true,
+                            "relationship": {
+                              "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
+                              "type": "Governance"
+                            }
                           }
                         },
                         "required": false
@@ -1376,7 +1458,12 @@
                         "type": {
                           "kind": "set",
                           "element": {
-                            "kind": "ref"
+                            "kind": "link",
+                            "compact": true,
+                            "relationship": {
+                              "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
+                              "type": "Requires"
+                            }
                           }
                         },
                         "required": false
@@ -1384,7 +1471,12 @@
                       {
                         "name": "subrequirementOf",
                         "type": {
-                          "kind": "ref"
+                          "kind": "link",
+                          "compact": true,
+                          "relationship": {
+                            "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
+                            "type": "Containment"
+                          }
                         },
                         "required": false
                       },
@@ -1664,9 +1756,9 @@
       "id": "sys/packages/memory/requires"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+    "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+      "packageAuthority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
       "memberName": "createRequires",
       "signature": {
         "parameters": [
@@ -1809,7 +1901,12 @@
                   {
                     "name": "supersededBy",
                     "type": {
-                      "kind": "ref"
+                      "kind": "link",
+                      "compact": true,
+                      "relationship": {
+                        "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
+                        "type": "Supersession"
+                      }
                     },
                     "required": false
                   },
@@ -1866,7 +1963,12 @@
                     "type": {
                       "kind": "set",
                       "element": {
-                        "kind": "ref"
+                        "kind": "link",
+                        "compact": true,
+                        "relationship": {
+                          "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
+                          "type": "Governance"
+                        }
                       }
                     },
                     "required": false
@@ -1876,7 +1978,12 @@
                     "type": {
                       "kind": "set",
                       "element": {
-                        "kind": "ref"
+                        "kind": "link",
+                        "compact": true,
+                        "relationship": {
+                          "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
+                          "type": "Requires"
+                        }
                       }
                     },
                     "required": false
@@ -1884,7 +1991,12 @@
                   {
                     "name": "subrequirementOf",
                     "type": {
-                      "kind": "ref"
+                      "kind": "link",
+                      "compact": true,
+                      "relationship": {
+                        "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
+                        "type": "Containment"
+                      }
                     },
                     "required": false
                   },
@@ -2158,9 +2270,9 @@
       "id": "sys/packages/memory/subrequirement"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+    "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+      "packageAuthority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
       "memberName": "createSubrequirement",
       "signature": {
         "parameters": [
@@ -2303,7 +2415,12 @@
                   {
                     "name": "supersededBy",
                     "type": {
-                      "kind": "ref"
+                      "kind": "link",
+                      "compact": true,
+                      "relationship": {
+                        "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
+                        "type": "Supersession"
+                      }
                     },
                     "required": false
                   },
@@ -2360,7 +2477,12 @@
                     "type": {
                       "kind": "set",
                       "element": {
-                        "kind": "ref"
+                        "kind": "link",
+                        "compact": true,
+                        "relationship": {
+                          "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
+                          "type": "Governance"
+                        }
                       }
                     },
                     "required": false
@@ -2370,7 +2492,12 @@
                     "type": {
                       "kind": "set",
                       "element": {
-                        "kind": "ref"
+                        "kind": "link",
+                        "compact": true,
+                        "relationship": {
+                          "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
+                          "type": "Requires"
+                        }
                       }
                     },
                     "required": false
@@ -2378,7 +2505,12 @@
                   {
                     "name": "subrequirementOf",
                     "type": {
-                      "kind": "ref"
+                      "kind": "link",
+                      "compact": true,
+                      "relationship": {
+                        "authority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
+                        "type": "Containment"
+                      }
                     },
                     "required": false
                   },
@@ -2656,9 +2788,9 @@
       "id": "sys/packages/memory/subject-to"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+    "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+      "packageAuthority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
       "memberName": "createSubjectTo",
       "signature": {
         "parameters": [
@@ -3019,9 +3151,9 @@
       "id": "sys/packages/memory/references"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+    "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+      "packageAuthority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
       "memberName": "listReferences",
       "signature": {
         "parameters": [
@@ -3375,9 +3507,9 @@
       "id": "sys/packages/memory/referenced-by"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+    "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+      "packageAuthority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
       "memberName": "listReferencedBy",
       "signature": {
         "parameters": [
@@ -3714,9 +3846,9 @@
       "id": "sys/packages/memory/successor"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+    "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+      "packageAuthority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
       "memberName": "getSuccessorChain",
       "signature": {
         "parameters": [
@@ -3802,9 +3934,9 @@
       "id": "sys/packages/memory/supersedes"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+    "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+      "packageAuthority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
       "memberName": "listSupersedes",
       "signature": {
         "parameters": [
@@ -3873,9 +4005,9 @@
       "id": "sys/packages/memory/requirements"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+    "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+      "packageAuthority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
       "memberName": "listRequirements",
       "signature": {
         "parameters": [
@@ -3961,9 +4093,9 @@
       "id": "sys/packages/memory/required-by"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+    "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+      "packageAuthority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
       "memberName": "listRequiredBy",
       "signature": {
         "parameters": [
@@ -4032,9 +4164,9 @@
       "id": "sys/packages/memory/subrequirements"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+    "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+      "packageAuthority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
       "memberName": "getSubrequirements",
       "signature": {
         "parameters": [
@@ -4120,9 +4252,9 @@
       "id": "sys/packages/memory/parent"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+    "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+      "packageAuthority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
       "memberName": "getParent",
       "signature": {
         "parameters": [
@@ -4191,9 +4323,9 @@
       "id": "sys/packages/memory/constraints"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+    "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+      "packageAuthority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
       "memberName": "listConstraints",
       "signature": {
         "parameters": [
@@ -4262,9 +4394,9 @@
       "id": "sys/packages/memory/subjects"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+    "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+      "packageAuthority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
       "memberName": "listSubjects",
       "signature": {
         "parameters": [
@@ -4603,9 +4735,9 @@
       "id": "sys/packages/memory/remember"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+    "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+      "packageAuthority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
       "memberName": "remember",
       "signature": {
         "parameters": [
@@ -4701,9 +4833,9 @@
       "id": "sys/packages/memory/recall"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+    "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+      "packageAuthority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
       "memberName": "recall",
       "signature": {
         "parameters": [
@@ -4773,36 +4905,144 @@
       "id": "sys/packages/memory/forget"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+    "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+      "packageAuthority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
       "memberName": "forget",
       "signature": {
         "parameters": [
           {
-            "name": "key",
+            "name": "target",
             "type": {
-              "kind": "ref"
+              "kind": "record",
+              "properties": [
+                {
+                  "name": "scope",
+                  "type": {
+                    "kind": "union",
+                    "options": [
+                      {
+                        "kind": "literal",
+                        "value": null
+                      },
+                      {
+                        "kind": "scalar",
+                        "of": "string",
+                        "constraints": {
+                          "format": "uri",
+                          "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:"
+                        }
+                      },
+                      {
+                        "kind": "literal",
+                        "value": "uri"
+                      }
+                    ]
+                  },
+                  "required": false
+                },
+                {
+                  "name": "id",
+                  "type": {
+                    "kind": "scalar",
+                    "of": "string"
+                  },
+                  "required": true
+                },
+                {
+                  "name": "rev",
+                  "type": {
+                    "kind": "literal",
+                    "value": null
+                  },
+                  "required": false
+                }
+              ],
+              "open": false
             },
             "required": true,
-            "about": "The Memory's id (positional 0).",
             "metadata": {
               "extern.cli": {
                 "positional": 0
               }
             }
+          },
+          {
+            "name": "ifRevision",
+            "type": {
+              "kind": "scalar",
+              "of": "string"
+            },
+            "required": false,
+            "metadata": {
+              "extern.cli": {
+                "flag": "if-revision"
+              }
+            }
+          },
+          {
+            "name": "precondition",
+            "type": {
+              "kind": "json-type",
+              "jsonSchema": {
+                "kind": "inline",
+                "text": "{\n  \"$ref\": \"#/$defs/core.Filter\",\n  \"$defs\": {\n    \"core.FieldPath\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"string\"\n      }\n    },\n    \"core.Filter\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"$ref\": \"#/$defs/core.listCondition\"\n      }\n    },\n    \"core.listCondition\": {\n      \"oneOf\": [\n        {\n          \"type\": \"object\",\n          \"properties\": {\n            \"field\": {\n              \"$ref\": \"#/$defs/core.FieldPath\"\n            },\n            \"op\": {\n              \"anyOf\": [\n                {\n                  \"const\": \"eq\"\n                },\n                {\n                  \"const\": \"ne\"\n                },\n                {\n                  \"const\": \"lt\"\n                },\n                {\n                  \"const\": \"le\"\n                },\n                {\n                  \"const\": \"gt\"\n                },\n                {\n                  \"const\": \"ge\"\n                },\n                {\n                  \"const\": \"in\"\n                }\n              ]\n            },\n            \"value\": {},\n            \"kind\": {\n              \"const\": \"compare\"\n            }\n          },\n          \"additionalProperties\": false,\n          \"required\": [\n            \"field\",\n            \"op\",\n            \"value\",\n            \"kind\"\n          ]\n        },\n        {\n          \"type\": \"object\",\n          \"properties\": {\n            \"field\": {\n              \"$ref\": \"#/$defs/core.FieldPath\"\n            },\n            \"pattern\": {\n              \"type\": \"string\"\n            },\n            \"using\": {\n              \"anyOf\": [\n                {\n                  \"const\": \"substring\"\n                },\n                {\n                  \"const\": \"glob\"\n                },\n                {\n                  \"const\": \"regex\"\n                }\n              ]\n            },\n            \"kind\": {\n              \"const\": \"matches\"\n            }\n          },\n          \"additionalProperties\": false,\n          \"required\": [\n            \"field\",\n            \"pattern\",\n            \"using\",\n            \"kind\"\n          ]\n        },\n        {\n          \"type\": \"object\",\n          \"properties\": {\n            \"field\": {\n              \"$ref\": \"#/$defs/core.FieldPath\"\n            },\n            \"kind\": {\n              \"const\": \"has\"\n            }\n          },\n          \"additionalProperties\": false,\n          \"required\": [\n            \"field\",\n            \"kind\"\n          ]\n        },\n        {\n          \"type\": \"object\",\n          \"properties\": {\n            \"field\": {\n              \"$ref\": \"#/$defs/core.FieldPath\"\n            },\n            \"kind\": {\n              \"const\": \"missing\"\n            }\n          },\n          \"additionalProperties\": false,\n          \"required\": [\n            \"field\",\n            \"kind\"\n          ]\n        },\n        {\n          \"type\": \"object\",\n          \"properties\": {\n            \"field\": {\n              \"$ref\": \"#/$defs/core.FieldPath\"\n            },\n            \"value\": {},\n            \"kind\": {\n              \"const\": \"contains\"\n            }\n          },\n          \"additionalProperties\": false,\n          \"required\": [\n            \"field\",\n            \"value\",\n            \"kind\"\n          ]\n        },\n        {\n          \"type\": \"object\",\n          \"properties\": {\n            \"field\": {\n              \"$ref\": \"#/$defs/core.FieldPath\"\n            },\n            \"values\": {\n              \"type\": \"array\",\n              \"items\": {}\n            },\n            \"kind\": {\n              \"const\": \"contains-any\"\n            }\n          },\n          \"additionalProperties\": false,\n          \"required\": [\n            \"field\",\n            \"values\",\n            \"kind\"\n          ]\n        },\n        {\n          \"type\": \"object\",\n          \"properties\": {\n            \"field\": {\n              \"$ref\": \"#/$defs/core.FieldPath\"\n            },\n            \"value\": {},\n            \"kind\": {\n              \"const\": \"excludes\"\n            }\n          },\n          \"additionalProperties\": false,\n          \"required\": [\n            \"field\",\n            \"value\",\n            \"kind\"\n          ]\n        },\n        {\n          \"type\": \"object\",\n          \"properties\": {\n            \"type\": {\n              \"$ref\": \"#/$defs/model.TypeRef\"\n            },\n            \"match\": {\n              \"anyOf\": [\n                {\n                  \"const\": \"exact\"\n                },\n                {\n                  \"const\": \"is-a\"\n                }\n              ],\n              \"default\": \"is-a\"\n            },\n            \"kind\": {\n              \"const\": \"is-type\"\n            }\n          },\n          \"additionalProperties\": false,\n          \"required\": [\n            \"type\",\n            \"kind\"\n          ]\n        },\n        {\n          \"type\": \"object\",\n          \"properties\": {\n            \"condition\": {\n              \"$ref\": \"#/$defs/core.listCondition\"\n            },\n            \"kind\": {\n              \"const\": \"not\"\n            }\n          },\n          \"additionalProperties\": false,\n          \"required\": [\n            \"condition\",\n            \"kind\"\n          ]\n        }\n      ]\n    },\n    \"model.AbsoluteUri\": {\n      \"type\": \"string\",\n      \"format\": \"uri\",\n      \"pattern\": \"^[A-Za-z][A-Za-z0-9+.-]*:\"\n    },\n    \"model.Authority\": {\n      \"$ref\": \"#/$defs/model.AbsoluteUri\"\n    },\n    \"model.PathString\": {\n      \"type\": \"string\"\n    },\n    \"model.TypeRef\": {\n      \"type\": \"object\",\n      \"properties\": {\n        \"authority\": {\n          \"$ref\": \"#/$defs/model.Authority\"\n        },\n        \"type\": {\n          \"$ref\": \"#/$defs/model.PathString\"\n        }\n      },\n      \"additionalProperties\": false,\n      \"required\": [\n        \"type\"\n      ]\n    }\n  }\n}\n"
+              }
+            },
+            "required": false
+          },
+          {
+            "name": "cascade",
+            "type": {
+              "kind": "scalar",
+              "of": "bool"
+            },
+            "required": false
+          },
+          {
+            "name": "dryRun",
+            "type": {
+              "kind": "scalar",
+              "of": "bool"
+            },
+            "required": false
           }
         ],
         "success": {
-          "kind": "scalar",
-          "of": "string"
-        },
-        "returns": {
-          "about": "The tombstone `Rev`."
+          "kind": "record",
+          "properties": [
+            {
+              "name": "affected",
+              "type": {
+                "kind": "array",
+                "element": {
+                  "kind": "ref"
+                }
+              },
+              "required": true
+            },
+            {
+              "name": "cascadeRequired",
+              "type": {
+                "kind": "scalar",
+                "of": "bool"
+              },
+              "required": true
+            },
+            {
+              "name": "dryRun",
+              "type": {
+                "kind": "scalar",
+                "of": "bool"
+              },
+              "required": true
+            }
+          ],
+          "open": false
         }
       },
-      "idempotent": true,
-      "about": "Retire a Memory and return its tombstone revision."
+      "limitsFor": "0.1.0-draft.1",
+      "about": "Retire the requested Memory under Core deletion rules."
     },
     "metadata": {
       "extern.cli": {
@@ -4818,9 +5058,9 @@
       "id": "sys/packages/memory/memories"
     },
     "type": "Operation",
-    "authority": "urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model",
+    "authority": "urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model",
     "body": {
-      "packageAuthority": "urn:bdp:rc7:87e8721e5f5555f54f823627d676d4bce923dddba8c5a28af7232eaf790f5f7d:memory",
+      "packageAuthority": "urn:bdp:rc7:7a25907440f163c7e92956294eb5263c008680bcde56af8e478a92b22b85567a:memory",
       "memberName": "memories",
       "signature": {
         "parameters": [

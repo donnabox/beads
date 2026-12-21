@@ -10,6 +10,7 @@
   "model.AbsoluteUri": [],
   "model.PathString": [],
   "model.Markdown": [],
+  "model.Relationship": [],
   "model.Content": [],
   "model.BeadSchema": [
     "model.BeadSchema",
@@ -138,6 +139,7 @@
   ],
   "core.ListLimits": [
     "core.ConditionKind",
+    "core.FieldPath",
     "model.integer"
   ],
   "core.ConditionKind": [],
@@ -174,6 +176,7 @@
   ],
   "core.ProblemCode": [],
   "core.ServiceDescriptor": [
+    "core.Authentication",
     "core.ServiceLinks",
     "core.SupportedVersion",
     "model.BdpScope",
@@ -185,6 +188,17 @@
   "core.SupportedVersion": [
     "core.AbsoluteHttpUrl",
     "model.SemVer"
+  ],
+  "core.Authentication": [
+    "core.DeviceBearer",
+    "core.ManualBearer"
+  ],
+  "core.ManualBearer": [
+    "core.LoginUrl"
+  ],
+  "core.LoginUrl": [],
+  "core.DeviceBearer": [
+    "core.LoginUrl"
   ],
   "core.ServiceLinks": [
     "core.AbsoluteHttpUrl"
@@ -330,12 +344,14 @@
   ],
   "stdlib.QueryLimits": [
     "core.ConditionKind",
+    "core.FieldPath",
     "model.integer",
     "stdlib.MatchMode"
   ],
   "stdlib.MatchMode": [],
   "stdlib.SearchLimits": [
     "core.ConditionKind",
+    "core.FieldPath",
     "model.integer",
     "stdlib.MatchMode",
     "stdlib.SearchMode"
@@ -346,6 +362,7 @@
   ],
   "stdlib.CountLimits": [
     "core.ConditionKind",
+    "core.FieldPath",
     "stdlib.MatchMode"
   ],
   "stdlib.QueryExpr": [
@@ -362,6 +379,7 @@
     "model.ResourceRef"
   ],
   "stdlib.GraphNode": [
+    "core.ProjectedResource",
     "core.Resource",
     "core.ref__core.Resource",
     "model.integer"
@@ -374,6 +392,37 @@
   "stdlib.Subgraph": [
     "stdlib.GraphEdge",
     "stdlib.GraphNode"
+  ],
+  "stdlib.CountGroup": [
+    "model.integer"
+  ],
+  "memory.Supersession": [
+    "core.ref__memory.Memory",
+    "memory.Memory",
+    "model.Relationship"
+  ],
+  "core.ref__memory.Memory": [
+    "memory.Memory",
+    "model.ResourceRef"
+  ],
+  "memory.Containment": [
+    "core.ref__memory.Constraint",
+    "memory.Constraint",
+    "model.Relationship"
+  ],
+  "core.ref__memory.Constraint": [
+    "memory.Constraint",
+    "model.ResourceRef"
+  ],
+  "memory.Governance": [
+    "core.ref__memory.Constraint",
+    "memory.Constraint",
+    "model.Relationship"
+  ],
+  "memory.Requires": [
+    "core.ref__memory.Constraint",
+    "memory.Constraint",
+    "model.Relationship"
   ],
   "memory.MemorySummary": [
     "model.ResourceRef"
@@ -395,14 +444,6 @@
     "model.Markdown",
     "model.ResourceRef"
   ],
-  "core.ref__memory.Memory": [
-    "memory.Memory",
-    "model.ResourceRef"
-  ],
-  "core.ref__memory.Constraint": [
-    "memory.Constraint",
-    "model.ResourceRef"
-  ],
   "memory.Constraint": [
     "core.ref__memory.Constraint",
     "memory.Constraint",
@@ -420,10 +461,29 @@
   "memory.Specification": [
     "memory.Constraint"
   ],
-  "annotation.Annotation": [
-    "core.Resource",
-    "core.ref__core.Resource",
+  "annotation.AnnotationTarget": [
+    "core.ref__model.Bead",
+    "model.Bead",
+    "model.Relationship"
+  ],
+  "core.ref__model.Bead": [
+    "model.Bead",
+    "model.ResourceRef"
+  ],
+  "annotation.LabelRenameResult": [
+    "annotation.LabelRenamePreview",
+    "model.integer"
+  ],
+  "annotation.LabelRenamePreview": [
+    "core.ref__model.Bead",
     "model.Bead"
+  ],
+  "annotation.Annotation": [
+    "core.ref__model.Bead",
+    "model.Bead"
+  ],
+  "annotation.Label": [
+    "annotation.Annotation"
   ],
   "annotation.Comment": [
     "annotation.Annotation",
@@ -433,9 +493,6 @@
   "core.ref__annotation.Comment": [
     "annotation.Comment",
     "model.ResourceRef"
-  ],
-  "annotation.Label": [
-    "annotation.Annotation"
   ],
   "issue.text": [],
   "issue.MolType": [],
@@ -451,12 +508,73 @@
   "issue.Dependency": [
     "core.Timestamp",
     "core.ref__issue.Issue",
-    "issue.DependencyKind",
+    "issue.DependencyTypeName",
     "issue.Issue",
     "issue.text",
-    "model.Metadata"
+    "model.Metadata",
+    "model.Relationship"
   ],
-  "issue.DependencyKind": [],
+  "issue.DependencyTypeName": [],
+  "issue.SchedulingDependency": [
+    "issue.Dependency"
+  ],
+  "issue.Blocks": [
+    "issue.SchedulingDependency"
+  ],
+  "issue.ConditionalBlocks": [
+    "issue.SchedulingDependency"
+  ],
+  "issue.ParentChild": [
+    "issue.SchedulingDependency"
+  ],
+  "issue.WaitsFor": [
+    "issue.Dependency"
+  ],
+  "issue.Related": [
+    "issue.Dependency"
+  ],
+  "issue.DiscoveredFrom": [
+    "issue.Dependency"
+  ],
+  "issue.RepliesTo": [
+    "issue.Dependency"
+  ],
+  "issue.RelatesTo": [
+    "issue.Dependency"
+  ],
+  "issue.Duplicates": [
+    "issue.Dependency"
+  ],
+  "issue.Supersedes": [
+    "issue.Dependency"
+  ],
+  "issue.AuthoredBy": [
+    "issue.Dependency"
+  ],
+  "issue.AssignedTo": [
+    "issue.Dependency"
+  ],
+  "issue.ApprovedBy": [
+    "issue.Dependency"
+  ],
+  "issue.Attests": [
+    "issue.Dependency"
+  ],
+  "issue.Tracks": [
+    "issue.Dependency"
+  ],
+  "issue.Until": [
+    "issue.Dependency"
+  ],
+  "issue.CausedBy": [
+    "issue.Dependency"
+  ],
+  "issue.Validates": [
+    "issue.Dependency"
+  ],
+  "issue.DelegatedFrom": [
+    "issue.Dependency"
+  ],
   "issue.DependencyEntry": [
     "core.ref__issue.Issue",
     "issue.Dependency",
@@ -669,6 +787,16 @@
   "stdlib.count.limits": [
     "stdlib.CountLimits"
   ],
+  "stdlib.groupCount.arguments": [
+    "core.FieldPath",
+    "stdlib.QueryExpr"
+  ],
+  "stdlib.groupCount.success": [
+    "stdlib.CountGroup"
+  ],
+  "stdlib.groupCount.limits": [
+    "stdlib.CountLimits"
+  ],
   "memory.createReference.arguments": [
     "model.ResourceRef"
   ],
@@ -747,10 +875,6 @@
     "core.ref__model.Bead",
     "memory.Constraint",
     "model.Bead"
-  ],
-  "core.ref__model.Bead": [
-    "model.Bead",
-    "model.ResourceRef"
   ],
   "memory.createSubjectTo.success": [
     "core.rep__memory.__openBead",
@@ -859,15 +983,116 @@
     "memory.MemoryView"
   ],
   "memory.forget.arguments": [
+    "core.Filter",
+    "core.unpinned__memory.Memory",
+    "memory.Memory",
+    "model.Rev"
+  ],
+  "core.unpinned__memory.Memory": [
     "core.ref__memory.Memory",
     "memory.Memory"
   ],
   "memory.forget.success": [
-    "model.Rev"
+    "core.DeleteResult"
+  ],
+  "memory.forget.limits": [
+    "core.DeleteLimits"
   ],
   "memory.memories.arguments": [],
   "memory.memories.success": [
     "memory.MemorySummary"
+  ],
+  "annotation.addComment.arguments": [
+    "core.ref__model.Bead",
+    "model.Bead"
+  ],
+  "annotation.addComment.success": [
+    "annotation.Comment",
+    "annotation.Comment__read",
+    "core.rep__annotation.Comment__read"
+  ],
+  "annotation.Comment__read": [
+    "annotation.Comment",
+    "core.ref__annotation.Comment",
+    "core.ref__model.Bead",
+    "model.Bead"
+  ],
+  "core.rep__annotation.Comment__read": [
+    "annotation.Comment__read",
+    "core.Provenance",
+    "core.StorageClass",
+    "core.Timestamp",
+    "core.Transaction",
+    "model.Authority",
+    "model.Metadata",
+    "model.PathString",
+    "model.ResourceId"
+  ],
+  "annotation.listComments.arguments": [
+    "core.ref__model.Bead",
+    "model.Bead"
+  ],
+  "annotation.listComments.success": [
+    "annotation.Comment",
+    "annotation.Comment__read",
+    "core.rep__annotation.Comment__read"
+  ],
+  "annotation.addLabels.arguments": [
+    "core.ref__model.Bead",
+    "model.Bead"
+  ],
+  "annotation.addLabels.success": [
+    "annotation.Label",
+    "annotation.Label__read",
+    "core.rep__annotation.Label__read"
+  ],
+  "annotation.Label__read": [
+    "core.ref__model.Bead",
+    "model.Bead"
+  ],
+  "core.rep__annotation.Label__read": [
+    "annotation.Label__read",
+    "core.Provenance",
+    "core.StorageClass",
+    "core.Timestamp",
+    "core.Transaction",
+    "model.Authority",
+    "model.Metadata",
+    "model.PathString",
+    "model.ResourceId"
+  ],
+  "annotation.removeLabels.arguments": [
+    "core.ref__model.Bead",
+    "model.Bead"
+  ],
+  "annotation.removeLabels.success": [
+    "annotation.Label",
+    "core.ref__annotation.Label"
+  ],
+  "core.ref__annotation.Label": [
+    "annotation.Label",
+    "model.ResourceRef"
+  ],
+  "annotation.renameLabel.arguments": [],
+  "annotation.renameLabel.success": [
+    "annotation.LabelRenameResult"
+  ],
+  "annotation.propagateLabel.arguments": [
+    "core.ref__model.Bead",
+    "model.Bead"
+  ],
+  "annotation.propagateLabel.success": [
+    "annotation.Label",
+    "annotation.Label__read",
+    "core.rep__annotation.Label__read"
+  ],
+  "annotation.removeLabelsByPrefix.arguments": [
+    "core.ref__model.Bead",
+    "model.Bead"
+  ],
+  "annotation.removeLabelsByPrefix.success": [
+    "annotation.Label",
+    "core.ref__annotation.Label"
   ],
   "issue.listReadyWork.arguments": [
     "model.PathString",
@@ -894,10 +1119,6 @@
     "model.Duration",
     "model.Markdown",
     "model.integer"
-  ],
-  "core.ref__annotation.Label": [
-    "annotation.Label",
-    "model.ResourceRef"
   ],
   "core.rep__issue.Issue__read": [
     "core.Provenance",
@@ -1015,33 +1236,6 @@
     "issue.Issue",
     "issue.Issue__read"
   ],
-  "issue.addComment.arguments": [
-    "core.ref__issue.Issue",
-    "issue.Issue",
-    "issue.text"
-  ],
-  "issue.addComment.success": [
-    "annotation.Comment",
-    "annotation.Comment__read",
-    "core.rep__annotation.Comment__read"
-  ],
-  "annotation.Comment__read": [
-    "annotation.Comment",
-    "core.Resource",
-    "core.ref__annotation.Comment",
-    "core.ref__core.Resource"
-  ],
-  "core.rep__annotation.Comment__read": [
-    "annotation.Comment__read",
-    "core.Provenance",
-    "core.StorageClass",
-    "core.Timestamp",
-    "core.Transaction",
-    "model.Authority",
-    "model.Metadata",
-    "model.PathString",
-    "model.ResourceId"
-  ],
   "issue.compareAndSetMetadata.arguments": [
     "core.ref__issue.Issue",
     "issue.Issue"
@@ -1057,7 +1251,7 @@
   ],
   "issue.addDependency.arguments": [
     "core.ref__issue.Issue",
-    "issue.DependencyKind",
+    "issue.DependencyTypeName",
     "issue.Issue",
     "issue.text",
     "model.Metadata"
@@ -1078,7 +1272,7 @@
   ],
   "issue.listDependencies.arguments": [
     "core.ref__issue.Issue",
-    "issue.DependencyKind",
+    "issue.DependencyTypeName",
     "issue.Issue"
   ],
   "issue.listDependencies.success": [
@@ -1086,7 +1280,7 @@
   ],
   "issue.countDependencyEdges.arguments": [
     "core.ref__issue.Issue",
-    "issue.DependencyKind",
+    "issue.DependencyTypeName",
     "issue.Issue"
   ],
   "issue.countDependencyEdges.success": [
@@ -1094,7 +1288,7 @@
   ],
   "issue.listRelatedIssues.arguments": [
     "core.ref__issue.Issue",
-    "issue.DependencyKind",
+    "issue.DependencyTypeName",
     "issue.Issue"
   ],
   "issue.listRelatedIssues.success": [
@@ -1118,11 +1312,11 @@
     "issue.Issue",
     "issue.Issue__read"
   ],
-  "issue.listBlockingAnnotations.arguments": [
+  "issue.listBlockingDependencies.arguments": [
     "core.ref__issue.Issue",
     "issue.Issue"
   ],
-  "issue.listBlockingAnnotations.success": [
+  "issue.listBlockingDependencies.success": [
     "issue.DependencyEntry"
   ]
 }

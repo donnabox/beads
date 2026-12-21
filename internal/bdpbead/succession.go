@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/steveyegge/beads/internal/storage"
 )
@@ -141,35 +142,42 @@ func (w *Workspace) Supersedes(ctx context.Context, base TypeRef, id string) ([]
 		if _, _, err := v.memory(id, base); err != nil {
 			return err
 		}
-		keys, err := v.predecessors(id)
-		if err != nil {
-			return err
-		}
-		for _, key := range keys {
-			row, err := v.tx.GetIssue(ctx, key)
-			if err != nil {
-				return err
-			}
-			if row == nil || row.ID != key {
-				return ErrMissing
-			}
-			b, err := v.registry.Decode(row)
-			if err != nil {
-				return err
-			}
-			if !v.registry.Is(b.TypeRef, base) {
-				continue
-			}
-			next, err := v.successor(b, base)
-			if err != nil || next != id {
-				return ErrEndpoint
-			}
-			out = append(out, b)
-		}
-		return nil
+		var err error
+		out, err = v.inverseMemory(base, id)
+		return err
 	})
 	if err != nil {
 		return nil, err
+	}
+	return out, nil
+}
+
+func (v *readView) inverseMemory(base TypeRef, id string) ([]Bead, error) {
+	out := []Bead{}
+	keys, err := v.predecessors(id)
+	if err != nil {
+		return nil, err
+	}
+	for _, key := range keys {
+		row, err := v.tx.GetIssue(v.ctx, key)
+		if err != nil {
+			return nil, err
+		}
+		if row == nil || row.ID != key {
+			return nil, ErrMissing
+		}
+		b, err := v.registry.Decode(row)
+		if err != nil {
+			return nil, err
+		}
+		if !v.registry.Is(b.TypeRef, base) {
+			continue
+		}
+		next, err := v.successor(b, base)
+		if err != nil || next != id {
+			return nil, ErrEndpoint
+		}
+		out = append(out, b)
 	}
 	slices.SortFunc(out, func(a, b Bead) int { return strings.Compare(a.ID, b.ID) })
 	return out, nil
@@ -204,9 +212,8 @@ func (w *Workspace) SupersedeMemory(ctx context.Context, base TypeRef, actor, ol
 		if err = w.registry.updateResolved(ctx, tx, inv.ids[oldID], b, actor, base, b.TypeRef, body, nil); err != nil {
 			return err
 		}
-		b.Body = body
-		out = b
-		return nil
+		out, err = w.memoryReceipt(ctx, tx, b)
+		return err
 	})
 	if err != nil {
 		return Bead{}, err
@@ -230,6 +237,9 @@ func (w *Workspace) ReadCurrent(ctx context.Context, base TypeRef, id string, bu
 
 func (v *readView) readCurrent(base TypeRef, id string, budget int) (Bead, error) {
 	b, err := v.read(id)
+	if err == nil && v.registry.native(b.TypeRef) {
+		return v.readProjectedIssue(id)
+	}
 	if err != nil || !v.registry.Is(b.TypeRef, base) {
 		return b, err
 	}
@@ -237,8 +247,115 @@ func (v *readView) readCurrent(base TypeRef, id string, budget int) (Bead, error
 	if err != nil {
 		return Bead{}, err
 	}
-	b.Body["current"], err = json.Marshal(map[string]string{"id": terminal})
-	return b, err
+	var sources []string
+	if v.registry.computesInverse(b) {
+		rows, err := v.inverseMemory(base, id)
+		if err != nil {
+			return Bead{}, err
+		}
+		for _, row := range rows {
+			sources = append(sources, row.ID)
+		}
+	}
+	raw, err := json.Marshal(map[string]string{"id": terminal})
+	if err != nil {
+		return Bead{}, err
+	}
+	if err := v.readConstraint(b); err != nil {
+		return Bead{}, err
+	}
+	v.registry.projectSuccession(b, raw, sources)
+	return b, nil
+}
+
+// Constraint inverses are direct incoming local edges only. Neither
+// direction contains the other side's transitive closure.
+type constraintInverse struct{ requires, children []string }
+
+func (r *Registry) computedField(b Bead, name string) bool {
+	f, ok := r.types[b.TypeRef].fields[name]
+	return ok && !f.Stored
+}
+
+func (r *Registry) projectConstraint(b Bead, inv constraintInverse) {
+	for name, ids := range map[string][]string{"requiredBy": inv.requires, "subrequirements": inv.children} {
+		if !r.computedField(b, name) {
+			continue
+		}
+		slices.Sort(ids)
+		refs := make([]IssueRef, 0, len(ids))
+		for _, id := range slices.Compact(ids) {
+			refs = append(refs, IssueRef{ID: id})
+		}
+		b.Body[name], _ = json.Marshal(refs)
+	}
+}
+
+func (v *readView) readConstraint(b Bead) error {
+	if !v.registry.computedField(b, "requiredBy") && !v.registry.computedField(b, "subrequirements") {
+		return nil
+	}
+	var ids map[string]string
+	var edges []occurrence
+	if v.sql != nil {
+		var err error
+		ids, edges, err = v.incident(b.ID)
+		if err != nil {
+			return err
+		}
+	} else {
+		ids, edges = v.scan.ids, v.scan.edges
+	}
+	owners := make(map[string]string, len(ids))
+	for id, key := range ids {
+		owners[key] = id
+	}
+	var inv constraintInverse
+	for _, e := range edges {
+		if e.target != b.ID || e.scope != "" || e.rev != "" {
+			continue
+		}
+		owner := owners[e.owner]
+		if owner == "" {
+			return ErrEndpoint
+		}
+		switch {
+		case strings.HasPrefix(e.path, "/requirements/"):
+			inv.requires = append(inv.requires, owner)
+		case e.path == "/subrequirementOf":
+			inv.children = append(inv.children, owner)
+		}
+	}
+	v.registry.projectConstraint(b, inv)
+	return nil
+}
+
+func (r *Registry) computesInverse(b Bead) bool {
+	f, ok := r.types[b.TypeRef].fields["supersedes"]
+	return ok && !f.Stored
+}
+
+// Only project declared computed fields. Older profiles expose current alone.
+func (r *Registry) projectSuccession(b Bead, current json.RawMessage, sources []string) {
+	b.Body["current"] = current
+	if f, ok := r.types[b.TypeRef].fields["isSuperseded"]; ok && !f.Stored {
+		_, present := b.Body["supersededBy"]
+		if present {
+			b.Body["isSuperseded"] = json.RawMessage("true")
+		} else {
+			b.Body["isSuperseded"] = json.RawMessage("false")
+		}
+	}
+	if r.computesInverse(b) {
+		slices.Sort(sources)
+		refs := make([]struct {
+			ID string `json:"id"`
+		}, len(sources))
+		for i, id := range sources {
+			refs[i].ID = id
+		}
+		b.Body["supersedes"], _ = json.Marshal(refs)
+	}
 }
 
 // ListCurrent returns the full scan unless a positive ID-ordered prefix
@@ -294,7 +411,17 @@ func (w *Workspace) ListCurrent(ctx context.Context, base TypeRef, budget, limit
 func (w *Workspace) ProjectCurrent(rows []Bead, base TypeRef, budget int) error {
 	v := readView{registry: w.registry}
 	next := make(map[string]string)
+	inverse := make(map[string][]string)
+	requiredBy, children := map[string][]string{}, map[string][]string{}
+	constraint := TypeRef{Authority: base.Authority, Type: "Constraint"}
+	g := DependencyView{Issues: map[string]Bead{}, links: map[string][]Link{}}
 	for _, b := range rows {
+		if w.registry.native(b.TypeRef) {
+			if err := g.addProjected(b); err != nil {
+				return err
+			}
+			continue
+		}
 		if !w.registry.Is(b.TypeRef, base) {
 			continue
 		}
@@ -302,7 +429,31 @@ func (w *Workspace) ProjectCurrent(rows []Bead, base TypeRef, budget int) error 
 		if err != nil {
 			return err
 		}
+		if w.registry.Is(b.TypeRef, constraint) {
+			var refs []struct{ ID, Scope, Rev string }
+			if raw := b.Body["requirements"]; raw != nil {
+				if json.Unmarshal(raw, &refs) != nil {
+					return ErrEndpoint
+				}
+				for _, ref := range refs {
+					if ref.Scope != "" || ref.Rev != "" || ref.ID == "" {
+						return ErrEndpoint
+					}
+					requiredBy[ref.ID] = append(requiredBy[ref.ID], b.ID)
+				}
+			}
+			if raw := b.Body["subrequirementOf"]; raw != nil {
+				var ref struct{ ID, Scope, Rev string }
+				if json.Unmarshal(raw, &ref) != nil || ref.Scope != "" || ref.Rev != "" || ref.ID == "" {
+					return ErrEndpoint
+				}
+				children[ref.ID] = append(children[ref.ID], b.ID)
+			}
+		}
 		next[b.ID] = id
+		if id != "" {
+			inverse[id] = append(inverse[id], b.ID)
+		}
 	}
 	terminal := make(map[string]json.RawMessage, len(next))
 	for root := range next {
@@ -330,10 +481,29 @@ func (w *Workspace) ProjectCurrent(rows []Bead, base TypeRef, budget int) error 
 			id = to
 		}
 	}
+	if err := g.projectWork(time.Now()); err != nil {
+		return err
+	}
 	for _, b := range rows {
 		if raw, ok := terminal[b.ID]; ok {
-			b.Body["current"] = raw
+			w.registry.projectSuccession(b, raw, inverse[b.ID])
+			w.registry.projectConstraint(b, constraintInverse{requiredBy[b.ID], children[b.ID]})
 		}
 	}
 	return nil
+}
+
+// Resolve both directions against the transaction containing the new row.
+// Never consult the cached read index for an uncommitted successor.
+func (w *Workspace) memoryReceipt(ctx context.Context, tx storage.Transaction, b Bead) (Bead, error) {
+	base := TypeRef{Authority: w.registry.prefixes["memory"], Type: "Memory"}
+	if base.Authority == "" || !w.registry.Is(b.TypeRef, base) {
+		return b, nil
+	}
+	inv, err := w.registry.inventory(ctx, tx)
+	if err != nil {
+		return Bead{}, err
+	}
+	v := readView{ctx: ctx, registry: w.registry, tx: tx, scan: &inv}
+	return v.readCurrent(base, b.ID, 256)
 }

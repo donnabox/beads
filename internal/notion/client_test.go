@@ -879,3 +879,45 @@ func TestParseRetryAfterHTTPDate(t *testing.T) {
 		t.Fatalf("parseRetryAfter(%q) = %v, want a value above the %v refusal threshold", value, got, maxRetryDelay)
 	}
 }
+
+func TestNotionLocalFixture(t *testing.T) {
+	const key = "BD_EXPERIMENTAL_OSS_NOTION_FIXTURE_PORT"
+	const token = "notion-fixture-only"
+	var hits atomic.Int32
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if r.Header.Get("Authorization") != "Bearer "+token || r.URL.Path != "/v1/users/me" {
+			t.Error("unexpected fixture request")
+			w.WriteHeader(400)
+			return
+		}
+		if hits.Load() == 2 {
+			http.Redirect(w, r, "/redirected", 302)
+			return
+		}
+		fmt.Fprint(w, `{"id":"disposable"}`)
+	}))
+	defer peer.Close()
+	port := strings.TrimPrefix(peer.URL, "http://127.0.0.1:")
+	for _, bad := range []string{"", "0", "80", "65536", "localhost:8888", "9000@other.invalid", "9000/path", " 9000", "09000"} {
+		t.Setenv(key, bad)
+		if _, err := NewClient(token).GetCurrentUser(t.Context()); err == nil || !strings.Contains(err.Error(), "Notion fixture requires") {
+			t.Fatalf("accepted %q: %v", bad, err)
+		}
+	}
+	t.Setenv(key, port)
+	if _, err := NewClient("configured-token").GetCurrentUser(t.Context()); err == nil || strings.Contains(err.Error(), "configured-token") {
+		t.Fatalf("unexpected credential result %v", err)
+	}
+	c := NewClient(token)
+	if _, err := c.doRequest(t.Context(), "GET", peer.URL, nil, retrySafe); err == nil || hits.Load() != 0 {
+		t.Fatal("fixture accepted invalid inputs")
+	}
+	u, err := c.GetCurrentUser(t.Context())
+	if err != nil || u.ID != "disposable" {
+		t.Fatalf("local request %v %v", u, err)
+	}
+	if _, err = c.GetCurrentUser(t.Context()); err == nil || !strings.Contains(err.Error(), "redirects disabled") || hits.Load() != 2 {
+		t.Fatalf("redirect %v hits %d", err, hits.Load())
+	}
+}

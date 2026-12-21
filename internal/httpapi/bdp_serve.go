@@ -79,12 +79,13 @@ const bdpProblemTypePrefix = "tag:bdp.dev,2026:problem/"
 
 // bdpProblem is a Core Problem (core.lumen#Problem).
 type bdpProblem struct {
-	Type   string `json:"type"`
-	Title  string `json:"title"`
-	Status int    `json:"status"`
-	Code   string `json:"code"`
-	Retry  string `json:"retry"`
-	Detail string `json:"detail,omitempty"`
+	Type         string `json:"type"`
+	Title        string `json:"title"`
+	Status       int    `json:"status"`
+	Code         string `json:"code"`
+	Retry        string `json:"retry"`
+	Detail       string `json:"detail,omitempty"`
+	StdlibReason string `json:"stdlibReason,omitempty"`
 }
 
 // bdpCodes are the Core codes this surface answers as a bare Problem, with
@@ -133,6 +134,9 @@ func (s *Server) failBDPUnsupported(w http.ResponseWriter, r *http.Request, deta
 }
 
 func writeBDPProblemStatus(w http.ResponseWriter, r *http.Request, status int, code, title, detail string) {
+	writeProblemReason(w, r, status, code, title, detail, "")
+}
+func writeProblemReason(w http.ResponseWriter, r *http.Request, status int, code, title, detail, reason string) {
 	rec := requestInfo(r.Context())
 	rec.code = Code(code)
 	w.Header().Set("Content-Type", "application/problem+json")
@@ -143,7 +147,7 @@ func writeBDPProblemStatus(w http.ResponseWriter, r *http.Request, status int, c
 		Status: status,
 		Code:   code,
 		Retry:  "never",
-		Detail: detail,
+		Detail: detail, StdlibReason: reason,
 	})
 }
 
@@ -192,15 +196,21 @@ func (s *Server) bdpMounts() []mount {
 			{pattern: "DELETE " + BDPMountPath + "/", handler: s.bdpRoute("bdpDelete", s.bdpDelete), bdpOp: "bdpDelete"},
 		}...)
 	} else {
-		// These optional Basis primitives are absent from the capabilities
-		// document. Never accept a legacy import on an RC6 connection.
+		// Never fall through to the legacy native bulk handlers. The RC7
+		// workspace binds only its own current-state transfer handlers.
 		for _, route := range []struct{ method, action, op string }{
 			{"GET", "changes", "bdpChanges"},
 			{"GET", "export", "bdpExport"},
 			{"POST", "import", "bdpImport"},
 		} {
+			h := s.bdpAbsentPrimitive(route.action)
+			if route.action == "export" && s.offersWorkspaceExport() {
+				h = s.bdpWorkspaceExport
+			} else if route.action == "import" && s.offersWorkspaceImport() {
+				h = s.bdpWorkspaceImport
+			}
 			out = append(out, mount{pattern: route.method + " " + BDPMountPath + "/-/" + route.action,
-				bdpOp: route.op, handler: s.bdpRoute(route.op, s.bdpAbsentPrimitive(route.action))})
+				bdpOp: route.op, handler: s.bdpRoute(route.op, h)})
 		}
 	}
 	// The catalog's operations this build serves (bdp_packages.go).
@@ -286,19 +296,41 @@ func (s *Server) bdpDiscovery(w http.ResponseWriter, r *http.Request) {
 		link += `, <` + links.Changes + `>; rel="tag:bdp.dev,2026:rel/changes"`
 	}
 	w.Header().Set("Link", link)
-	writeJSON(w, bdpDiscoveryDoc{
+	doc := bdpDiscoveryDoc{
 		Version:  bdpVersion,
 		Revision: revision,
 		Base:     base,
 		Links:    links,
-	})
+	}
+	if !s.usesSnapshotCore() {
+		writeJSON(w, doc)
+		return
+	}
+	w.Header().Add("Vary", "Accept")
+	format := discoveryFormat(r, false)
+	if format == "" {
+		s.failBDP(w, r, "not-acceptable", "no acceptable discovery format")
+		return
+	}
+	if format == "text/markdown" {
+		text := "# Beads\n\nBDP " + doc.Version + "\n\n- [Capabilities](" + meta + ")\n"
+		if s.auth != nil {
+			w.Header().Add("Vary", "Authorization")
+		}
+		if s.auth == nil || s.credentialAccepted(r, requestInfo(r.Context())) {
+			text += "- [Types](" + base + "/-/types)\n- [Operations](" + base + "/-/operations)\n"
+		}
+		sendDiscovery(w, r, format, []byte(text))
+		return
+	}
+	writeJSON(w, doc)
 }
 
 // bdpCapabilitiesRep is the representation of /sys/capabilities: a
 // core.lumen#rep of core.lumen#Capabilities.
 type bdpCapabilitiesRep struct {
-	Authority    *bdpRef `json:"authority,omitempty"`
-	StorageClass string  `json:"storageClass,omitempty"`
+	Authority    any    `json:"authority,omitempty"`
+	StorageClass string `json:"storageClass,omitempty"`
 	ID           struct {
 		ID string `json:"id"`
 	} `json:"id"`
@@ -317,9 +349,11 @@ type bdpCapabilitiesRep struct {
 // The five-operation profile serves the split Protocol alongside legacy Core.
 // Only advertise intrinsics with a matching Protocol route.
 type bdpBasisCaps struct {
-	Types      struct{} `json:"types"`
-	Operations struct{} `json:"operations"`
-	Show       struct{} `json:"show"`
+	Import     *bdpBasisImport `json:"import,omitempty"`
+	Export     *bdpBasisExport `json:"export,omitempty"`
+	Types      struct{}        `json:"types"`
+	Operations struct{}        `json:"operations"`
+	Show       struct{}        `json:"show"`
 	List       struct {
 		MaxLimit int `json:"maxLimit"`
 	} `json:"list"`
@@ -410,8 +444,19 @@ func (s *Server) bdpCapabilitiesResource() bdpCapabilitiesRep {
 		rep.Type = "capabilities"
 		rep.StorageClass = "intrinsic"
 		rep.Authority = &bdpRef{Scope: json.RawMessage(`"uri"`), ID: op.Authority, Rev: op.Revision}
+		if s.usesSnapshotCore() {
+			rep.Type = "Capabilities"
+			rep.Authority = s.cfg.genericCore.Op("core/show").Authority
+			rep.Body.Scope.StorageClasses = []string{"durable"}
+		}
 		rep.Body.Basis = &bdpBasisCaps{}
 		rep.Body.Basis.List.MaxLimit = bdpMaxLimit
+		if s.offersWorkspaceExport() {
+			rep.Body.Basis.Export = &bdpBasisExport{}
+			if s.offersWorkspaceImport() {
+				rep.Body.Basis.Import = &bdpBasisImport{Atomic: true}
+			}
+		}
 		return rep
 	}
 

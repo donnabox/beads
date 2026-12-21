@@ -1,6 +1,6 @@
 package: model
 version: 0.2.3
-authority: urn:bdp:rc7:597d1f6037866b9cdb43112cbd149ef4bc12b01ff30a56593191ae2f67bf19ac:model
+authority: urn:bdp:rc7:d6b527c82d62dda35bc72d571d635c638a73fb8ea170b998292db83ea4c4d991:model
 beadSchemas:
   LocalName:
     $metadata:
@@ -17,6 +17,8 @@ beadSchemas:
         type: PathString
   Markdown:
     type: string
+  Relationship:
+    properties: {}
   Content:
     properties: {}
   BeadSchema:
@@ -162,6 +164,12 @@ beadSchemas:
           to:
             type: TypeRef
             optional: true
+      link:
+        properties:
+          relationship:
+            type: TypeRef
+          compact:
+            type: bool
       json-type:
         properties:
           jsonSchema:
