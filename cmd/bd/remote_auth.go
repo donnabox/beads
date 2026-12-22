@@ -65,12 +65,17 @@ func loginFile() (string, error) {
 
 func loadLoginBook(file string) (loginBook, error) {
 	b := loginBook{Version: 1, Scopes: map[string]*remoteLogins{}}
-	data, err := os.ReadFile(file) // #nosec G304 -- fixed auth.json under the personal config directory
+	f, err := openPersonalFile(file)
 	if errors.Is(err, os.ErrNotExist) {
 		return b, nil
 	}
 	if err != nil {
 		return b, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return b, errTrust
 	}
 	var saved loginBook
 	if json.Unmarshal(data, &saved) != nil || saved.Version != 1 || saved.Scopes == nil {
@@ -79,6 +84,11 @@ func loadLoginBook(file string) (loginBook, error) {
 	for _, row := range saved.Scopes {
 		if row == nil || row.Accounts == nil {
 			return b, fmt.Errorf("invalid bd auth.json account list")
+		}
+		for _, account := range row.Accounts {
+			if account.Provider != "" && (account.Pin == "" || account.Handle == "") {
+				return b, errTrust
+			}
 		}
 	}
 	return saved, nil
@@ -545,12 +555,12 @@ type providerIdentity struct {
 
 func (id providerIdentity) valid() bool {
 	for _, field := range []string{id.Issuer, id.Subject, id.ObservedAt} {
-		if strings.TrimSpace(field) == "" || strings.IndexFunc(field, unicode.IsControl) >= 0 {
+		if len(field) > 1024 || strings.TrimSpace(field) == "" || strings.IndexFunc(field, unicode.IsControl) >= 0 {
 			return false
 		}
 	}
-	_, err := time.Parse(time.RFC3339, id.ObservedAt)
-	return id.Kind == "identified" && err == nil
+	observed, err := time.Parse(time.RFC3339, id.ObservedAt)
+	return id.Kind == "identified" && err == nil && !observed.After(time.Now())
 }
 
 type bearerReport struct {

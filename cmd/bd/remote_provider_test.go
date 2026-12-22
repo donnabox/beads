@@ -17,7 +17,7 @@ import (
 )
 
 func TestAuthnPrivateSession(t *testing.T) {
-	for _, mode := range []string{"valid", "c0", "c0-cross", "missing", "null", "reordered", "malformed", "refused", "blocked"} {
+	for _, mode := range []string{"valid", "c0", "c0-cross", "c0-version", "keyed", "media", "opaque", "missing", "null", "reordered", "malformed", "refused", "blocked"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
@@ -32,6 +32,10 @@ func TestAuthnPrivateSession(t *testing.T) {
 				w.Header().Set("Content-Type", "application/json")
 				switch r.URL.Path {
 				case "/":
+					if mode == "c0-version" {
+						fmt.Fprint(w, `{"version":"0.2.3","links":{"serviceMeta":"http://stdio.invalid/-/capabilities"}}`)
+						return
+					}
 					link := "http://stdio.invalid/-/capabilities"
 					if mode == "c0-cross" {
 						link = "http://usp.invalid/-/capabilities"
@@ -45,6 +49,13 @@ func TestAuthnPrivateSession(t *testing.T) {
 				case "/sys/capabilities":
 					if strings.HasPrefix(mode, "c0") {
 						t.Error("unexpected discovery fallback")
+					}
+					if mode == "media" {
+						w.Header().Set("Content-Type", "text/plain")
+					}
+					if mode == "keyed" {
+						fmt.Fprint(w, `{"body":{"basis":{"call":{"keyRequired":true},"operations":{}}}}`)
+						return
 					}
 					if mode == "null" {
 						fmt.Fprint(w, `{"body":{"basis":{"call":null,"operations":{}}}}`)
@@ -66,6 +77,8 @@ func TestAuthnPrivateSession(t *testing.T) {
 					_ = json.NewEncoder(w).Encode(rows)
 				case "/sys/packages/authn/describe/-/call":
 					switch mode {
+					case "opaque":
+						fmt.Fprint(w, `{"outcome":{"kind":"success","value":{"methods":["provision"],"canIdentify":false,"acceptsNonce":false,"canRevoke":false}}}`)
 					case "reordered", "missing", "null":
 						t.Error("invoked provider with incompatible signature")
 					case "blocked":
@@ -106,9 +119,9 @@ func TestAuthnPrivateSession(t *testing.T) {
 			if strings.HasPrefix(mode, "c0") {
 				profile = "c0"
 			}
-			err = s.verify(ctx, providerSpec{Profile: profile, Methods: []string{"provision"}}, "https://example.invalid")
+			err = s.verify(ctx, providerSpec{Profile: profile, Methods: []string{"device", "provision"}}, "https://example.invalid")
 			_ = conn.Close()
-			if (err == nil) != (mode == "valid" || mode == "c0") || (err != nil && strings.Contains(err.Error(), sentinel)) {
+			if (err == nil) != (mode == "valid" || mode == "c0" || mode == "opaque") || (err != nil && strings.Contains(err.Error(), sentinel)) {
 				t.Fatalf("invalid outcome in %s", mode)
 			}
 			select {
@@ -136,13 +149,13 @@ func TestAuthnProviderTrust(t *testing.T) {
 	if err := os.WriteFile(script, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	p.Endpoint = fmt.Sprintf("stdio:%q -I %q 'literal $HOME'", path, script)
+	p.Endpoint = fmt.Sprintf(`stdio:%q -I %q '["literal $HOME"]'`, path, script)
 	if _, err := p.verifiedLaunch(p.Resources[0]); err != errTrust {
 		t.Fatal("accepted unpinned script")
 	}
 	p.Files = map[string]string{script: digest}
 	launch, err := p.verifiedLaunch(p.Resources[0])
-	if err != nil || launch.executable == path || launch.argv0 != path || launch.pipe || len(launch.args) != 3 || launch.args[1] == script || launch.args[2] != "literal $HOME" {
+	if err != nil || launch.executable == path || launch.argv0 != path || launch.pipe || len(launch.args) != 3 || launch.args[1] == script || launch.args[2] != `["literal $HOME"]` {
 		t.Fatal("expected a verified executable with one literal argument")
 	}
 	defer launch.cleanup()
@@ -260,5 +273,26 @@ func TestAuthnIdentityEvidence(t *testing.T) {
 		if invalid.valid() {
 			t.Fatal("accepted malformed identity")
 		}
+	}
+}
+
+func TestAuthnFailureProjection(t *testing.T) {
+	seen := map[string]bool{}
+	for _, code := range []string{"credentialUnavailable", "interactionRequired", "unsupportedMethod", "credentialRejected", remoteCanceled, "unknown"} {
+		err := providerFault("fault", json.RawMessage(fmt.Sprintf(`{"code":%q,"message":"sensitive-marker"}`, code)))
+		if seen[err.Error()] || strings.Contains(err.Error(), "sensitive-marker") {
+			t.Fatal("unsafe or ambiguous provider diagnostic")
+		}
+		seen[err.Error()] = true
+	}
+}
+
+func TestAuthnLoginBookPolicy(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth.json")
+	if err := os.WriteFile(path, []byte(`{"version":1,"scopes":{"scope":{"accounts":{"alias":{"provider":"work","handle":"x"}}}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadLoginBook(path); err == nil {
+		t.Fatal("accepted unpinned external account")
 	}
 }

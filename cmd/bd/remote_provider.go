@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -30,6 +31,7 @@ var errTrust = remoteProblem("untrusted", "check the local authentication catalo
 
 type providerSpec struct {
 	ID        string            `json:"id"`
+	StateDir  string            `json:"stateDir,omitempty"`
 	Profile   string            `json:"profile,omitempty"`
 	Methods   []string          `json:"methods"`
 	Resources []string          `json:"resources"`
@@ -98,8 +100,17 @@ func providerCatalog() ([]providerSpec, error) {
 	if parent, err := os.Lstat(dir); err != nil || !parent.IsDir() || !providerOwner(parent) || parent.Mode().Perm()&0022 != 0 {
 		return nil, errTrust
 	}
-	data, err := os.ReadFile(file) // #nosec G304 -- personal configuration only
+	f, err := openPersonalFile(file)
 	if err != nil {
+		return nil, errTrust
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		return nil, errTrust
+	}
+	data, err := io.ReadAll(io.LimitReader(f, (1<<20)+1))
+	if err != nil || len(data) > 1<<20 {
 		return nil, errTrust
 	}
 	var entries []providerSpec
@@ -120,7 +131,7 @@ func providerCatalog() ([]providerSpec, error) {
 			if !slices.Contains([]string{"machine", "provision", "browser", "device"}, method) {
 				return nil, errTrust
 			}
-			if method != "provision" && !validProviderIssuer(p.Issuer) {
+			if (method != "provision" || p.Issuer != "") && !validProviderIssuer(p.Issuer) {
 				return nil, errTrust
 			}
 		}
@@ -150,7 +161,16 @@ func snapshotProviderFile(root, path, digest string, mode os.FileMode) (string, 
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || len(digest) != 64 {
 		return "", errTrust
 	}
-	f, err := os.Open(path) // #nosec G304 -- absolute catalog source, checked below
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", errTrust
+	}
+	dir, err := os.OpenRoot(filepath.Dir(real))
+	if err != nil {
+		return "", errTrust
+	}
+	defer func() { _ = dir.Close() }()
+	f, err := dir.Open(filepath.Base(real))
 	if err != nil {
 		return "", errTrust
 	}
@@ -181,9 +201,11 @@ func snapshotProviderFile(root, path, digest string, mode os.FileMode) (string, 
 }
 
 type privateSession struct {
-	origin string
-	conn   *http2.ClientConn
-	close  func()
+	methods     []string
+	canIdentify bool
+	origin      string
+	conn        *http2.ClientConn
+	close       func()
 }
 
 func (s *privateSession) request(ctx context.Context, path string, args any, out any) error {
@@ -214,7 +236,8 @@ func (s *privateSession) request(ctx context.Context, path string, args any, out
 		return errProvider
 	}
 	defer func() { _ = res.Body.Close() }()
-	if res.StatusCode != http.StatusOK {
+	media, _, parseErr := mime.ParseMediaType(res.Header.Get("Content-Type"))
+	if res.StatusCode != http.StatusOK || parseErr != nil || media != "application/json" {
 		return errProvider
 	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, (1<<20)+1))
@@ -224,15 +247,49 @@ func (s *privateSession) request(ctx context.Context, path string, args any, out
 	return nil
 }
 
+// Only project recognized categories. Provider text, flow handles and
+// issuer responses must never become client diagnostics.
+func providerFault(kind string, payload json.RawMessage) error {
+	var fault struct{ Code, Kind string }
+	_ = json.Unmarshal(payload, &fault)
+	if fault.Code == "" {
+		fault.Code = fault.Kind
+	}
+	switch fault.Code {
+	case "unavailable", "credentialUnavailable":
+		return remoteProblem("unavailable", "provider credential is unavailable")
+	case "interactionRequired":
+		return remoteProblem("unsupported", "provider requires an interactive login")
+	case "unsupported", "unsupportedMethod":
+		return remoteProblem("unsupported", "provider does not support this method")
+	case remoteCanceled, "canceled":
+		return remoteProblem(remoteCanceled, "provider interaction canceled")
+	case "rejected", "credentialRejected":
+		return remoteProblem("rejected", "provider rejected the credential")
+	case "":
+		if kind == "failure" {
+			return remoteProblem("rejected", "provider refused the request")
+		}
+	}
+	return errProvider
+}
+
 func (s *privateSession) call(ctx context.Context, op string, args any, out any) error {
 	var result struct {
 		Outcome struct {
-			Kind  string
-			Value json.RawMessage
+			Kind         string
+			Value        json.RawMessage
+			Error, Fault json.RawMessage
 		}
 	}
 	if err := s.request(ctx, "sys/packages/authn/"+op+"/-/call", args, &result); err != nil {
 		return err
+	}
+	switch result.Outcome.Kind {
+	case "failure":
+		return providerFault("failure", result.Outcome.Error)
+	case "fault":
+		return providerFault("fault", result.Outcome.Fault)
 	}
 	if result.Outcome.Kind != "success" || json.Unmarshal(result.Outcome.Value, out) != nil {
 		return errProvider
@@ -274,7 +331,7 @@ func (s *privateSession) verify(ctx context.Context, p providerSpec, resource st
 		if err := s.request(ctx, "", nil, &root); err != nil {
 			return err
 		}
-		if root.Version == "" || root.Links.ServiceMeta != s.origin+"/-/capabilities" {
+		if root.Version != "0.2.3-rc.7.0" || root.Links.ServiceMeta != s.origin+"/-/capabilities" {
 			return errTrust
 		}
 		if err := s.request(ctx, "-/capabilities", nil, &caps); err != nil {
@@ -283,7 +340,7 @@ func (s *privateSession) verify(ctx context.Context, p providerSpec, resource st
 	default:
 		return errTrust
 	}
-	if caps.Basis["call"] == nil || caps.Basis["operations"] == nil {
+	if caps.Basis["call"] == nil || len(caps.Basis["call"]) != 0 || caps.Basis["operations"] == nil {
 		return errTrust
 	}
 	var ops []struct {
@@ -303,6 +360,10 @@ func (s *privateSession) verify(ctx context.Context, p providerSpec, resource st
 	for _, op := range ops {
 		name, ok := strings.CutPrefix(op.ID.ID, "sys/packages/authn/")
 		if !ok {
+			continue
+		}
+		if name == "feedback" {
+			// Nonce feedback is outside the supported provider profile.
 			continue
 		}
 		a, sig := op.Body.PackageAuthority, op.Body.Signature
@@ -325,9 +386,16 @@ func (s *privateSession) verify(ctx context.Context, p providerSpec, resource st
 	if err := s.call(ctx, "describe", map[string]string{"resource": resource}, &offer); err != nil {
 		return err
 	}
-	if !slices.Equal(offer.Methods, p.Methods) || offer.CanIdentify == nil || offer.CanRevoke == nil || offer.AcceptsNonce == nil || *offer.CanIdentify != seen["identity"] || *offer.AcceptsNonce || *offer.CanRevoke {
+	if offer.CanIdentify == nil || offer.CanRevoke == nil || offer.AcceptsNonce == nil || *offer.AcceptsNonce || *offer.CanRevoke {
 		return errTrust
 	}
+	for i, m := range offer.Methods {
+		if !slices.Contains(p.Methods, m) || slices.Contains(offer.Methods[:i], m) {
+			return errTrust
+		}
+	}
+	s.methods = offer.Methods
+	s.canIdentify = *offer.CanIdentify
 	return nil
 }
 
@@ -386,9 +454,11 @@ func (p providerSpec) verifiedLaunch(resource string) (verifiedProviderLaunch, e
 		if _, pinned := p.Files[arg]; pinned {
 			launch.args[i] = filepath.Join(root, arg)
 		} else if filepath.IsAbs(arg) {
-			if info, statErr := os.Stat(arg); statErr != nil || !info.IsDir() {
+			if info, statErr := os.Lstat(arg); arg != p.StateDir || filepath.Clean(arg) != arg || statErr != nil || !info.IsDir() || !providerOwner(info) || info.Mode().Perm()&0077 != 0 {
 				return verifiedProviderLaunch{}, errTrust
 			}
+		} else if arg != p.Issuer && !(i == 0 && arg == "-I") && !json.Valid([]byte(arg)) {
+			return verifiedProviderLaunch{}, errTrust
 		}
 	}
 	ok = true
@@ -396,7 +466,9 @@ func (p providerSpec) verifiedLaunch(resource string) (verifiedProviderLaunch, e
 }
 
 func (launch verifiedProviderLaunch) cleanup() {
-	_ = os.RemoveAll(launch.root)
+	if err := os.RemoveAll(launch.root); err != nil {
+		fmt.Fprintln(os.Stderr, "Warning: failed to remove the private provider snapshot")
+	}
 }
 
 func (p providerSpec) open(ctx context.Context, resource string) (*privateSession, error) {
@@ -432,6 +504,9 @@ func (p providerSpec) open(ctx context.Context, resource string) (*privateSessio
 }
 
 func (a remoteAccount) invoke(ctx context.Context, resource, op string, args map[string]any, result any) error {
+	if a.Pin == "" || a.Handle == "" {
+		return errTrust
+	}
 	p, err := installedProvider(a.Provider, resource, a.Pin)
 	if err != nil {
 		return err
@@ -442,7 +517,18 @@ func (a remoteAccount) invoke(ctx context.Context, resource, op string, args map
 	}
 	defer s.close()
 	args["target"] = map[string]string{"resource": resource, "account": a.Handle}
-	return s.call(ctx, op, args, result)
+	id, identity := result.(*providerIdentity)
+	if identity && !s.canIdentify {
+		id.Kind = "unknown"
+		return nil
+	}
+	if err := s.call(ctx, op, args, result); err != nil {
+		return err
+	}
+	if identity && id.Kind == "identified" && (p.Issuer == "" || id.Issuer != p.Issuer || !id.valid()) {
+		return errTrust
+	}
+	return nil
 }
 
 func (a remoteAccount) authorize(resource string, req *http.Request) (string, error) {
@@ -452,6 +538,7 @@ func (a remoteAccount) authorize(resource string, req *http.Request) (string, er
 		ExpiresAt    string
 	}
 	u := *req.URL
+	u.User = nil
 	u.Fragment, u.RawQuery, u.ForceQuery = "", "", false
 	if err := a.invoke(req.Context(), resource, "authorize", map[string]any{"method": req.Method, "proofUri": u.String()}, &resp); err != nil {
 		return "", err
@@ -491,6 +578,9 @@ func (p providerSpec) login(ctx context.Context, cmd *cobra.Command, scope, meth
 		return account, err
 	}
 	defer s.close()
+	if !slices.Contains(s.methods, method) {
+		return account, remoteProblem("unsupported", "provider does not offer this method for the selected service")
+	}
 	input := map[string]string{"kind": method}
 	if method == "provision" {
 		stdin, _ := cmd.Flags().GetBool("with-token")
@@ -513,7 +603,9 @@ func (p providerSpec) login(ctx context.Context, cmd *cobra.Command, scope, meth
 	}
 	if result.Kind == "pending" && result.Flow != "" {
 		var receipt struct{ Accepted bool }
-		_ = s.call(ctx, "cancelLogin", map[string]string{"flow": result.Flow}, &receipt)
+		if err := s.call(ctx, "cancelLogin", map[string]string{"flow": result.Flow}, &receipt); err != nil || !receipt.Accepted {
+			return account, remoteProblem("unavailable", "provider did not confirm cancellation of pending login")
+		}
 		return account, remoteProblem("unsupported", "this client requires a provider that completes interaction locally")
 	}
 	if result.Kind != "complete" || result.Account == "" || len(result.Account) > 1024 {

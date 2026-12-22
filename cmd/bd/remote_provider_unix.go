@@ -16,12 +16,16 @@ import (
 // One private full-duplex socket per invocation. Neither profile inherits
 // the terminal, diagnostics, caller credentials or a workspace environment.
 func (launch verifiedProviderLaunch) startProvider(ctx context.Context) (net.Conn, func(), error) {
+	syscall.ForkLock.RLock()
 	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+	if err == nil {
+		unix.CloseOnExec(pair[0])
+		unix.CloseOnExec(pair[1])
+	}
+	syscall.ForkLock.RUnlock()
 	if err != nil {
 		return nil, nil, errProvider
 	}
-	unix.CloseOnExec(pair[0])
-	unix.CloseOnExec(pair[1])
 	parent, child := os.NewFile(uintptr(pair[0]), "authn-client"), os.NewFile(uintptr(pair[1]), "authn-provider")
 	defer parent.Close()
 	defer child.Close()
@@ -58,4 +62,18 @@ func (launch verifiedProviderLaunch) startProvider(ctx context.Context) (net.Con
 func providerOwner(info os.FileInfo) bool {
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	return ok && int64(stat.Uid) == int64(os.Geteuid())
+}
+
+func openPersonalFile(path string) (*os.File, error) {
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	f := os.NewFile(uintptr(fd), path)
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() || !providerOwner(st) || st.Mode().Perm()&0077 != 0 {
+		_ = f.Close()
+		return nil, errTrust
+	}
+	return f, nil
 }

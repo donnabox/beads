@@ -6,6 +6,7 @@ import (
 	"context"
 	"net"
 	"os"
+	"path/filepath"
 )
 
 func (verifiedProviderLaunch) startProvider(context.Context) (net.Conn, func(), error) {
@@ -13,3 +14,12 @@ func (verifiedProviderLaunch) startProvider(context.Context) (net.Conn, func(), 
 }
 
 func providerOwner(os.FileInfo) bool { return false }
+
+func openPersonalFile(path string) (*os.File, error) {
+	dir, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = dir.Close() }()
+	return dir.Open(filepath.Base(path))
+}
