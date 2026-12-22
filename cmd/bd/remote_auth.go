@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/spf13/cobra"
 	"github.com/zalando/go-keyring"
@@ -316,11 +317,17 @@ func runBearerAction(cmd *cobra.Command, arg string, report *bearerReport) error
 		case !known:
 			report.State = "signed out"
 		case previous.Provider != "":
-			var identity struct{ Kind string }
+			var identity providerIdentity
 			if err := previous.invoke(getRootContext(), scope, "identity", map[string]any{}, &identity); err != nil {
 				return err
 			}
 			switch identity.Kind {
+			case "identified":
+				if !identity.valid() {
+					return errProvider
+				}
+				report.Identity = &identity
+				report.State, report.Provider = "identified", previous.Provider
 			case "unknown":
 				report.State, report.Provider = "configured", previous.Provider
 			case "signedOut":
@@ -532,7 +539,22 @@ func (row *remoteLogins) forget(scope, account string, saveBook func() error) er
 	return nil
 }
 
+type providerIdentity struct {
+	Kind, Issuer, Subject, ObservedAt string
+}
+
+func (id providerIdentity) valid() bool {
+	for _, field := range []string{id.Issuer, id.Subject, id.ObservedAt} {
+		if strings.TrimSpace(field) == "" || strings.IndexFunc(field, unicode.IsControl) >= 0 {
+			return false
+		}
+	}
+	_, err := time.Parse(time.RFC3339, id.ObservedAt)
+	return id.Kind == "identified" && err == nil
+}
+
 type bearerReport struct {
+	Identity    *providerIdentity
 	provider    *providerSpec
 	method      string
 	Name        string
@@ -574,6 +596,9 @@ func (row bearerReport) public(op string, revoke bool) map[string]any {
 			state = "unavailable"
 		} else if row.State == "signed out" {
 			state = "signedOut"
+		} else if id := row.Identity; id != nil {
+			state = "identified"
+			out["issuer"], out["subject"], out["observedAt"] = id.Issuer, id.Subject, id.ObservedAt
 		}
 		out["state"] = state
 	}
@@ -825,7 +850,9 @@ func runBearerCommands(cmd *cobra.Command, args []string) error {
 			if row.Provider != "" {
 				fmt.Printf(" (%s)", row.Provider)
 			}
-			if cmd.Name() == "whoami" {
+			if id := row.Identity; id != nil {
+				fmt.Printf(", issuer %q, subject %q, observed %s", id.Issuer, id.Subject, id.ObservedAt)
+			} else if cmd.Name() == "whoami" && row.State != "signed out" {
 				fmt.Print(", identity unknown")
 			}
 			if len(row.Affected) > 1 {

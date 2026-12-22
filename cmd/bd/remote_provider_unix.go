@@ -30,6 +30,8 @@ func (launch verifiedProviderLaunch) startProvider(ctx context.Context) (net.Con
 		return nil, nil, errProvider
 	}
 	cmd := exec.CommandContext(ctx, launch.executable, launch.args...)
+	// Preserve interpreter environment discovery without reopening the source executable.
+	cmd.Args[0] = launch.argv0
 	cmd.Dir = launch.dir
 	cmd.Env = []string{"PATH=/usr/bin:/bin"}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

@@ -17,7 +17,7 @@ import (
 )
 
 func TestAuthnPrivateSession(t *testing.T) {
-	for _, mode := range []string{"valid", "reordered", "malformed", "refused", "blocked"} {
+	for _, mode := range []string{"valid", "c0", "c0-cross", "missing", "null", "reordered", "malformed", "refused", "blocked"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
@@ -31,11 +31,32 @@ func TestAuthnPrivateSession(t *testing.T) {
 			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				switch r.URL.Path {
+				case "/":
+					link := "http://stdio.invalid/-/capabilities"
+					if mode == "c0-cross" {
+						link = "http://usp.invalid/-/capabilities"
+					}
+					fmt.Fprintf(w, `{"version":"0.2.3-rc.7.0","links":{"serviceMeta":%q}}`, link)
+				case "/-/capabilities":
+					if mode != "c0" || r.Host != "stdio.invalid" {
+						t.Error("unexpected C0 discovery")
+					}
+					fmt.Fprint(w, `{"basis":{"call":{},"operations":{}}}`)
 				case "/sys/capabilities":
+					if strings.HasPrefix(mode, "c0") {
+						t.Error("unexpected discovery fallback")
+					}
+					if mode == "null" {
+						fmt.Fprint(w, `{"body":{"basis":{"call":null,"operations":{}}}}`)
+						return
+					}
 					fmt.Fprint(w, `{"body":{"basis":{"call":{},"operations":{}}}}`)
 				case "/-/operations":
 					var rows []any
 					for name, sig := range authnSignatures {
+						if mode == "missing" && name == "cancelLogin" {
+							continue
+						}
 						params, result, _ := strings.Cut(sig, ":")
 						if mode == "reordered" && name == "login" {
 							params = "input,resource,issuer?,previousAccount?"
@@ -45,7 +66,7 @@ func TestAuthnPrivateSession(t *testing.T) {
 					_ = json.NewEncoder(w).Encode(rows)
 				case "/sys/packages/authn/describe/-/call":
 					switch mode {
-					case "reordered":
+					case "reordered", "missing", "null":
 						t.Error("invoked provider with incompatible signature")
 					case "blocked":
 						cancel()
@@ -81,9 +102,13 @@ func TestAuthnPrivateSession(t *testing.T) {
 				t.Fatal(err)
 			}
 			s := privateSession{conn: cc}
-			err = s.verify(ctx, providerSpec{Methods: []string{"provision"}}, "https://example.invalid")
+			profile := ""
+			if strings.HasPrefix(mode, "c0") {
+				profile = "c0"
+			}
+			err = s.verify(ctx, providerSpec{Profile: profile, Methods: []string{"provision"}}, "https://example.invalid")
 			_ = conn.Close()
-			if (err == nil) != (mode == "valid") || (err != nil && strings.Contains(err.Error(), sentinel)) {
+			if (err == nil) != (mode == "valid" || mode == "c0") || (err != nil && strings.Contains(err.Error(), sentinel)) {
 				t.Fatalf("invalid outcome in %s", mode)
 			}
 			select {
@@ -103,17 +128,35 @@ func TestAuthnProviderTrust(t *testing.T) {
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if !providerDigest(path, digest) || providerDigest(path, strings.Repeat("0", 64)) {
-		t.Fatal("digest not enforced")
-	}
 	p := providerSpec{ID: "fixture", Resources: []string{"https://example.invalid/one"}, Endpoint: "https://example.invalid", SHA256: digest}
 	if _, err := p.open(t.Context(), p.Resources[0]); err == nil {
 		t.Fatal("accepted network transport")
 	}
-	p.Endpoint = fmt.Sprintf("stdio:%q 'literal $HOME'", path)
+	script := filepath.Join(dir, "entry.py")
+	if err := os.WriteFile(script, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	p.Endpoint = fmt.Sprintf("stdio:%q -I %q 'literal $HOME'", path, script)
+	if _, err := p.verifiedLaunch(p.Resources[0]); err != errTrust {
+		t.Fatal("accepted unpinned script")
+	}
+	p.Files = map[string]string{script: digest}
 	launch, err := p.verifiedLaunch(p.Resources[0])
-	if err != nil || launch.executable != path || launch.pipe || len(launch.args) != 1 || launch.args[0] != "literal $HOME" {
+	if err != nil || launch.executable == path || launch.argv0 != path || launch.pipe || len(launch.args) != 3 || launch.args[1] == script || launch.args[2] != "literal $HOME" {
 		t.Fatal("expected a verified executable with one literal argument")
+	}
+	defer launch.cleanup()
+	if err := os.WriteFile(path, []byte("replacement"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(launch.executable); err != nil || string(b) != string(data) {
+		t.Fatal("launch did not retain the checked bytes")
+	}
+	if _, err := p.verifiedLaunch(p.Resources[0]); err != errTrust {
+		t.Fatal("accepted changed executable")
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
 	}
 	for _, endpoint := range []string{"pipe:relative", "stdio:" + path + "\nignored", "pipe:" + path + "\x00arg"} {
 		bad := p
@@ -122,7 +165,12 @@ func TestAuthnProviderTrust(t *testing.T) {
 			t.Fatal("accepted malformed or relative launch")
 		}
 	}
-	p.Files = map[string]string{path: strings.Repeat("0", 64)}
+	if err := os.WriteFile(script, []byte("replacement"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(launch.args[1]); err != nil || string(b) != string(data) {
+		t.Fatal("launch did not retain the checked script")
+	}
 	if _, err := p.verifiedLaunch(p.Resources[0]); err != errTrust {
 		t.Fatal("accepted changed provider dependency")
 	}
@@ -189,6 +237,28 @@ func TestAuthnIssuerPolicy(t *testing.T) {
 	} {
 		if validProviderIssuer(raw) != want {
 			t.Errorf("validProviderIssuer(%q) should be %t", raw, want)
+		}
+	}
+}
+
+func TestAuthnIdentityEvidence(t *testing.T) {
+	id := providerIdentity{"identified", "https://issuer.example", "acct-1", "2026-12-01T01:02:03Z"}
+	if !id.valid() {
+		t.Fatal("rejected verified identity")
+	}
+	row := bearerReport{Identity: &id, Name: "work"}
+	public := row.public("whoami", false)
+	if public["state"] != "identified" || public["subject"] != id.Subject || public["issuer"] != id.Issuer || public["observedAt"] != id.ObservedAt {
+		t.Fatal("identity evidence missing")
+	}
+	for _, invalid := range []providerIdentity{
+		{"identified", "", id.Subject, id.ObservedAt},
+		{"identified", id.Issuer, " ", id.ObservedAt},
+		{"identified", id.Issuer, "bad\nsubject", id.ObservedAt},
+		{"identified", id.Issuer, id.Subject, "yesterday"},
+	} {
+		if invalid.valid() {
+			t.Fatal("accepted malformed identity")
 		}
 	}
 }

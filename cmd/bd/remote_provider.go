@@ -30,6 +30,7 @@ var errTrust = remoteProblem("untrusted", "check the local authentication catalo
 
 type providerSpec struct {
 	ID        string            `json:"id"`
+	Profile   string            `json:"profile,omitempty"`
 	Methods   []string          `json:"methods"`
 	Resources []string          `json:"resources"`
 	Issuer    string            `json:"issuer"`
@@ -110,7 +111,7 @@ func providerCatalog() ([]providerSpec, error) {
 	seen := map[string]bool{}
 	for i := range entries {
 		p := &entries[i]
-		if p.ID == "linked-bearer" || !personalName.MatchString(p.ID) || seen[p.ID] || len(p.Methods) == 0 || len(p.Resources) == 0 {
+		if (p.Profile != "" && p.Profile != "private" && p.Profile != "c0") || p.ID == "linked-bearer" || !personalName.MatchString(p.ID) || seen[p.ID] || len(p.Methods) == 0 || len(p.Resources) == 0 {
 			return nil, errTrust
 		}
 		seen[p.ID] = true
@@ -143,30 +144,53 @@ func installedProvider(id, resource, pin string) (providerSpec, error) {
 	return providerSpec{}, errUnknownProvider
 }
 
-func providerDigest(path, digest string) bool {
-	if !filepath.IsAbs(path) || len(digest) != 64 {
-		return false
+// Copy and hash the same open file in one pass. The private launch tree
+// mirrors absolute paths so a script can locate pinned sibling resources.
+func snapshotProviderFile(root, path, digest string, mode os.FileMode) (string, error) {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || len(digest) != 64 {
+		return "", errTrust
 	}
-	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 {
-		return false
-	}
-	f, err := os.Open(path) // #nosec G304 -- exact path authorized in the local catalog
+	f, err := os.Open(path) // #nosec G304 -- absolute catalog source, checked below
 	if err != nil {
-		return false
+		return "", errTrust
 	}
 	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 {
+		return "", errTrust
+	}
+	tree, err := os.OpenRoot(root)
+	if err != nil {
+		return "", errTrust
+	}
+	defer func() { _ = tree.Close() }()
+	dst := strings.TrimPrefix(path, "/")
+	if tree.MkdirAll(filepath.Dir(dst), 0700) != nil {
+		return "", errTrust
+	}
+	out, err := tree.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return "", errTrust
+	}
 	h := sha256.New()
-	_, err = io.Copy(h, f)
-	return err == nil && fmt.Sprintf("%x", h.Sum(nil)) == digest
+	_, err = io.Copy(io.MultiWriter(out, h), f)
+	if out.Close() != nil || err != nil || fmt.Sprintf("%x", h.Sum(nil)) != digest || tree.Chmod(dst, mode) != nil {
+		return "", errTrust
+	}
+	return filepath.Join(root, dst), nil
 }
 
 type privateSession struct {
-	conn  *http2.ClientConn
-	close func()
+	origin string
+	conn   *http2.ClientConn
+	close  func()
 }
 
 func (s *privateSession) request(ctx context.Context, path string, args any, out any) error {
+	// Bound each exchange independently. Reading terminal input between
+	// describe and login must not consume the next exchange's budget.
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
 	method := http.MethodGet
 	var body []byte
 	if args != nil {
@@ -179,10 +203,11 @@ func (s *privateSession) request(ctx context.Context, path string, args any, out
 	}
 	// RoundTrip is bound to this inherited socket. No DNS, redirects,
 	// proxies, HTTP tracing or automatic retries.
-	req, err := http.NewRequestWithContext(ctx, method, "http://localhost/"+path, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, method, s.origin+"/"+path, bytes.NewReader(body))
 	if err != nil {
 		return errProvider
 	}
+	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/json")
 	res, err := s.conn.RoundTrip(req)
 	if err != nil {
@@ -226,13 +251,39 @@ var authnSignatures = map[string]string{
 }
 
 func (s *privateSession) verify(ctx context.Context, p providerSpec, resource string) error {
-	var caps struct {
-		Body struct{ Basis map[string]json.RawMessage }
+	s.origin = "http://stdio.invalid"
+	if strings.HasPrefix(p.Endpoint, "pipe:") {
+		s.origin = "http://usp.invalid"
 	}
-	if err := s.request(ctx, "sys/capabilities", nil, &caps); err != nil {
-		return err
+	type capabilities struct {
+		Basis map[string]map[string]json.RawMessage
 	}
-	if caps.Body.Basis["call"] == nil || caps.Body.Basis["operations"] == nil {
+	var caps capabilities
+	switch p.Profile {
+	case "", "private":
+		var envelope struct{ Body capabilities }
+		if err := s.request(ctx, "sys/capabilities", nil, &envelope); err != nil {
+			return err
+		}
+		caps = envelope.Body
+	case "c0":
+		var root struct {
+			Version string
+			Links   struct{ ServiceMeta string }
+		}
+		if err := s.request(ctx, "", nil, &root); err != nil {
+			return err
+		}
+		if root.Version == "" || root.Links.ServiceMeta != s.origin+"/-/capabilities" {
+			return errTrust
+		}
+		if err := s.request(ctx, "-/capabilities", nil, &caps); err != nil {
+			return err
+		}
+	default:
+		return errTrust
+	}
+	if caps.Basis["call"] == nil || caps.Basis["operations"] == nil {
 		return errTrust
 	}
 	var ops []struct {
@@ -262,7 +313,7 @@ func (s *privateSession) verify(ctx context.Context, p providerSpec, resource st
 		}
 		seen[name] = true
 	}
-	for _, op := range []string{"describe", "login", "logout", "authorize"} {
+	for op := range authnSignatures {
 		if !seen[op] {
 			return errTrust
 		}
@@ -284,6 +335,8 @@ func (s *privateSession) verify(ctx context.Context, p providerSpec, resource st
 // may rule out a launch, but cannot supply the executable or its arguments.
 type verifiedProviderLaunch struct {
 	executable string
+	argv0      string
+	root       string
 	args       []string
 	pipe       bool
 	dir        string
@@ -295,15 +348,55 @@ func (p providerSpec) verifiedLaunch(resource string) (verifiedProviderLaunch, e
 		return verifiedProviderLaunch{}, errTrust
 	}
 	argv, err := shlex.Split(command)
-	if err != nil || len(argv) == 0 || !providerDigest(argv[0], p.SHA256) {
+	if err != nil || len(argv) == 0 {
 		return verifiedProviderLaunch{}, errTrust
 	}
+	root, err := os.MkdirTemp(p.dir, ".launch-")
+	if err != nil {
+		return verifiedProviderLaunch{}, errTrust
+	}
+	launch := verifiedProviderLaunch{argv0: argv[0], args: argv[1:], pipe: scheme == "pipe", dir: p.dir, root: root}
+	ok = false
+	defer func() {
+		if !ok {
+			launch.cleanup()
+		}
+	}()
+	launch.executable, err = snapshotProviderFile(root, argv[0], p.SHA256, 0500)
+	if err != nil {
+		return verifiedProviderLaunch{}, err
+	}
 	for file, digest := range p.Files {
-		if !providerDigest(file, digest) {
+		if _, err = snapshotProviderFile(root, file, digest, 0400); err != nil {
+			return verifiedProviderLaunch{}, err
+		}
+	}
+	// An interpreter must start with a pinned script, optionally after
+	// the Python isolation switch. No command strings or module lookup.
+	if len(launch.args) > 0 {
+		script := launch.args[0]
+		if script == "-I" && len(launch.args) > 1 {
+			script = launch.args[1]
+		}
+		if _, pinned := p.Files[script]; !pinned {
 			return verifiedProviderLaunch{}, errTrust
 		}
 	}
-	return verifiedProviderLaunch{executable: argv[0], args: argv[1:], pipe: scheme == "pipe", dir: p.dir}, nil
+	for i, arg := range launch.args {
+		if _, pinned := p.Files[arg]; pinned {
+			launch.args[i] = filepath.Join(root, arg)
+		} else if filepath.IsAbs(arg) {
+			if info, statErr := os.Stat(arg); statErr != nil || !info.IsDir() {
+				return verifiedProviderLaunch{}, errTrust
+			}
+		}
+	}
+	ok = true
+	return launch, nil
+}
+
+func (launch verifiedProviderLaunch) cleanup() {
+	_ = os.RemoveAll(launch.root)
 }
 
 func (p providerSpec) open(ctx context.Context, resource string) (*privateSession, error) {
@@ -311,13 +404,22 @@ func (p providerSpec) open(ctx context.Context, resource string) (*privateSessio
 	if err != nil {
 		return nil, err
 	}
-	conn, stop, err := launch.startProvider(ctx)
+	conn, reap, err := launch.startProvider(ctx)
 	if err != nil {
+		launch.cleanup()
 		return nil, err
+	}
+	stop := func() {
+		reap()
+		launch.cleanup()
 	}
 	tr := &http2.Transport{DisableCompression: true}
 	cc, err := tr.NewClientConn(conn)
 	if err != nil {
+		stop()
+		return nil, errProvider
+	}
+	if err := conn.SetDeadline(time.Time{}); err != nil {
 		stop()
 		return nil, errProvider
 	}

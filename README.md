@@ -262,7 +262,18 @@ The file must be owner-only. Each
 entry in the JSON array specifies `id`, `methods`, exact `resources`,
 an `endpoint` (`pipe:` or `stdio:` followed by absolute executable and
 arguments), executable `sha256`, and `files` mapping additional absolute
-paths to their SHA-256 digests. Pin any interpreted script in `files`.
+paths to their SHA-256 digests. Use a standalone executable without
+arguments, or supply a pinned script as the first argument (optionally
+after `-I`). Subsequent arguments can include pinned files and absolute
+state directories. The client runs a private copy of the verified bytes.
+Bundle script dependencies with the script if the interpreter relies on
+its installation path. A Python zip application is one option.
+
+Discovery runs on the private child connection. The default `private`
+profile starts at `/sys/capabilities`. Set `"profile":"c0"` for a child
+that advertises `/-/capabilities` through the root descriptor. The client
+does not retry using another profile. The choice is independent of the
+protected service protocol.
 For browser, device and machine methods also set the trusted `issuer`.
 Only install code you trust. The local process can access your files.
 Keep credentials out of launch arguments.
