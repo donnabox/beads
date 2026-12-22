@@ -38,17 +38,18 @@ func newRemoteCommand() *cobra.Command {
 		{"list", "List personal services", 0, 0},
 		{"show NAME", "Inspect a personal service", 1, 1},
 		{"remove NAME", "Forget a personal service", 1, 1},
-		{"default [NAME]", "Show or set the fallback outside Beads workspaces", 0, 1},
+		{"default [NAME]", "Inspect, select or clear a user or directory default", 0, 1},
 	} {
 		c := &cobra.Command{Use: op.use, Short: op.short, Args: remoteArgs(op.min, op.max), SilenceUsage: true, SilenceErrors: true, RunE: runRemoteManagement}
 		switch c.Name() {
 		case "add":
 			c.Flags().String("protocol", "", "Force v0 or bdp instead of detecting on first use")
-			c.Flags().Bool("default", false, "Make this remote the user default")
+			c.Flags().String("default", "", "Make this the default for user or directory")
 		case "remove":
-			c.Flags().Bool("force", false, "Also clear the user default if it names this remote")
+			c.Flags().Bool("force", false, "Clear all user and directory defaults naming this remote")
 		case "default":
-			c.Flags().Bool("clear", false, "Clear the user default")
+			c.Flags().String("for", "user", "Default to manage (user or directory)")
+			c.Flags().Bool("clear", false, "Clear the selected default")
 		}
 		root.AddCommand(c)
 	}
@@ -131,10 +132,19 @@ func checkNewRemote(r *config.PersonalRemotes, name string) error {
 type remoteView struct {
 	Name string `json:"name"`
 	config.NamedRemote
-	Default bool `json:"default"`
+	Default          bool `json:"default"`
+	DirectoryDefault bool `json:"directory_default"`
 }
 
 func reportNames(r *config.PersonalRemotes, names []string, list bool) error {
+	var directoryName string
+	if len(r.Directories) > 0 {
+		dir, err := remoteDirectory()
+		if err != nil {
+			return HandleErrorRespectJSON("%v", err)
+		}
+		directoryName = r.Directories[dir]
+	}
 	rows := make([]remoteView, 0, len(names))
 	for _, name := range names {
 		entry, ok := r.Remotes[name]
@@ -144,7 +154,7 @@ func reportNames(r *config.PersonalRemotes, names []string, list bool) error {
 		if _, err := validateNamedEndpoint(entry); err != nil {
 			return HandleErrorRespectJSON("remote %q: %v", name, err)
 		}
-		rows = append(rows, remoteView{name, entry, name == r.Default})
+		rows = append(rows, remoteView{Name: name, NamedRemote: entry, Default: name == r.Default, DirectoryDefault: name == directoryName})
 	}
 	if jsonOutput {
 		if list {
@@ -162,7 +172,10 @@ func reportNames(r *config.PersonalRemotes, names []string, list bool) error {
 		}
 		marker := ""
 		if row.Default {
-			marker = " (default)"
+			marker = " (user default)"
+		}
+		if row.DirectoryDefault {
+			marker += " (directory default)"
 		}
 		fmt.Printf("%s\t%s\t%s%s\n", row.Name, row.URL, protocol, marker)
 	}
@@ -181,6 +194,24 @@ func runRemoteManagement(cmd *cobra.Command, args []string) error {
 	}
 	var name string
 	clearedDefault := false
+	var placement, directory string
+	if cmd.Name() == "default" || cmd.Flags().Changed("default") {
+		flag := "for"
+		if cmd.Name() == "add" {
+			flag = "default"
+		}
+		placement, _ = cmd.Flags().GetString(flag)
+		switch placement {
+		case "directory":
+			directory, err = remoteDirectory()
+			if err != nil {
+				return HandleErrorRespectJSON("%v", err)
+			}
+		case "user":
+		default:
+			return HandleErrorRespectJSON("choose user or directory for the default")
+		}
+	}
 	if len(args) > 0 {
 		name = args[0]
 	}
@@ -206,9 +237,7 @@ func runRemoteManagement(cmd *cobra.Command, args []string) error {
 		}
 		entry.Protocol = kind
 		r.Remotes[name] = entry
-		if makeDefault, _ := cmd.Flags().GetBool("default"); makeDefault {
-			r.Default = name
-		}
+
 	case "remove":
 		if _, ok := r.Remotes[name]; !ok {
 			return HandleErrorRespectJSON("unknown remote %q, run bd remote list", name)
@@ -228,12 +257,20 @@ func runRemoteManagement(cmd *cobra.Command, args []string) error {
 				}
 			}
 		}
-		if r.Default == name {
+		for path, n := range r.Directories {
+			if n == name {
+				delete(r.Directories, path)
+				clearedDefault = true
+			}
+		}
+		if clearedDefault || r.Default == name {
 			force, _ := cmd.Flags().GetBool("force")
 			if !force {
-				return HandleErrorRespectJSON("remote %q is the default. To remove it and clear the default, run 'bd remote remove %s --force'.", name, name)
+				return HandleErrorRespectJSON("remote %q is a default. To remove it and clear all its defaults, run 'bd remote remove %s --force'.", name, name)
 			}
-			r.Default = ""
+			if r.Default == name {
+				r.Default = ""
+			}
 			clearedDefault = true
 		}
 		delete(r.Remotes, name)
@@ -243,17 +280,30 @@ func runRemoteManagement(cmd *cobra.Command, args []string) error {
 			return HandleErrorRespectJSON("choose either 'bd remote default NAME' to set the default or 'bd remote default --clear' to clear it")
 		}
 		if !clear && len(args) == 0 {
-			if r.Default == "" {
+			current := r.Default
+			if directory != "" {
+				current = r.Directories[directory]
+			}
+			if current == "" {
 				return reportNames(r, nil, false)
 			}
-			return reportNames(r, []string{r.Default}, false)
+			return reportNames(r, []string{current}, false)
 		}
 		if !clear {
 			if _, ok := r.Remotes[name]; !ok {
 				return HandleErrorRespectJSON("unknown remote %q, run bd remote list", name)
 			}
 		}
+	}
+	switch placement {
+	case "user":
 		r.Default = name
+	case "directory":
+		if name == "" {
+			delete(r.Directories, directory)
+		} else {
+			r.Directories[directory] = name
+		}
 	}
 	if err := r.Save(); err != nil {
 		return HandleErrorRespectJSON("%v", err)
@@ -263,7 +313,7 @@ func runRemoteManagement(cmd *cobra.Command, args []string) error {
 			return outputJSON(map[string]any{"removed": name, "cleared_default": clearedDefault})
 		}
 		if clearedDefault {
-			fmt.Printf("Removed remote %s and cleared the user default\n", name)
+			fmt.Printf("Removed remote %s and cleared its defaults\n", name)
 		} else {
 			fmt.Println("Removed remote", name)
 		}
@@ -328,8 +378,58 @@ func hasLocalSelector(cmd *cobra.Command) bool {
 	return flags.Changed("db") || flags.Changed("database") || flags.Changed("global") || changeDir != "" || cmd.Flags().Changed("scope")
 }
 
-func hasWorkspaceSelection() bool {
-	return os.Getenv("BEADS_DIR") != "" || os.Getenv("BEADS_DB") != "" || os.Getenv("BD_DB") != "" || beads.FindBeadsDir() != ""
+func remoteDirectory() (string, error) {
+	dir, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(dir)
+}
+
+// ambientRemote returns an empty name for ordinary workspace discovery.
+// Never inherit a parent directory choice across a nested workspace or repository.
+func ambientRemote(r *config.PersonalRemotes) (string, error) {
+	if name := config.PrivateGetenv("BD_REMOTE"); name != "" {
+		if _, ok := r.Remotes[name]; !ok {
+			return "", fmt.Errorf("BD_REMOTE selects unknown remote %q, run bd remote list or unset BD_REMOTE", name)
+		}
+		return name, nil
+	}
+	if os.Getenv("BEADS_DIR") != "" || os.Getenv("BEADS_DB") != "" || os.Getenv("BD_DB") != "" {
+		return "", nil
+	}
+	if len(r.Directories) > 0 {
+		dir, err := remoteDirectory()
+		if err != nil {
+			return "", err
+		}
+		for {
+			if name, ok := r.Directories[dir]; ok {
+				if !isRemoteName(name) {
+					return "", fmt.Errorf("invalid directory default at %s", dir)
+				}
+				return name, nil
+			}
+			stop := false
+			for _, marker := range []string{".beads", ".git"} {
+				if _, err := os.Lstat(filepath.Join(dir, marker)); err == nil {
+					stop = true
+					break
+				} else if !os.IsNotExist(err) {
+					return "", err
+				}
+			}
+			parent := filepath.Dir(dir)
+			if stop || parent == dir {
+				break
+			}
+			dir = parent
+		}
+	}
+	if beads.FindBeadsDir() != "" {
+		return "", nil
+	}
+	return r.Default, nil
 }
 
 func selectPersonalRemote(cmd *cobra.Command) error {
@@ -347,25 +447,19 @@ func selectPersonalRemote(cmd *cobra.Command) error {
 	if hasLocalSelector(cmd) {
 		return nil
 	}
-	// A checkout's .beads/.env must never select a personal destination.
-	envName := config.PrivateGetenv("BD_REMOTE")
-	if !explicit && envName == "" && hasWorkspaceSelection() {
-		return nil
-	}
 	r, err := config.LoadPersonalRemotes()
 	if err != nil {
 		return HandleErrorRespectJSON("%v", err)
 	}
-	name := r.Default
-	if explicit {
-		name, _ = flags.GetString("remote")
-	} else if envName != "" {
-		name = envName
-		if _, ok := r.Remotes[name]; !ok {
-			return HandleErrorRespectJSON("BD_REMOTE selects unknown remote %q, run bd remote list or unset BD_REMOTE", name)
+	name, _ := flags.GetString("remote")
+	if !explicit {
+		name, err = ambientRemote(r)
+		if err != nil {
+			return HandleErrorRespectJSON("%v", err)
 		}
-	} else if name == "" {
-		return nil
+		if name == "" {
+			return nil
+		}
 	}
 	var restore []func()
 	var temp string

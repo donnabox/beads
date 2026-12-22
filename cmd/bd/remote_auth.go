@@ -461,11 +461,14 @@ func bearerSubjects(cmd *cobra.Command, args []string) ([]bearerReport, error) {
 			return nil, fmt.Errorf("no registered remotes, run bd remote add NAME URL")
 		}
 	} else if len(args) == 0 {
-		name := config.PrivateGetenv("BD_REMOTE")
-		if hasLocalSelector(cmd) {
-			name = ""
+		var name string
+		if !hasLocalSelector(cmd) {
+			name, err = ambientRemote(r)
+			if err != nil {
+				return nil, err
+			}
 		}
-		if name == "" && (hasLocalSelector(cmd) || hasWorkspaceSelection()) {
+		if name == "" {
 			dir := beads.FindBeadsDir()
 			if dir == "" || cmd.Root().PersistentFlags().Changed("db") || cmd.Root().PersistentFlags().Changed("database") || cmd.Root().PersistentFlags().Changed("global") || os.Getenv("BEADS_DB") != "" || os.Getenv("BD_DB") != "" {
 				return nil, fmt.Errorf("select an HTTP remote by name")
@@ -475,12 +478,6 @@ func bearerSubjects(cmd *cobra.Command, args []string) ([]bearerReport, error) {
 				return nil, fmt.Errorf("no usable directory connection, specify a remote name")
 			}
 			return []bearerReport{{Name: "(directory)", target: &target}}, nil
-		}
-		if name == "" {
-			name = r.Default
-		}
-		if name == "" {
-			return nil, fmt.Errorf("specify a remote name or set bd remote default NAME")
 		}
 		args = []string{name}
 	}

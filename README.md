@@ -181,16 +181,24 @@ See [HTTP setup, credentials and command limitations](engdocs/cli-compatibility.
 ### Personal remotes (unreleased)
 
 Register a service once, then select it with `-R NAME` or `BD_REMOTE`. A user
-default applies outside workspaces. Use `bd connect` for a directory connection.
+default applies outside workspaces. Use `bd remote add NAME URL --default directory` to save a personal
+choice for the current directory without creating a workspace. A nested
+workspace or Git repository stops inheritance. An explicit directory
+choice wins over a workspace at the same path. `bd connect` still attaches
+an anonymous endpoint to a workspace.
 
 ```sh
-bd remote add work https://example.org/issues --protocol v0 --default
+bd remote add work https://example.org/issues --protocol v0 --default user
 bd remote login work
 bd -R work show bd-123
 
 bd remote add docs https://example.org/docs --protocol bdp
 bd remote login docs --token-env BD_TOKEN_DOCS
 bd -R docs bdp get guide
+
+# Select docs here and in subdirectories, then clear this choice.
+bd remote default docs --for directory
+bd remote default --clear --for directory
 bd remote whoami --all
 bd remote logout docs
 ```

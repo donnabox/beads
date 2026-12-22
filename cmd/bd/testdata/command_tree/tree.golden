@@ -6922,15 +6922,16 @@ bd remote add
   short: "Register a personal service without contacting it"
   hidden: false
   runnable: true
-  flag --default type=bool default="false" usage="Make this remote the user default"
+  flag --default type=string default="" usage="Make this the default for user or directory"
   flag --protocol type=string default="" usage="Force v0 or bdp instead of detecting on first use"
 
 bd remote default
   use: "default [NAME]"
-  short: "Show or set the fallback outside Beads workspaces"
+  short: "Inspect, select or clear a user or directory default"
   hidden: false
   runnable: true
-  flag --clear type=bool default="false" usage="Clear the user default"
+  flag --clear type=bool default="false" usage="Clear the selected default"
+  flag --for type=string default="user" usage="Default to manage (user or directory)"
 
 bd remote list
   use: "list"
@@ -6969,7 +6970,7 @@ bd remote remove
   short: "Forget a personal service"
   hidden: false
   runnable: true
-  flag --force type=bool default="false" usage="Also clear the user default if it names this remote"
+  flag --force type=bool default="false" usage="Clear all user and directory defaults naming this remote"
 
 bd remote show
   use: "show NAME"

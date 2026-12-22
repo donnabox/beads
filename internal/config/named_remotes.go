@@ -25,11 +25,12 @@ type NamedRemote struct {
 }
 
 type PersonalRemotes struct {
-	Remotes  map[string]NamedRemote `yaml:"remotes"`
-	Default  string                 `yaml:"remote-default"`
-	path     string
-	original []byte
-	doc      yaml.Node
+	Directories map[string]string      `yaml:"remote-directories"`
+	Remotes     map[string]NamedRemote `yaml:"remotes"`
+	Default     string                 `yaml:"remote-default"`
+	path        string
+	original    []byte
+	doc         yaml.Node
 }
 
 func LoadPersonalRemotes() (*PersonalRemotes, error) {
@@ -62,6 +63,9 @@ func LoadPersonalRemotes() (*PersonalRemotes, error) {
 	if r.Remotes == nil {
 		r.Remotes = make(map[string]NamedRemote)
 	}
+	if r.Directories == nil {
+		r.Directories = make(map[string]string)
+	}
 	return r, nil
 }
 
@@ -83,7 +87,7 @@ func (r *PersonalRemotes) Save() error {
 	for _, item := range []struct {
 		k string
 		v any
-	}{{"remotes", r.Remotes}, {"remote-default", r.Default}} {
+	}{{"remotes", r.Remotes}, {"remote-default", r.Default}, {"remote-directories", r.Directories}} {
 		var value yaml.Node
 		if err := value.Encode(item.v); err != nil {
 			return err

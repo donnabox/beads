@@ -84,11 +84,35 @@ func TestNamedRemoteAccounts(t *testing.T) {
 	check(true, "identity unknown", "remote", "whoami", "--all")
 	check(false, "login check failed", "remote", "login", "work", "--token-env", "BD_TOKEN_BAD")
 	check(true, "office", "-R", "work", "bdp", "get", "a")
+	check(true, "personal", "remote", "default", "personal")
+	check(true, "work", "remote", "default", "work", "--for", "directory")
+	check(true, "work", "remote", "default", "--for", "directory")
+	check(true, "(directory default)", "remote", "list")
+	check(true, "(user default)", "remote", "show", "personal")
+	check(false, "choose user or directory", "remote", "default", "--for", "repo")
+	parent := dir
+	dir = filepath.Join(parent, "nested")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	check(true, "work: configured", "remote", "whoami")
+	check(true, "office", "bdp", "get", "a")
 	env = append(env, "BD_REMOTE=personal")
 	check(true, "home", "bdp", "get", "b")
 	check(true, "office", "--remote", "work", "bdp", "get", "a")
 	check(false, "choose one", "-C", dir, "-R", "work", "bdp", "get", "a")
 	env = env[:len(env)-1]
+	if err := os.Mkdir(filepath.Join(dir, ".git"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	check(true, "home", "bdp", "get", "b")
+	dir = parent
+	check(true, "No default remote", "remote", "default", "--clear", "--for", "directory")
+	check(true, "home", "bdp", "get", "b")
+	check(true, "temp", "remote", "add", "temp", base, "--default", "directory")
+	check(false, "is a default", "remote", "remove", "temp")
+	check(true, "cleared", "remote", "remove", "temp", "--force")
+	check(true, "personal", "remote", "default")
 	check(false, "logout work", "remote", "remove", "work")
 	check(true, "signed out", "remote", "logout", "work")
 	check(false, "no login for account", "-R", "work", "bdp", "get", "a")
@@ -106,7 +130,7 @@ func TestNamedRemoteAccounts(t *testing.T) {
 		fmt.Fprint(w, `{"api_version":"v0","wire_revision":2,"project_id":"classic-project"}`)
 	}))
 	defer classic.Close()
-	check(true, "classic", "remote", "add", "classic", classic.URL, "--protocol", "v0", "--default")
+	check(true, "classic", "remote", "add", "classic", classic.URL, "--protocol", "v0", "--default", "user")
 	check(true, "configured", "remote", "login", "--token-env", "BD_TOKEN_HOME")
 	check(false, "login check failed", "remote", "login", "classic", "--token-env", "BD_TOKEN_BAD")
 	check(true, "v0-private-read", "-R", "classic", "show", "bd-123", "--json")
