@@ -309,6 +309,7 @@ go_library(
         "pull.go",
         "purge.go",
         "purge_proxied_server.go",
+        "qualified.go",
         "query.go",
         "query_proxied_server.go",
         "quick.go",

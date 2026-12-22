@@ -19,6 +19,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/steveyegge/beads/internal/config"
 	"github.com/steveyegge/beads/internal/httpclient"
+	"github.com/steveyegge/beads/internal/httpclient/wire"
 	"github.com/zalando/go-keyring"
 )
 
@@ -538,5 +539,141 @@ func TestRemoteCancellation(t *testing.T) {
 		if row.Failure == nil || row.Failure.Code != remoteCanceled || row.public("login", false)["provider"] != nil {
 			t.Fatalf("expected canceled login for %s", row.Name)
 		}
+	}
+}
+
+func TestQualifiedRemoteRouting(t *testing.T) {
+	isolateBeadsDirForTest(t)
+	dir, home := t.TempDir(), t.TempDir()
+	bin := buildBDUnderTest(t)
+	var writes, gets atomic.Int32
+	server := func(name string) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if r.Method != "GET" {
+				writes.Add(1)
+				w.WriteHeader(204)
+				return
+			}
+			switch r.URL.Path {
+			case "/":
+				fmt.Fprintf(w, `{"version":"0.2.3","scope":"urn:test:%s"}`, name)
+			case "/sys/capabilities":
+				fmt.Fprint(w, `{"body":{"core":{"get":{}}}}`)
+			case "/notes/a":
+				gets.Add(1)
+				if r.URL.Query().Get("revision") == "missing" {
+					w.WriteHeader(404)
+					fmt.Fprint(w, `{"status":404,"code":"resource-not-found"}`)
+					return
+				}
+				fmt.Fprintf(w, `{"id":{"id":"notes/a","rev":"r1"},"type":"item","body":{"name":%q}}`, name)
+			default:
+				w.WriteHeader(404)
+			}
+		}))
+	}
+	red, blue := server("red"), server("blue")
+	defer red.Close()
+	defer blue.Close()
+	run := func(ok bool, ambient string, args ...string) string {
+		t.Helper()
+		c := exec.CommandContext(t.Context(), bin, args...)
+		c.Dir = dir
+		c.Env = append(os.Environ(), "HOME="+home, "XDG_CONFIG_HOME="+filepath.Join(home, ".config"), "BD_REMOTE="+ambient, "BD_NO_UPDATE=1", "BEADS_DIR=", "BEADS_DB=", "BD_DB=", "BEADS_HTTP_TOKEN=", "BEADS_HTTP_TOKEN_COMMAND=")
+		out, err := c.CombinedOutput()
+		if (err == nil) != ok {
+			t.Fatalf("%q: %v %s", args, err, out)
+		}
+		return string(out)
+	}
+	run(true, "", "remote", "add", "red", red.URL, "--protocol", "bdp")
+	run(true, "", "remote", "add", "blue", blue.URL, "--protocol", "bdp")
+	for _, args := range [][]string{{"show", "//red/notes/a@r1", "//blue/notes/a", "//red/notes/a", "--json"}, {"show", "//red/notes/a", "notes/a", "//red/notes/a", "--json"}} {
+		ambient := "missing"
+		if args[2] == "notes/a" {
+			ambient = "blue"
+		}
+		var rows []struct{ Body struct{ Name string } }
+		out := run(true, ambient, args...)
+		if json.Unmarshal([]byte(out), &rows) != nil || len(rows) != 3 || rows[0].Body.Name != "red" || rows[1].Body.Name != "blue" || rows[2].Body.Name != "red" {
+			t.Fatalf("read order: %s", out)
+		}
+	}
+	run(true, "missing", "bdp", "get", "//red/notes/a@r1")
+	n := gets.Load()
+	run(false, "missing", "show", "//red/notes/a@missing")
+	if gets.Load() != n+1 {
+		t.Fatal("retried missing revision")
+	}
+	run(false, "blue", "delete", "//red/a", "//blue/a", "--force")
+	run(false, "blue", "delete", "//red/a@v2", "--force")
+	run(false, "blue", "delete", "//red/notes/a", "--force")
+	run(false, "blue", "update", "//red/r-1", "b-2", "--title", "x")
+	run(false, "blue", "-R", "blue", "bdp", "delete", "//red/notes/a", "--force")
+	run(false, "blue", "bdp", "delete", "//red/notes/a@r1", "--force")
+	if writes.Load() != 0 {
+		t.Fatal("write escaped preflight")
+	}
+	run(true, "missing", "bdp", "delete", "//red/notes/a", "--force")
+	if writes.Load() != 1 {
+		t.Fatal("qualified delete did not reach the service once")
+	}
+}
+
+func TestQualifiedReferenceValues(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	r, err := config.LoadPersonalRemotes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Remotes["docs"] = config.NamedRemote{URL: "https://example.invalid/mount/", Account: "private"}
+	if err := r.Save(); err != nil {
+		t.Fatal(err)
+	}
+	s := "//docs/path/a@r2"
+	single, err := asbuiltArgValue(json.RawMessage(`{"kind":"ref"}`), s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(single)
+	if err != nil || string(encoded) != `{"scope":"https://example.invalid/mount/","id":"path/a","rev":"r2"}` {
+		t.Fatalf("wrong reference: %s", encoded)
+	}
+	many, err := asbuiltArrayValue(json.RawMessage(`{"kind":"array","element":{"kind":"ref"}}`), []string{s, "other"})
+	if err != nil || reflect.ValueOf(many).Index(0).Interface() != single {
+		t.Fatal("repeated references")
+	}
+	if literal, err := asbuiltArgValue(json.RawMessage(`{"kind":"string"}`), s); err != nil || literal != s {
+		t.Fatal("expanded a string")
+	}
+	root := &cobra.Command{Use: "reflected"}
+	var received []wire.CallArgument
+	params := []reflectedParam{
+		{Name: "pos", Required: true, Type: json.RawMessage(`{"kind":"ref"}`)},
+		{Name: "other", Type: json.RawMessage(`{"kind":"ref"}`)},
+		{Name: "many", Type: json.RawMessage(`{"kind":"array","element":{"kind":"ref"}}`)},
+		{Name: "text", Type: json.RawMessage(`{"kind":"string"}`)},
+	}
+	addAsbuiltLeaf(root, "link", "link", nil, params, func(op string, args []wire.CallArgument) error { received = args; return nil })
+	root.SetArgs([]string{"link", s, "--other", s, "--many", s, "--many", "other", "--text", s})
+	if err := root.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if len(received) != 4 || received[0].Value != single || received[1].Value != single || !reflect.DeepEqual(received[2].Value, many) || received[3].Value != s {
+		t.Fatalf("wrong lowering: %v", received)
+	}
+	for _, bad := range []string{"//docs", "//docs/", "//docs///a", "//docs/x@a@b", "//missing/a"} {
+		if _, err := typedReference(json.RawMessage(`{"kind":"ref"}`), bad); err == nil {
+			t.Fatalf("accepted %q", bad)
+		}
+	}
+	if _, err := typedReference(json.RawMessage(`{"kind":"ref","localOnly":true}`), s); err == nil {
+		t.Fatal("expanded local-only reference")
+	}
+	if _, err := typedReference(json.RawMessage(`{"kind":"ref","pinned":true}`), "//docs/a"); err == nil {
+		t.Fatal("accepted unpinned reference")
 	}
 }
