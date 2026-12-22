@@ -155,3 +155,23 @@ func TestAuthnCatalogLocations(t *testing.T) {
 		}
 	}
 }
+
+func TestAuthnIssuerPolicy(t *testing.T) {
+	for raw, want := range map[string]bool{
+		"https://issuer.example/path":      true,
+		"http://127.0.0.1:8080":            true,
+		"http://127.0.0.2":                 false,
+		"http://localhost":                 false,
+		"http://[::1]":                     false,
+		"http://[::ffff:127.0.0.1]":        false,
+		"http://127.0.0.1.example":         false,
+		"http://user@127.0.0.1":            false,
+		"http://127.0.0.1?query":           false,
+		"https://issuer.example/#fragment": false,
+		"ftp://127.0.0.1":                  false,
+	} {
+		if validProviderIssuer(raw) != want {
+			t.Errorf("validProviderIssuer(%q) should be %t", raw, want)
+		}
+	}
+}

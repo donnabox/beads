@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -41,6 +42,19 @@ type providerSpec struct {
 func (p providerSpec) pin() string {
 	data, _ := json.Marshal(p)
 	return fmt.Sprintf("%x", sha256.Sum256(data))
+}
+
+func validProviderIssuer(raw string) bool {
+	issuer, err := url.Parse(raw)
+	if err != nil || issuer.Host == "" || issuer.User != nil || issuer.RawQuery != "" || issuer.Fragment != "" {
+		return false
+	}
+	if issuer.Scheme == "https" {
+		return true
+	}
+	// Only the synthetic issuer's exact IPv4 address may use plain HTTP.
+	addr, err := netip.ParseAddr(issuer.Hostname())
+	return issuer.Scheme == "http" && err == nil && addr == netip.AddrFrom4([4]byte{127, 0, 0, 1})
 }
 
 func providerCatalog() ([]providerSpec, error) {
@@ -105,11 +119,8 @@ func providerCatalog() ([]providerSpec, error) {
 			if !slices.Contains([]string{"machine", "provision", "browser", "device"}, method) {
 				return nil, errTrust
 			}
-			if method != "provision" {
-				issuer, err := url.Parse(p.Issuer)
-				if err != nil || issuer.Host == "" || issuer.User != nil || issuer.RawQuery != "" || issuer.Fragment != "" || (issuer.Scheme != "https" && !(issuer.Scheme == "http" && issuer.Hostname() == "127.0.0.1")) {
-					return nil, errTrust
-				}
+			if method != "provision" && !validProviderIssuer(p.Issuer) {
+				return nil, errTrust
 			}
 		}
 	}
