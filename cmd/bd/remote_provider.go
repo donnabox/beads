@@ -280,21 +280,38 @@ func (s *privateSession) verify(ctx context.Context, p providerSpec, resource st
 	return nil
 }
 
-func (p providerSpec) open(ctx context.Context, resource string) (*privateSession, error) {
+// verifiedProviderLaunch contains only local catalog values. Service data
+// may rule out a launch, but cannot supply the executable or its arguments.
+type verifiedProviderLaunch struct {
+	executable string
+	args       []string
+	pipe       bool
+	dir        string
+}
+
+func (p providerSpec) verifiedLaunch(resource string) (verifiedProviderLaunch, error) {
 	scheme, command, ok := strings.Cut(p.Endpoint, ":")
-	if !ok || (scheme != "pipe" && scheme != "stdio") || !slices.Contains(p.Resources, resource) {
-		return nil, errTrust
+	if !ok || strings.ContainsAny(command, "\x00\r\n") || (scheme != "pipe" && scheme != "stdio") || !slices.Contains(p.Resources, resource) {
+		return verifiedProviderLaunch{}, errTrust
 	}
 	argv, err := shlex.Split(command)
 	if err != nil || len(argv) == 0 || !providerDigest(argv[0], p.SHA256) {
-		return nil, errTrust
+		return verifiedProviderLaunch{}, errTrust
 	}
 	for file, digest := range p.Files {
 		if !providerDigest(file, digest) {
-			return nil, errTrust
+			return verifiedProviderLaunch{}, errTrust
 		}
 	}
-	conn, stop, err := startProvider(ctx, argv, scheme == "pipe", p.dir)
+	return verifiedProviderLaunch{executable: argv[0], args: argv[1:], pipe: scheme == "pipe", dir: p.dir}, nil
+}
+
+func (p providerSpec) open(ctx context.Context, resource string) (*privateSession, error) {
+	launch, err := p.verifiedLaunch(resource)
+	if err != nil {
+		return nil, err
+	}
+	conn, stop, err := launch.startProvider(ctx)
 	if err != nil {
 		return nil, err
 	}

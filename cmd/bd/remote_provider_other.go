@@ -8,7 +8,7 @@ import (
 	"os"
 )
 
-func startProvider(context.Context, []string, bool, string) (net.Conn, func(), error) {
+func (verifiedProviderLaunch) startProvider(context.Context) (net.Conn, func(), error) {
 	return nil, nil, remoteProblem("unsupported", "external providers require macOS or Linux")
 }
 

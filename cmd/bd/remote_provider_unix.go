@@ -15,7 +15,7 @@ import (
 
 // One private full-duplex socket per invocation. Neither profile inherits
 // the terminal, diagnostics, caller credentials or a workspace environment.
-func startProvider(ctx context.Context, argv []string, pipe bool, dir string) (net.Conn, func(), error) {
+func (launch verifiedProviderLaunch) startProvider(ctx context.Context) (net.Conn, func(), error) {
 	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
 	if err != nil {
 		return nil, nil, errProvider
@@ -29,11 +29,11 @@ func startProvider(ctx context.Context, argv []string, pipe bool, dir string) (n
 	if err != nil {
 		return nil, nil, errProvider
 	}
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) // #nosec G204 -- local pinned executable, argv is never shell input
-	cmd.Dir = dir
+	cmd := exec.CommandContext(ctx, launch.executable, launch.args...)
+	cmd.Dir = launch.dir
 	cmd.Env = []string{"PATH=/usr/bin:/bin"}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if pipe {
+	if launch.pipe {
 		cmd.Env = append(cmd.Env, "BDP_USP_FD=3")
 		cmd.ExtraFiles = []*os.File{child}
 	} else {

@@ -110,6 +110,23 @@ func TestAuthnProviderTrust(t *testing.T) {
 	if _, err := p.open(t.Context(), p.Resources[0]); err == nil {
 		t.Fatal("accepted network transport")
 	}
+	p.Endpoint = fmt.Sprintf("stdio:%q 'literal $HOME'", path)
+	launch, err := p.verifiedLaunch(p.Resources[0])
+	if err != nil || launch.executable != path || launch.pipe || len(launch.args) != 1 || launch.args[0] != "literal $HOME" {
+		t.Fatal("expected a verified executable with one literal argument")
+	}
+	for _, endpoint := range []string{"pipe:relative", "stdio:" + path + "\nignored", "pipe:" + path + "\x00arg"} {
+		bad := p
+		bad.Endpoint = endpoint
+		if _, err := bad.verifiedLaunch(p.Resources[0]); err != errTrust {
+			t.Fatal("accepted malformed or relative launch")
+		}
+	}
+	p.Files = map[string]string{path: strings.Repeat("0", 64)}
+	if _, err := p.verifiedLaunch(p.Resources[0]); err != errTrust {
+		t.Fatal("accepted changed provider dependency")
+	}
+	p.Files = nil
 	prior := p.pin()
 	p.Endpoint = "pipe:" + path
 	if p.pin() == prior {
