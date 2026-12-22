@@ -433,6 +433,7 @@ var remoteCleanup func()
 
 func clearRemoteSelection() {
 	selectedRemoteContext = nil
+	qualifiedReads = nil
 	selectedLogin.Store(nil)
 	if remoteCleanup != nil {
 		remoteCleanup()
@@ -630,12 +631,12 @@ func ambientRemote(r *config.PersonalRemotes) (string, string, error) {
 	return r.Default, "user default", nil
 }
 
-func selectPersonalRemote(cmd *cobra.Command) error {
+func selectPersonalRemote(cmd *cobra.Command, args []string) error {
 	flags := cmd.Root().PersistentFlags()
 	explicit := flags.Changed("remote")
 	path := commandRegistryPath(cmd)
 	switch path {
-	case "list", "show", "ready", "create", "update", "close", "context", "bdp get", "bdp list", "call", "bdp call", "bdp create", "bdp put", "bdp update", "bdp delete", "bdp revisions":
+	case "list", "show", "ready", "create", "update", "close", "delete", "context", "bdp get", "bdp list", "asbuilt", "stdlib", "call", "bdp call", "bdp create", "bdp put", "bdp update", "bdp delete", "bdp revisions":
 	default:
 		if explicit {
 			return HandleErrorRespectJSON("-R does not apply to bd %s", path)
@@ -643,6 +644,14 @@ func selectPersonalRemote(cmd *cobra.Command) error {
 		return nil
 	}
 	if hasLocalSelector(cmd) {
+		switch path {
+		case "show", "update", "close", "delete", "bdp get", "bdp revisions", "bdp put", "bdp update", "bdp delete":
+			for _, arg := range args {
+				if strings.HasPrefix(arg, "//") {
+					return HandleErrorRespectJSON("qualified operands conflict with local selectors and --scope")
+				}
+			}
+		}
 		return nil
 	}
 	r, err := config.LoadPersonalRemotes()
@@ -651,7 +660,17 @@ func selectPersonalRemote(cmd *cobra.Command) error {
 	}
 	name, _ := flags.GetString("remote")
 	source := "--remote"
-	if !explicit {
+	qualified, err := planQualified(cmd, args, r, path)
+	if err != nil {
+		return HandleErrorRespectJSON("%v", err)
+	}
+	if qualifiedReads != nil {
+		return nil
+	}
+	if qualified != "" {
+		name = qualified
+		source = "qualified operand"
+	} else if !explicit {
 		name, source, err = ambientRemote(r)
 		if err != nil {
 			return HandleErrorRespectJSON("%v", err)

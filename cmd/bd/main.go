@@ -1447,10 +1447,10 @@ var rootCmd = &cobra.Command{
 			return HandleError("%v", err)
 		}
 
-		if err := selectPersonalRemote(cmd); err != nil {
+		if err := selectPersonalRemote(cmd, args); err != nil {
 			return err
 		}
-		if path := commandRegistryPath(cmd); strings.HasPrefix(path, "remote ") || selectedRemoteContext != nil {
+		if path := commandRegistryPath(cmd); strings.HasPrefix(path, "remote ") || selectedRemoteContext != nil || qualifiedReads != nil {
 			return nil
 		}
 		loadSelectionEnvironment()

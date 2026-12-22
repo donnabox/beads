@@ -214,6 +214,20 @@ For a BDP service that requires named Call arguments, use
 This sends one object and never retries the Call. The default array
 encoding remains available without the flag.
 
+Use `bd show //work/bd-42 //docs/notes/a@r2` to read named destinations
+in order. Relative IDs use the selected service. A qualified write such
+as `bd update //work/bd-42 --title "New title"` must have one destination.
+Use `bd bdp get //docs/notes/a@r2` for a specific revision. A missing
+revision fails without retrying current. In reflected `ref<T>` arguments
+the same notation supplies the public endpoint URI, ID and revision.
+The operation stays on its selected service. Plain strings stay literal.
+
+`bd delete //work/bd-42` previews issue deletion where the service offers
+the Beads delete operation. Use `--force` to confirm. Pass qualified IDs
+positionally, without `--from-file`. To retire a BDP resource instead,
+preview with `bd bdp delete //docs/notes/a --dry-run` and use `--force`
+to request deletion. Services may support only one of these operations.
+
 Registration works offline. Without `--protocol`, JSON omits the protocol
 until login or first verified use. The client pins the detected protocol,
 the Beads project ID and the BDP scope URI when the service supplies them.
