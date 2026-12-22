@@ -224,7 +224,7 @@ Examples:
 		// network hop between here and the server. Refuse by default; require
 		// an explicit opt-in rather than a warning nobody reads at connect
 		// time, since connect time is the one moment a human is looking.
-		if parsed.Scheme == "http" && !configfile.IsLocalHostString(parsed.Hostname()) && !connectAllowPlaintext {
+		if requiresPlaintextConsent(parsed) && !connectAllowPlaintext {
 			return HandleError(
 				"refusing to connect to %s over plain http: %s is not loopback, and any bearer credential this workspace sends would cross the network unencrypted; use https://, or pass --allow-plaintext to connect anyway",
 				redactedURL, parsed.Hostname())
@@ -684,4 +684,9 @@ func (result *remoteProbe) verify(protocolChoice string, protocolGiven bool, pin
 
 	result.target, result.report, result.handshake = target, report, hs
 	return nil
+}
+
+// The same plaintext policy applies to workspace and personal connections.
+func requiresPlaintextConsent(u *url.URL) bool {
+	return u.Scheme == "http" && !configfile.IsLocalHostString(u.Hostname())
 }

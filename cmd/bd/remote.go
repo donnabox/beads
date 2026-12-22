@@ -13,7 +13,6 @@ import (
 	bdhttp "github.com/steveyegge/beads/backend/http"
 	"github.com/steveyegge/beads/internal/beads"
 	"github.com/steveyegge/beads/internal/config"
-	"github.com/steveyegge/beads/internal/configfile"
 	"github.com/steveyegge/beads/internal/httpclient"
 	"github.com/steveyegge/beads/internal/httpclient/wire"
 )
@@ -419,8 +418,4 @@ func selectPersonalRemote(cmd *cobra.Command) error {
 func validateNamedEndpoint(e config.NamedRemote) (string, error) {
 	_, err := remoteEndpoint(e)
 	return e.Protocol, err
-}
-
-func requiresPlaintextConsent(u *url.URL) bool {
-	return u.Scheme == "http" && !configfile.IsLocalHostString(u.Hostname())
 }
