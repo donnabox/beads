@@ -635,7 +635,7 @@ func selectPersonalRemote(cmd *cobra.Command) error {
 	explicit := flags.Changed("remote")
 	path := commandRegistryPath(cmd)
 	switch path {
-	case "list", "show", "ready", "create", "update", "close", "context", "bdp get", "bdp list", "bdp call", "bdp create", "bdp put", "bdp update", "bdp delete", "bdp revisions":
+	case "list", "show", "ready", "create", "update", "close", "context", "bdp get", "bdp list", "call", "bdp call", "bdp create", "bdp put", "bdp update", "bdp delete", "bdp revisions":
 	default:
 		if explicit {
 			return HandleErrorRespectJSON("-R does not apply to bd %s", path)
