@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -75,6 +76,7 @@ var getenv = os.Getenv
 // The resolved token is held in memory for the life of the provider and is
 // never logged: the only place it appears is the Authorization header.
 type BearerProvider struct {
+	personal func() (string, error)
 	// base is the server this provider authorizes against; the env rungs match
 	// their host pattern against it. endpoint renders it for the posture warning
 	// only. host/port key the credentials-file rung.
@@ -96,6 +98,15 @@ type BearerProvider struct {
 	source string
 }
 
+// RegisterPersonalBearer installs the CLI's URL and account lookup at startup.
+// A nil source leaves the legacy ladder intact. Explicit embedder credentials
+// never consult this hook.
+var personalBearerFor func(*url.URL) func() (string, error)
+
+func RegisterPersonalBearer(resolve func(*url.URL) func() (string, error)) {
+	personalBearerFor = resolve
+}
+
 // NewBearerProvider builds the default provider for base.
 func NewBearerProvider(base *url.URL) *BearerProvider {
 	p := &BearerProvider{warnTo: os.Stderr}
@@ -103,11 +114,69 @@ func NewBearerProvider(base *url.URL) *BearerProvider {
 		return p
 	}
 	p.base = base
+	if personalBearerFor != nil {
+		p.personal = personalBearerFor(base)
+	}
 	p.endpoint = withoutUserinfo(base).String()
 	p.host = base.Hostname()
 	p.port = endpointPort(base)
 	p.insecure = base.Scheme == "http" && !configfile.IsLocalHostString(p.host)
 	return p
+}
+
+// LoginScope is the canonical audience for a saved bearer. A trailing
+// slash belongs to the mount, and is never removed for transmission.
+func LoginScope(u *url.URL) (string, error) {
+	if u == nil || u.RawQuery != "" || u.ForceQuery {
+		return "", fmt.Errorf("login requires a base URL without a query")
+	}
+	origin, err := bearerOrigin(u)
+	if err != nil {
+		return "", err
+	}
+	return origin + u.EscapedPath(), nil
+}
+
+// Request queries are allowed. Never interpret an escaped separator or
+// dot segment as evidence that a request belongs to a particular mount.
+func bearerOrigin(u *url.URL) (string, error) {
+	if u == nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Fragment != "" || u.Opaque != "" || u.RawPath != "" || strings.ContainsAny(u.Path, "\\%") || strings.Contains(u.Path, "//") {
+		return "", fmt.Errorf("login requires an HTTP(S) URL without credentials, fragment or ambiguous path")
+	}
+	for _, part := range strings.Split(u.Path, "/") {
+		if part == "." || part == ".." {
+			return "", fmt.Errorf("login URL must not contain dot segments")
+		}
+	}
+	port := u.Port()
+	if port == "" {
+		if strings.HasSuffix(u.Host, ":") {
+			return "", fmt.Errorf("missing port")
+		}
+		port = "443"
+		if u.Scheme == "http" {
+			port = "80"
+		}
+	} else {
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || n == 0 {
+			return "", fmt.Errorf("invalid port")
+		}
+		port = strconv.FormatUint(n, 10)
+	}
+	return u.Scheme + "://" + net.JoinHostPort(strings.ToLower(u.Hostname()), port), nil
+}
+
+func withinBearerScope(base, dest *url.URL) bool {
+	origin, err := bearerOrigin(base)
+	if err != nil || base.RawQuery != "" || base.ForceQuery {
+		return false
+	}
+	target, err := bearerOrigin(dest)
+	if err != nil || target != origin {
+		return false
+	}
+	return dest.Path == base.Path || strings.HasPrefix(dest.Path, strings.TrimSuffix(base.Path, "/")+"/")
 }
 
 // endpointPort is the credentials-file section key's port half. The file is
@@ -130,6 +199,9 @@ func endpointPort(base *url.URL) int {
 // credential configured is not an error: it is how this client talks to the
 // unauthenticated loopback server upstream ships.
 func (p *BearerProvider) Authorize(ctx context.Context, req *http.Request) error {
+	if p.personal != nil && !withinBearerScope(p.base, req.URL) {
+		return fmt.Errorf("refusing to send a saved login outside its base URL")
+	}
 	token, err := p.current(ctx)
 	if err != nil {
 		return err
@@ -212,6 +284,10 @@ func (p *BearerProvider) Source() string {
 // resolved token and the provenance slug of the rung that yielded it (empty for
 // both when the ladder is unconfigured).
 func (p *BearerProvider) resolve(ctx context.Context) (token, source string, err error) {
+	if p.personal != nil {
+		value, err := p.personal()
+		return value, "bd login", err
+	}
 	cred, ok, err := creds.ResolveLadder(ctx,
 		envTokenSource{Var: TokenEnv, Base: p.base},
 		commandTokenSource{Var: TokenCommandEnv, Base: p.base},

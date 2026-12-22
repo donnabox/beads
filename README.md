@@ -178,6 +178,49 @@ then `bd ready` to see the server's queue. `bd connect --clear` switches back.
 
 See [HTTP setup, credentials and command limitations](engdocs/cli-compatibility.md#http-compatibility-credentials-timeouts-and-sdk-details).
 
+### Personal remotes (unreleased)
+
+Register a service with a case-sensitive name, then select it with `-R NAME`
+or `BD_REMOTE`. Use `bd connect NAME` to select it for the current directory
+and its subdirectories. This uses the registration and its current login
+without creating a workspace. A nested workspace or Git repository stops
+inheritance. Run `bd connect` to see which directory owns an inherited
+connection. Disconnect it from that directory. The user fallback applies
+outside workspaces.
+
+```sh
+bd remote add work https://example.org/issues --protocol v0
+bd remote add docs https://example.org/docs --protocol bdp
+bd remote login work
+bd remote login docs --token-env BD_TOKEN_DOCS
+
+bd connect docs
+bd context
+bd list
+bd -R work show bd-123
+bd disconnect
+
+bd remote default work
+bd remote default
+bd remote default --clear
+```
+
+`bd connect URL` still attaches a service directly to a workspace. Run
+`bd disconnect` (or `bd connect --clear`) before switching between a name
+and a URL. Disconnecting leaves the registration and login intact.
+
+Login prompts for a bearer token and saves it in the OS keyring. Use
+`--with-token` for standard input or `--token-env` to save only the name of
+a caller-provided variable. A newly registered name starts anonymous, even
+if another name or a direct URL connection already has a login at the same
+address. Sign in to each name separately. Replacing one login leaves other
+names on their existing credentials. Login checks connectivity. A public handshake can succeed
+with an invalid token. `whoami` reports local settings and cannot verify the
+principal. Logout forgets the local credential without revoking it on the server.
+Removing a remote leaves credentials intact. To forget the credential too,
+log out before removal. Use `bd remote remove NAME --force` to clear all
+defaults pointing to that name.
+
 ## 🧹 Compacting Claude Rules
 
 `bd rules audit` scans `.claude/rules/*.md` for contradictions and
