@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -24,7 +23,6 @@ import (
 	"github.com/steveyegge/beads/internal/beads"
 	"github.com/steveyegge/beads/internal/config"
 	"github.com/steveyegge/beads/internal/httpclient"
-	"github.com/steveyegge/beads/internal/lockfile"
 )
 
 // The resource address never includes an identity. Only the user selects
@@ -48,26 +46,6 @@ type loginSelection struct {
 var selectedLogin atomic.Pointer[loginSelection]
 var accountLabel = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9@._+-]{0,126}$`)
 var tokenVariable = regexp.MustCompile(`^BD_TOKEN_[A-Z0-9_]+$`)
-
-func loginScope(u *url.URL) (string, error) {
-	if u == nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Fragment != "" || u.RawQuery != "" || u.ForceQuery || u.RawPath != "" || strings.ContainsAny(u.Path, "\\%") || strings.Contains(u.Path, "//") {
-		return "", fmt.Errorf("login requires an HTTP(S) base URL without credentials, query or ambiguous path")
-	}
-	for _, part := range strings.Split(u.Path, "/") {
-		if part == "." || part == ".." {
-			return "", fmt.Errorf("login URL must not contain dot segments")
-		}
-	}
-	host := strings.ToLower(u.Hostname())
-	port := u.Port()
-	if port == "" {
-		port = "443"
-		if u.Scheme == "http" {
-			port = "80"
-		}
-	}
-	return (&url.URL{Scheme: u.Scheme, Host: net.JoinHostPort(host, port), Path: u.Path}).String(), nil
-}
 
 func loginFile() (string, error) {
 	file, err := config.UserConfigYamlPath()
@@ -158,7 +136,7 @@ func personalBearer(base *url.URL) func() (string, error) {
 	if len(book.Scopes) == 0 && sel == nil {
 		return nil
 	}
-	scope, err := loginScope(base)
+	scope, err := httpclient.LoginScope(base)
 	if err != nil {
 		return fail(err)
 	}
@@ -170,6 +148,11 @@ func personalBearer(base *url.URL) func() (string, error) {
 		}
 		if sel.candidate != "" {
 			return func() (string, error) { return sel.candidate, nil }
+		}
+		if sel.account == "" {
+			// An explicitly unbound name is anonymous, never a request
+			// to consult the URL default or a legacy host credential.
+			return func() (string, error) { return "", nil }
 		}
 		name = sel.account
 	}
@@ -220,177 +203,211 @@ func readLoginToken(cmd *cobra.Command, stdin bool) (string, error) {
 	return string(data), nil
 }
 
-func runBearerAction(cmd *cobra.Command, arg string, report *bearerReport) error {
-	op := cmd.Name()
-	if op == "whoami" {
-		op = "status"
+func (b loginBook) row(scope string) *remoteLogins {
+	if b.Scopes[scope] == nil {
+		b.Scopes[scope] = &remoteLogins{Accounts: map[string]remoteAccount{}}
 	}
-	var account string
+	return b.Scopes[scope]
+}
+
+// The named and unnamed selectors are independent, even at the same URL.
+func (row *remoteLogins) selection(named bool, entry config.NamedRemote) string {
+	if named {
+		return entry.Account
+	}
+	return row.Default
+}
+
+func runBearerAction(cmd *cobra.Command, arg string, report *bearerReport) error {
 	file, err := loginFile()
 	if err != nil {
 		return err
-	}
-	if op != "status" {
-		if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
-			return err
-		}
-		lock, err := os.OpenFile(file+".lock", os.O_CREATE|os.O_RDWR, 0600) // #nosec G304 -- fixed user auth lock adjacent to auth.json
-		if err != nil {
-			return err
-		}
-		defer lock.Close()
-		if err := lockfile.FlockExclusiveNonBlocking(lock); err != nil {
-			return fmt.Errorf("cannot lock login settings, retry after other login commands finish: %w", err)
-		}
-		defer func() { _ = lockfile.FlockUnlock(lock) }()
 	}
 	r, err := config.LoadPersonalRemotes()
 	if err != nil {
 		return err
 	}
-	entry, named := r.Remotes[arg]
-	if report.target != nil {
-		entry = config.NamedRemote{URL: report.target.BaseURL.String()}
-	} else if !named || entry != report.entry {
-		return fmt.Errorf("remote changed during authentication, retry")
-	}
-	target, err := remoteEndpoint(entry)
-	if report.target != nil {
+	named := report.target == nil
+	entry, exists := r.Remotes[arg]
+	var target httpclient.Target
+	if named {
+		if !exists || entry != report.entry {
+			return fmt.Errorf("remote changed during authentication, retry")
+		}
+		target, err = remoteEndpoint(entry)
+		if err != nil {
+			return err
+		}
+	} else {
 		target = *report.target
-		err = nil
-	}
-	if err != nil {
-		return err
 	}
 	if requiresPlaintextConsent(target.BaseURL) {
 		return fmt.Errorf("use HTTPS for a saved login outside loopback")
 	}
-	scope, err := loginScope(target.BaseURL)
+	scope, err := httpclient.LoginScope(target.BaseURL)
 	if err != nil {
 		return err
 	}
-	book, err := loadLoginBook(file)
+	before, err := loadLoginBook(file)
 	if err != nil {
 		return err
 	}
-	row := book.Scopes[scope]
-	if row == nil {
-		row = &remoteLogins{Accounts: map[string]remoteAccount{}}
-		book.Scopes[scope] = row
-	}
-	current := entry.Account
-	if current == "" {
-		current = row.Default
-	}
-	switch op {
-	case "status":
-		account = current
-	case "login":
-		account = rand.Text()
-		if current != "" && (!named || entry.Account != "") {
-			account = current
+	prior := before.row(scope)
+	current := prior.selection(named, entry)
+	previous, known := prior.Accounts[current]
+	if cmd.Name() == "whoami" {
+		switch {
+		case current == "":
+			report.State = "no saved selection"
+		case !known:
+			report.State = "signed out"
+		default:
+			report.State, report.Provider = "configured", "bearer"
 		}
-		source, known := row.Accounts[account]
-		var token string
-		source.Env, _ = cmd.Flags().GetString("token-env")
-		if source.Env == "" {
+		return nil
+	}
+
+	var candidate stagedLogin
+	if cmd.Name() == "login" {
+		// Opaque bearers give no evidence of account equivalence. Even a
+		// re-login gets a new handle, never an update to a shared secret.
+		candidate = stagedLogin{scope: scope, account: rand.Text()}
+		candidate.source.Env, _ = cmd.Flags().GetString("token-env")
+		if candidate.source.Env == "" {
 			stdin, _ := cmd.Flags().GetBool("with-token")
-			token, err = readLoginToken(cmd, stdin)
+			candidate.token, err = readLoginToken(cmd, stdin)
 		} else {
-			token, err = source.token(scope, account)
+			candidate.token, err = candidate.source.token(scope, candidate.account)
 		}
 		if err != nil {
 			return err
 		}
-		if err := checkBearer(token); err != nil {
+		if err := checkBearer(candidate.token); err != nil {
 			return err
 		}
-		checked, err := verifyLogin(target, scope, token)
+		checked, err := verifyLogin(target, scope, candidate.token)
 		if err != nil {
 			return err
 		}
-		if named {
-			// A prompt or handshake may have outlived this registration.
-			latest, err := config.LoadPersonalRemotes()
-			if err != nil {
-				return err
-			}
-			if latest.Remotes[arg] != entry {
-				return fmt.Errorf("remote changed during authentication, retry")
-			}
-			r = latest
-			entry.Protocol, entry.Native, entry.Project, entry.Verified = checked.Protocol, checked.V0NotOffered, checked.ExpectProjectID, true
-			if entry.Protocol == "" {
-				entry.Protocol = "v0"
-			}
+		entry.Protocol, entry.Native, entry.Project, entry.Verified = checked.Protocol, checked.V0NotOffered, checked.ExpectProjectID, true
+		if entry.Protocol == "" {
+			entry.Protocol = "v0"
 		}
-		if known && source.Env != "" && row.Accounts[account].Env == "" {
-			return fmt.Errorf("log out of the keyring account first before changing its source")
+	} else if current == "" {
+		return fmt.Errorf("no saved login selected for this destination")
+	}
+
+	return r.WithRegistryLock(func(saveRegistry func() error) error {
+		book, err := loadLoginBook(file)
+		if err != nil {
+			return err
 		}
-		if source.Env == "" {
-			if err := keyring.Set(keyringService(scope), account, token); err != nil {
-				return fmt.Errorf("cannot save bearer to OS keyring, unlock it or use --token-env BD_TOKEN_NAME")
-			}
+		row := book.row(scope)
+		saved, ok := row.Accounts[current]
+		if row.selection(named, entry) != current || ok != known || saved != previous {
+			return fmt.Errorf("login changed during authentication, retry")
 		}
-		row.Accounts[account] = source
-		if !named {
-			row.Default = account
-		}
-	case "logout":
-		account = current
-		source, ok := row.Accounts[account]
-		if account != "" {
-			report.Affected = boundNames(r, scope, account, row.Default)
+		saveBook := func() error { return book.save(file) }
+		if cmd.Name() == "logout" {
+			report.Affected = boundNames(r, scope, current)
 			for dir, n := range r.Directories {
 				if slices.Contains(report.Affected, n) {
 					report.Directories = append(report.Directories, dir)
 				}
 			}
 			slices.Sort(report.Directories)
-			if !ok {
-				report.State = "signed out"
-				return nil
+			// Keep the binding as a signed-out selection, including on
+			// unnamed connections. A failed save leaves the key untouched.
+			if known {
+				if err := row.forget(scope, current, saveBook); err != nil {
+					return err
+				}
 			}
+			report.State = "signed out"
+			return nil
 		}
-		if !ok {
-			return fmt.Errorf("no saved login selected for this destination")
+		if named {
+			entry.Account = candidate.account
+			r.Remotes[arg] = entry
+		} else {
+			saveRegistry = nil
 		}
-		if source.Env == "" {
-			if err := keyring.Delete(keyringService(scope), account); err != nil && !errors.Is(err, keyring.ErrNotFound) {
-				return fmt.Errorf("cannot remove login from OS keyring")
-			}
-		}
-		delete(row.Accounts, account)
-		// Keep the selection after logout. Otherwise a URL login would
-		// silently switch to any legacy host credential on the next call.
-		if len(row.Accounts) == 0 && row.Default == "" {
-			delete(book.Scopes, scope)
-		}
-	}
-	if op != "status" {
-		if err := book.save(file); err != nil {
+		if err := candidate.publish(row, saveBook, saveRegistry); err != nil {
 			return err
 		}
-		if named && op != "logout" {
-			entry.Account = account
-			r.Remotes[arg] = entry
-			if err := r.Save(); err != nil {
-				return fmt.Errorf("login saved, selection failed: %w", err)
+		report.State, report.Provider = "configured", "bearer"
+		// Only retire a prior handle after committing the new selection.
+		// Keep it when the URL default or another registration uses it.
+		if known && row.Default != current && len(boundNames(r, scope, current)) == 0 {
+			if err := row.forget(scope, current, saveBook); err != nil {
+				fmt.Fprintln(cmd.ErrOrStderr(), "Login saved, but the previous credential could not be removed.")
 			}
 		}
-	}
-	_, saved := row.Accounts[account]
-	switch {
-	case op == "logout":
-		report.State = "signed out"
-	case account == "":
-		report.State = "no saved selection"
-	case !saved:
-		report.State = "signed out"
-	default:
-		report.State = "configured"
-		report.Provider = "bearer"
+		return nil
+	})
+}
 
+type stagedLogin struct {
+	scope, account, token string
+	source                remoteAccount
+}
+
+// publish runs under the registry lock. Persist the new source before
+// selecting it so readers always see a usable old or new selection.
+func (c stagedLogin) publish(row *remoteLogins, saveBook, saveRegistry func() error) (err error) {
+	if _, exists := row.Accounts[c.account]; exists {
+		return fmt.Errorf("login handle conflict, retry")
+	}
+	if c.source.Env == "" {
+		service := keyringService(c.scope)
+		if err := keyring.Set(service, c.account, c.token); err != nil {
+			return fmt.Errorf("cannot save bearer to OS keyring, unlock it or use --token-env BD_TOKEN_NAME")
+		}
+		defer func() {
+			if err != nil {
+				if cleanup := keyring.Delete(service, c.account); cleanup != nil && !errors.Is(cleanup, keyring.ErrNotFound) {
+					err = fmt.Errorf("%w (could not clean up staged keyring entry)", err)
+				}
+			}
+		}()
+	}
+	oldDefault := row.Default
+	row.Accounts[c.account] = c.source
+	if saveRegistry == nil {
+		row.Default = c.account
+	}
+	if err := saveBook(); err != nil {
+		row.Default = oldDefault
+		delete(row.Accounts, c.account)
+		return err
+	}
+	if saveRegistry != nil {
+		if err := saveRegistry(); err != nil {
+			delete(row.Accounts, c.account)
+			if rollback := saveBook(); rollback != nil {
+				return fmt.Errorf("selection failed: %w (could not clean up staged login record)", err)
+			}
+			return fmt.Errorf("selection failed: %w", err)
+		}
+	}
+	return nil
+}
+
+func (row *remoteLogins) forget(scope, account string, saveBook func() error) error {
+	source := row.Accounts[account]
+	delete(row.Accounts, account)
+	if err := saveBook(); err != nil {
+		row.Accounts[account] = source
+		return err
+	}
+	if source.Env == "" {
+		if err := keyring.Delete(keyringService(scope), account); err != nil && !errors.Is(err, keyring.ErrNotFound) {
+			row.Accounts[account] = source
+			if rollback := saveBook(); rollback != nil {
+				return fmt.Errorf("cannot remove keyring entry or restore its login record")
+			}
+			return fmt.Errorf("cannot remove login from OS keyring")
+		}
 	}
 	return nil
 }
@@ -445,17 +462,17 @@ func (row bearerReport) public(op string, revoke bool) map[string]any {
 	return out
 }
 
-func boundNames(r *config.PersonalRemotes, scope, account, fallback string) []string {
+func boundNames(r *config.PersonalRemotes, scope, account string) []string {
 	var names []string
 	for n, e := range r.Remotes {
-		if e.Account != account && !(e.Account == "" && fallback == account) {
+		if e.Account != account {
 			continue
 		}
 		t, err := remoteEndpoint(e)
 		if err != nil {
 			continue
 		}
-		if s, err := loginScope(t.BaseURL); err == nil && s == scope {
+		if s, err := httpclient.LoginScope(t.BaseURL); err == nil && s == scope {
 			names = append(names, n)
 		}
 	}
@@ -571,7 +588,7 @@ func bearerSubjects(cmd *cobra.Command, args []string) ([]bearerReport, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: bearer authentication requires a v0 HTTP or BDP URL: %w", n, err)
 		}
-		if _, err = loginScope(t.BaseURL); err != nil {
+		if _, err = httpclient.LoginScope(t.BaseURL); err != nil {
 			return nil, err
 		}
 		if requiresPlaintextConsent(t.BaseURL) {

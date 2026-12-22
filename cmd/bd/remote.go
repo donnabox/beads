@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/rand"
 	"fmt"
 	"net/url"
 	"os"
@@ -99,7 +100,7 @@ func remoteEndpoint(r config.NamedRemote) (httpclient.Target, error) {
 	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(r.URL, "#") || (u.Scheme != "https" && u.Scheme != "http") {
 		return httpclient.Target{}, fmt.Errorf("expected an HTTP(S) service URL without user information, query or fragment")
 	}
-	if _, err := loginScope(u); err != nil {
+	if _, err := httpclient.LoginScope(u); err != nil {
 		return httpclient.Target{}, err
 	}
 	if requiresPlaintextConsent(u) && !r.Plaintext {
@@ -250,7 +251,7 @@ func runRemoteManagement(cmd *cobra.Command, args []string) error {
 			return HandleErrorRespectJSON("%v", err)
 		}
 		protocol, _ := cmd.Flags().GetString("protocol")
-		entry := config.NamedRemote{URL: args[1], Protocol: protocol}
+		entry := config.NamedRemote{URL: args[1], Protocol: protocol, Registration: rand.Text()}
 		kind, err := validateNamedEndpoint(entry)
 		if err != nil {
 			return HandleErrorRespectJSON("%v", err)
@@ -325,14 +326,11 @@ func resolveNamedRemote(r *config.PersonalRemotes, name string) (httpclient.Targ
 	if err != nil {
 		return t, HandleErrorRespectJSON("%v", err)
 	}
-	selectedLogin.Store(nil)
-	if entry.Account != "" {
-		scope, err := loginScope(t.BaseURL)
-		if err != nil {
-			return t, err
-		}
-		selectedLogin.Store(&loginSelection{scope: scope, account: entry.Account})
+	scope, err := httpclient.LoginScope(t.BaseURL)
+	if err != nil {
+		return t, err
 	}
+	selectedLogin.Store(&loginSelection{scope: scope, account: entry.Account})
 	if entry.Verified {
 		return t, nil
 	}

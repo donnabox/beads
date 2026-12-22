@@ -15,6 +15,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/steveyegge/beads/internal/config"
+	"github.com/steveyegge/beads/internal/httpclient"
 	"github.com/zalando/go-keyring"
 )
 
@@ -202,6 +203,23 @@ func TestNamedRemoteAccounts(t *testing.T) {
 	check(true, "Disconnected personal", "disconnect")
 	env = append(env, "BEADS_HTTP_TOKEN="+strings.TrimPrefix(classic.URL, "http://")+"=test-home-bearer")
 	check(true, "classic-project", "connect", classic.URL, "--protocol", "v0", "--expect-project-id", "classic-project")
+	// An unbound alias cannot inherit the legacy host token.
+	check(true, "alias", "remote", "add", "alias", classic.URL, "--protocol", "v0")
+	check(false, "", "-R", "alias", "show", "bd-123")
+	check(true, "v0-private-read", "show", "bd-123", "--json")
+	check(true, "configured", "remote", "login", "--token-env", "BD_TOKEN_HOME")
+	env = env[:len(env)-1]
+	check(true, "another", "remote", "add", "another", classic.URL, "--protocol", "v0")
+	for _, n := range []string{"alias", "another"} {
+		check(false, "", "-R", n, "show", "bd-123")
+		check(true, "no saved selection", "remote", "whoami", n)
+		check(false, "no saved login", "remote", "logout", n)
+	}
+	check(true, "v0-private-read", "show", "bd-123", "--json")
+	check(true, "configured", "remote", "login", "alias", "--token-env", "BD_TOKEN_HOME")
+	check(true, "signed out", "remote", "logout", "alias")
+	check(true, "v0-private-read", "show", "bd-123", "--json")
+	check(true, "signed out", "remote", "logout")
 	check(false, "disconnect", "connect", "work")
 	check(true, "classic-project", "connect")
 	check(true, "Removed", "disconnect")
@@ -226,7 +244,7 @@ func TestNamedRemoteKeyring(t *testing.T) {
 	keyring.MockInit()
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer sample-token" {
+		if r.Header.Get("Authorization") != "Bearer sample-token" && r.Header.Get("Authorization") != "Bearer second-token" {
 			t.Error("missing candidate bearer")
 			w.WriteHeader(401)
 			return
@@ -255,6 +273,48 @@ func TestNamedRemoteKeyring(t *testing.T) {
 	if value, err := read(); err != nil || value != "sample-token" {
 		t.Fatal("keyring round trip failed")
 	}
+	scope, err := httpclient.LoginScope(target.BaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := loginFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	book, err := loadLoginBook(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prior := book.Scopes[scope].Default
+	registry, err := config.LoadPersonalRemotes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared := config.NamedRemote{URL: srv.URL, Account: prior, Protocol: "v0"}
+	registry.Remotes["one"], registry.Remotes["two"] = shared, shared
+	if err := registry.Save(); err != nil {
+		t.Fatal(err)
+	}
+	cmd.SetIn(strings.NewReader("second-token\n"))
+	if err := runBearerAction(cmd, "one", &bearerReport{Name: "one", entry: shared}); err != nil {
+		t.Fatal(err)
+	}
+	latest, err := config.LoadPersonalRemotes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := latest.Remotes["one"].Account
+	if replacement == "" || replacement == prior || latest.Remotes["two"].Account != prior {
+		t.Fatal("login overwrote a shared binding")
+	}
+	if v, err := keyring.Get(keyringService(scope), replacement); err != nil || v != "second-token" {
+		t.Fatal("missing new credential")
+	}
+	if v, err := read(); err != nil || v != "sample-token" {
+		t.Fatal("shared login changed")
+	}
+	testLoginRollback(t, scope, prior, file)
+	testRegistryConflict(t, latest)
 	if err := runBearerAction(&cobra.Command{Use: "logout"}, report.Name, report); err != nil {
 		t.Fatal(err)
 	}
@@ -277,10 +337,73 @@ func TestNamedRemoteScope(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		scope, err := loginScope(target.BaseURL)
+		scope, err := httpclient.LoginScope(target.BaseURL)
 		if err != nil || scopes[scope] {
 			t.Fatalf("scope %q: %v", scope, err)
 		}
 		scopes[scope] = true
+	}
+}
+
+func testLoginRollback(t *testing.T, scope, prior, file string) {
+	t.Helper()
+	for _, failure := range []string{"book", "registry"} {
+		book, err := loadLoginBook(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := book.row(scope)
+		candidate := stagedLogin{account: "staged-" + failure, scope: scope, token: "fixture"}
+		saveBook := func() error {
+			if failure == "book" {
+				return fmt.Errorf("injected book save failure")
+			}
+			return book.save(file)
+		}
+		saveRegistry := func() error { return fmt.Errorf("injected registry save failure") }
+		if err := candidate.publish(row, saveBook, saveRegistry); err == nil || !strings.Contains(err.Error(), "injected "+failure) {
+			t.Fatalf("%s: %v", failure, err)
+		}
+		if _, err := keyring.Get(keyringService(scope), candidate.account); err != keyring.ErrNotFound {
+			t.Fatalf("%s: staged key survived", failure)
+		}
+		after, err := loadLoginBook(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := after.row(scope).Accounts[candidate.account]; ok || after.row(scope).Default != prior {
+			t.Fatal("failed login changed saved selection")
+		}
+		if v, err := keyring.Get(keyringService(scope), prior); err != nil || v != "sample-token" {
+			t.Fatal("prior credential changed")
+		}
+	}
+}
+
+func testRegistryConflict(t *testing.T, removal *config.PersonalRemotes) {
+	t.Helper()
+	stale, err := config.LoadPersonalRemotes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(removal.Remotes, "one")
+	err = removal.WithRegistryLock(func(save func() error) error {
+		if err := stale.Save(); err == nil || !strings.Contains(err.Error(), "cannot lock") {
+			return fmt.Errorf("concurrent save: %v", err)
+		}
+		return save()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stale.Save(); err == nil || !strings.Contains(err.Error(), "changed during") {
+		t.Fatalf("stale save: %v", err)
+	}
+	fresh, err := config.LoadPersonalRemotes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := fresh.Remotes["one"]; ok {
+		t.Fatal("removed registration resurrected")
 	}
 }

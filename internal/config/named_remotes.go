@@ -8,20 +8,23 @@ import (
 	"path/filepath"
 
 	"github.com/steveyegge/beads/internal/atomicfile"
+	"github.com/steveyegge/beads/internal/lockfile"
 	"gopkg.in/yaml.v3"
 )
 
 // NamedRemote is a personal endpoint. Never read these settings from the
 // merged project config: a checkout must not redefine a user's destination.
 type NamedRemote struct {
-	Account   string `yaml:"account,omitempty" json:"account,omitempty"`
-	Verified  bool   `yaml:"verified,omitempty" json:"verified"`
-	URL       string `yaml:"url" json:"url"`
-	Protocol  string `yaml:"protocol,omitempty" json:"protocol,omitempty"`
-	Project   string `yaml:"project-id,omitempty" json:"project_id,omitempty"`
-	Native    bool   `yaml:"native-bdp,omitempty" json:"native_bdp,omitempty"`
-	CAFile    string `yaml:"ca-file,omitempty" json:"ca_file,omitempty"`
-	Plaintext bool   `yaml:"allow-plaintext,omitempty" json:"allow_plaintext,omitempty"`
+	// Distinguish a removed and re-created name even at the same URL.
+	Registration string `yaml:"registration,omitempty" json:"-"`
+	Account      string `yaml:"account,omitempty" json:"account,omitempty"`
+	Verified     bool   `yaml:"verified,omitempty" json:"verified"`
+	URL          string `yaml:"url" json:"url"`
+	Protocol     string `yaml:"protocol,omitempty" json:"protocol,omitempty"`
+	Project      string `yaml:"project-id,omitempty" json:"project_id,omitempty"`
+	Native       bool   `yaml:"native-bdp,omitempty" json:"native_bdp,omitempty"`
+	CAFile       string `yaml:"ca-file,omitempty" json:"ca_file,omitempty"`
+	Plaintext    bool   `yaml:"allow-plaintext,omitempty" json:"allow_plaintext,omitempty"`
 }
 
 type PersonalRemotes struct {
@@ -72,6 +75,33 @@ func LoadPersonalRemotes() (*PersonalRemotes, error) {
 // Save preserves unrelated keys and comments. Refuse to write a stale
 // snapshot, particularly after waiting for a connection handshake.
 func (r *PersonalRemotes) Save() error {
+	return r.WithRegistryLock(func(save func() error) error { return save() })
+}
+
+// WithRegistryLock serializes remote mutations and login publication using
+// the same personal lock. Revalidate the snapshot after acquiring the lock.
+// Call save only inside the callback. Never prompt or probe a server here.
+func (r *PersonalRemotes) WithRegistryLock(fn func(save func() error) error) error {
+	dir := filepath.Dir(r.path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	lock, err := os.OpenFile(filepath.Join(dir, "auth.json.lock"), os.O_CREATE|os.O_RDWR, 0600) // #nosec G304 -- fixed personal registry lock
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := lockfile.FlockExclusiveNonBlocking(lock); err != nil {
+		return fmt.Errorf("cannot lock remote settings, retry after other remote commands finish: %w", err)
+	}
+	defer func() { _ = lockfile.FlockUnlock(lock) }()
+	if err := r.checkSnapshot(); err != nil {
+		return err
+	}
+	return fn(r.saveLocked)
+}
+
+func (r *PersonalRemotes) checkSnapshot() error {
 	current, err := os.ReadFile(r.path) //nolint:gosec // user configuration path
 	missing := errors.Is(err, os.ErrNotExist)
 	if err != nil && !missing {
@@ -79,6 +109,13 @@ func (r *PersonalRemotes) Save() error {
 	}
 	if !bytes.Equal(current, r.original) {
 		return fmt.Errorf("%s changed during remote selection, retry", r.path)
+	}
+	return nil
+}
+
+func (r *PersonalRemotes) saveLocked() error {
+	if err := r.checkSnapshot(); err != nil {
+		return err
 	}
 	if len(r.doc.Content) == 0 {
 		r.doc = yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map"}}}
@@ -108,7 +145,7 @@ func (r *PersonalRemotes) Save() error {
 	if err := enc.Close(); err != nil {
 		return err
 	}
-	if missing {
+	if r.original == nil {
 		if err := os.MkdirAll(filepath.Dir(r.path), 0700); err != nil {
 			return err
 		}

@@ -211,8 +211,10 @@ and a URL. Disconnecting leaves the registration and login intact.
 
 Login prompts for a bearer token and saves it in the OS keyring. Use
 `--with-token` for standard input or `--token-env` to save only the name of
-a caller-provided variable. Use a separate name per account, even at the
-same service URL. Login checks connectivity. A public handshake can succeed
+a caller-provided variable. A newly registered name starts anonymous, even
+if another name or a direct URL connection already has a login at the same
+address. Sign in to each name separately. Replacing one login leaves other
+names on their existing credentials. Login checks connectivity. A public handshake can succeed
 with an invalid token. `whoami` reports local settings and cannot verify the
 principal. Logout forgets the local credential without revoking it on the server.
 Removing a remote leaves credentials intact. To forget the credential too,

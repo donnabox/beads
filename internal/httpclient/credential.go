@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -123,20 +124,59 @@ func NewBearerProvider(base *url.URL) *BearerProvider {
 	return p
 }
 
-func withinBearerScope(base, dest *url.URL) bool {
-	if dest == nil || dest.User != nil || base.Scheme != dest.Scheme || !strings.EqualFold(base.Host, dest.Host) {
-		return false
+// LoginScope is the canonical audience for a saved bearer. A trailing
+// slash belongs to the mount, and is never removed for transmission.
+func LoginScope(u *url.URL) (string, error) {
+	if u == nil || u.RawQuery != "" || u.ForceQuery {
+		return "", fmt.Errorf("login requires a base URL without a query")
 	}
-	prefix := strings.TrimSuffix(base.Path, "/")
-	if dest.Path != prefix && !strings.HasPrefix(dest.Path, prefix+"/") {
-		return false
+	origin, err := bearerOrigin(u)
+	if err != nil {
+		return "", err
 	}
-	for _, seg := range strings.Split(dest.Path, "/") {
-		if seg == "." || seg == ".." || strings.ContainsAny(seg, "\\%") {
-			return false
+	return origin + u.EscapedPath(), nil
+}
+
+// Request queries are allowed. Never interpret an escaped separator or
+// dot segment as evidence that a request belongs to a particular mount.
+func bearerOrigin(u *url.URL) (string, error) {
+	if u == nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Fragment != "" || u.Opaque != "" || u.RawPath != "" || strings.ContainsAny(u.Path, "\\%") || strings.Contains(u.Path, "//") {
+		return "", fmt.Errorf("login requires an HTTP(S) URL without credentials, fragment or ambiguous path")
+	}
+	for _, part := range strings.Split(u.Path, "/") {
+		if part == "." || part == ".." {
+			return "", fmt.Errorf("login URL must not contain dot segments")
 		}
 	}
-	return true
+	port := u.Port()
+	if port == "" {
+		if strings.HasSuffix(u.Host, ":") {
+			return "", fmt.Errorf("missing port")
+		}
+		port = "443"
+		if u.Scheme == "http" {
+			port = "80"
+		}
+	} else {
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || n == 0 {
+			return "", fmt.Errorf("invalid port")
+		}
+		port = strconv.FormatUint(n, 10)
+	}
+	return u.Scheme + "://" + net.JoinHostPort(strings.ToLower(u.Hostname()), port), nil
+}
+
+func withinBearerScope(base, dest *url.URL) bool {
+	origin, err := bearerOrigin(base)
+	if err != nil || base.RawQuery != "" || base.ForceQuery {
+		return false
+	}
+	target, err := bearerOrigin(dest)
+	if err != nil || target != origin {
+		return false
+	}
+	return dest.Path == base.Path || strings.HasPrefix(dest.Path, strings.TrimSuffix(base.Path, "/")+"/")
 }
 
 // endpointPort is the credentials-file section key's port half. The file is
