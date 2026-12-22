@@ -15,6 +15,8 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"time"
+	"unicode"
 
 	"github.com/spf13/cobra"
 	"github.com/zalando/go-keyring"
@@ -30,7 +32,10 @@ import (
 // The resource address never includes an identity. Only the user selects
 // the account. The keyring address is independent of the remote's name.
 type remoteAccount struct {
-	Env string `json:"token_env,omitempty"`
+	Provider string `json:"provider,omitempty"`
+	Handle   string `json:"handle,omitempty"`
+	Pin      string `json:"provider_digest,omitempty"`
+	Env      string `json:"token_env,omitempty"`
 }
 type remoteLogins struct {
 	Default  string                   `json:"default,omitempty"`
@@ -41,6 +46,7 @@ type loginBook struct {
 	Scopes  map[string]*remoteLogins `json:"scopes"`
 }
 type loginSelection struct {
+	external       *remoteAccount
 	scope, account string
 	candidate      string // only for the duration of a login handshake
 }
@@ -59,12 +65,17 @@ func loginFile() (string, error) {
 
 func loadLoginBook(file string) (loginBook, error) {
 	b := loginBook{Version: 1, Scopes: map[string]*remoteLogins{}}
-	data, err := os.ReadFile(file) // #nosec G304 -- fixed auth.json under the personal config directory
+	f, err := openPersonalFile(file)
 	if errors.Is(err, os.ErrNotExist) {
 		return b, nil
 	}
 	if err != nil {
 		return b, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return b, errTrust
 	}
 	var saved loginBook
 	if json.Unmarshal(data, &saved) != nil || saved.Version != 1 || saved.Scopes == nil {
@@ -73,6 +84,11 @@ func loadLoginBook(file string) (loginBook, error) {
 	for _, row := range saved.Scopes {
 		if row == nil || row.Accounts == nil {
 			return b, fmt.Errorf("invalid bd auth.json account list")
+		}
+		for _, account := range row.Accounts {
+			if account.Provider != "" && (account.Pin == "" || account.Handle == "") {
+				return b, errTrust
+			}
 		}
 	}
 	return saved, nil
@@ -97,6 +113,9 @@ func checkBearer(s string) error {
 }
 
 func (a remoteAccount) token(scope, name string) (string, error) {
+	if a.Provider != "" {
+		return "", errTrust
+	}
 	if !accountLabel.MatchString(name) {
 		return "", fmt.Errorf("invalid account label")
 	}
@@ -174,8 +193,8 @@ func personalBearer(base *url.URL) func() (string, error) {
 
 // Probe before changing the saved selection. Remote error bodies and
 // headers may contain the submitted secret, so report only local guidance.
-func verifyLogin(target httpclient.Target, scope, token string, entry *config.NamedRemote) error {
-	prior := selectedLogin.Swap(&loginSelection{scope: scope, candidate: token})
+func verifyLogin(target httpclient.Target, scope, token string, entry *config.NamedRemote, external *remoteAccount) error {
+	prior := selectedLogin.Swap(&loginSelection{scope: scope, candidate: token, external: external})
 	defer selectedLogin.Store(prior)
 	probe := remoteProbe{target: target}
 	if err := probe.verify(target.Protocol, target.Protocol != "", ""); err != nil {
@@ -307,6 +326,25 @@ func runBearerAction(cmd *cobra.Command, arg string, report *bearerReport) error
 			report.State = "no saved selection"
 		case !known:
 			report.State = "signed out"
+		case previous.Provider != "":
+			var identity providerIdentity
+			if err := previous.invoke(getRootContext(), scope, "identity", map[string]any{}, &identity); err != nil {
+				return err
+			}
+			switch identity.Kind {
+			case "identified":
+				if !identity.valid() {
+					return errProvider
+				}
+				report.Identity = &identity
+				report.State, report.Provider = "identified", previous.Provider
+			case "unknown":
+				report.State, report.Provider = "configured", previous.Provider
+			case "signedOut":
+				report.State = "signed out"
+			default:
+				return errProvider
+			}
 		default:
 			report.State, report.Provider = "configured", "bearer"
 		}
@@ -318,20 +356,56 @@ func runBearerAction(cmd *cobra.Command, arg string, report *bearerReport) error
 		// Opaque bearers give no evidence of account equivalence. Even a
 		// re-login gets a new handle, never an update to a shared secret.
 		candidate = stagedLogin{scope: scope, account: rand.Text()}
-		candidate.source.Env, _ = cmd.Flags().GetString("token-env")
-		if candidate.source.Env == "" {
-			stdin, _ := cmd.Flags().GetBool("with-token")
-			candidate.token, err = readLoginToken(cmd, stdin)
+		var external *remoteAccount
+		if report.provider != nil {
+			candidate.source, err = report.provider.login(getRootContext(), cmd, scope, report.method)
+			if err != nil {
+				return err
+			}
+			// A provider may return an existing account on reauthentication.
+			// It is shared state, never an unbound candidate we can discard.
+			for _, existing := range prior.Accounts {
+				if existing.Provider == candidate.source.Provider && existing.Handle == candidate.source.Handle {
+					return remoteProblem("conflict", "provider reused a saved account, previous selection retained")
+				}
+			}
+			external = &candidate.source
+			// A staged external handle belongs to this login attempt only. Never
+			// delete the prior account on a failed replacement or stale publication.
+			defer func() {
+				if report.State != "configured" {
+					currentBook, loadErr := loadLoginBook(file)
+					if loadErr != nil {
+						return
+					}
+					for _, existing := range currentBook.row(scope).Accounts {
+						if existing.Provider == candidate.source.Provider && existing.Handle == candidate.source.Handle {
+							return
+						}
+					}
+					cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+					defer cancel()
+					if cleanupErr := candidate.source.logout(cleanup, scope, false); cleanupErr != nil {
+						fmt.Fprintln(cmd.ErrOrStderr(), "External login was not bound. Provider cleanup failed.")
+					}
+				}
+			}()
 		} else {
-			candidate.token, err = candidate.source.token(scope, candidate.account)
+			candidate.source.Env, _ = cmd.Flags().GetString("token-env")
+			if candidate.source.Env == "" {
+				stdin, _ := cmd.Flags().GetBool("with-token")
+				candidate.token, err = readLoginToken(cmd, stdin)
+			} else {
+				candidate.token, err = candidate.source.token(scope, candidate.account)
+			}
+			if err != nil {
+				return err
+			}
+			if err := checkBearer(candidate.token); err != nil {
+				return err
+			}
 		}
-		if err != nil {
-			return err
-		}
-		if err := checkBearer(candidate.token); err != nil {
-			return err
-		}
-		if err := verifyLogin(target, scope, candidate.token, &entry); err != nil {
+		if err := verifyLogin(target, scope, candidate.token, &entry, external); err != nil {
 			return err
 		}
 	} else if current == "" {
@@ -370,8 +444,16 @@ func runBearerAction(cmd *cobra.Command, arg string, report *bearerReport) error
 			report.State = "signed out"
 			return nil
 		}
+		if candidate.source.Provider != "" {
+			for _, existing := range row.Accounts {
+				if existing.Provider == candidate.source.Provider && existing.Handle == candidate.source.Handle {
+					return remoteProblem("conflict", "account changed during login")
+				}
+			}
+		}
 		if named {
 			entry.Account = candidate.account
+			entry.Provider = candidate.source.Provider
 			r.Remotes[arg] = entry
 		} else {
 			saveRegistry = nil
@@ -380,6 +462,9 @@ func runBearerAction(cmd *cobra.Command, arg string, report *bearerReport) error
 			return err
 		}
 		report.State, report.Provider = "configured", "bearer"
+		if candidate.source.Provider != "" {
+			report.Provider = candidate.source.Provider
+		}
 		// Only retire a prior handle after committing the new selection.
 		// Keep it when the URL default or another registration uses it.
 		if known && row.Default != current && len(boundNames(r, scope, current)) == 0 {
@@ -402,7 +487,7 @@ func (c stagedLogin) publish(row *remoteLogins, saveBook, saveRegistry func() er
 	if _, exists := row.Accounts[c.account]; exists {
 		return remoteProblem("conflict", "login handle conflict, retry")
 	}
-	if c.source.Env == "" {
+	if c.source.Env == "" && c.source.Provider == "" {
 		service := keyringService(c.scope)
 		if err := keyring.Set(service, c.account, c.token); err != nil {
 			return fmt.Errorf("cannot save bearer to OS keyring, unlock it or use --token-env BD_TOKEN_NAME")
@@ -444,7 +529,15 @@ func (row *remoteLogins) forget(scope, account string, saveBook func() error) er
 		row.Accounts[account] = source
 		return err
 	}
-	if source.Env == "" {
+	if source.Provider != "" {
+		if err := source.logout(getRootContext(), scope, false); err != nil {
+			row.Accounts[account] = source
+			if rollback := saveBook(); rollback != nil {
+				return errProvider
+			}
+			return err
+		}
+	} else if source.Env == "" {
 		if err := keyring.Delete(keyringService(scope), account); err != nil && !errors.Is(err, keyring.ErrNotFound) {
 			row.Accounts[account] = source
 			if rollback := saveBook(); rollback != nil {
@@ -456,7 +549,24 @@ func (row *remoteLogins) forget(scope, account string, saveBook func() error) er
 	return nil
 }
 
+type providerIdentity struct {
+	Kind, Issuer, Subject, ObservedAt string
+}
+
+func (id providerIdentity) valid() bool {
+	for _, field := range []string{id.Issuer, id.Subject, id.ObservedAt} {
+		if len(field) > 1024 || strings.TrimSpace(field) == "" || strings.IndexFunc(field, unicode.IsControl) >= 0 {
+			return false
+		}
+	}
+	observed, err := time.Parse(time.RFC3339, id.ObservedAt)
+	return id.Kind == "identified" && err == nil && !observed.After(time.Now())
+}
+
 type bearerReport struct {
+	Identity    *providerIdentity
+	provider    *providerSpec
+	method      string
 	Name        string
 	Provider    string
 	State       string
@@ -496,6 +606,9 @@ func (row bearerReport) public(op string, revoke bool) map[string]any {
 			state = "unavailable"
 		} else if row.State == "signed out" {
 			state = "signedOut"
+		} else if id := row.Identity; id != nil {
+			state = "identified"
+			out["issuer"], out["subject"], out["observedAt"] = id.Issuer, id.Subject, id.ObservedAt
 		}
 		out["state"] = state
 	}
@@ -565,15 +678,6 @@ func bearerSubjects(cmd *cobra.Command, args []string) ([]bearerReport, error) {
 		return nil, remoteProblem("invalid", "use remote names or --all, not both")
 	}
 	if cmd.Name() == "login" {
-		provider, _ := cmd.Flags().GetString("provider")
-		if provider != "bearer" {
-			return nil, remoteProblem("unsupported", "unknown provider %q, run bd remote providers", provider)
-		}
-		browser, _ := cmd.Flags().GetBool("browser")
-		device, _ := cmd.Flags().GetBool("device")
-		if browser || device {
-			return nil, remoteProblem("unsupported", "browser and device authorization are unsupported by bearer")
-		}
 		if cmd.Flags().Changed("token-env") {
 			variable, _ := cmd.Flags().GetString("token-env")
 			if !tokenVariable.MatchString(variable) {
@@ -618,6 +722,12 @@ func bearerSubjects(cmd *cobra.Command, args []string) ([]bearerReport, error) {
 			if err != nil {
 				return nil, remoteProblem("missing", "no usable directory connection, specify a remote name")
 			}
+			if cmd.Name() == "login" {
+				id, _ := cmd.Flags().GetString("provider")
+				if (cmd.Flags().Changed("provider") && id != "linked-bearer" && !(id == "bearer" && cmd.Flags().Changed("token-env"))) || cmd.Flags().Changed("browser") || cmd.Flags().Changed("device") {
+					return nil, remoteProblem("unsupported", "external login requires a named remote")
+				}
+			}
 			return []bearerReport{{Name: "(directory)", target: &target}}, nil
 		}
 		args = []string{name}
@@ -643,7 +753,18 @@ func bearerSubjects(cmd *cobra.Command, args []string) ([]bearerReport, error) {
 		if requiresPlaintextConsent(t.BaseURL) {
 			return nil, remoteProblem("untrusted", "%s: use HTTPS outside loopback", n)
 		}
-		rows = append(rows, bearerReport{Name: n, entry: entry})
+		report := bearerReport{Name: n, entry: entry}
+		if cmd.Name() == "login" {
+			scope, err := httpclient.LoginScope(t.BaseURL)
+			if err != nil {
+				return nil, err
+			}
+			report.provider, report.method, err = selectProvider(cmd, entry, scope)
+			if err != nil {
+				return nil, err
+			}
+		}
+		rows = append(rows, report)
 	}
 	return rows, nil
 }
@@ -678,15 +799,49 @@ func runBearerCommands(cmd *cobra.Command, args []string) error {
 		return remoteExit(err)
 	}
 	if cmd.Name() == "providers" {
+		entries, err := providerCatalog()
+		if err != nil {
+			return remoteExit(err)
+		}
+		var scope string
+		if len(rows) > 0 {
+			t, err := remoteEndpoint(rows[0].entry)
+			if err != nil {
+				return remoteExit(err)
+			}
+			scope, err = httpclient.LoginScope(t.BaseURL)
+			if err != nil {
+				return remoteExit(err)
+			}
+		}
+		offers := []map[string]any{}
+		linked := "bearer"
+		for _, p := range entries {
+			if p.ID == "bearer" {
+				linked = "linked-bearer"
+			}
+			offer := map[string]any{"id": p.ID, "implementation": "external", "methods": p.Methods, "reason": "installed locally"}
+			if scope != "" {
+				if !slices.Contains(p.Resources, scope) {
+					continue
+				}
+				offer["eligible"] = true
+				offer["reason"] = "installed locally for the exact resource, no issuer discovery performed"
+			}
+			offers = append(offers, offer)
+		}
 		if jsonOutput {
-			offer := map[string]any{"id": "bearer", "implementation": "linked", "methods": []string{"provision", "environment"}, "reason": "linked bearer provider for HTTP and BDP"}
+			offer := map[string]any{"id": linked, "implementation": "linked", "methods": []string{"provision", "environment"}, "reason": "linked bearer provider for HTTP and BDP"}
 			if len(rows) > 0 {
 				offer["eligible"] = true
 				offer["reason"] = "local bearer provisioning policy only, no service discovery performed"
 			}
-			return outputJSON([]map[string]any{offer})
+			return outputJSON(append(offers, offer))
 		}
-		fmt.Println("bearer  linked  v0, bdp  --with-token, --token-env")
+		for _, o := range offers {
+			fmt.Printf("%s  external  %v\n", o["id"], o["methods"])
+		}
+		fmt.Println(linked, " linked  v0, bdp  --with-token, --token-env")
 		if len(rows) > 0 {
 			fmt.Println("Eligible by local provisioning policy only. No service discovery performed.")
 		}
@@ -703,9 +858,11 @@ func runBearerCommands(cmd *cobra.Command, args []string) error {
 			}
 			fmt.Printf("%s: %s", row.Name, row.State)
 			if row.Provider != "" {
-				fmt.Print(" (bearer)")
+				fmt.Printf(" (%s)", row.Provider)
 			}
-			if cmd.Name() == "whoami" {
+			if id := row.Identity; id != nil {
+				fmt.Printf(", issuer %q, subject %q, observed %s", id.Issuer, id.Subject, id.ObservedAt)
+			} else if cmd.Name() == "whoami" && row.State != "signed out" {
 				fmt.Print(", identity unknown")
 			}
 			if len(row.Affected) > 1 {
