@@ -454,6 +454,7 @@ var remoteCleanup func()
 func clearRemoteSelection() {
 	selectedRemoteContext = nil
 	qualifiedReads = nil
+	qualifiedGet = false
 	selectedLogin.Store(nil)
 	if remoteCleanup != nil {
 		remoteCleanup()

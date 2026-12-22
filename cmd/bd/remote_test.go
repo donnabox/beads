@@ -560,6 +560,9 @@ func TestQualifiedRemoteRouting(t *testing.T) {
 				fmt.Fprintf(w, `{"version":"0.2.3","scope":"urn:test:%s"}`, name)
 			case "/sys/capabilities":
 				fmt.Fprint(w, `{"body":{"core":{"get":{}}}}`)
+			case "/notes/wrong":
+				gets.Add(1)
+				fmt.Fprint(w, `{"id":{"id":"notes/other","rev":"r1"},"body":{"title":"hidden-mismatch"}}`)
 			case "/notes/a":
 				gets.Add(1)
 				if r.URL.Query().Get("revision") == "missing" {
@@ -601,6 +604,15 @@ func TestQualifiedRemoteRouting(t *testing.T) {
 		}
 	}
 	run(true, "missing", "bdp", "get", "//red/notes/a@r1")
+	for _, operand := range []string{"//red/notes/wrong@r1", "//red/notes/a@r2"} {
+		for _, prefix := range [][]string{{"show"}, {"bdp", "get"}} {
+			before := gets.Load()
+			out := run(false, "missing", append(prefix, operand)...)
+			if strings.Contains(out, "hidden-mismatch") || gets.Load() != before+1 {
+				t.Fatal("returned or retried a mismatched read")
+			}
+		}
+	}
 	n := gets.Load()
 	run(false, "missing", "show", "//red/notes/a@missing")
 	if gets.Load() != n+1 {
@@ -675,5 +687,32 @@ func TestQualifiedReferenceValues(t *testing.T) {
 	}
 	if _, err := typedReference(json.RawMessage(`{"kind":"ref","pinned":true}`), "//docs/a"); err == nil {
 		t.Fatal("accepted unpinned reference")
+	}
+}
+
+func TestQualifiedReplyIdentity(t *testing.T) {
+	for _, bad := range []string{"..", "a/../b", "a//b", "a/%2e%2E", "a%2Fb", "a%40b", "a%00", "a@", "a@r%2F2"} {
+		if _, _, err := splitQualified("//red/" + bad); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+	for _, tc := range []struct {
+		raw      string
+		envelope bool
+		rev      string
+		ok       bool
+	}{
+		{`{"id":"a"}`, false, "", true},
+		{`{"id":"b"}`, false, "", false},
+		{`{}`, false, "", false},
+		{`{"id":{"id":"a","rev":"r1"}}`, true, "r1", true},
+		{`{"id":{"id":"b","rev":"r1"}}`, true, "r1", false},
+		{`{"id":{"id":"a","rev":"r2"}}`, true, "r1", false},
+		{`{"id":{"id":"a"}}`, true, "r1", false},
+	} {
+		out, err := checkedRemoteReply(json.RawMessage(tc.raw), wire.Ref{ID: "a", Rev: tc.rev}, tc.envelope)
+		if (err == nil) != tc.ok || (!tc.ok && out != nil) {
+			t.Errorf("incorrect reply validation for %s", tc.raw)
+		}
 	}
 }
