@@ -178,6 +178,31 @@ then `bd ready` to see the server's queue. `bd connect --clear` switches back.
 
 See [HTTP setup, credentials and command limitations](engdocs/cli-compatibility.md#http-compatibility-credentials-timeouts-and-sdk-details).
 
+### Personal remotes (unreleased)
+
+Register a service once, then select it with `-R NAME` or `BD_REMOTE`. A user
+default applies outside workspaces. Use `bd connect` for a directory connection.
+
+```sh
+bd remote add work https://example.org/issues --protocol v0 --default
+bd remote login work
+bd -R work show bd-123
+
+bd remote add docs https://example.org/docs --protocol bdp
+bd remote login docs --token-env BD_TOKEN_DOCS
+bd -R docs bdp get guide
+bd remote whoami --all
+bd remote logout docs
+```
+
+Login prompts for a bearer token and saves it in the OS keyring. Use
+`--with-token` for standard input or `--token-env` to save only the name of
+a caller-provided variable. Use a separate name per account, even at the
+same service URL. Login checks connectivity. A public handshake can succeed
+with an invalid token. `whoami` reports local settings and cannot verify the
+principal. Logout forgets the local credential without revoking it on the server.
+Log out before removing a remote.
+
 ## 🧹 Compacting Claude Rules
 
 `bd rules audit` scans `.claude/rules/*.md` for contradictions and

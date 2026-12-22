@@ -540,6 +540,7 @@ var proxyCapabilityRegistry = []capabilityRow{
 // permitted command with no proxied route still fails at the store factory with
 // proxy.store.unrouted.
 var proxyPermittedPaths = []string{
+	"remote", "remote add", "remote list", "remote show", "remote remove", "remote default", "remote login", "remote logout", "remote whoami", "remote providers",
 	// issue CRUD and queries
 	"assign", "batch", "blocked", "children", "close", "comment", "count", "create",
 	"defer", "delete", "duplicates", "edit", "export", "find-duplicates", "forget",

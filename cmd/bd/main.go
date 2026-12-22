@@ -1435,6 +1435,9 @@ var rootCmd = &cobra.Command{
 		debug.SetVerbose(verboseFlag)
 		debug.SetQuiet(quietFlag)
 
+		if cmd.Root().PersistentFlags().Changed("remote") && hasLocalSelector(cmd) {
+			return HandleErrorRespectJSON("choose one of -R, -C, --db, --database, --global or --scope")
+		}
 		if err := applyChangeDirSelection(); err != nil {
 			return err
 		}
@@ -1444,6 +1447,12 @@ var rootCmd = &cobra.Command{
 			return HandleError("%v", err)
 		}
 
+		if err := selectPersonalRemote(cmd); err != nil {
+			return err
+		}
+		if path := commandRegistryPath(cmd); strings.HasPrefix(path, "remote ") {
+			return nil
+		}
 		loadSelectionEnvironment()
 
 		// Apply viper configuration if flags weren't explicitly set

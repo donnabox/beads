@@ -23,6 +23,7 @@ bd
   persistent-flag --no-color type=bool default="false" usage="Disable color output (also: NO_COLOR=1 or CLICOLOR=0)"
   persistent-flag --quiet -q type=bool default="false" usage="Suppress non-essential output (errors only)"
   persistent-flag --readonly type=bool default="false" usage="Read-only mode: block write operations (for worker sandboxes)"
+  persistent-flag --remote -R type=string default="" usage="Use a named service for this command"
   persistent-flag --sandbox type=bool default="false" usage="Sandbox mode: disables Dolt auto-push"
   persistent-flag --verbose -v type=bool default="false" usage="Enable verbose/debug output"
   flag --version -V type=bool default="false" usage="Print version information"
@@ -6907,6 +6908,82 @@ bd remember
     |   bd remember dolt-phantoms        # bare existing key: reads it (= bd recall)
   flag --force type=bool default="false" usage="Store even when the write would cross the memories.budget-chars corpus budget (no effect when the budget is unset)"
   flag --key type=string default="" usage="Explicit key for the memory (auto-generated from content if not set). If a memory with this key already exists, it will be updated in place"
+
+bd remote
+  use: "remote"
+  short: "Manage personal HTTP and BDP services"
+  group: "setup"
+  hidden: false
+  runnable: false
+  annotations: {bd:skip_store="1"}
+
+bd remote add
+  use: "add NAME URL"
+  short: "Register a personal service without contacting it"
+  hidden: false
+  runnable: true
+  flag --default type=bool default="false" usage="Make this remote the user default"
+  flag --protocol type=string default="" usage="Force v0 or bdp instead of detecting on first use"
+
+bd remote default
+  use: "default [NAME]"
+  short: "Show or set the fallback outside Beads workspaces"
+  hidden: false
+  runnable: true
+  flag --clear type=bool default="false" usage="Clear the user default"
+
+bd remote list
+  use: "list"
+  short: "List personal services"
+  hidden: false
+  runnable: true
+
+bd remote login
+  use: "login [NAME...]"
+  short: "Save a bearer login for a v0 HTTP or BDP service"
+  hidden: false
+  runnable: true
+  annotations: {bd:skip_store="1"}
+  flag --all type=bool default="false" usage="Select all registered remotes instead of the current destination"
+  flag --provider type=string default="bearer" usage="Authentication provider (see bd remote providers)"
+  flag --token-env type=string default="" annotations={cobra_annotation_mutually_exclusive=["with-token token-env"]} usage="Read a BD_TOKEN_ variable on every request"
+  flag --with-token type=bool default="false" annotations={cobra_annotation_mutually_exclusive=["with-token token-env"]} usage="Read a token from stdin and save in the OS keyring"
+
+bd remote logout
+  use: "logout [NAME...]"
+  short: "Forget saved logins without removing remote registrations"
+  hidden: false
+  runnable: true
+  annotations: {bd:skip_store="1"}
+  flag --all type=bool default="false" usage="Select all registered remotes instead of the current destination"
+
+bd remote providers
+  use: "providers [NAME]"
+  short: "List available authentication providers"
+  hidden: false
+  runnable: true
+  annotations: {bd:skip_store="1"}
+
+bd remote remove
+  use: "remove NAME"
+  short: "Forget a personal service"
+  hidden: false
+  runnable: true
+  flag --force type=bool default="false" usage="Also clear the user default if it names this remote"
+
+bd remote show
+  use: "show NAME"
+  short: "Inspect a personal service"
+  hidden: false
+  runnable: true
+
+bd remote whoami
+  use: "whoami [NAME...]"
+  short: "Inspect saved logins (opaque bearer identity is unknown)"
+  hidden: false
+  runnable: true
+  annotations: {bd:skip_store="1"}
+  flag --all type=bool default="false" usage="Select all registered remotes instead of the current destination"
 
 bd rename
   use: "rename <old-id> <new-id>"

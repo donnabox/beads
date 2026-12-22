@@ -88,6 +88,7 @@ Setup & Configuration:
   quickstart        Quick start guide for bd
   recall            Retrieve a specific memory
   remember          Store a persistent memory
+  remote            Manage personal HTTP and BDP services
   setup             Setup integration with AI editors
   where             Show active beads location
 
@@ -162,6 +163,7 @@ Flags:
       --no-color                  Disable color output (also: NO_COLOR=1 or CLICOLOR=0)
   -q, --quiet                     Suppress non-essential output (errors only)
       --readonly                  Read-only mode: block write operations (for worker sandboxes)
+  -R, --remote string             Use a named service for this command
       --sandbox                   Sandbox mode: disables Dolt auto-push
   -v, --verbose                   Enable verbose/debug output
   -V, --version                   Print version information
