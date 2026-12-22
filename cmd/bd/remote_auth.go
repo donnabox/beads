@@ -370,10 +370,9 @@ func runBearerAction(cmd *cobra.Command, arg string, report *bearerReport) error
 				}
 			}
 			external = &candidate.source
-			// A staged external handle belongs to this login attempt only. Never
-			// delete the prior account on a failed replacement or stale publication.
+			// Even a locally unknown handle may be shared by another client.
 			defer func() {
-				if report.State != "configured" {
+				if report.State != "configured" && candidate.source.mayDiscard(scope) {
 					currentBook, loadErr := loadLoginBook(file)
 					if loadErr != nil {
 						return
@@ -437,7 +436,7 @@ func runBearerAction(cmd *cobra.Command, arg string, report *bearerReport) error
 			// Keep the binding as a signed-out selection, including on
 			// unnamed connections. A failed save leaves the key untouched.
 			if known {
-				if err := row.forget(scope, current, saveBook); err != nil {
+				if err := row.forget(scope, current, saveBook, true); err != nil {
 					return err
 				}
 			}
@@ -468,7 +467,7 @@ func runBearerAction(cmd *cobra.Command, arg string, report *bearerReport) error
 		// Only retire a prior handle after committing the new selection.
 		// Keep it when the URL default or another registration uses it.
 		if known && row.Default != current && len(boundNames(r, scope, current)) == 0 {
-			if err := row.forget(scope, current, saveBook); err != nil {
+			if err := row.forget(scope, current, saveBook, false); err != nil {
 				fmt.Fprintln(cmd.ErrOrStderr(), "Login saved, but the previous credential could not be removed.")
 			}
 		}
@@ -522,7 +521,7 @@ func (c stagedLogin) publish(row *remoteLogins, saveBook, saveRegistry func() er
 	return nil
 }
 
-func (row *remoteLogins) forget(scope, account string, saveBook func() error) error {
+func (row *remoteLogins) forget(scope, account string, saveBook func() error, explicit bool) error {
 	source := row.Accounts[account]
 	delete(row.Accounts, account)
 	if err := saveBook(); err != nil {
@@ -530,6 +529,9 @@ func (row *remoteLogins) forget(scope, account string, saveBook func() error) er
 		return err
 	}
 	if source.Provider != "" {
+		if !explicit && !source.mayDiscard(scope) {
+			return nil
+		}
 		if err := source.logout(getRootContext(), scope, false); err != nil {
 			row.Accounts[account] = source
 			if rollback := saveBook(); rollback != nil {

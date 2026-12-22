@@ -30,16 +30,17 @@ var errProvider = remoteProblem("unavailable", "external authentication failed, 
 var errTrust = remoteProblem("untrusted", "check the local authentication catalog, permissions, digests and resource policy")
 
 type providerSpec struct {
-	ID        string            `json:"id"`
-	StateDir  string            `json:"stateDir,omitempty"`
-	Profile   string            `json:"profile,omitempty"`
-	Methods   []string          `json:"methods"`
-	Resources []string          `json:"resources"`
-	Issuer    string            `json:"issuer"`
-	Endpoint  string            `json:"endpoint"`
-	SHA256    string            `json:"sha256"`
-	Files     map[string]string `json:"files"`
-	dir       string
+	ID            string            `json:"id"`
+	FreshAccounts bool              `json:"freshAccounts,omitempty"`
+	StateDir      string            `json:"stateDir,omitempty"`
+	Profile       string            `json:"profile,omitempty"`
+	Methods       []string          `json:"methods"`
+	Resources     []string          `json:"resources"`
+	Issuer        string            `json:"issuer"`
+	Endpoint      string            `json:"endpoint"`
+	SHA256        string            `json:"sha256"`
+	Files         map[string]string `json:"files"`
+	dir           string
 }
 
 func (p providerSpec) pin() string {
@@ -612,6 +613,17 @@ func (p providerSpec) login(ctx context.Context, cmd *cobra.Command, scope, meth
 		return account, errProvider
 	}
 	return remoteAccount{Provider: p.ID, Handle: result.Account, Pin: p.pin()}, nil
+}
+
+// A login book cannot establish whether another client uses this handle.
+// Only an explicit promise from the original, still-pinned installation
+// permits automatic removal. Explicit user logout is a separate operation.
+func (a remoteAccount) mayDiscard(scope string) bool {
+	if a.Provider == "" || a.Handle == "" || a.Pin == "" {
+		return false
+	}
+	p, err := installedProvider(a.Provider, scope, a.Pin)
+	return err == nil && p.FreshAccounts
 }
 
 func (a remoteAccount) logout(ctx context.Context, scope string, revoke bool) error {

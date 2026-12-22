@@ -296,3 +296,48 @@ func TestAuthnLoginBookPolicy(t *testing.T) {
 		t.Fatal("accepted unpinned external account")
 	}
 }
+
+func TestAuthnAccountOwnership(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	dir := filepath.Join(home, ".config", "bd")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	const resource = "https://example.invalid"
+	p := providerSpec{ID: "fixture", Methods: []string{"provision"}, Resources: []string{resource}}
+	write := func() {
+		t.Helper()
+		data, err := json.Marshal([]providerSpec{p})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "authn.json"), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write()
+	a := remoteAccount{Provider: p.ID, Handle: "shared", Pin: p.pin()}
+	if a.mayDiscard(resource) {
+		t.Fatal("default allowed automatic logout")
+	}
+	row := remoteLogins{Accounts: map[string]remoteAccount{"old": a}}
+	if err := row.forget(resource, "old", func() error { return nil }, false); err != nil || len(row.Accounts) != 0 {
+		t.Fatal("retiring a shared login tried to contact the provider")
+	}
+	p.FreshAccounts = true
+	write()
+	if a.mayDiscard(resource) {
+		t.Fatal("new policy authorized removal retroactively")
+	}
+	a.Pin = p.pin()
+	if !a.mayDiscard(resource) || a.mayDiscard(resource+"/other") {
+		t.Fatal("incorrect scope or ownership check")
+	}
+	p.FreshAccounts = false
+	write()
+	if a.mayDiscard(resource) {
+		t.Fatal("accepted changed installation")
+	}
+}

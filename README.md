@@ -307,6 +307,11 @@ listing are offline. Login checks the installed program and the live
 `authn` 0.1.0 signatures before sending input. The provider must finish the
 interaction locally and issue bearer presentations. This client cannot
 continue pending flows, send DPoP proofs or revoke issuer credentials.
+By default, a failed or superseded login leaves the provider account
+intact because another client may use it. Set `"freshAccounts":true`
+only for an installation that guarantees a new, unshared handle for
+every completed login. This permits cleanup of unused handles after
+rejection or replacement. Explicit logout still calls the provider.
 If a provider changes, verify the installation and log in again.
 
 ## 🧹 Compacting Claude Rules
