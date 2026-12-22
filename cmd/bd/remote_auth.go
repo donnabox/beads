@@ -196,7 +196,7 @@ func personalBearer(base *url.URL) func() (string, error) {
 func verifyLogin(target httpclient.Target, scope, token string, entry *config.NamedRemote, external *remoteAccount) error {
 	prior := selectedLogin.Swap(&loginSelection{scope: scope, candidate: token, external: external})
 	defer selectedLogin.Store(prior)
-	probe := remoteProbe{target: target}
+	probe := remoteProbe{target: target, login: true}
 	if err := probe.verify(target.Protocol, target.Protocol != "", ""); err != nil {
 		code := "unavailable"
 		if errors.Is(err, wire.ErrProjectMismatch) {

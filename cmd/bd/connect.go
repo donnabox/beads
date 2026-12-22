@@ -600,6 +600,7 @@ func reportConnectTarget(beadsDir string, protocolGiven bool) error {
 // remoteProbe applies the same discovery and project checks to a workspace
 // attachment and a personal name. It never writes either destination.
 type remoteProbe struct {
+	login     bool
 	target    httpclient.Target
 	report    connectProtocolReport
 	handshake httpclient.HandshakeResult
@@ -660,7 +661,11 @@ func (result *remoteProbe) verify(protocolChoice string, protocolGiven bool, pin
 	// operations (httpclient.BDPHandshake).
 	connectBDP := func() error {
 		target.Protocol = string(wire.ProtocolBDP)
-		hs, err = httpclient.BDPHandshake(ctx, target, dialOpts)
+		handshake := httpclient.BDPHandshake
+		if result.login {
+			handshake = httpclient.BDPLoginHandshake
+		}
+		hs, err = handshake(ctx, target, dialOpts)
 		if err != nil {
 			return fmt.Errorf("connecting to %s: %w", redactedURL, err)
 		}

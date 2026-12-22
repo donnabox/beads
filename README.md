@@ -243,6 +243,13 @@ After preflight, login, logout and whoami return results in selection
 order. Cancellation preserves completed results and marks unprocessed
 rows `cancelled`. Any failed row gives a nonzero exit status.
 
+A rejected login leaves the previous selection in place. For BDP, a
+401 or 403 on the capabilities read stops login even if discovery is
+public. A legacy service can confirm login through its existing context
+operation if capabilities are otherwise unavailable. Public discovery
+alone cannot confirm a credential. A successful login does not guarantee
+permission for every operation.
+
 Login prompts for a bearer token and saves it in the OS keyring. Use
 `--with-token` for standard input or `--token-env` to save only the name of
 a caller-provided variable. A newly registered name starts anonymous, even
