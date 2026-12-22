@@ -253,6 +253,39 @@ Removing a remote leaves credentials intact. To forget the credential too,
 log out before removal. Use `bd remote remove NAME --force` to clear all
 defaults pointing to that name.
 
+### Local authentication providers
+
+The linked bearer provider works without an installation. On macOS and
+Linux you can install a trusted external provider in `$XDG_CONFIG_HOME/bd/authn.json`
+or `~/.config/bd/authn.json`. Use only one of these locations.
+The file must be owner-only. Each
+entry in the JSON array specifies `id`, `methods`, exact `resources`,
+an `endpoint` (`pipe:` or `stdio:` followed by absolute executable and
+arguments), executable `sha256`, and `files` mapping additional absolute
+paths to their SHA-256 digests. Pin any interpreted script in `files`.
+For browser, device and machine methods also set the trusted `issuer`.
+Only install code you trust. The local process can access your files.
+Keep credentials out of launch arguments.
+
+```sh
+bd remote providers docs
+bd remote login docs --provider oauth --device
+bd remote whoami docs
+bd -R docs bdp get sys/capabilities
+bd remote logout docs
+```
+
+Select an installed provider by ID. With `--provider bearer --with-token`,
+a missing external provider fails before input. Use `--provider linked-bearer`
+for built-in provisioning. Without an installed bearer, the existing
+`--provider bearer --token-env` still selects the local environment source.
+Registration and provider
+listing are offline. Login checks the installed program and the live
+`authn` 0.1.0 signatures before sending input. The provider must finish the
+interaction locally and issue bearer presentations. This client cannot
+continue pending flows, send DPoP proofs or revoke issuer credentials.
+If a provider changes, verify the installation and log in again.
+
 ## 🧹 Compacting Claude Rules
 
 `bd rules audit` scans `.claude/rules/*.md` for contradictions and

@@ -76,6 +76,7 @@ var getenv = os.Getenv
 // The resolved token is held in memory for the life of the provider and is
 // never logged: the only place it appears is the Authorization header.
 type BearerProvider struct {
+	external func(*http.Request) (string, error)
 	personal func() (string, error)
 	// base is the server this provider authorizes against; the env rungs match
 	// their host pattern against it. endpoint renders it for the posture warning
@@ -107,6 +108,14 @@ func RegisterPersonalBearer(resolve func(*url.URL) func() (string, error)) {
 	personalBearerFor = resolve
 }
 
+// RegisterExternalBearer installs the CLI provider for per-request
+// presentations. No response or secret is cached by the bearer ladder.
+var externalBearerFor func(*url.URL) func(*http.Request) (string, error)
+
+func RegisterExternalBearer(resolve func(*url.URL) func(*http.Request) (string, error)) {
+	externalBearerFor = resolve
+}
+
 // NewBearerProvider builds the default provider for base.
 func NewBearerProvider(base *url.URL) *BearerProvider {
 	p := &BearerProvider{warnTo: os.Stderr}
@@ -114,6 +123,9 @@ func NewBearerProvider(base *url.URL) *BearerProvider {
 		return p
 	}
 	p.base = base
+	if externalBearerFor != nil {
+		p.external = externalBearerFor(base)
+	}
 	if personalBearerFor != nil {
 		p.personal = personalBearerFor(base)
 	}
@@ -199,8 +211,19 @@ func endpointPort(base *url.URL) int {
 // credential configured is not an error: it is how this client talks to the
 // unauthenticated loopback server upstream ships.
 func (p *BearerProvider) Authorize(ctx context.Context, req *http.Request) error {
-	if p.personal != nil && !withinBearerScope(p.base, req.URL) {
+	if (p.personal != nil || p.external != nil) && !withinBearerScope(p.base, req.URL) {
 		return fmt.Errorf("refusing to send a saved login outside its base URL")
+	}
+	if p.external != nil {
+		token, err := p.external(req)
+		if err != nil {
+			return err
+		}
+		if token == "" {
+			return fmt.Errorf("empty provider response")
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		return nil
 	}
 	token, err := p.current(ctx)
 	if err != nil {
@@ -226,6 +249,9 @@ func (p *BearerProvider) Authorize(ctx context.Context, req *http.Request) error
 // was just refused would turn a clear 401 into a second one, and the one retry
 // the wire client allows is spent for nothing.
 func (p *BearerProvider) Refresh(ctx context.Context) (bool, error) {
+	if p.external != nil {
+		return false, nil
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 

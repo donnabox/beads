@@ -28,6 +28,7 @@ func init() {
 	rootCmd.PersistentFlags().StringP("remote", "R", "", "Use a named service for this command")
 	rootCmd.AddCommand(newRemoteCommand())
 	httpclient.RegisterPersonalBearer(personalBearer)
+	httpclient.RegisterExternalBearer(externalBearer)
 	cobra.OnFinalize(clearRemoteSelection)
 }
 
@@ -235,6 +236,9 @@ func reportNames(r *config.PersonalRemotes, names []string, list bool) error {
 		provider := ""
 		if entry.Account != "" {
 			provider = "bearer"
+			if entry.Provider != "" {
+				provider = entry.Provider
+			}
 		}
 		// An explicit protocol flag constrains verification. Only report
 		// evidence from a successful handshake in the public record.
@@ -407,7 +411,23 @@ func resolveNamedRemote(r *config.PersonalRemotes, name string) (httpclient.Targ
 	if err != nil {
 		return t, err
 	}
-	selectedLogin.Store(&loginSelection{scope: scope, account: entry.Account})
+	selection := &loginSelection{scope: scope, account: entry.Account}
+	if entry.Provider != "" {
+		file, err := loginFile()
+		if err != nil {
+			return t, remoteExit(err)
+		}
+		book, err := loadLoginBook(file)
+		if err != nil {
+			return t, remoteExit(err)
+		}
+		a, ok := book.row(scope).Accounts[entry.Account]
+		if !ok || a.Provider != entry.Provider || a.Handle == "" || a.Pin == "" {
+			return t, remoteExit(remoteProblem("unavailable", "no login for account at this endpoint, run bd remote login again"))
+		}
+		selection.external = &a
+	}
+	selectedLogin.Store(selection)
 	if entry.Verified && entry.Protocol != "bdp" {
 		return t, nil
 	}

@@ -18,6 +18,7 @@ var ErrRemoteConflict = errors.New("remote settings changed, retry")
 // NamedRemote is a personal endpoint. Never read these settings from the
 // merged project config: a checkout must not redefine a user's destination.
 type NamedRemote struct {
+	Provider string `yaml:"provider,omitempty" json:"provider,omitempty"`
 	// Distinguish a removed and re-created name even at the same URL.
 	Scope        string `yaml:"scope,omitempty" json:"scope,omitempty"`
 	Registration string `yaml:"registration,omitempty" json:"-"`
