@@ -66,7 +66,7 @@ func TestNamedRemoteAccounts(t *testing.T) {
 		c.Dir = dir
 		c.Env = append(os.Environ(), env...)
 		out, err := c.CombinedOutput()
-		if strings.Contains(string(out), "-bearer") || strings.Contains(string(out), `"account":`) || strings.Contains(string(out), `"source":`) {
+		if strings.Contains(string(out), `"placement":`) || strings.Contains(string(out), "-bearer") || strings.Contains(string(out), `"account":`) || strings.Contains(string(out), `"source":`) {
 			t.Fatal("credential appeared in command output")
 		}
 		if (err == nil) != success || !strings.Contains(string(out), want) {
@@ -85,16 +85,35 @@ func TestNamedRemoteAccounts(t *testing.T) {
 	check(false, "login check failed", "remote", "login", "work", "--token-env", "BD_TOKEN_BAD")
 	check(true, "office", "-R", "work", "bdp", "get", "a")
 	check(true, "personal", "remote", "default", "personal")
-	check(true, "work", "remote", "default", "work", "--for", "directory")
-	check(true, "work", "remote", "default", "--for", "directory")
+	check(true, "work", "connect", "work")
+	if _, err := os.Stat(filepath.Join(dir, ".beads")); !os.IsNotExist(err) {
+		t.Fatal("named connect created workspace")
+	}
+	check(false, "unknown remote", "connect", "missing")
+	check(false, "only to a URL", "connect", "personal", "--allow-plaintext")
+	check(false, "disconnect", "connect", base, "--force")
+	check(true, "directory", "context", "--json")
+	check(true, "personal", "-R", "personal", "context")
+	check(true, "personal", "remote", "default")
+	check(true, "work", "connect")
 	check(true, "(directory default)", "remote", "list")
 	check(true, "(user default)", "remote", "show", "personal")
-	check(false, "choose user or directory", "remote", "default", "--for", "repo")
+	check(false, "unknown flag", "remote", "default", "--for", "directory")
+	check(false, "unknown flag", "remote", "add", "obsolete", base, "--default", "user")
 	parent := dir
 	dir = filepath.Join(parent, "nested")
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
+	check(true, parent, "connect")
+	check(true, `"inherited": true`, "connect", "--json")
+	check(true, "(directory default)", "remote", "list")
+	check(true, "(directory default)", "remote", "show", "work")
+	check(false, "inherited", "disconnect")
+	check(false, parent, "connect", "--clear")
+	check(true, "personal", "connect", "personal")
+	check(true, "home", "bdp", "get", "a")
+	check(true, "Disconnected personal", "disconnect")
 	check(true, "work: configured", "remote", "whoami")
 	check(true, "office", "bdp", "get", "a")
 	env = append(env, "BD_REMOTE=personal")
@@ -106,10 +125,21 @@ func TestNamedRemoteAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(true, "home", "bdp", "get", "b")
+	check(true, "not connected", "connect")
+	dir = filepath.Join(parent, "inner")
+	if err := os.MkdirAll(filepath.Join(dir, ".beads"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	check(true, "not connected", "connect")
+	check(true, "nothing to clear", "disconnect")
 	dir = parent
-	check(true, "No default remote", "remote", "default", "--clear", "--for", "directory")
+	check(true, "Disconnected work", "disconnect")
+	check(true, "user default", "context")
+	check(true, "work", "connect", "work")
+	check(true, "Disconnected work", "connect", "--clear")
 	check(true, "home", "bdp", "get", "b")
-	check(true, "temp", "remote", "add", "temp", base, "--default", "directory")
+	check(true, "temp", "remote", "add", "temp", base)
+	check(true, "temp", "connect", "temp")
 	check(false, "is a default", "remote", "remove", "temp")
 	check(true, "cleared", "remote", "remove", "temp", "--force")
 	check(true, "personal", "remote", "default")
@@ -137,7 +167,7 @@ func TestNamedRemoteAccounts(t *testing.T) {
 	}
 	check(true, "office", "-R", "work", "bdp", "get", "a")
 	check(false, "ambiguous", "remote", "add", "invalid", base+"%2Fother")
-	check(true, "placement", "remote", "default", "--for", "directory", "--json")
+	check(true, "personal", "remote", "default", "--json")
 	check(true, "signed out", "remote", "logout", "work")
 	check(false, "no login for account", "-R", "work", "bdp", "get", "a")
 	check(true, "home", "-R", "personal", "bdp", "get", "b")
@@ -154,7 +184,8 @@ func TestNamedRemoteAccounts(t *testing.T) {
 		fmt.Fprint(w, `{"api_version":"v0","wire_revision":2,"project_id":"classic-project"}`)
 	}))
 	defer classic.Close()
-	check(true, "classic", "remote", "add", "classic", classic.URL, "--protocol", "v0", "--default", "user")
+	check(true, "classic", "remote", "add", "classic", classic.URL, "--protocol", "v0")
+	check(true, "classic", "remote", "default", "classic")
 	check(true, "configured", "remote", "login", "--token-env", "BD_TOKEN_HOME")
 	check(false, "login check failed", "remote", "login", "classic", "--token-env", "BD_TOKEN_BAD")
 	check(true, "v0-private-read", "-R", "classic", "show", "bd-123", "--json")
@@ -162,6 +193,20 @@ func TestNamedRemoteAccounts(t *testing.T) {
 	check(true, "signedOut", "remote", "whoami", "--json")
 	check(false, "no login for account", "-R", "classic", "show", "bd-123", "--json")
 	check(true, "classic", "remote", "remove", "classic", "--force")
+	check(true, "work", "connect", "work")
+	check(false, "no login for account", "bdp", "get", "a")
+	check(true, "personal", "connect", "personal")
+	check(true, "home", "bdp", "get", "a")
+	check(true, "No default remote", "remote", "default", "--clear")
+	check(true, "home", "bdp", "get", "a")
+	check(true, "Disconnected personal", "disconnect")
+	env = append(env, "BEADS_HTTP_TOKEN="+strings.TrimPrefix(classic.URL, "http://")+"=test-home-bearer")
+	check(true, "classic-project", "connect", classic.URL, "--protocol", "v0", "--expect-project-id", "classic-project")
+	check(false, "disconnect", "connect", "work")
+	check(true, "classic-project", "connect")
+	check(true, "Removed", "disconnect")
+	check(true, "work", "connect", "work")
+	check(true, "Disconnected work", "connect", "--clear")
 	if leaks.Load() != 0 {
 		t.Fatal("unexpected request outside mount")
 	}

@@ -538,7 +538,7 @@ func bearerSubjects(cmd *cobra.Command, args []string) ([]bearerReport, error) {
 	} else if len(args) == 0 {
 		var name string
 		if !hasLocalSelector(cmd) {
-			name, err = ambientRemote(r)
+			name, _, err = ambientRemote(r)
 			if err != nil {
 				return nil, err
 			}

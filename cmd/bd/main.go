@@ -1450,7 +1450,7 @@ var rootCmd = &cobra.Command{
 		if err := selectPersonalRemote(cmd); err != nil {
 			return err
 		}
-		if path := commandRegistryPath(cmd); strings.HasPrefix(path, "remote ") {
+		if path := commandRegistryPath(cmd); strings.HasPrefix(path, "remote ") || selectedRemoteContext != nil {
 			return nil
 		}
 		loadSelectionEnvironment()

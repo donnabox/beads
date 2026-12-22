@@ -180,28 +180,34 @@ See [HTTP setup, credentials and command limitations](engdocs/cli-compatibility.
 
 ### Personal remotes (unreleased)
 
-Names are case-sensitive. Register a service once, then select it with `-R NAME` or `BD_REMOTE`. A user
-default applies outside workspaces. Use `bd remote add NAME URL --default directory` to save a personal
-choice for the current directory without creating a workspace. A nested
-workspace or Git repository stops inheritance. An explicit directory
-choice wins over a workspace at the same path. `bd connect` still attaches
-an anonymous endpoint to a workspace.
+Register a service with a case-sensitive name, then select it with `-R NAME`
+or `BD_REMOTE`. Use `bd connect NAME` to select it for the current directory
+and its subdirectories. This uses the registration and its current login
+without creating a workspace. A nested workspace or Git repository stops
+inheritance. Run `bd connect` to see which directory owns an inherited
+connection. Disconnect it from that directory. The user fallback applies
+outside workspaces.
 
 ```sh
-bd remote add work https://example.org/issues --protocol v0 --default user
-bd remote login work
-bd -R work show bd-123
-
+bd remote add work https://example.org/issues --protocol v0
 bd remote add docs https://example.org/docs --protocol bdp
+bd remote login work
 bd remote login docs --token-env BD_TOKEN_DOCS
-bd -R docs bdp get guide
 
-# Select docs here and in subdirectories, then clear this choice.
-bd remote default docs --for directory
-bd remote default --clear --for directory
-bd remote whoami --all
-bd remote logout docs
+bd connect docs
+bd context
+bd list
+bd -R work show bd-123
+bd disconnect
+
+bd remote default work
+bd remote default
+bd remote default --clear
 ```
+
+`bd connect URL` still attaches a service directly to a workspace. Run
+`bd disconnect` (or `bd connect --clear`) before switching between a name
+and a URL. Disconnecting leaves the registration and login intact.
 
 Login prompts for a bearer token and saves it in the OS keyring. Use
 `--with-token` for standard input or `--token-env` to save only the name of

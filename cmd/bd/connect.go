@@ -35,12 +35,16 @@ var (
 )
 
 var connectCmd = &cobra.Command{
-	Use:     "connect [url]",
+	Use:     "connect [NAME|URL]",
 	GroupID: "setup",
-	Short:   "Attach this workspace to a remote bd serve over HTTP",
-	Long: `Attach this workspace to a remote bd serve over HTTP.
+	Short:   "Connect this directory to a named remote or a service URL",
+	Long: `Connect this directory to a named remote or a service URL.
 
-bd connect verifies the server first (a handshake: api_version, wire
+A name selects an existing registration and its login for this directory.
+No workspace is created. Use bd disconnect before switching between a
+named connection and a URL. With no argument, inspect the connection.
+
+For a URL, bd connect verifies the server first (a handshake: api_version, wire
 revision, and — when --expect-project-id is given — workspace identity) and
 writes nothing until that succeeds. On success it writes the per-user
 activation sidecar (.beads/http_target.json, never git-tracked) and sets this
@@ -63,7 +67,7 @@ or setting BEADS_HTTP_ALLOW_INSECURE=1 yourself. A later connect to a
 DIFFERENT url starts that grant over; it is never carried forward to a
 server it was not given for.
 
-With no url, bd connect changes nothing and reports what this workspace is
+With no argument and no named connection, bd connect changes nothing and reports what this workspace is
 connected to: the url, the protocol, and for bdp the BDP version and spec
 revision the service's discovery document names (or why it could not be
 fetched, or why bd cannot speak that version). A
@@ -85,6 +89,8 @@ protocol on the same url keeps the project pin. --bdp and --v0 are short for
 --protocol bdp and --protocol v0.
 
 Examples:
+  bd connect work                                          # use a registered service here
+  bd disconnect                                            # undo the directory connection
   bd connect http://127.0.0.1:8080                         # loopback, no TLS needed
   bd connect https://bd.example.com --expect-project-id p1 # pin workspace identity
   bd connect https://bd.example.com --ca-file ./ca.pem     # trust only this CA
@@ -140,10 +146,18 @@ Examples:
 			return handleWorkspaceGuardError(fmt.Errorf("%s: %w", beadsDir, err))
 		}
 
-		if connectClear {
-			if len(args) != 0 {
-				return HandleError("connect --clear takes no url argument")
-			}
+		clear := cmd.Name() == "disconnect" || connectClear
+		if clear && len(args) != 0 {
+			return HandleError("connect --clear takes no url argument or name")
+		}
+		handled, err := namedConnection(cmd, args, beadsDir, clear)
+		if err != nil {
+			return HandleErrorRespectJSON("%v", err)
+		}
+		if handled {
+			return nil
+		}
+		if clear {
 			// Read the sidecar's PreviousBackend BEFORE removing it: it is
 			// the backend metadata.json selected right before this
 			// workspace connected (bee-ghosttrack CHANGES_REQUESTED on
@@ -354,8 +368,14 @@ func init() {
 	connectCmd.Flags().StringVar(&connectProtocol, "protocol", "", "the wire to speak: v0 (the bd serve HTTP routes) or bdp (every operation as a BDP call); default: detected")
 	connectCmd.Flags().BoolVar(&connectBDP, "bdp", false, "same as --protocol bdp")
 	connectCmd.Flags().BoolVar(&connectV0, "v0", false, "same as --protocol v0")
-	connectCmd.Flags().BoolVar(&connectClear, "clear", false, "remove this workspace's http activation sidecar and restore its previous backend selection in metadata.json")
+	connectCmd.Flags().BoolVar(&connectClear, "clear", false, "disconnect this directory (same as bd disconnect)")
 	rootCmd.AddCommand(connectCmd)
+	rootCmd.AddCommand(&cobra.Command{
+		Use: "disconnect", GroupID: "setup", Short: "Disconnect this directory from a named remote or service URL",
+		Args: cobra.NoArgs, SilenceUsage: true, SilenceErrors: true,
+		Annotations: map[string]string{skipStoreAnnotation: "1"},
+		RunE:        connectCmd.RunE,
+	})
 }
 
 // connectProtocolChoice is the protocol --protocol, --bdp and --v0 name

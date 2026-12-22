@@ -38,17 +38,15 @@ func newRemoteCommand() *cobra.Command {
 		{"list", "List personal services", 0, 0},
 		{"show NAME", "Inspect a personal service", 1, 1},
 		{"remove NAME", "Forget a personal service", 1, 1},
-		{"default [NAME]", "Inspect, select or clear a user or directory default", 0, 1},
+		{"default [NAME]", "Inspect, select or clear the user fallback", 0, 1},
 	} {
 		c := &cobra.Command{Use: op.use, Short: op.short, Args: remoteArgs(op.min, op.max), SilenceUsage: true, SilenceErrors: true, RunE: runRemoteManagement}
 		switch c.Name() {
 		case "add":
 			c.Flags().String("protocol", "", "Force v0 or bdp instead of detecting on first use")
-			c.Flags().String("default", "", "Make this the default for user or directory")
 		case "remove":
 			c.Flags().Bool("force", false, "Clear all user and directory defaults naming this remote")
 		case "default":
-			c.Flags().String("for", "user", "Default to manage (user or directory)")
 			c.Flags().Bool("clear", false, "Clear the selected default")
 		}
 		root.AddCommand(c)
@@ -149,9 +147,9 @@ type remoteRemoval struct {
 	Directories []string `json:"directories"`
 }
 
-func reportDefault(r *config.PersonalRemotes, placement, name string) error {
+func reportDefault(r *config.PersonalRemotes, name string) error {
 	if jsonOutput {
-		out := map[string]string{"placement": placement}
+		out := map[string]string{}
 		if name != "" {
 			out["name"] = name
 		}
@@ -170,7 +168,10 @@ func reportNames(r *config.PersonalRemotes, names []string, list bool) error {
 		if err != nil {
 			return HandleErrorRespectJSON("%v", err)
 		}
-		directoryName = r.Directories[dir]
+		directoryName, _, err = directoryBinding(r, dir)
+		if err != nil {
+			return HandleErrorRespectJSON("%v", err)
+		}
 	}
 	rows := make([]remoteView, 0, len(names))
 	for _, name := range names {
@@ -231,24 +232,6 @@ func runRemoteManagement(cmd *cobra.Command, args []string) error {
 	}
 	var name string
 	removed := remoteRemoval{Directories: []string{}}
-	var placement, directory string
-	if cmd.Name() == "default" || cmd.Flags().Changed("default") {
-		flag := "for"
-		if cmd.Name() == "add" {
-			flag = "default"
-		}
-		placement, _ = cmd.Flags().GetString(flag)
-		switch placement {
-		case "directory":
-			directory, err = remoteDirectory()
-			if err != nil {
-				return HandleErrorRespectJSON("%v", err)
-			}
-		case "user":
-		default:
-			return HandleErrorRespectJSON("choose user or directory for the default")
-		}
-	}
 	if len(args) > 0 {
 		name = args[0]
 	}
@@ -304,32 +287,14 @@ func runRemoteManagement(cmd *cobra.Command, args []string) error {
 			return HandleErrorRespectJSON("choose either 'bd remote default NAME' to set the default or 'bd remote default --clear' to clear it")
 		}
 		if !clear && len(args) == 0 {
-			current := r.Default
-			if directory != "" {
-				current = r.Directories[directory]
-			}
-			return reportDefault(r, placement, current)
+			return reportDefault(r, r.Default)
 		}
 		if !clear {
 			if _, ok := r.Remotes[name]; !ok {
 				return HandleErrorRespectJSON("unknown remote %q, run bd remote list", name)
 			}
 		}
-	}
-	switch placement {
-	case "user":
 		r.Default = name
-	case "directory":
-		if _, err := os.Lstat(httpclient.TargetPath(filepath.Join(directory, ".beads"))); err == nil {
-			return HandleErrorRespectJSON("this directory has an unnamed connection, run 'bd connect --clear' first")
-		} else if !os.IsNotExist(err) {
-			return HandleErrorRespectJSON("%v", err)
-		}
-		if name == "" {
-			delete(r.Directories, directory)
-		} else {
-			r.Directories[directory] = name
-		}
 	}
 	if err := r.Save(); err != nil {
 		return HandleErrorRespectJSON("%v", err)
@@ -346,7 +311,7 @@ func runRemoteManagement(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 	if cmd.Name() == "default" {
-		return reportDefault(r, placement, name)
+		return reportDefault(r, name)
 	}
 	return reportNames(r, []string{name}, false)
 }
@@ -390,6 +355,7 @@ func resolveNamedRemote(r *config.PersonalRemotes, name string) (httpclient.Targ
 var remoteCleanup func()
 
 func clearRemoteSelection() {
+	selectedRemoteContext = nil
 	selectedLogin.Store(nil)
 	if remoteCleanup != nil {
 		remoteCleanup()
@@ -412,50 +378,179 @@ func remoteDirectory() (string, error) {
 	return filepath.EvalSymlinks(dir)
 }
 
+// directoryBinding is shared by routing, inspection and disconnect. A
+// nearer workspace or repository owns its own choices, even if unbound.
+func directoryBinding(r *config.PersonalRemotes, dir string) (name, owner string, err error) {
+	if len(r.Directories) == 0 {
+		return "", "", nil
+	}
+	for {
+		if name, ok := r.Directories[dir]; ok {
+			if !isRemoteName(name) {
+				return "", "", fmt.Errorf("invalid directory default at %s", dir)
+			}
+			return name, dir, nil
+		}
+		stop := false
+		for _, marker := range []string{".beads", ".git"} {
+			if _, err := os.Lstat(filepath.Join(dir, marker)); err == nil {
+				stop = true
+				break
+			} else if !os.IsNotExist(err) {
+				return "", "", err
+			}
+		}
+		parent := filepath.Dir(dir)
+		if stop || parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return "", "", nil
+}
+
+// A directory stores only the registration name. URL activation and
+// restoration remain owned by connect, including its workspace checks.
+func namedConnection(cmd *cobra.Command, args []string, beadsDir string, clear bool) (bool, error) {
+	dir, err := remoteDirectory()
+	if err != nil {
+		return true, err
+	}
+	r, err := config.LoadPersonalRemotes()
+	if err != nil {
+		return true, err
+	}
+	current, owner, err := directoryBinding(r, dir)
+	if err != nil {
+		return true, err
+	}
+	bound := owner == dir
+	if clear {
+		if owner != "" && !bound {
+			return true, fmt.Errorf("connection to %q is inherited from %q, run 'bd disconnect' in that directory", current, owner)
+		}
+		if !bound {
+			return false, nil
+		}
+		delete(r.Directories, dir)
+		if err := r.Save(); err != nil {
+			return true, err
+		}
+		if jsonOutput {
+			return true, outputJSON(map[string]any{"cleared": true, "name": current})
+		}
+		fmt.Printf("Disconnected %s from this directory.\n", current)
+		return true, nil
+	}
+	if len(args) == 0 {
+		if owner == "" {
+			return false, nil
+		}
+		if _, given, err := connectProtocolChoice(cmd); err != nil || given {
+			return true, fmt.Errorf("protocol flags require a URL")
+		}
+		entry, ok := r.Remotes[current]
+		if !ok {
+			return true, fmt.Errorf("unknown remote %q, run bd remote list", current)
+		}
+		if _, err := remoteEndpoint(entry); err != nil {
+			return true, err
+		}
+		if jsonOutput {
+			return true, outputJSON(map[string]any{"connected": true, "name": current, "directory": owner, "inherited": !bound, "url": entry.URL})
+		}
+		if !bound {
+			fmt.Printf("Inherited from %s\n", owner)
+		} else {
+			fmt.Printf("Connected in %s\n", owner)
+		}
+		return true, reportNames(r, []string{current}, false)
+	}
+	name := args[0]
+	if !isRemoteName(name) {
+		if bound {
+			return true, fmt.Errorf("this directory is connected to %q, run 'bd disconnect' before attaching a URL", current)
+		}
+		return false, nil
+	}
+	for _, flag := range []string{"force", "expect-project-id", "ca-file", "allow-plaintext", "protocol", "bdp", "v0"} {
+		if cmd.Flags().Changed(flag) {
+			return true, fmt.Errorf("--%s applies only to a URL, a named connection uses the registration", flag)
+		}
+	}
+	entry, ok := r.Remotes[name]
+	if !ok {
+		return true, fmt.Errorf("unknown remote %q, run bd remote list", name)
+	}
+	if _, err := remoteEndpoint(entry); err != nil {
+		return true, err
+	}
+	if _, err := os.Lstat(httpclient.TargetPath(beadsDir)); err == nil {
+		return true, fmt.Errorf("this workspace has a URL connection, run 'bd disconnect' before selecting a name")
+	} else if !os.IsNotExist(err) {
+		return true, err
+	}
+	r.Directories[dir] = name
+	if err := r.Save(); err != nil {
+		return true, err
+	}
+	return true, reportNames(r, []string{name}, false)
+}
+
+type remoteContext struct {
+	Name     string `json:"remote"`
+	Source   string `json:"selected_by"`
+	URI      string `json:"uri"`
+	Protocol string `json:"protocol,omitempty"`
+	Project  string `json:"project_id,omitempty"`
+	Backend  string `json:"backend"`
+}
+
+func (info remoteContext) print() error {
+	if jsonOutput {
+		return outputJSON(info)
+	}
+	fmt.Printf("Remote: %s\nSelected by: %s\nURL: %s\n", info.Name, info.Source, info.URI)
+	if info.Protocol != "" {
+		fmt.Printf("Protocol: %s\n", info.Protocol)
+	}
+	if info.Project != "" {
+		fmt.Printf("Project: %s\n", info.Project)
+	}
+	return nil
+}
+
+var selectedRemoteContext *remoteContext
+
 // ambientRemote returns an empty name for ordinary workspace discovery.
 // Never inherit a parent directory choice across a nested workspace or repository.
-func ambientRemote(r *config.PersonalRemotes) (string, error) {
+func ambientRemote(r *config.PersonalRemotes) (string, string, error) {
 	if name := config.PrivateGetenv("BD_REMOTE"); name != "" {
 		if _, ok := r.Remotes[name]; !ok {
-			return "", fmt.Errorf("BD_REMOTE selects unknown remote %q, run bd remote list or unset BD_REMOTE", name)
+			return "", "", fmt.Errorf("BD_REMOTE selects unknown remote %q, run bd remote list or unset BD_REMOTE", name)
 		}
-		return name, nil
+		return name, "BD_REMOTE", nil
 	}
 	if os.Getenv("BEADS_DIR") != "" || os.Getenv("BEADS_DB") != "" || os.Getenv("BD_DB") != "" {
-		return "", nil
+		return "", "", nil
 	}
 	if len(r.Directories) > 0 {
 		dir, err := remoteDirectory()
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
-		for {
-			if name, ok := r.Directories[dir]; ok {
-				if !isRemoteName(name) {
-					return "", fmt.Errorf("invalid directory default at %s", dir)
-				}
-				return name, nil
-			}
-			stop := false
-			for _, marker := range []string{".beads", ".git"} {
-				if _, err := os.Lstat(filepath.Join(dir, marker)); err == nil {
-					stop = true
-					break
-				} else if !os.IsNotExist(err) {
-					return "", err
-				}
-			}
-			parent := filepath.Dir(dir)
-			if stop || parent == dir {
-				break
-			}
-			dir = parent
+		name, owner, err := directoryBinding(r, dir)
+		if err != nil {
+			return "", "", err
+		}
+		if name != "" {
+			return name, "directory " + owner, nil
 		}
 	}
 	if beads.FindBeadsDir() != "" {
-		return "", nil
+		return "", "", nil
 	}
-	return r.Default, nil
+	return r.Default, "user default", nil
 }
 
 func selectPersonalRemote(cmd *cobra.Command) error {
@@ -478,14 +573,26 @@ func selectPersonalRemote(cmd *cobra.Command) error {
 		return HandleErrorRespectJSON("%v", err)
 	}
 	name, _ := flags.GetString("remote")
+	source := "--remote"
 	if !explicit {
-		name, err = ambientRemote(r)
+		name, source, err = ambientRemote(r)
 		if err != nil {
 			return HandleErrorRespectJSON("%v", err)
 		}
 		if name == "" {
 			return nil
 		}
+	}
+	if path == "context" {
+		entry, ok := r.Remotes[name]
+		if !ok {
+			return HandleErrorRespectJSON("unknown remote %q, run bd remote list", name)
+		}
+		if _, err := remoteEndpoint(entry); err != nil {
+			return HandleErrorRespectJSON("%v", err)
+		}
+		selectedRemoteContext = &remoteContext{Name: name, Source: source, URI: entry.URL, Protocol: entry.Protocol, Project: entry.Project, Backend: httpclient.Backend}
+		return nil
 	}
 	var restore []func()
 	var temp string
