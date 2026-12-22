@@ -209,6 +209,11 @@ bd remote default --clear
 `bd disconnect` (or `bd connect --clear`) before switching between a name
 and a URL. Disconnecting leaves the registration and login intact.
 
+For a BDP service that requires named Call arguments, use
+`bd -R docs bdp call sys/packages/stdlib/reflect --named-arguments --arguments '{}'`.
+This sends one object and never retries the Call. The default array
+encoding remains available without the flag.
+
 Registration works offline. Without `--protocol`, JSON omits the protocol
 until login or first verified use. The client pins the detected protocol,
 the Beads project ID and the BDP scope URI when the service supplies them.

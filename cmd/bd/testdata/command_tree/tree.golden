@@ -648,6 +648,7 @@ bd bdp call
     |
   flag --arg type=stringArray default="[]" usage="one argument as name=value, its value a string (repeatable; wins over an --arguments member of the same name)"
   flag --arguments type=string default="" usage="a JSON object whose members are the call's arguments"
+  flag --named-arguments type=bool default="false" usage="send arguments as a named JSON object in one attempt"
 
 bd bdp create
   use: "create --type <type> [--properties <json>] [--set-property K=V ...]"
@@ -1016,6 +1017,7 @@ bd call
     |
   flag --arg type=stringArray default="[]" usage="one argument as name=value, its value a string (repeatable; wins over an --arguments member of the same name)"
   flag --arguments type=string default="" usage="a JSON object whose members are the call's arguments"
+  flag --named-arguments type=bool default="false" usage="send arguments as a named JSON object in one attempt"
   flag --output-mode type=string default="" usage="text (shape-aware), json (pretty) or raw (compact); default: the bdp.output-mode setting, else text"
 
 bd children
