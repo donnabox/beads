@@ -3,12 +3,15 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -405,5 +408,135 @@ func testRegistryConflict(t *testing.T, removal *config.PersonalRemotes) {
 	}
 	if _, ok := fresh.Remotes["one"]; ok {
 		t.Fatal("removed registration resurrected")
+	}
+}
+
+func TestRemoteContract(t *testing.T) {
+	isolateBeadsDirForTest(t)
+	bin := buildBDUnderTest(t)
+	dir, home := t.TempDir(), t.TempDir()
+	var requests, reads atomic.Int32
+	var changed atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/native/":
+			scope := "urn:fixture:one"
+			if changed.Load() {
+				scope = "urn:fixture:two"
+			}
+			fmt.Fprintf(w, `{"version":"0.2.3","scope":%q}`, scope)
+		case "/native/sys/capabilities":
+			fmt.Fprint(w, `{"body":{"core":{"get":{}}}}`)
+		case "/native/a":
+			reads.Add(1)
+			fmt.Fprint(w, `{"id":{"id":"a"},"type":"issue","body":{"answer":"yes"}}`)
+		default:
+			project := "one"
+			if changed.Load() {
+				project = "two"
+			}
+			fmt.Fprintf(w, `{"api_version":"v0","wire_revision":2,"project_id":%q}`, project)
+		}
+	}))
+	defer srv.Close()
+	type object = map[string]any
+	run := func(success bool, args ...string) any {
+		t.Helper()
+		c := exec.CommandContext(t.Context(), bin, append(args, "--json")...)
+		c.Dir = dir
+		c.Env = append(os.Environ(), "HOME="+home, "XDG_CONFIG_HOME="+filepath.Join(home, ".config"), "BD_REMOTE=", "BEADS_DIR=", "BEADS_DB=", "BD_DB=", "BEADS_HTTP_TOKEN=", "BEADS_HTTP_TOKEN_COMMAND=", "BD_NO_UPDATE=1", "BD_TOKEN_FIXTURE=private-fixture")
+		out, err := c.Output()
+		var v any
+		if strings.Contains(string(out), "private-fixture") {
+			t.Fatal("private input in output")
+		}
+		if (err == nil) != success || json.Unmarshal(out, &v) != nil {
+			t.Fatalf("%q: err=%v output=%s", args, err, out)
+		}
+		return v
+	}
+	failure := func(code string, args ...string) object {
+		t.Helper()
+		v := run(false, args...).(object)["error"].(object)
+		if v["code"] != code || v["message"] == "" || v["message"] == nil {
+			t.Fatalf("%q: %#v", args, v)
+		}
+		return v
+	}
+	row := run(true, "remote", "add", "work", srv.URL).(object)
+	if _, ok := row["protocol"]; ok || row["projectId"] != nil {
+		t.Fatalf("premature pin: %v", row)
+	}
+	run(true, "remote", "add", "docs", srv.URL+"/native", "--protocol", "bdp")
+	failure("duplicate", "remote", "add", "work", srv.URL)
+	failure("missing", "remote", "whoami", "work", "absent")
+	failure("invalid", "remote", "login", "work", "--with-token", "--token-env", "BD_TOKEN_FIXTURE")
+	run(true, "remote", "default", "work")
+	run(true, "connect", "work")
+	refusal := failure("referenced", "remote", "remove", "work")
+	owner, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refusal["userDefault"] != true || !reflect.DeepEqual(refusal["directories"], []any{owner}) {
+		t.Fatalf("references: %v", refusal)
+	}
+	run(true, "disconnect")
+	run(true, "remote", "default", "--clear")
+	providers := run(true, "remote", "providers", "work").([]any)
+	if len(providers) != 1 || providers[0].(object)["eligible"] != true || !strings.Contains(providers[0].(object)["reason"].(string), "local") || requests.Load() != 0 {
+		t.Fatalf("expected offline policy check, got %v and %d requests", providers, requests.Load())
+	}
+	login := func(success bool) object {
+		return run(success, "remote", "login", "work", "--token-env", "BD_TOKEN_FIXTURE").([]any)[0].(object)
+	}
+	if login(true)["provider"] != "bearer" {
+		t.Fatal("missing provider")
+	}
+	row = run(true, "remote", "show", "work").(object)
+	if row["protocol"] != "v0" || row["projectId"] != "one" {
+		t.Fatalf("login pin: %v", row)
+	}
+	run(true, "-R", "docs", "bdp", "get", "a")
+	if run(true, "remote", "show", "docs").(object)["scope"] != "urn:fixture:one" {
+		t.Fatal("missing scope pin")
+	}
+	changed.Store(true)
+	if login(false)["error"].(object)["code"] != "conflict" {
+		t.Fatal("expected project conflict")
+	}
+	failure("conflict", "-R", "docs", "bdp", "get", "a")
+	if reads.Load() != 1 || run(true, "remote", "show", "work").(object)["projectId"] != "one" || run(true, "remote", "show", "docs").(object)["scope"] != "urn:fixture:one" {
+		t.Fatal("pin changed or read reached new identity")
+	}
+	results := run(false, "remote", "logout", "docs", "work", "docs").([]any)
+	if len(results) != 2 || results[0].(object)["name"] != "docs" || results[0].(object)["error"].(object)["code"] != "unavailable" || results[1].(object)["name"] != "work" || results[1].(object)["removed"] != true {
+		t.Fatalf("partial results: %v", results)
+	}
+}
+
+func TestRemoteCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	rows := []bearerReport{{Name: "one"}, {Name: "two"}, {Name: "three"}}
+	calls := 0
+	failed := applyBearerRows(ctx, rows, false, func(row *bearerReport) error {
+		calls++
+		if calls == 1 {
+			row.Provider = "bearer"
+			return nil
+		}
+		cancel()
+		return fmt.Errorf("interrupted read")
+	})
+	if !failed || calls != 2 || rows[0].Failure != nil || rows[0].Provider != "bearer" {
+		t.Fatalf("lost success or ran after cancellation: %d", calls)
+	}
+	for _, row := range rows[1:] {
+		if row.Failure == nil || row.Failure.Code != remoteCanceled || row.public("login", false)["provider"] != nil {
+			t.Fatalf("expected canceled login for %s", row.Name)
+		}
 	}
 }

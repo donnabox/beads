@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -18,6 +20,8 @@ import (
 	"github.com/steveyegge/beads/internal/httpclient/wire"
 )
 
+const remoteCanceled = "cancelled" //nolint:misspell // exact RemoteError wire code
+
 var personalName = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$")
 
 func init() {
@@ -31,6 +35,16 @@ func newRemoteCommand() *cobra.Command {
 	root := &cobra.Command{
 		Use: "remote", GroupID: "setup", Short: "Manage personal HTTP and BDP services", Annotations: map[string]string{skipStoreAnnotation: "1"},
 	}
+	// Cobra can stop parsing before a trailing --json on an invalid option.
+	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
+		if jsonOutput || slices.Contains(os.Args[1:], "--json") {
+			if writeErr := outputJSON(map[string]any{"error": remoteProblem("invalid", "invalid option, run %s --help", cmd.CommandPath())}); writeErr != nil {
+				return writeErr
+			}
+			return SilentExit()
+		}
+		return HandleError("%v", err)
+	})
 	for _, op := range []struct {
 		use, short string
 		min, max   int
@@ -54,6 +68,44 @@ func newRemoteCommand() *cobra.Command {
 	}
 	addRemoteAuthCommands(root)
 	return root
+}
+
+// remoteFailure is shared by preflight failures and individual batch results.
+type remoteFailure struct {
+	Code        string    `json:"code"`
+	Message     string    `json:"message"`
+	UserDefault *bool     `json:"userDefault,omitempty"`
+	Directories *[]string `json:"directories,omitempty"`
+}
+
+func (e *remoteFailure) Error() string { return e.Message }
+
+func remoteProblem(code, format string, args ...any) *remoteFailure {
+	return &remoteFailure{Code: code, Message: fmt.Sprintf(format, args...)}
+}
+
+func classifyRemote(err error) *remoteFailure {
+	var failure *remoteFailure
+	switch {
+	case errors.As(err, &failure):
+		return failure
+	case errors.Is(err, context.Canceled):
+		return remoteProblem(remoteCanceled, "operation canceled")
+	case errors.Is(err, config.ErrRemoteConflict), errors.Is(err, wire.ErrProjectMismatch):
+		return remoteProblem("conflict", "%v", err)
+	default:
+		return remoteProblem("unavailable", "%v", err)
+	}
+}
+
+func remoteExit(err error) error {
+	if !jsonOutput {
+		return HandleError("%v", err)
+	}
+	if writeErr := outputJSON(map[string]any{"error": classifyRemote(err)}); writeErr != nil {
+		return writeErr
+	}
+	return SilentExit()
 }
 
 // Explain the missing operand in terms of the task, before loading config
@@ -87,32 +139,28 @@ func remoteArgs(minimum, maximum int) cobra.PositionalArgs {
 		}
 		message := fmt.Sprintf("%s %s.", cmd.CommandPath(), problem)
 		recovery := fmt.Sprintf("Usage: %s %s\n%s", cmd.Parent().CommandPath(), cmd.Use, hint)
-		if jsonOutput {
-			jsonStdoutError(message, recovery)
-			return &exitError{Code: 1}
-		}
-		return HandleError("%s\n%s", message, recovery)
+		return remoteExit(remoteProblem("invalid", "%s\n%s", message, recovery))
 	}
 }
 
 func remoteEndpoint(r config.NamedRemote) (httpclient.Target, error) {
 	u, err := url.Parse(r.URL)
 	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(r.URL, "#") || (u.Scheme != "https" && u.Scheme != "http") {
-		return httpclient.Target{}, fmt.Errorf("expected an HTTP(S) service URL without user information, query or fragment")
+		return httpclient.Target{}, remoteProblem("invalid", "expected an HTTP(S) service URL without user information, query or fragment")
 	}
 	if _, err := httpclient.LoginScope(u); err != nil {
-		return httpclient.Target{}, err
+		return httpclient.Target{}, remoteProblem("invalid", "%v", err)
 	}
 	if requiresPlaintextConsent(u) && !r.Plaintext {
-		return httpclient.Target{}, fmt.Errorf("use HTTPS outside loopback or explicitly connect with --allow-plaintext")
+		return httpclient.Target{}, remoteProblem("untrusted", "use HTTPS outside loopback or explicitly connect with --allow-plaintext")
 	}
 	if r.Protocol != "" {
 		if _, err := wire.ParseProtocol(r.Protocol); err != nil {
-			return httpclient.Target{}, err
+			return httpclient.Target{}, remoteProblem("invalid", "%v", err)
 		}
 	}
 	if r.CAFile != "" && !filepath.IsAbs(r.CAFile) {
-		return httpclient.Target{}, fmt.Errorf("expected an absolute CA file path")
+		return httpclient.Target{}, remoteProblem("invalid", "expected an absolute CA file path")
 	}
 	return httpclient.Target{BaseURL: u, Protocol: r.Protocol, ExpectProjectID: r.Project, V0NotOffered: r.Native, CAFile: r.CAFile, AllowInsecureCredential: r.Plaintext}, nil
 }
@@ -123,10 +171,10 @@ func isRemoteName(name string) bool {
 
 func checkNewRemote(r *config.PersonalRemotes, name string) error {
 	if !isRemoteName(name) {
-		return fmt.Errorf("invalid or reserved remote name %q (use letters, digits, '-' or '_', starting with a letter or digit)", name)
+		return remoteProblem("invalid", "invalid or reserved remote name %q (use letters, digits, '-' or '_', starting with a letter or digit)", name)
 	}
 	if _, exists := r.Remotes[name]; exists {
-		return fmt.Errorf("remote %q already exists, inspect it with bd remote show %s", name, name)
+		return remoteProblem("duplicate", "remote %q already exists, inspect it with bd remote show %s", name, name)
 	}
 	return nil
 }
@@ -135,6 +183,7 @@ func checkNewRemote(r *config.PersonalRemotes, name string) error {
 type remoteView struct {
 	Name             string `json:"name"`
 	URI              string `json:"uri"`
+	Scope            string `json:"scope,omitempty"`
 	Protocol         string `json:"protocol,omitempty"`
 	Project          string `json:"projectId,omitempty"`
 	Provider         string `json:"provider,omitempty"`
@@ -167,27 +216,32 @@ func reportNames(r *config.PersonalRemotes, names []string, list bool) error {
 	if len(r.Directories) > 0 {
 		dir, err := remoteDirectory()
 		if err != nil {
-			return HandleErrorRespectJSON("%v", err)
+			return remoteExit(err)
 		}
 		directoryName, _, err = directoryBinding(r, dir)
 		if err != nil {
-			return HandleErrorRespectJSON("%v", err)
+			return remoteExit(err)
 		}
 	}
 	rows := make([]remoteView, 0, len(names))
 	for _, name := range names {
 		entry, ok := r.Remotes[name]
 		if !ok {
-			return HandleErrorRespectJSON("unknown remote %q, run bd remote list", name)
+			return remoteExit(remoteProblem("missing", "unknown remote %q, run bd remote list", name))
 		}
 		if _, err := validateNamedEndpoint(entry); err != nil {
-			return HandleErrorRespectJSON("remote %q: %v", name, err)
+			return remoteExit(fmt.Errorf("remote %q: %w", name, err))
 		}
 		provider := ""
 		if entry.Account != "" {
 			provider = "bearer"
 		}
-		rows = append(rows, remoteView{Name: name, URI: entry.URL, Protocol: entry.Protocol, Project: entry.Project, Provider: provider, Default: name == r.Default, DirectoryDefault: name == directoryName})
+		// An explicit protocol flag constrains verification. Only report
+		// evidence from a successful handshake in the public record.
+		if !entry.Verified {
+			entry.Protocol = ""
+		}
+		rows = append(rows, remoteView{Name: name, URI: entry.URL, Scope: entry.Scope, Protocol: entry.Protocol, Project: entry.Project, Provider: provider, Default: name == r.Default, DirectoryDefault: name == directoryName})
 	}
 	if jsonOutput {
 		if list {
@@ -229,7 +283,7 @@ func reportNames(r *config.PersonalRemotes, names []string, list bool) error {
 func runRemoteManagement(cmd *cobra.Command, args []string) error {
 	r, err := config.LoadPersonalRemotes()
 	if err != nil {
-		return HandleErrorRespectJSON("%v", err)
+		return remoteExit(err)
 	}
 	var name string
 	removed := remoteRemoval{Directories: []string{}}
@@ -248,20 +302,20 @@ func runRemoteManagement(cmd *cobra.Command, args []string) error {
 		return reportNames(r, args, false)
 	case "add":
 		if err := checkNewRemote(r, name); err != nil {
-			return HandleErrorRespectJSON("%v", err)
+			return remoteExit(err)
 		}
 		protocol, _ := cmd.Flags().GetString("protocol")
 		entry := config.NamedRemote{URL: args[1], Protocol: protocol, Registration: rand.Text()}
 		kind, err := validateNamedEndpoint(entry)
 		if err != nil {
-			return HandleErrorRespectJSON("%v", err)
+			return remoteExit(err)
 		}
 		entry.Protocol = kind
 		r.Remotes[name] = entry
 
 	case "remove":
 		if _, ok := r.Remotes[name]; !ok {
-			return HandleErrorRespectJSON("unknown remote %q, run bd remote list", name)
+			return remoteExit(remoteProblem("missing", "unknown remote %q, run bd remote list", name))
 		}
 		// Removing a registration never mutates shared credentials.
 		removed.Name, removed.UserDefault = name, r.Default == name
@@ -273,7 +327,9 @@ func runRemoteManagement(cmd *cobra.Command, args []string) error {
 		slices.Sort(removed.Directories)
 		force, _ := cmd.Flags().GetBool("force")
 		if !force && (removed.UserDefault || len(removed.Directories) > 0) {
-			return HandleErrorRespectJSON("remote %q is a default (user=%t, directories=%q). Run 'bd remote remove %s --force' to clear these references.", name, removed.UserDefault, removed.Directories, name)
+			failure := remoteProblem("referenced", "remote %q is a default (user=%t, directories=%q). Run 'bd remote remove %s --force' to clear these references.", name, removed.UserDefault, removed.Directories, name)
+			failure.UserDefault, failure.Directories = &removed.UserDefault, &removed.Directories
+			return remoteExit(failure)
 		}
 		if removed.UserDefault {
 			r.Default = ""
@@ -285,20 +341,20 @@ func runRemoteManagement(cmd *cobra.Command, args []string) error {
 	case "default":
 		clear, _ := cmd.Flags().GetBool("clear")
 		if clear && len(args) > 0 {
-			return HandleErrorRespectJSON("choose either 'bd remote default NAME' to set the default or 'bd remote default --clear' to clear it")
+			return remoteExit(remoteProblem("invalid", "choose either 'bd remote default NAME' to set the default or 'bd remote default --clear' to clear it"))
 		}
 		if !clear && len(args) == 0 {
 			return reportDefault(r, r.Default)
 		}
 		if !clear {
 			if _, ok := r.Remotes[name]; !ok {
-				return HandleErrorRespectJSON("unknown remote %q, run bd remote list", name)
+				return remoteExit(remoteProblem("missing", "unknown remote %q, run bd remote list", name))
 			}
 		}
 		r.Default = name
 	}
 	if err := r.Save(); err != nil {
-		return HandleErrorRespectJSON("%v", err)
+		return remoteExit(err)
 	}
 	if cmd.Name() == "remove" {
 		if jsonOutput {
@@ -317,35 +373,58 @@ func runRemoteManagement(cmd *cobra.Command, args []string) error {
 	return reportNames(r, []string{name}, false)
 }
 
+// Record independent identity evidence only after a successful handshake.
+// A previously confirmed scope must remain visible on every later use.
+func (probe *remoteProbe) pin(entry *config.NamedRemote) error {
+	scope := probe.handshake.BDPScope
+	if entry.Scope != "" && entry.Scope != scope {
+		return remoteProblem("conflict", "BDP scope changed or is no longer advertised, check the registered destination")
+	}
+	if scope != "" {
+		u, err := url.Parse(scope)
+		if err != nil || !u.IsAbs() || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			return remoteProblem("untrusted", "invalid BDP scope identity")
+		}
+	}
+	entry.Scope = scope
+	entry.Project = probe.target.ExpectProjectID
+	entry.Protocol = string(probe.report.protocol)
+	entry.Native = probe.target.V0NotOffered
+	entry.Verified = true
+	return nil
+}
+
 func resolveNamedRemote(r *config.PersonalRemotes, name string) (httpclient.Target, error) {
 	entry, ok := r.Remotes[name]
 	if !ok {
-		return httpclient.Target{}, HandleErrorRespectJSON("unknown remote %q, run bd remote list", name)
+		return httpclient.Target{}, remoteExit(remoteProblem("missing", "unknown remote %q, run bd remote list", name))
 	}
 	t, err := remoteEndpoint(entry)
 	if err != nil {
-		return t, HandleErrorRespectJSON("%v", err)
+		return t, remoteExit(err)
 	}
 	scope, err := httpclient.LoginScope(t.BaseURL)
 	if err != nil {
 		return t, err
 	}
 	selectedLogin.Store(&loginSelection{scope: scope, account: entry.Account})
-	if entry.Verified {
+	if entry.Verified && entry.Protocol != "bdp" {
 		return t, nil
 	}
 	probe := remoteProbe{target: t}
 	if err := probe.verify(entry.Protocol, entry.Protocol != "", ""); err != nil {
-		return t, HandleErrorRespectJSON("%v", err)
+		return t, remoteExit(err)
 	}
 	t = probe.target
-	entry.Protocol = string(probe.report.protocol)
-	entry.Native = t.V0NotOffered
-	entry.Project = t.ExpectProjectID
-	entry.Verified = true
+	if err := probe.pin(&entry); err != nil {
+		return t, remoteExit(err)
+	}
+	if entry == r.Remotes[name] {
+		return t, nil
+	}
 	r.Remotes[name] = entry
 	if err := r.Save(); err != nil {
-		return t, HandleErrorRespectJSON("%v", err)
+		return t, remoteExit(err)
 	}
 	return t, nil
 }

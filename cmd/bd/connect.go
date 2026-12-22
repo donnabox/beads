@@ -650,7 +650,7 @@ func (result *remoteProbe) verify(protocolChoice string, protocolGiven bool, pin
 		target.Protocol = string(protocol)
 	}
 
-	ctx := context.Background()
+	ctx := getRootContext()
 	var (
 		hs     httpclient.HandshakeResult
 		report = connectProtocolReport{protocol: protocol}
@@ -662,7 +662,7 @@ func (result *remoteProbe) verify(protocolChoice string, protocolGiven bool, pin
 		target.Protocol = string(wire.ProtocolBDP)
 		hs, err = httpclient.BDPHandshake(ctx, target, dialOpts)
 		if err != nil {
-			return fmt.Errorf("connecting to %s: %v", redactedURL, err)
+			return fmt.Errorf("connecting to %s: %w", redactedURL, err)
 		}
 		report.bdpVersion, report.bdpRevision, report.v0NotOffered = hs.BDPVersion, hs.BDPRevision, hs.V0NotOffered
 		if hs.Context == nil {
@@ -686,7 +686,7 @@ func (result *remoteProbe) verify(protocolChoice string, protocolGiven bool, pin
 				return err
 			}
 		} else if err != nil {
-			return fmt.Errorf("connecting to %s: %v%s", redactedURL, err, bdpServiceHint(ctx, target, dialOpts, err))
+			return fmt.Errorf("connecting to %s: %w%s", redactedURL, err, bdpServiceHint(ctx, target, dialOpts, err))
 		}
 	}
 	snapshot := hs.Context
