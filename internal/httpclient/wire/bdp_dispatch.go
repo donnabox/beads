@@ -176,6 +176,8 @@ func (c *Client) bdpRoundTrip(ctx context.Context, cr Request, u *url.URL, body 
 // (core.lumen#ServiceDescriptor, `GET /` on the service base) this client
 // reads.
 type ServiceDescriptor struct {
+	// Scope is the logical identity when the base URL fronts a single scope.
+	Scope string `json:"scope,omitempty"`
 	// Version is the BDP protocol version the service speaks, a full SemVer
 	// that may carry a pre-release or build suffix (gastownhall/bdp#721).
 	Version string `json:"version"`

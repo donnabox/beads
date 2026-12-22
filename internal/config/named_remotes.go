@@ -12,10 +12,14 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// ErrRemoteConflict means another command has locked or changed the registry.
+var ErrRemoteConflict = errors.New("remote settings changed, retry")
+
 // NamedRemote is a personal endpoint. Never read these settings from the
 // merged project config: a checkout must not redefine a user's destination.
 type NamedRemote struct {
 	// Distinguish a removed and re-created name even at the same URL.
+	Scope        string `yaml:"scope,omitempty" json:"scope,omitempty"`
 	Registration string `yaml:"registration,omitempty" json:"-"`
 	Account      string `yaml:"account,omitempty" json:"account,omitempty"`
 	Verified     bool   `yaml:"verified,omitempty" json:"verified"`
@@ -92,7 +96,7 @@ func (r *PersonalRemotes) WithRegistryLock(fn func(save func() error) error) err
 	}
 	defer lock.Close()
 	if err := lockfile.FlockExclusiveNonBlocking(lock); err != nil {
-		return fmt.Errorf("cannot lock remote settings, retry after other remote commands finish: %w", err)
+		return fmt.Errorf("cannot lock remote settings, retry after other remote commands finish: %w", ErrRemoteConflict)
 	}
 	defer func() { _ = lockfile.FlockUnlock(lock) }()
 	if err := r.checkSnapshot(); err != nil {
@@ -108,7 +112,7 @@ func (r *PersonalRemotes) checkSnapshot() error {
 		return err
 	}
 	if !bytes.Equal(current, r.original) {
-		return fmt.Errorf("%s changed during remote selection, retry", r.path)
+		return fmt.Errorf("%s changed during remote selection: %w", r.path, ErrRemoteConflict)
 	}
 	return nil
 }

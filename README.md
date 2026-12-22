@@ -209,6 +209,19 @@ bd remote default --clear
 `bd disconnect` (or `bd connect --clear`) before switching between a name
 and a URL. Disconnecting leaves the registration and login intact.
 
+Registration works offline. Without `--protocol`, JSON omits the protocol
+until login or first verified use. The client pins the detected protocol,
+the Beads project ID and the BDP scope URI when the service supplies them.
+A changed pin blocks use. Check the destination before removing and
+registering it again. `bd remote providers NAME` checks local bearer
+eligibility offline. It makes no claim about live service support.
+
+With `--json`, a failed preflight returns an `error` object with a code and
+message. A referenced removal includes `userDefault` and `directories`.
+After preflight, login, logout and whoami return results in selection
+order. Cancellation preserves completed results and marks unprocessed
+rows `cancelled`. Any failed row gives a nonzero exit status.
+
 Login prompts for a bearer token and saves it in the OS keyring. Use
 `--with-token` for standard input or `--token-env` to save only the name of
 a caller-provided variable. A newly registered name starts anonymous, even

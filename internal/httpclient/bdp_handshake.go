@@ -15,6 +15,7 @@ import (
 // does not has no Context.
 type HandshakeResult struct {
 	Context      *apigen.ContextResponse
+	BDPScope     string
 	BDPVersion   string
 	BDPRevision  string
 	V0NotOffered bool
@@ -36,6 +37,7 @@ func BDPHandshake(ctx context.Context, target Target, opts DialOptions) (Handsha
 	if err != nil {
 		return r, fmt.Errorf("BDP discovery: %w", err)
 	}
+	r.BDPScope = sd.Scope
 	r.BDPVersion, r.BDPRevision = sd.Version, sd.Revision
 	if err := CheckBDPVersion(sd.Version); err != nil {
 		return r, err
