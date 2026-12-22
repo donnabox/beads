@@ -218,7 +218,9 @@ Use `bd show //work/bd-42 //docs/notes/a@r2` to read named destinations
 in order. Relative IDs use the selected service. A qualified write such
 as `bd update //work/bd-42 --title "New title"` must have one destination.
 Use `bd bdp get //docs/notes/a@r2` for a specific revision. A missing
-revision fails without retrying current. In reflected `ref<T>` arguments
+revision fails without retrying current. Qualified reads reject replies
+with a different ID or requested revision before printing any results.
+In reflected `ref<T>` arguments
 the same notation supplies the public endpoint URI, ID and revision.
 The operation stays on its selected service. Plain strings stay literal.
 

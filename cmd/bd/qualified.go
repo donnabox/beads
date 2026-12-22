@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
+	"unicode"
 
 	"github.com/spf13/cobra"
 	"github.com/steveyegge/beads/internal/config"
@@ -21,6 +23,21 @@ func splitQualified(s string) (name, local string, err error) {
 	name, local, ok := strings.Cut(s[2:], "/")
 	if !ok || !isRemoteName(name) || local == "" || strings.HasPrefix(local, "/") {
 		return "", "", fmt.Errorf("expected //NAME/ID or //NAME/ID@REV")
+	}
+	id, rev, pinned := strings.Cut(local, "@")
+	if pinned && (rev == "" || strings.ContainsAny(rev, "@/")) {
+		return "", "", fmt.Errorf("invalid qualified revision")
+	}
+	parts := strings.Split(id, "/")
+	if pinned {
+		parts = append(parts, rev)
+	}
+	for _, part := range parts {
+		decoded, err := url.PathUnescape(part)
+		if err != nil || decoded == "" || decoded == "." || decoded == ".." ||
+			strings.ContainsAny(decoded, `/@\`) || strings.IndexFunc(decoded, unicode.IsControl) >= 0 {
+			return "", "", fmt.Errorf("invalid qualified path segment")
+		}
 	}
 	return name, local, nil
 }
@@ -72,6 +89,7 @@ type qualifiedRead struct {
 }
 
 var qualifiedReads []qualifiedRead
+var qualifiedGet bool
 
 // Inspect the entire operand list before resolving a service or permitting
 // a mutation. Only relative operands consult ambient selection.
@@ -155,6 +173,7 @@ func planQualified(cmd *cobra.Command, args []string, r *config.PersonalRemotes,
 		}
 		qualifiedReads = reads
 	} else {
+		qualifiedGet = path == "bdp get"
 		copy(args, stripped)
 	}
 	return first, nil
@@ -224,7 +243,7 @@ func readQualified(t httpclient.Target, ref wire.Ref) (json.RawMessage, error) {
 		if res.Representation == nil {
 			return nil, fmt.Errorf("no resource at %s (HTTP %d)", ref, res.Status)
 		}
-		return res.Representation, nil
+		return checkedRemoteReply(res.Representation, ref, true)
 	}
 	path, err := wire.IssuePath(ref.ID)
 	if err != nil {
@@ -235,5 +254,29 @@ func readQualified(t httpclient.Target, ref wire.Ref) (json.RawMessage, error) {
 	}
 	var out json.RawMessage
 	err = conn.Do(ctx, wire.Request{Op: wire.OpGetIssue, Method: http.MethodGet, Path: path, IssueID: ref.ID}, &out)
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+	return checkedRemoteReply(out, ref, false)
+}
+
+// A successful status alone cannot establish which resource was returned.
+// Never emit mismatched payloads or retry a pinned request at current.
+func checkedRemoteReply(raw json.RawMessage, want wire.Ref, envelope bool) (json.RawMessage, error) {
+	var got wire.Ref
+	if envelope {
+		var rep struct{ ID wire.Ref }
+		if json.Unmarshal(raw, &rep) == nil {
+			got = rep.ID
+		}
+	} else {
+		var issue struct{ ID string }
+		if json.Unmarshal(raw, &issue) == nil {
+			got.ID = issue.ID
+		}
+	}
+	if got.ID == "" || got.ID != want.ID || (want.Pinned() && got.Rev != want.Rev) {
+		return nil, fmt.Errorf("remote response does not match the requested ID and revision")
+	}
+	return raw, nil
 }
