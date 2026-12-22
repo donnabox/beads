@@ -6946,9 +6946,11 @@ bd remote login
   runnable: true
   annotations: {bd:skip_store="1"}
   flag --all type=bool default="false" usage="Select all registered remotes instead of the current destination"
+  flag --browser type=bool default="false" annotations={cobra_annotation_mutually_exclusive=["browser device with-token token-env"]} usage="Request browser authorization (unsupported by bearer)"
+  flag --device type=bool default="false" annotations={cobra_annotation_mutually_exclusive=["browser device with-token token-env"]} usage="Request device authorization (unsupported by bearer)"
   flag --provider type=string default="bearer" usage="Authentication provider (see bd remote providers)"
-  flag --token-env type=string default="" annotations={cobra_annotation_mutually_exclusive=["with-token token-env"]} usage="Read a BD_TOKEN_ variable on every request"
-  flag --with-token type=bool default="false" annotations={cobra_annotation_mutually_exclusive=["with-token token-env"]} usage="Read a token from stdin and save in the OS keyring"
+  flag --token-env type=string default="" annotations={cobra_annotation_mutually_exclusive=["browser device with-token token-env"]} usage="Read a BD_TOKEN_ variable on every request"
+  flag --with-token type=bool default="false" annotations={cobra_annotation_mutually_exclusive=["browser device with-token token-env"]} usage="Read a token from stdin and save in the OS keyring"
 
 bd remote logout
   use: "logout [NAME...]"
@@ -6957,6 +6959,7 @@ bd remote logout
   runnable: true
   annotations: {bd:skip_store="1"}
   flag --all type=bool default="false" usage="Select all registered remotes instead of the current destination"
+  flag --revoke type=bool default="false" usage="Request issuer revocation as well as local logout (unsupported by bearer)"
 
 bd remote providers
   use: "providers [NAME]"

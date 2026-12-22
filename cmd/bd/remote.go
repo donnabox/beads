@@ -17,7 +17,7 @@ import (
 	"github.com/steveyegge/beads/internal/httpclient/wire"
 )
 
-var personalName = regexp.MustCompile("^[a-z0-9][a-z0-9_-]{0,62}$")
+var personalName = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$")
 
 func init() {
 	rootCmd.PersistentFlags().StringP("remote", "R", "", "Use a named service for this command")
@@ -101,6 +101,9 @@ func remoteEndpoint(r config.NamedRemote) (httpclient.Target, error) {
 	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(r.URL, "#") || (u.Scheme != "https" && u.Scheme != "http") {
 		return httpclient.Target{}, fmt.Errorf("expected an HTTP(S) service URL without user information, query or fragment")
 	}
+	if _, err := loginScope(u); err != nil {
+		return httpclient.Target{}, err
+	}
 	if requiresPlaintextConsent(u) && !r.Plaintext {
 		return httpclient.Target{}, fmt.Errorf("use HTTPS outside loopback or explicitly connect with --allow-plaintext")
 	}
@@ -121,7 +124,7 @@ func isRemoteName(name string) bool {
 
 func checkNewRemote(r *config.PersonalRemotes, name string) error {
 	if !isRemoteName(name) {
-		return fmt.Errorf("invalid or reserved remote name %q (use lowercase letters, digits, '-' or '_', starting with a letter or digit)", name)
+		return fmt.Errorf("invalid or reserved remote name %q (use letters, digits, '-' or '_', starting with a letter or digit)", name)
 	}
 	if _, exists := r.Remotes[name]; exists {
 		return fmt.Errorf("remote %q already exists, inspect it with bd remote show %s", name, name)
@@ -129,11 +132,35 @@ func checkNewRemote(r *config.PersonalRemotes, name string) error {
 	return nil
 }
 
+// Keep the public projection separate from configuration and account handles.
 type remoteView struct {
-	Name string `json:"name"`
-	config.NamedRemote
-	Default          bool `json:"default"`
-	DirectoryDefault bool `json:"directory_default"`
+	Name             string `json:"name"`
+	URI              string `json:"uri"`
+	Protocol         string `json:"protocol,omitempty"`
+	Project          string `json:"projectId,omitempty"`
+	Provider         string `json:"provider,omitempty"`
+	Default          bool   `json:"userDefault"`
+	DirectoryDefault bool   `json:"directoryDefault"`
+}
+
+type remoteRemoval struct {
+	Name        string   `json:"name"`
+	UserDefault bool     `json:"userDefault"`
+	Directories []string `json:"directories"`
+}
+
+func reportDefault(r *config.PersonalRemotes, placement, name string) error {
+	if jsonOutput {
+		out := map[string]string{"placement": placement}
+		if name != "" {
+			out["name"] = name
+		}
+		return outputJSON(out)
+	}
+	if name == "" {
+		return reportNames(r, nil, false)
+	}
+	return reportNames(r, []string{name}, false)
 }
 
 func reportNames(r *config.PersonalRemotes, names []string, list bool) error {
@@ -154,7 +181,11 @@ func reportNames(r *config.PersonalRemotes, names []string, list bool) error {
 		if _, err := validateNamedEndpoint(entry); err != nil {
 			return HandleErrorRespectJSON("remote %q: %v", name, err)
 		}
-		rows = append(rows, remoteView{Name: name, NamedRemote: entry, Default: name == r.Default, DirectoryDefault: name == directoryName})
+		provider := ""
+		if entry.Account != "" {
+			provider = "bearer"
+		}
+		rows = append(rows, remoteView{Name: name, URI: entry.URL, Protocol: entry.Protocol, Project: entry.Project, Provider: provider, Default: name == r.Default, DirectoryDefault: name == directoryName})
 	}
 	if jsonOutput {
 		if list {
@@ -177,7 +208,13 @@ func reportNames(r *config.PersonalRemotes, names []string, list bool) error {
 		if row.DirectoryDefault {
 			marker += " (directory default)"
 		}
-		fmt.Printf("%s\t%s\t%s%s\n", row.Name, row.URL, protocol, marker)
+		fmt.Printf("%s\t%s\t%s%s\n", row.Name, row.URI, protocol, marker)
+		if !list && row.Provider != "" {
+			fmt.Printf("Provider: %s\n", row.Provider)
+		}
+		if !list && row.Project != "" {
+			fmt.Printf("Project: %s\n", row.Project)
+		}
 	}
 	if !list && len(rows) == 0 {
 		fmt.Println("No default remote")
@@ -193,7 +230,7 @@ func runRemoteManagement(cmd *cobra.Command, args []string) error {
 		return HandleErrorRespectJSON("%v", err)
 	}
 	var name string
-	clearedDefault := false
+	removed := remoteRemoval{Directories: []string{}}
 	var placement, directory string
 	if cmd.Name() == "default" || cmd.Flags().Changed("default") {
 		flag := "for"
@@ -242,36 +279,23 @@ func runRemoteManagement(cmd *cobra.Command, args []string) error {
 		if _, ok := r.Remotes[name]; !ok {
 			return HandleErrorRespectJSON("unknown remote %q, run bd remote list", name)
 		}
-		if entry := r.Remotes[name]; entry.Account != "" {
-			file, err := loginFile()
-			if err != nil {
-				return err
-			}
-			book, err := loadLoginBook(file)
-			if err != nil {
-				return err
-			}
-			for _, row := range book.Scopes {
-				if _, ok := row.Accounts[entry.Account]; ok {
-					return HandleErrorRespectJSON("remote %q has a saved login. Run 'bd remote logout %s' before removing it", name, name)
-				}
-			}
-		}
+		// Removing a registration never mutates shared credentials.
+		removed.Name, removed.UserDefault = name, r.Default == name
 		for path, n := range r.Directories {
 			if n == name {
-				delete(r.Directories, path)
-				clearedDefault = true
+				removed.Directories = append(removed.Directories, path)
 			}
 		}
-		if clearedDefault || r.Default == name {
-			force, _ := cmd.Flags().GetBool("force")
-			if !force {
-				return HandleErrorRespectJSON("remote %q is a default. To remove it and clear all its defaults, run 'bd remote remove %s --force'.", name, name)
-			}
-			if r.Default == name {
-				r.Default = ""
-			}
-			clearedDefault = true
+		slices.Sort(removed.Directories)
+		force, _ := cmd.Flags().GetBool("force")
+		if !force && (removed.UserDefault || len(removed.Directories) > 0) {
+			return HandleErrorRespectJSON("remote %q is a default (user=%t, directories=%q). Run 'bd remote remove %s --force' to clear these references.", name, removed.UserDefault, removed.Directories, name)
+		}
+		if removed.UserDefault {
+			r.Default = ""
+		}
+		for _, path := range removed.Directories {
+			delete(r.Directories, path)
 		}
 		delete(r.Remotes, name)
 	case "default":
@@ -284,10 +308,7 @@ func runRemoteManagement(cmd *cobra.Command, args []string) error {
 			if directory != "" {
 				current = r.Directories[directory]
 			}
-			if current == "" {
-				return reportNames(r, nil, false)
-			}
-			return reportNames(r, []string{current}, false)
+			return reportDefault(r, placement, current)
 		}
 		if !clear {
 			if _, ok := r.Remotes[name]; !ok {
@@ -299,6 +320,11 @@ func runRemoteManagement(cmd *cobra.Command, args []string) error {
 	case "user":
 		r.Default = name
 	case "directory":
+		if _, err := os.Lstat(httpclient.TargetPath(filepath.Join(directory, ".beads"))); err == nil {
+			return HandleErrorRespectJSON("this directory has an unnamed connection, run 'bd connect --clear' first")
+		} else if !os.IsNotExist(err) {
+			return HandleErrorRespectJSON("%v", err)
+		}
 		if name == "" {
 			delete(r.Directories, directory)
 		} else {
@@ -310,17 +336,17 @@ func runRemoteManagement(cmd *cobra.Command, args []string) error {
 	}
 	if cmd.Name() == "remove" {
 		if jsonOutput {
-			return outputJSON(map[string]any{"removed": name, "cleared_default": clearedDefault})
+			return outputJSON(removed)
 		}
-		if clearedDefault {
+		if removed.UserDefault || len(removed.Directories) > 0 {
 			fmt.Printf("Removed remote %s and cleared its defaults\n", name)
 		} else {
 			fmt.Println("Removed remote", name)
 		}
 		return nil
 	}
-	if name == "" {
-		return reportNames(r, nil, false)
+	if cmd.Name() == "default" {
+		return reportDefault(r, placement, name)
 	}
 	return reportNames(r, []string{name}, false)
 }

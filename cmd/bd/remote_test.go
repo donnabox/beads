@@ -66,7 +66,7 @@ func TestNamedRemoteAccounts(t *testing.T) {
 		c.Dir = dir
 		c.Env = append(os.Environ(), env...)
 		out, err := c.CombinedOutput()
-		if strings.Contains(string(out), "-bearer") {
+		if strings.Contains(string(out), "-bearer") || strings.Contains(string(out), `"account":`) || strings.Contains(string(out), `"source":`) {
 			t.Fatal("credential appeared in command output")
 		}
 		if (err == nil) != success || !strings.Contains(string(out), want) {
@@ -113,7 +113,31 @@ func TestNamedRemoteAccounts(t *testing.T) {
 	check(false, "is a default", "remote", "remove", "temp")
 	check(true, "cleared", "remote", "remove", "temp", "--force")
 	check(true, "personal", "remote", "default")
-	check(false, "logout work", "remote", "remove", "work")
+	check(true, "bearer", "remote", "show", "work", "--json")
+	check(true, "unknown", "remote", "whoami", "work", "--json")
+	check(true, "Work", "remote", "add", "Work", base, "--protocol", "bdp")
+	check(false, "unsupported", "remote", "login", "Work", "--browser")
+	check(false, "unsupported", "remote", "login", "Work", "--device")
+	check(false, "expected a token variable", "remote", "login", "Work", "--token-env=")
+	check(true, "configured", "remote", "login", "Work", "Work", "--token-env", "BD_TOKEN_HOME")
+	var before []byte
+	authPath := ""
+	if err := filepath.WalkDir(home, func(path string, d os.DirEntry, err error) error {
+		if err == nil && d.Name() == "auth.json" {
+			authPath = path
+			before, err = os.ReadFile(path)
+		}
+		return err
+	}); err != nil || len(before) == 0 {
+		t.Fatalf("reading isolated login records: %v", err)
+	}
+	check(true, "directories", "remote", "remove", "Work", "--json")
+	if after, err := os.ReadFile(authPath); err != nil || string(after) != string(before) {
+		t.Fatal("removal changed saved logins")
+	}
+	check(true, "office", "-R", "work", "bdp", "get", "a")
+	check(false, "ambiguous", "remote", "add", "invalid", base+"%2Fother")
+	check(true, "placement", "remote", "default", "--for", "directory", "--json")
 	check(true, "signed out", "remote", "logout", "work")
 	check(false, "no login for account", "-R", "work", "bdp", "get", "a")
 	check(true, "home", "-R", "personal", "bdp", "get", "b")
@@ -134,7 +158,8 @@ func TestNamedRemoteAccounts(t *testing.T) {
 	check(true, "configured", "remote", "login", "--token-env", "BD_TOKEN_HOME")
 	check(false, "login check failed", "remote", "login", "classic", "--token-env", "BD_TOKEN_BAD")
 	check(true, "v0-private-read", "-R", "classic", "show", "bd-123", "--json")
-	check(true, "signed out", "remote", "logout")
+	check(false, "unsupported", "remote", "logout", "--revoke", "--json")
+	check(true, "signedOut", "remote", "whoami", "--json")
 	check(false, "no login for account", "-R", "classic", "show", "bd-123", "--json")
 	check(true, "classic", "remote", "remove", "classic", "--force")
 	if leaks.Load() != 0 {
@@ -197,5 +222,20 @@ func TestNamedRemoteKeyring(t *testing.T) {
 	}
 	if _, err := after(); err == nil {
 		t.Fatal("logged out credential available")
+	}
+}
+
+func TestNamedRemoteScope(t *testing.T) {
+	scopes := map[string]bool{}
+	for _, path := range []string{"/team", "/Team", "/team/"} {
+		target, err := remoteEndpoint(config.NamedRemote{URL: "https://example.org" + path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		scope, err := loginScope(target.BaseURL)
+		if err != nil || scopes[scope] {
+			t.Fatalf("scope %q: %v", scope, err)
+		}
+		scopes[scope] = true
 	}
 }

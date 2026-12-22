@@ -180,7 +180,7 @@ See [HTTP setup, credentials and command limitations](engdocs/cli-compatibility.
 
 ### Personal remotes (unreleased)
 
-Register a service once, then select it with `-R NAME` or `BD_REMOTE`. A user
+Names are case-sensitive. Register a service once, then select it with `-R NAME` or `BD_REMOTE`. A user
 default applies outside workspaces. Use `bd remote add NAME URL --default directory` to save a personal
 choice for the current directory without creating a workspace. A nested
 workspace or Git repository stops inheritance. An explicit directory
@@ -209,7 +209,9 @@ a caller-provided variable. Use a separate name per account, even at the
 same service URL. Login checks connectivity. A public handshake can succeed
 with an invalid token. `whoami` reports local settings and cannot verify the
 principal. Logout forgets the local credential without revoking it on the server.
-Log out before removing a remote.
+Removing a remote leaves credentials intact. To forget the credential too,
+log out before removal. Use `bd remote remove NAME --force` to clear all
+defaults pointing to that name.
 
 ## 🧹 Compacting Claude Rules
 
