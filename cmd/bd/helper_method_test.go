@@ -260,3 +260,76 @@ func TestHelperMethodErrorsCarryNoToken(t *testing.T) {
 		t.Fatal("failed get returned or disclosed credential")
 	}
 }
+
+func TestHelperMethodCanonicalResource(t *testing.T) {
+	p, dir := namedHelper(t, "canary-held-token")
+	if _, err := helperToken(t, p); err != nil {
+		t.Fatal(err)
+	}
+	calls := helperCalls(t, dir)
+	if len(calls) != 1 || calls[0]["resource"] != "https://api.example.com/team" || calls[0]["origin"] != "https://api.example.com:443" {
+		t.Fatal("wrong helper target")
+	}
+}
+
+func TestHelperMethodMalformedOptionalActions(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "reply")
+	if err := os.WriteFile(path, []byte(`{"apiVersion":"beads.credential/v1","kind":"CredentialError","error":"unsupported_action","error_description":null}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, dir := namedHelper(t, "", map[string]string{"fixture": path, "exit": "1"})
+	a := selectedLogin.Load().external
+	for _, login := range []bool{true, false} {
+		if supported, err := a.session(t.Context(), helperScope, login); err == nil || supported {
+			t.Fatalf("login=%t allowed fallback", login)
+		}
+	}
+	if len(helperCalls(t, dir)) != 2 {
+		t.Fatal("unexpected fallback")
+	}
+}
+
+func TestHelperMethodIDNAReuse(t *testing.T) {
+	_, dir := namedHelper(t, "canary-held-token", map[string]string{"mode": "session"})
+	entries, err := providerCatalog()
+	if err != nil || len(entries) != 1 {
+		t.Fatal("catalog setup")
+	}
+	entries[0].Resources = []string{"https://café.example/M/"}
+	data, err := json.Marshal(entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "authn.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	book := loginBook{Scopes: map[string]*remoteLogins{}}
+	for i, resource := range []string{"https://café.example/M/", "https://xn--caf-dma.example:443/M/"} {
+		req, err := http.NewRequestWithContext(t.Context(), "GET", resource, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		scope, err := httpclient.LoginScope(req.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := installedProvider("work", scope, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := book.row(scope)
+		candidate := stagedLogin{account: "new"}
+		reuse, err := row.prepareHelper(t.Context(), scope, resource, &candidate, &bearerReport{provider: &p})
+		if err != nil || reuse != (i == 1) {
+			t.Fatalf("reuse %v: %v", reuse, err)
+		}
+		row.Accounts[candidate.account] = candidate.source
+		if _, err := candidate.source.get(t.Context(), scope, wire.RefreshInfo{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	calls := helperCalls(t, dir)
+	if len(calls) != 2 || calls[0]["action"] != "login" || calls[1]["action"] != "get" || calls[1]["resource"] != "https://xn--caf-dma.example/M/" {
+		t.Fatal("expected one session for equivalent IDNA spellings")
+	}
+}

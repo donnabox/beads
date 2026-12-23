@@ -42,7 +42,7 @@ func TestCredentialHelperBinding(t *testing.T) {
 	write([]providerSpec{p})
 	a := p.account(scope)
 	cfg, target, err := a.helper(scope)
-	if err != nil || cfg.Keys["account"] != "alice" || target.Resource != scope || target.Origin != "https://example.org:443" {
+	if err != nil || cfg.Keys["account"] != "alice" || target.Resource != "https://example.org/team" || target.Origin != "https://example.org:443" {
 		t.Fatalf("binding: %v", err)
 	}
 	const omitted = "https://example.org/team"

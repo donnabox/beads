@@ -92,7 +92,9 @@ func writeHelperCatalog(t *testing.T, home, endpoint string, configs map[string]
 	}
 	var entries []map[string]any
 	for id, cfg := range configs {
-		cfg["account"] = id
+		if cfg["account"] == "" {
+			cfg["account"] = id
+		}
 		entries = append(entries, map[string]any{"id": id, "helper": exe, "config": cfg, "resources": []string{endpoint, endpoint + "/v-bdp"}})
 	}
 	data, err := json.Marshal(entries)
@@ -143,11 +145,13 @@ func TestE2E_CredentialHelperNamedAccounts(t *testing.T) {
 	ws := t.TempDir()
 	writer, reader, bad := t.TempDir(), t.TempDir(), t.TempDir()
 	configs := map[string]map[string]string{
-		"writer":     {"dir": writer, "mode": "session", "token": "canary-writer"},
+		"writer":     {"dir": writer, "mode": "stateful", "token": "canary-writer"},
+		"twin":       {"account": "writer", "dir": writer, "mode": "stateful", "token": "canary-writer"},
+		"different":  {"account": "writer", "dir": writer, "mode": "stateful", "token": "canary-other"},
 		"reader":     {"dir": reader, "mode": "get-only", "token": "canary-reader"},
 		"bad":        {"dir": bad, "mode": "session", "token": "canary-denied"},
-		"v0refresh":  {"dir": t.TempDir(), "mode": "get-only"},
-		"bdprefresh": {"dir": t.TempDir(), "mode": "get-only"},
+		"v0refresh":  {"dir": t.TempDir(), "mode": "get-only", "short_refresh": "1"},
+		"bdprefresh": {"dir": t.TempDir(), "mode": "get-only", "short_refresh": "1"},
 	}
 	writeHelperCatalog(t, ws, srv.URL, configs)
 	check := func(ok bool, want string, args ...string) {
@@ -187,20 +191,75 @@ func TestE2E_CredentialHelperNamedAccounts(t *testing.T) {
 				t.Fatal("expected a single get per CLI read")
 			}
 		}
+		alias := proto + "alias"
+		check(true, alias, "remote", "add", alias, endpoint, "--protocol", proto)
+		start := helperCalls(t, writer)
+		check(false, "ambiguous", "remote", "login", alias, "--json")
+		check(false, "conflict", "remote", "login", alias, "--provider", "different", "--json")
+		if helperCalls(t, writer) != start {
+			t.Fatal("preflight activated helper")
+		}
+		session := filepath.Join(writer, "session")
+		if err := os.Rename(session, session+".saved"); err != nil {
+			t.Fatal(err)
+		}
+		check(false, "remote logout "+proto+"writer", "remote", "login", alias, "--provider", "twin", "--json")
+		if err := os.Rename(session+".saved", session); err != nil {
+			t.Fatal(err)
+		}
+		start = helperCalls(t, writer)
+		check(true, "twin", "remote", "login", alias, "--provider", "twin", "--json")
+		check(true, "twin", "remote", "show", alias, "--json")
+		check(true, "twin", "remote", "login", alias, "--json")
+		if helperCalls(t, writer) != start+2 {
+			t.Fatal("reuse must only get")
+		}
+		read(alias, true, "writer")
+		snapshot := func() string {
+			t.Helper()
+			files := map[string]string{}
+			if err := filepath.WalkDir(ws, func(path string, d os.DirEntry, err error) error {
+				if err != nil {
+					return err
+				}
+				if d.Name() == "auth.json" || d.Name() == "config.yaml" {
+					b, err := os.ReadFile(path)
+					if err != nil {
+						return err
+					}
+					files[d.Name()] = string(b)
+				}
+				return nil
+			}); err != nil || len(files) != 2 {
+				t.Fatalf("snapshot: %d files, %v", len(files), err)
+			}
+			return files["auth.json"] + "\x00" + files["config.yaml"]
+		}
+		prior := snapshot()
 		before := helperCalls(t, bad)
 		check(false, "rejected", "remote", "login", proto+"writer", "--provider", "bad", "--json")
+		if prior != snapshot() {
+			t.Fatal("rejected login changed saved state")
+		}
 		if helperCalls(t, bad) != before+3 {
 			t.Fatal("expected login, get and one refresh")
 		}
 		read(proto+"writer", true, "writer")
+		read(alias, true, "writer")
 		read(proto+"reader", true, "reader")
 		fresh := proto + "refresh"
 		check(true, fresh, "remote", "add", fresh, endpoint, "--protocol", proto)
 		check(true, fresh, "remote", "login", fresh, "--provider", fresh, "--json")
 		if helperCalls(t, configs[fresh]["dir"]) != 2 {
-			t.Fatal("expected initial get and one successful refresh")
+			t.Fatalf("%s: expected initial get and one successful refresh, got %d", proto, helperCalls(t, configs[fresh]["dir"]))
 		}
-		check(true, "signed out", "remote", "logout", proto+"writer")
+		start = helperCalls(t, writer)
+		check(true, alias, "remote", "logout", proto+"writer", alias, "--json")
+		if helperCalls(t, writer) != start+1 {
+			t.Fatal("expected one shared logout")
+		}
+		check(false, "unavailable", "remote", "logout", alias, "--json")
+		read(alias, false, "")
 		read(proto+"writer", false, "")
 		read(proto+"reader", true, "reader")
 		check(true, "local binding only", "remote", "logout", proto+"reader")

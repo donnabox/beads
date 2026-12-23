@@ -17,6 +17,7 @@ import (
 	"github.com/steveyegge/beads/internal/configfile"
 	"github.com/steveyegge/beads/internal/creds"
 	"github.com/steveyegge/beads/internal/httpclient/wire"
+	"golang.org/x/net/idna"
 )
 
 // CredentialProvider authorizes outbound requests to a bd serve.
@@ -176,7 +177,15 @@ func bearerOrigin(u *url.URL) (string, error) {
 		}
 		port = strconv.FormatUint(n, 10)
 	}
-	return u.Scheme + "://" + net.JoinHostPort(strings.ToLower(u.Hostname()), port), nil
+	host := u.Hostname()
+	if !strings.Contains(host, ":") {
+		ascii, err := idna.Lookup.ToASCII(host)
+		if err != nil || ascii == "" {
+			return "", fmt.Errorf("invalid login hostname")
+		}
+		host = ascii
+	}
+	return u.Scheme + "://" + net.JoinHostPort(strings.ToLower(host), port), nil
 }
 
 func withinBearerScope(base, dest *url.URL) bool {
@@ -215,6 +224,10 @@ func (p *BearerProvider) Authorize(ctx context.Context, req *http.Request) error
 		return fmt.Errorf("refusing to send a saved login outside its base URL")
 	}
 	if p.external != nil {
+		if retry, ok := ctx.Value(retryKey{p}).(func() string); ok {
+			req.Header.Set("Authorization", "Bearer "+retry())
+			return nil
+		}
 		token, err := p.external(ctx, wire.RefreshInfo{})
 		if err != nil {
 			return err
@@ -237,6 +250,29 @@ func (p *BearerProvider) Authorize(ctx context.Context, req *http.Request) error
 	return nil
 }
 
+type retryKey struct{ provider *BearerProvider }
+
+func (p *BearerProvider) RefreshChallenge(ctx context.Context, info wire.RefreshInfo) (bool, error) {
+	_, retry, err := p.RefreshForRetry(ctx, info)
+	return retry, err
+}
+
+func (p *BearerProvider) RefreshForRetry(ctx context.Context, info wire.RefreshInfo) (context.Context, bool, error) {
+	if p.external == nil {
+		retry, err := p.Refresh(ctx)
+		return ctx, retry, err
+	}
+	if !strings.HasPrefix(info.Refused, "Bearer ") {
+		return ctx, false, nil
+	}
+	token, err := p.external(ctx, info)
+	if err != nil || token == "" || "Bearer "+token == info.Refused {
+		return ctx, false, err
+	}
+	// Keep the token out of printable context values and off the shared provider.
+	return context.WithValue(ctx, retryKey{p}, func() string { return token }), true, nil
+}
+
 // Refresh re-walks the ladder after a 401 and reports whether the request is
 // worth re-issuing.
 //
@@ -248,17 +284,6 @@ func (p *BearerProvider) Authorize(ctx context.Context, req *http.Request) error
 // A credential that did not change is not retried. Sending the same token that
 // was just refused would turn a clear 401 into a second one, and the one retry
 // the wire client allows is spent for nothing.
-func (p *BearerProvider) RefreshChallenge(ctx context.Context, info wire.RefreshInfo) (bool, error) {
-	if p.external == nil {
-		return p.Refresh(ctx)
-	}
-	if !strings.HasPrefix(info.Refused, "Bearer ") {
-		return false, nil
-	}
-	token, err := p.external(ctx, info)
-	return err == nil && token != "" && "Bearer "+token != info.Refused, err
-}
-
 func (p *BearerProvider) Refresh(ctx context.Context) (bool, error) {
 	if p.external != nil {
 		return false, nil

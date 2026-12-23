@@ -120,7 +120,7 @@ func (c *Client) doBDPCall(ctx context.Context, r Request, out any) error {
 	}
 
 	if res.status == http.StatusUnauthorized && c.creds != nil {
-		retry, err := c.refreshAfter401(ctx, challengeFrom(res.header), res.sentAuth)
+		ctx, retry, err := c.refreshAfter401(ctx, challengeFrom(res.header), res.sentAuth)
 		if err != nil {
 			return fmt.Errorf("%s: refreshing the credential for the %s at %s: %w", r.Op, bdpServer, c.base.Redacted(), err)
 		}
@@ -404,7 +404,7 @@ func (c *Client) discoveryRead(ctx context.Context, r Request, u *url.URL) (*res
 	if err != nil || res.status != http.StatusUnauthorized {
 		return res, err
 	}
-	retry, err := c.refreshAfter401(ctx, challengeFrom(res.header), res.sentAuth)
+	ctx, retry, err := c.refreshAfter401(ctx, challengeFrom(res.header), res.sentAuth)
 	if err != nil || !retry {
 		return res, err
 	}

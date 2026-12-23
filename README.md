@@ -267,7 +267,7 @@ defaults pointing to that name.
 The linked bearer provider works without installation. For an external
 provider on macOS or Linux, install a trusted executable implementing
 [beads.credential/v1](https://github.com/gastownhall/beads/blob/fac8f9107897d8bd51cd23bc1197f2767b5c70a8/engdocs/design/credential-helper-v1.md).
-See the [remote contract](https://github.com/gastownhall/bdp/blob/d39fd9798bb8425974e6d6cdc3db298c8150810f/extensions/packages/remote/v0.1.0/src/remote.lumen.md).
+See the [remote contract](https://github.com/gastownhall/bdp/blob/86ebaeced7f174bc170c5b1416a1ddc9ce4e54f8/extensions/packages/remote/v0.1.0/src/remote.lumen.md).
 Configure an owner-only file (mode 0600) in `$XDG_CONFIG_HOME/bd/authn.json`
 or `~/.config/bd/authn.json`. Use only one location.
 
@@ -292,18 +292,28 @@ bd remote logout docs
 
 Use an absolute executable path or a trusted short name resolved as
 `bd-credential-NAME` on PATH. List exact resource URLs including the
-mount path. Default ports may be omitted. A trailing slash matters. Configuration values are
+mount path. The helper receives a lowercase scheme and host. Its `origin`
+always includes the port. Its `resource` omits default ports and preserves
+the exact mount, including a trailing slash. Configuration values are
 nonsecret strings. The helper runs as you and can read your files.
 Protect the executable, dependencies and state directory. The client
 pins the local mapping, not executable contents. Older child-provider
 catalogs must be replaced. No service or project can install a helper.
 
-Use a distinct provider ID and `config.account` for each account.
-The helper must isolate sessions by resource and account. Aliases alone
-cannot do that. A replacement requires a separate account so login
-cannot overwrite the previous session before the service accepts it.
-On rejection the old binding remains. Clean up unused sessions with the
-helper. Only explicit logout requests helper logout.
+Choose an eligible ID with `--provider` when several are available. Later
+logins use the saved selection. Token input selects the linked provider.
+Use separate `config.account` values for separate identities. The helper
+must isolate sessions by resource and account.
+
+To share a session, log in another name at the same endpoint with the same
+helper and account. The client checks access with noninteractive `get`.
+It refuses conflicting helper settings. If the helper needs interaction,
+run `bd remote logout NAME` first. **Logout signs out all aliases of that
+account.** A second logout reports that no login is available.
+
+To replace a working login, select another account. A rejected replacement
+leaves the old binding intact. Clean up unused sessions with the helper.
+Only explicit logout requests helper logout.
 
 Login can prompt through the helper. Configure its interaction method
 there. If login is unsupported, the client tries the required `get`

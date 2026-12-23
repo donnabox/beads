@@ -2934,9 +2934,9 @@ func setupGracefulShutdown() (context.Context, context.CancelFunc) {
 	go func() {
 		select {
 		case <-sigCh:
+			cancel()
 			credhelper.KillAll()
 			flushBatchCommitOnShutdown()
-			cancel()
 			// On second signal, force exit
 			<-sigCh
 			os.Exit(1)

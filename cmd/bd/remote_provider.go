@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/url"
 	"os"
@@ -20,9 +21,9 @@ import (
 	"github.com/steveyegge/beads/internal/httpclient"
 	"github.com/steveyegge/beads/internal/httpclient/credhelper"
 	"github.com/steveyegge/beads/internal/httpclient/wire"
-	"golang.org/x/net/idna"
 )
 
+var errHelperInteraction = remoteProblem("unavailable", "helper needs interaction, run bd remote login NAME --provider ID")
 var errUnknownProvider = remoteProblem("unsupported", "unknown provider, run bd remote providers")
 var errProvider = remoteProblem("unavailable", "external authentication failed, check the installed provider")
 var errTrust = remoteProblem("untrusted", "check the local authentication catalog, permissions, digests and resource policy")
@@ -156,7 +157,11 @@ func installedProvider(id, resource, pin string) (providerSpec, error) {
 
 // Helper state belongs to the configured account, never to a remote alias.
 func (p providerSpec) account(resource string) remoteAccount {
-	return remoteAccount{Resource: resource, Provider: p.ID, Pin: p.pin(), Handle: fmt.Sprintf("%x", sha256.Sum256([]byte(p.Helper+"\x00"+p.Config["account"])))}
+	path, err := filepath.EvalSymlinks(p.Helper)
+	if err != nil {
+		path = p.Helper
+	}
+	return remoteAccount{Resource: resource, Provider: p.ID, Pin: p.pin(), Handle: fmt.Sprintf("%x", sha256.Sum256([]byte(path+"\x00"+p.Config["account"])))}
 }
 
 func (a remoteAccount) helper(scope string) (credhelper.Config, credhelper.Target, error) {
@@ -179,14 +184,14 @@ func (a remoteAccount) helper(scope string) (credhelper.Config, credhelper.Targe
 		return cfg, target, errTrust
 	}
 	host := u.Hostname()
-	if !strings.Contains(host, ":") {
-		host, err = idna.Lookup.ToASCII(host)
-		if err != nil {
-			return cfg, target, errTrust
-		}
-	}
 	target.Origin = u.Scheme + "://" + net.JoinHostPort(host, u.Port())
-	target.Resource = a.Resource
+	target.Resource = target.Origin + u.EscapedPath()
+	if u.Scheme == "https" && u.Port() == "443" || u.Scheme == "http" && u.Port() == "80" {
+		if strings.Contains(host, ":") {
+			host = "[" + host + "]"
+		}
+		target.Resource = u.Scheme + "://" + host + u.EscapedPath()
+	}
 	cfg = credhelper.Config{Helper: p.Helper, Keys: p.Config, Where: p.ID}
 	return cfg, target, nil
 }
@@ -200,9 +205,12 @@ func helperError(err error) error {
 	}
 	var e *credhelper.Error
 	if errors.As(err, &e) {
+		if diagnostic := e.Diagnostic(); diagnostic != "" {
+			fmt.Fprintln(os.Stderr, "credential helper:", diagnostic)
+		}
 		switch e.Code {
 		case credhelper.CodeInteractionRequired:
-			return remoteProblem("unavailable", "helper needs interaction, run bd remote login NAME --provider ID")
+			return errHelperInteraction
 		case credhelper.CodeAccessDenied:
 			return remoteProblem("rejected", "helper denied access")
 		case credhelper.CodeUnsupportedVersion:
@@ -268,29 +276,106 @@ func externalBearer(base *url.URL) func(context.Context, wire.RefreshInfo) (stri
 	}
 }
 
-func selectProvider(cmd *cobra.Command, entry config.NamedRemote, scope string) (*providerSpec, error) {
-	id, _ := cmd.Flags().GetString("provider")
-	explicit := cmd.Flags().Changed("provider")
-	if !explicit && entry.Provider != "" {
-		id = entry.Provider
+func eligibleProviders(scope string) ([]providerSpec, string, error) {
+	entries, err := providerCatalog()
+	if err != nil {
+		return nil, "", err
 	}
+	linked := "bearer"
+	var eligible []providerSpec
+	for _, p := range entries {
+		if p.ID == "bearer" {
+			linked = "linked-bearer"
+		}
+		if scope == "" || slices.Contains(p.Resources, scope) {
+			eligible = append(eligible, p)
+		}
+	}
+	return eligible, linked, nil
+}
+
+func selectProvider(cmd *cobra.Command, entry config.NamedRemote, scope string) (*providerSpec, string, error) {
+	id, _ := cmd.Flags().GetString("provider")
 	browser, _ := cmd.Flags().GetBool("browser")
 	device, _ := cmd.Flags().GetBool("device")
 	if browser || device {
-		return nil, remoteProblem("unsupported", "method selection is unsupported, use --provider and configure the helper locally")
+		return nil, "", remoteProblem("unsupported", "method selection is unsupported, use --provider and configure the helper locally")
 	}
-	if id == "linked-bearer" || id == "bearer" && !explicit && entry.Provider == "" {
-		return nil, nil
+	entries, linked, err := eligibleProviders(scope)
+	if err != nil {
+		return nil, "", err
+	}
+	input := cmd.Flags().Changed("token-env") || cmd.Flags().Changed("with-token")
+	if !cmd.Flags().Changed("provider") {
+		switch {
+		case input:
+			id = linked
+		case entry.Provider != "":
+			id = entry.Provider
+		case entry.Account != "" || len(entries) == 0:
+			id = linked
+		default:
+			ids := []string{linked}
+			for _, p := range entries {
+				ids = append(ids, p.ID)
+			}
+			slices.Sort(ids)
+			return nil, "", remoteProblem("ambiguous", "choose --provider from %s", strings.Join(ids, ", "))
+		}
+		if !input && entry.Provider != "" && id == linked {
+			return nil, "", errProvider
+		}
+	}
+	if id == linked {
+		return nil, linked, nil
 	}
 	p, err := installedProvider(id, scope, "")
 	if err != nil {
-		if id == "bearer" && entry.Provider == "" && errors.Is(err, errUnknownProvider) && cmd.Flags().Changed("token-env") {
-			return nil, nil
+		if !cmd.Flags().Changed("provider") && errors.Is(err, errUnknownProvider) {
+			err = errProvider
 		}
-		return nil, err
+		return nil, "", err
 	}
-	if cmd.Flags().Changed("token-env") || cmd.Flags().Changed("with-token") {
-		return nil, remoteProblem("unsupported", "helpers manage credentials directly")
+	if input {
+		return nil, "", remoteProblem("unsupported", "helpers manage credentials directly")
 	}
-	return &p, nil
+	return &p, id, nil
+}
+
+// The registry lock spans lookup and activation. Two concurrent first logins
+// must not both decide it is safe to mutate the same helper session.
+func (row *remoteLogins) prepareHelper(ctx context.Context, scope, resource string, candidate *stagedLogin, report *bearerReport) (bool, error) {
+	p := report.provider
+	candidate.source = p.account(resource)
+	bound := false
+	for key, existing := range row.Accounts {
+		if existing.Handle != candidate.source.Handle {
+			continue
+		}
+		cfg, _, err := existing.helper(scope)
+		if err != nil {
+			return false, err
+		}
+		if !maps.Equal(cfg.Keys, p.Config) {
+			return false, remoteProblem("conflict", "helper account already bound with different settings")
+		}
+		bound = true
+		// Preserve each provider label and its own configuration pin.
+		if existing.Provider == p.ID {
+			candidate.source, candidate.account = existing, key
+		}
+	}
+	// The protected probe performs get. Never call login on a bound account.
+	if bound {
+		return true, nil
+	}
+	supported, err := candidate.source.session(ctx, scope, true)
+	if err != nil {
+		return false, err
+	}
+	report.HelperAction = "login"
+	if !supported {
+		report.HelperAction = "loginUnsupported"
+	}
+	return false, nil
 }

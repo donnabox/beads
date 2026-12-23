@@ -301,6 +301,7 @@ func TestEnvironmentScrub(t *testing.T) {
 	t.Setenv("PLANTED_FROM_DOTENV", "canary-dotenv")
 	config.MarkDotenvValue("PLANTED_FROM_DOTENV", "canary-dotenv")
 	t.Setenv("VAULT_TOKEN", "vault-passes")
+	t.Setenv("AWS_PROFILE", "fixture-profile")
 	prev := secretEnvNames
 	secretEnvNames = func() []string { return []string{"ci_client_secret_x"} }
 	t.Cleanup(func() { secretEnvNames = prev })
@@ -312,9 +313,12 @@ func TestEnvironmentScrub(t *testing.T) {
 	if len(cs) != 1 {
 		t.Fatalf("%d calls", len(cs))
 	}
-	var sawVault bool
+	var sawVault, sawProfile bool
 	requests := 0
 	for _, kv := range cs[0].Env {
+		if kv == "AWS_PROFILE=fixture-profile" {
+			sawProfile = true
+		}
 		if strings.HasPrefix(kv, "VAULT_TOKEN=") {
 			sawVault = true
 		}
@@ -322,6 +326,9 @@ func TestEnvironmentScrub(t *testing.T) {
 			requests++
 		}
 		noCanary(t, "helper environment", kv)
+	}
+	if !sawProfile {
+		t.Fatal("profile dropped")
 	}
 	if !sawVault {
 		t.Fatal("VAULT_TOKEN did not pass through")
@@ -1169,5 +1176,23 @@ func TestCacheSeparatesAccountsAndMounts(t *testing.T) {
 	}
 	if len(calls(t, dir)) != 4 {
 		t.Fatal("expected one get per account and mount")
+	}
+}
+
+func TestMalformedHelperErrors(t *testing.T) {
+	for _, fields := range []string{
+		`"error":"unsupported_action","supported":null`,
+		`"error":"unsupported_action","error_description":null`,
+		`"error":"unsupported_version","supported":["beads.credential/v1"],"error_description":null`,
+		`"error":"unsupported_action","access_token":"x"`,
+		`"error":"unsupported_version"`,
+		`"error":"unsupported_version","supported":null`,
+		`"error":"unsupported_version","supported":[]`,
+		`"error":"unsupported_version","supported":["bad"]`,
+		`"error":"unsupported_version","supported":["beads.credential/v2"]`,
+	} {
+		if _, err := parseResponse([]byte(`{"apiVersion":"beads.credential/v1","kind":"CredentialError",`+fields+"}"), APIVersion, time.Now()); err == nil {
+			t.Errorf("accepted %s", fields)
+		}
 	}
 }
