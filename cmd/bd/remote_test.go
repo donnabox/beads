@@ -39,6 +39,19 @@ func TestNamedRemoteAccounts(t *testing.T) {
 		}
 		name := ""
 		switch r.Header.Get("Authorization") {
+		case "Bearer test-bad-bearer", "Bearer test-denied-bearer", "Bearer test-down-bearer":
+			// Public discovery must not conceal a protected read refusal.
+			if r.URL.Path == "/team/" {
+				fmt.Fprint(w, `{"version":"0.2.3","revision":"demo"}`)
+				return
+			}
+			if r.URL.Path == "/team/sys/capabilities" {
+				status := map[string]int{"Bearer test-bad-bearer": 401, "Bearer test-denied-bearer": 403, "Bearer test-down-bearer": 503}
+				w.WriteHeader(status[r.Header.Get("Authorization")])
+				return
+			}
+			w.WriteHeader(404)
+			return
 		case "Bearer test-work-bearer":
 			name = "office"
 		case "Bearer test-home-bearer":
@@ -64,14 +77,14 @@ func TestNamedRemoteAccounts(t *testing.T) {
 	}))
 	defer srv.Close()
 	base := srv.URL + "/team"
-	env := []string{"HOME=" + home, "XDG_CONFIG_HOME=" + filepath.Join(home, ".config"), "BD_NO_UPDATE=1", "BD_REMOTE=", "BEADS_DIR=", "BEADS_DB=", "BD_DB=", "BEADS_HTTP_TOKEN=", "BEADS_HTTP_TOKEN_COMMAND=", "BD_TOKEN_WORK=test-work-bearer", "BD_TOKEN_HOME=test-home-bearer", "BD_TOKEN_BAD=test-bad-bearer"}
+	env := []string{"HOME=" + home, "XDG_CONFIG_HOME=" + filepath.Join(home, ".config"), "BD_NO_UPDATE=1", "BD_REMOTE=", "BEADS_DIR=", "BEADS_DB=", "BD_DB=", "BEADS_HTTP_TOKEN=", "BEADS_HTTP_TOKEN_COMMAND=", "BD_TOKEN_WORK=test-work-bearer", "BD_TOKEN_HOME=test-home-bearer", "BD_TOKEN_BAD=test-bad-bearer", "BD_TOKEN_DENIED=test-denied-bearer", "BD_TOKEN_DOWN=test-down-bearer"}
 	check := func(success bool, want string, args ...string) {
 		t.Helper()
 		c := exec.CommandContext(t.Context(), bin, args...)
 		c.Dir = dir
 		c.Env = append(os.Environ(), env...)
 		out, err := c.CombinedOutput()
-		if strings.Contains(string(out), `"placement":`) || strings.Contains(string(out), "-bearer") || strings.Contains(string(out), `"account":`) || strings.Contains(string(out), `"source":`) {
+		if strings.Contains(string(out), `"placement":`) || strings.Contains(strings.ReplaceAll(string(out), "linked-bearer", ""), "-bearer") || strings.Contains(string(out), `"account":`) || strings.Contains(string(out), `"source":`) {
 			t.Fatal("credential appeared in command output")
 		}
 		if (err == nil) != success || !strings.Contains(string(out), want) {
@@ -83,11 +96,22 @@ func TestNamedRemoteAccounts(t *testing.T) {
 	}
 	check(true, "bearer", "remote", "providers", "work", "--json")
 	check(false, "unknown provider", "remote", "login", "work", "--provider", "missing")
+	check(false, "non-empty bearer token", "remote", "login", "work", "--provider", "bearer", "--with-token")
 	check(false, "exactly one", "remote", "login", "work", "personal", "--with-token")
 	check(true, "configured", "remote", "login", "work", "--provider", "bearer", "--token-env", "BD_TOKEN_WORK")
 	check(true, "configured", "remote", "login", "personal", "--token-env", "BD_TOKEN_HOME")
 	check(true, "identity unknown", "remote", "whoami", "--all")
-	check(false, "login check failed", "remote", "login", "work", "--token-env", "BD_TOKEN_BAD")
+	for _, variable := range []string{"BD_TOKEN_BAD", "BD_TOKEN_DENIED", "BD_TOKEN_DOWN"} {
+		want := "rejected"
+		if variable == "BD_TOKEN_DOWN" {
+			want = "unavailable"
+		}
+		check(false, want, "remote", "login", "work", "--token-env", variable, "--json")
+		check(true, "office", "-R", "work", "bdp", "get", "a")
+	}
+	check(true, "configured", "remote", "login", "work", "--token-env", "BD_TOKEN_HOME")
+	check(true, "home", "-R", "work", "bdp", "get", "a")
+	check(true, "configured", "remote", "login", "work", "--token-env", "BD_TOKEN_WORK")
 	check(true, "office", "-R", "work", "bdp", "get", "a")
 	check(true, "personal", "remote", "default", "personal")
 	check(true, "work", "connect", "work")
@@ -211,6 +235,20 @@ func TestNamedRemoteAccounts(t *testing.T) {
 	check(true, "alias", "remote", "add", "alias", classic.URL, "--protocol", "v0")
 	check(false, "", "-R", "alias", "show", "bd-123")
 	check(true, "v0-private-read", "show", "bd-123", "--json")
+	check(false, "unsupported", "remote", "login", "--provider", "linked-bearer", "--with-token", "--json")
+	catalog := filepath.Join(home, ".config", "bd", "authn.json")
+	if err := os.MkdirAll(filepath.Dir(catalog), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(catalog, []byte(fmt.Sprintf(`[{"id":"bearer","helper":"/opt/example/test","config":{"account":"first"},"resources":[%q]}]`, classic.URL)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(true, "linked-bearer", "remote", "providers", "--json")
+	check(false, "use --provider linked-bearer", "remote", "login", "--provider", "bearer", "--with-token", "--json")
+	check(true, "linked-bearer", "remote", "login", "--provider", "linked-bearer", "--token-env", "BD_TOKEN_HOME", "--json")
+	if err := os.Remove(catalog); err != nil {
+		t.Fatal(err)
+	}
 	check(true, "configured", "remote", "login", "--token-env", "BD_TOKEN_HOME")
 	env = env[:len(env)-1]
 	check(true, "another", "remote", "add", "another", classic.URL, "--protocol", "v0")

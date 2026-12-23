@@ -6955,13 +6955,13 @@ bd remote list
 
 bd remote login
   use: "login [NAME...]"
-  short: "Save a bearer login for a v0 HTTP or BDP service"
+  short: "Verify and save a login for a remote service"
   hidden: false
   runnable: true
   annotations: {bd:skip_store="1"}
   flag --all type=bool default="false" usage="Select all registered remotes instead of the current destination"
-  flag --browser type=bool default="false" annotations={cobra_annotation_mutually_exclusive=["browser device with-token token-env"]} usage="Request browser authorization (unsupported by bearer)"
-  flag --device type=bool default="false" annotations={cobra_annotation_mutually_exclusive=["browser device with-token token-env"]} usage="Request device authorization (unsupported by bearer)"
+  flag --browser type=bool default="false" annotations={cobra_annotation_mutually_exclusive=["browser device with-token token-env"]} usage="Reserved, configure browser login in the helper"
+  flag --device type=bool default="false" annotations={cobra_annotation_mutually_exclusive=["browser device with-token token-env"]} usage="Reserved, configure device login in the helper"
   flag --provider type=string default="bearer" usage="Authentication provider (see bd remote providers)"
   flag --token-env type=string default="" annotations={cobra_annotation_mutually_exclusive=["browser device with-token token-env"]} usage="Read a BD_TOKEN_ variable on every request"
   flag --with-token type=bool default="false" annotations={cobra_annotation_mutually_exclusive=["browser device with-token token-env"]} usage="Read a token from stdin and save in the OS keyring"

@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/steveyegge/beads/internal/configfile"
+	"github.com/steveyegge/beads/internal/httpclient/wire"
 )
 
 // AllowInsecureCredentialEnv opts an entire process into sending a credential
@@ -134,4 +135,24 @@ func (g *insecureCredentialGuard) Source() string {
 		return r.Source()
 	}
 	return ""
+}
+
+func (g *insecureCredentialGuard) RefreshChallenge(ctx context.Context, info wire.RefreshInfo) (bool, error) {
+	if inner, ok := g.inner.(wire.ChallengeRefresher); ok {
+		return inner.RefreshChallenge(ctx, info)
+	}
+	return g.inner.Refresh(ctx)
+}
+
+func (g *insecureCredentialGuard) UsesCredentialHelper() bool {
+	inner, ok := g.inner.(interface{ UsesCredentialHelper() bool })
+	return ok && inner.UsesCredentialHelper()
+}
+
+func (g *insecureCredentialGuard) RefreshForRetry(ctx context.Context, info wire.RefreshInfo) (context.Context, bool, error) {
+	if inner, ok := g.inner.(wire.RetryRefresher); ok {
+		return inner.RefreshForRetry(ctx, info)
+	}
+	retry, err := g.RefreshChallenge(ctx, info)
+	return ctx, retry, err
 }

@@ -459,6 +459,11 @@ func v0Context(projectID string) apigen.ContextResponse {
 }
 
 func TestPersonalBearerScope(t *testing.T) {
+	for _, raw := range []string{"https://café.example/M/", "https://XN--CAF-DMA.EXAMPLE:443/M/"} {
+		if scope, err := LoginScope(mustParseURL(t, raw)); err != nil || scope != "https://xn--caf-dma.example:443/M/" {
+			t.Fatalf("IDNA scope %q, %v", scope, err)
+		}
+	}
 	base := mustParseURL(t, "https://example.org/team")
 	for _, s := range []string{"https://example.org/team", "https://example.org/team/", "https://example.org/team/sys/capabilities"} {
 		if !withinBearerScope(base, mustParseURL(t, s)) {

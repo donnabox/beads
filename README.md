@@ -243,6 +243,13 @@ After preflight, login, logout and whoami return results in selection
 order. Cancellation preserves completed results and marks unprocessed
 rows `cancelled`. Any failed row gives a nonzero exit status.
 
+A rejected login leaves the previous selection in place. For BDP, a
+401 or 403 on the capabilities read stops login even if discovery is
+public. A legacy service can confirm login through its existing context
+operation if capabilities are otherwise unavailable. Public discovery
+alone cannot confirm a credential. A successful login does not guarantee
+permission for every operation.
+
 Login prompts for a bearer token and saves it in the OS keyring. Use
 `--with-token` for standard input or `--token-env` to save only the name of
 a caller-provided variable. A newly registered name starts anonymous, even
@@ -257,50 +264,68 @@ defaults pointing to that name.
 
 ### Local authentication providers
 
-The linked bearer provider works without an installation. On macOS and
-Linux you can install a trusted external provider in `$XDG_CONFIG_HOME/bd/authn.json`
-or `~/.config/bd/authn.json`. Use only one of these locations.
-The file must be owner-only. Each
-entry in the JSON array specifies `id`, `methods`, exact `resources`,
-an `endpoint` (`pipe:` or `stdio:` followed by absolute executable and
-arguments), executable `sha256`, and `files` mapping additional absolute
-paths to their SHA-256 digests. Use a standalone executable without
-arguments, or supply a pinned script as the first argument (optionally
-after `-I`). Subsequent arguments can include pinned files, JSON literals,
-the configured issuer, and a writable directory named in `stateDir`.
-Use an absolute, owner-only directory for state. Keep code and
-dependencies out of it. The client runs a private copy of the verified bytes.
-Bundle script dependencies with the script if the interpreter relies on
-its installation path. A Python zip application is one option.
+The linked bearer provider works without installation. For an external
+provider on macOS or Linux, install a trusted executable implementing
+[beads.credential/v1](https://github.com/gastownhall/beads/blob/fac8f9107897d8bd51cd23bc1197f2767b5c70a8/engdocs/design/credential-helper-v1.md).
+See the [remote contract](https://github.com/gastownhall/bdp/blob/86ebaeced7f174bc170c5b1416a1ddc9ce4e54f8/extensions/packages/remote/v0.1.0/src/remote.lumen.md).
+Configure an owner-only file (mode 0600) in `$XDG_CONFIG_HOME/bd/authn.json`
+or `~/.config/bd/authn.json`. Use only one location.
 
-Discovery runs on the private child connection. The default `private`
-profile starts at `/sys/capabilities`. Set `"profile":"c0"` for a child
-that advertises `/-/capabilities` through its `0.2.3-rc.7.0` root descriptor. The client
-does not retry using another profile. The choice is independent of the
-protected service protocol.
-For browser, device, machine and identified accounts set the trusted
-`issuer`. Identity evidence must match that issuer.
-Only install code you trust. The local process can access your files.
-Keep credentials out of launch arguments.
+```json
+[
+  {
+    "id": "work",
+    "helper": "/opt/company/bin/bd-credential-work",
+    "resources": ["https://example.org:443/team"],
+    "config": {"account": "alice"}
+  }
+]
+```
 
 ```sh
+bd remote add docs https://example.org/team
 bd remote providers docs
-bd remote login docs --provider oauth --device
+bd remote login docs --provider work
 bd remote whoami docs
-bd -R docs bdp get sys/capabilities
 bd remote logout docs
 ```
 
-Select an installed provider by ID. With `--provider bearer --with-token`,
-a missing external provider fails before input. Use `--provider linked-bearer`
-for built-in provisioning. Without an installed bearer, the existing
-`--provider bearer --token-env` still selects the local environment source.
-Registration and provider
-listing are offline. Login checks the installed program and the live
-`authn` 0.1.0 signatures before sending input. The provider must finish the
-interaction locally and issue bearer presentations. This client cannot
-continue pending flows, send DPoP proofs or revoke issuer credentials.
-If a provider changes, verify the installation and log in again.
+Use an absolute executable path or a trusted short name resolved as
+`bd-credential-NAME` on PATH. List exact resource URLs including the
+mount path. The helper receives a lowercase scheme and host. Its `origin`
+always includes the port. Its `resource` omits default ports and preserves
+the exact mount, including a trailing slash. Configuration values are
+nonsecret strings. The helper runs as you and can read your files.
+Protect the executable, dependencies and state directory. The client
+pins the local mapping, not executable contents. Older child-provider
+catalogs must be replaced. No service or project can install a helper.
+
+Choose an eligible ID with `--provider` when several are available. Later
+logins use the saved selection. Token input selects the linked provider.
+Use separate `config.account` values for separate identities. The helper
+must isolate sessions by resource and account.
+
+To share a session, log in another name at the same endpoint with the same
+helper and account. The client checks access with noninteractive `get`.
+It refuses conflicting helper settings. If the helper needs interaction,
+run `bd remote logout NAME` first. **Logout signs out all aliases of that
+account.** A second logout reports that no login is available.
+
+To replace a working login, select another account. A rejected replacement
+leaves the old binding intact. Clean up unused sessions with the helper.
+Only explicit logout requests helper logout.
+
+Login can prompt through the helper. Configure its interaction method
+there. If login is unsupported, the client tries the required `get`
+action and verifies the result before binding. Unsupported logout removes
+only the local binding. Neither action proves issuer revocation.
+A subject shown by `whoami` comes from the helper. The service principal
+remains unknown in JSON. Tokens are cached in memory only.
+
+This preview uses explicit configuration. The planned 1.6 OAuth discovery
+stage uses RFC 9728 and RFC 8414, with the STS as the sole advertised
+authorization server in Cloud.
+
 
 ## 🧹 Compacting Claude Rules
 

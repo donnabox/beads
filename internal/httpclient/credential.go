@@ -17,6 +17,7 @@ import (
 	"github.com/steveyegge/beads/internal/configfile"
 	"github.com/steveyegge/beads/internal/creds"
 	"github.com/steveyegge/beads/internal/httpclient/wire"
+	"golang.org/x/net/idna"
 )
 
 // CredentialProvider authorizes outbound requests to a bd serve.
@@ -76,7 +77,7 @@ var getenv = os.Getenv
 // The resolved token is held in memory for the life of the provider and is
 // never logged: the only place it appears is the Authorization header.
 type BearerProvider struct {
-	external func(*http.Request) (string, error)
+	external func(context.Context, wire.RefreshInfo) (string, error)
 	personal func() (string, error)
 	// base is the server this provider authorizes against; the env rungs match
 	// their host pattern against it. endpoint renders it for the posture warning
@@ -110,9 +111,9 @@ func RegisterPersonalBearer(resolve func(*url.URL) func() (string, error)) {
 
 // RegisterExternalBearer installs the CLI provider for per-request
 // presentations. No response or secret is cached by the bearer ladder.
-var externalBearerFor func(*url.URL) func(*http.Request) (string, error)
+var externalBearerFor func(*url.URL) func(context.Context, wire.RefreshInfo) (string, error)
 
-func RegisterExternalBearer(resolve func(*url.URL) func(*http.Request) (string, error)) {
+func RegisterExternalBearer(resolve func(*url.URL) func(context.Context, wire.RefreshInfo) (string, error)) {
 	externalBearerFor = resolve
 }
 
@@ -176,7 +177,15 @@ func bearerOrigin(u *url.URL) (string, error) {
 		}
 		port = strconv.FormatUint(n, 10)
 	}
-	return u.Scheme + "://" + net.JoinHostPort(strings.ToLower(u.Hostname()), port), nil
+	host := u.Hostname()
+	if !strings.Contains(host, ":") {
+		ascii, err := idna.Lookup.ToASCII(host)
+		if err != nil || ascii == "" {
+			return "", fmt.Errorf("invalid login hostname")
+		}
+		host = ascii
+	}
+	return u.Scheme + "://" + net.JoinHostPort(strings.ToLower(host), port), nil
 }
 
 func withinBearerScope(base, dest *url.URL) bool {
@@ -215,7 +224,11 @@ func (p *BearerProvider) Authorize(ctx context.Context, req *http.Request) error
 		return fmt.Errorf("refusing to send a saved login outside its base URL")
 	}
 	if p.external != nil {
-		token, err := p.external(req)
+		if retry, ok := ctx.Value(retryKey{p}).(func() string); ok {
+			req.Header.Set("Authorization", "Bearer "+retry())
+			return nil
+		}
+		token, err := p.external(ctx, wire.RefreshInfo{})
 		if err != nil {
 			return err
 		}
@@ -235,6 +248,29 @@ func (p *BearerProvider) Authorize(ctx context.Context, req *http.Request) error
 	p.warnInsecure()
 	req.Header.Set("Authorization", "Bearer "+token)
 	return nil
+}
+
+type retryKey struct{ provider *BearerProvider }
+
+func (p *BearerProvider) RefreshChallenge(ctx context.Context, info wire.RefreshInfo) (bool, error) {
+	_, retry, err := p.RefreshForRetry(ctx, info)
+	return retry, err
+}
+
+func (p *BearerProvider) RefreshForRetry(ctx context.Context, info wire.RefreshInfo) (context.Context, bool, error) {
+	if p.external == nil {
+		retry, err := p.Refresh(ctx)
+		return ctx, retry, err
+	}
+	if !strings.HasPrefix(info.Refused, "Bearer ") {
+		return ctx, false, nil
+	}
+	token, err := p.external(ctx, info)
+	if err != nil || token == "" || "Bearer "+token == info.Refused {
+		return ctx, false, err
+	}
+	// Keep the token out of printable context values and off the shared provider.
+	return context.WithValue(ctx, retryKey{p}, func() string { return token }), true, nil
 }
 
 // Refresh re-walks the ladder after a 401 and reports whether the request is
@@ -476,3 +512,5 @@ func (s credentialsFileTokenSource) Resolve(context.Context) (creds.Credential, 
 	}
 	return creds.Credential{Value: token, Kind: creds.KindIdentity, Source: s.Name()}, true, nil
 }
+
+func (p *BearerProvider) UsesCredentialHelper() bool { return p.external != nil }
