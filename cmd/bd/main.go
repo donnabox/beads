@@ -33,6 +33,7 @@ import (
 	"github.com/steveyegge/beads/internal/doltserver"
 	"github.com/steveyegge/beads/internal/hooks"
 	"github.com/steveyegge/beads/internal/httpclient"
+	"github.com/steveyegge/beads/internal/httpclient/credhelper"
 	"github.com/steveyegge/beads/internal/initprocs"
 	"github.com/steveyegge/beads/internal/metrics"
 	"github.com/steveyegge/beads/internal/migration"
@@ -2933,6 +2934,7 @@ func setupGracefulShutdown() (context.Context, context.CancelFunc) {
 	go func() {
 		select {
 		case <-sigCh:
+			credhelper.KillAll()
 			flushBatchCommitOnShutdown()
 			cancel()
 			// On second signal, force exit

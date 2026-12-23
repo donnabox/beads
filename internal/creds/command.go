@@ -159,6 +159,9 @@ func AllowedProjectEnvKey(key string) (bool, string) {
 	if upper == "" {
 		return false, "empty environment variable name"
 	}
+	if strings.HasPrefix(upper, "BEADS_CREDENTIAL_") {
+		return false, "credential helper settings cannot come from a project"
+	}
 	const commandReason = "command settings must come from your shell environment or user config"
 	for _, k := range CommandEnvKeys {
 		if upper == k {

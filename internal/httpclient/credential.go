@@ -76,7 +76,7 @@ var getenv = os.Getenv
 // The resolved token is held in memory for the life of the provider and is
 // never logged: the only place it appears is the Authorization header.
 type BearerProvider struct {
-	external func(*http.Request) (string, error)
+	external func(context.Context, wire.RefreshInfo) (string, error)
 	personal func() (string, error)
 	// base is the server this provider authorizes against; the env rungs match
 	// their host pattern against it. endpoint renders it for the posture warning
@@ -110,9 +110,9 @@ func RegisterPersonalBearer(resolve func(*url.URL) func() (string, error)) {
 
 // RegisterExternalBearer installs the CLI provider for per-request
 // presentations. No response or secret is cached by the bearer ladder.
-var externalBearerFor func(*url.URL) func(*http.Request) (string, error)
+var externalBearerFor func(*url.URL) func(context.Context, wire.RefreshInfo) (string, error)
 
-func RegisterExternalBearer(resolve func(*url.URL) func(*http.Request) (string, error)) {
+func RegisterExternalBearer(resolve func(*url.URL) func(context.Context, wire.RefreshInfo) (string, error)) {
 	externalBearerFor = resolve
 }
 
@@ -215,7 +215,7 @@ func (p *BearerProvider) Authorize(ctx context.Context, req *http.Request) error
 		return fmt.Errorf("refusing to send a saved login outside its base URL")
 	}
 	if p.external != nil {
-		token, err := p.external(req)
+		token, err := p.external(ctx, wire.RefreshInfo{})
 		if err != nil {
 			return err
 		}
@@ -248,6 +248,17 @@ func (p *BearerProvider) Authorize(ctx context.Context, req *http.Request) error
 // A credential that did not change is not retried. Sending the same token that
 // was just refused would turn a clear 401 into a second one, and the one retry
 // the wire client allows is spent for nothing.
+func (p *BearerProvider) RefreshChallenge(ctx context.Context, info wire.RefreshInfo) (bool, error) {
+	if p.external == nil {
+		return p.Refresh(ctx)
+	}
+	if !strings.HasPrefix(info.Refused, "Bearer ") {
+		return false, nil
+	}
+	token, err := p.external(ctx, info)
+	return err == nil && token != "" && "Bearer "+token != info.Refused, err
+}
+
 func (p *BearerProvider) Refresh(ctx context.Context) (bool, error) {
 	if p.external != nil {
 		return false, nil
@@ -476,3 +487,5 @@ func (s credentialsFileTokenSource) Resolve(context.Context) (creds.Credential, 
 	}
 	return creds.Credential{Value: token, Kind: creds.KindIdentity, Source: s.Name()}, true, nil
 }
+
+func (p *BearerProvider) UsesCredentialHelper() bool { return p.external != nil }

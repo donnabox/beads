@@ -456,6 +456,7 @@ go_library(
         "//internal/hooks",
         "//internal/httpapi",
         "//internal/httpclient",
+        "//internal/httpclient/credhelper",
         "//internal/httpclient/wire",
         "//internal/initprocs",
         "//internal/jira",
@@ -517,7 +518,6 @@ go_library(
         "@com_github_burntsushi_toml//:toml",
         "@com_github_charmbracelet_x_ansi//:ansi",
         "@com_github_go_sql_driver_mysql//:mysql",
-        "@com_github_google_shlex//:shlex",
         "@com_github_invopop_jsonschema//:jsonschema",
         "@com_github_spf13_cobra//:cobra",
         "@com_github_spf13_pflag//:pflag",
@@ -531,7 +531,7 @@ go_library(
         "@land_charm_lipgloss_v2//:lipgloss",
         "@org_golang_x_mod//module",
         "@org_golang_x_mod//semver",
-        "@org_golang_x_net//http2",
+        "@org_golang_x_net//idna",
         "@org_golang_x_term//:term",
     ] + select({
         "@rules_go//go/platform:android": [
@@ -1636,7 +1636,6 @@ go_test(
         "@com_github_zalando_go_keyring//:go-keyring",
         "@in_gopkg_yaml_v3//:yaml_v3",
         "@land_charm_lipgloss_v2//:lipgloss",
-        "@org_golang_x_net//http2",
         "@org_golang_x_sync//errgroup",
         "@org_golang_x_term//:term",
     ] + select({
