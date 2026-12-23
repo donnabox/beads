@@ -66,7 +66,16 @@ func main() {
 		os.Exit(1)
 	}
 	cfg := req.Config
+	// The named-remote tests exercise optional actions before a real get.
+	if req.Action != "get" && cfg["mode"] == "get-only" {
+		answerError("unsupported_action", "get only")
+		os.Exit(1)
+	}
 	n := record(cfg["dir"], raw)
+	if req.Action != "get" && cfg["mode"] == "session" {
+		fmt.Fprintln(os.Stdout, `{"apiVersion":"beads.credential/v1","kind":"Status"}`)
+		return
+	}
 	if s := cfg["stderr"]; s != "" {
 		fmt.Fprint(os.Stderr, strings.ReplaceAll(s, `\x1b`, "\x1b"))
 	}
