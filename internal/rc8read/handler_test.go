@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -252,4 +253,18 @@ func (c countedSnapshot) GenericBodies(ctx context.Context) ([]*types.Issue, err
 func (c countedSnapshot) GetIssue(ctx context.Context, id string) (*types.Issue, error) {
 	c.s.reads.Add(1)
 	return c.GenericReader.GetIssue(ctx, id)
+}
+
+func TestReadListenerScope(t *testing.T) {
+	for _, tc := range []struct {
+		ip      string
+		allowed bool
+	}{
+		{"127.0.0.1", true}, {"::1", true}, {"0.0.0.0", false}, {"::", false}, {"192.0.2.1", false},
+	} {
+		_, err := New(&net.TCPAddr{IP: net.ParseIP(tc.ip), Port: 8080}, "/", &bdpbead.Workspace{}, func(bdpbead.Bead) bool { return false })
+		if (err == nil) != tc.allowed {
+			t.Errorf("bind %s: %v", tc.ip, err)
+		}
+	}
 }

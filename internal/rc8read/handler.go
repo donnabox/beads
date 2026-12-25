@@ -14,6 +14,7 @@ import (
 	"sync"
 
 	"github.com/steveyegge/beads/internal/bdpbead"
+	"github.com/steveyegge/beads/internal/httpapi"
 	"golang.org/x/mod/semver"
 )
 
@@ -40,8 +41,11 @@ type handler struct {
 // A separate handler per mount keeps page capabilities local to that mount.
 func New(addr net.Addr, mount string, store *bdpbead.Workspace, visible func(bdpbead.Bead) bool) (http.Handler, error) {
 	tcp, ok := addr.(*net.TCPAddr)
-	if !ok || !tcp.IP.IsLoopback() || (mount != "/" && mount != "/v-bdp/") || store == nil || visible == nil {
+	if !ok || tcp == nil || (mount != "/" && mount != "/v-bdp/") || store == nil || visible == nil {
 		return nil, errors.New("expected loopback listener, supported mount and scoped reader")
+	}
+	if _, err := httpapi.ValidateBindAddr(tcp.String(), false); err != nil {
+		return nil, err
 	}
 	return &handler{store: store, mount: mount, host: addr.String(), base: "http://" + addr.String() + mount, visible: visible, tokens: make(map[position]string), pages: make(map[string]position)}, nil
 }
