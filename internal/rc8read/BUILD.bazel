@@ -1,5 +1,7 @@
 load("@rules_go//go:def.bzl", "go_library", "go_test")
 
+# Tags:
+#   dolt-server: exercises stored HTTP reads through a real Dolt server.
 go_test(
     name = "rc8read_test",
     srcs = ["handler_test.go"],
