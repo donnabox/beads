@@ -1589,3 +1589,58 @@ func (t *doltTransaction) IsBlockedBatch(ctx context.Context, ids []string) (map
 func (t *doltTransaction) EventsSince(ctx context.Context, cursor storage.EventCursor, issueID string, limit int) ([]*types.Event, error) {
 	return issueops.EventsSinceInTx(ctx, t.regularTx, cursor.CreatedAt, cursor.ID, issueID, limit)
 }
+
+// GenericBodies reads the complete adapter projection in one statement.
+func (t *doltTransaction) GenericBodies(ctx context.Context) ([]*types.Issue, error) {
+	if !storage.IsGenericScan(ctx) {
+		return nil, errors.New("generic scan required")
+	}
+	rows, err := t.regularTx.QueryContext(ctx, "SELECT id, issue_type, metadata, title, description FROM issues")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*types.Issue
+	for rows.Next() {
+		row := new(types.Issue)
+		var raw []byte
+		if err := rows.Scan(&row.ID, &row.IssueType, &raw, &row.Title, &row.Description); err != nil {
+			return nil, err
+		}
+		row.Metadata = raw
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+// GenericSnapshot delegates read access to the adapter's pinned SQL snapshot.
+// It must only be used with a transaction from this store's DB.
+func (s *DoltStore) GenericSnapshot(tx *sql.Tx) storage.GenericReader {
+	return &doltTransaction{regularTx: tx, ignoredTx: tx, store: s}
+}
+
+func (s *DoltStore) GenericServerMode() bool { return s.serverMode }
+
+// OpenGenericReader isolates temporary tables from the branch-pinned writer pool.
+// The caller owns both handles and must close the connection before the pool.
+func (s *DoltStore) OpenGenericReader(ctx context.Context) (*sql.DB, *sql.Conn, error) {
+	db, err := s.oneShotConn(30 * time.Second)
+	if err != nil {
+		return nil, nil, err
+	}
+	conn, err := db.Conn(ctx)
+	if err == nil {
+		err = s.pinStoreBranch(ctx, conn)
+	}
+	if err != nil {
+		if conn != nil {
+			_ = conn.Close()
+		}
+		_ = db.Close()
+		return nil, nil, err
+	}
+	return db, conn, nil
+}
+
+// GenericWorkspaceDir binds the reader's exclusive workspace gate to this store.
+func (s *DoltStore) GenericWorkspaceDir() string { return s.beadsDir }

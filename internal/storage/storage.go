@@ -1589,3 +1589,26 @@ type DependencyRemoveOptions struct {
 	// history.
 	EmitEvent bool
 }
+
+// GenericOwnerKey marks a dedicated generic workspace in the existing config.
+const GenericOwnerKey = "bdp.adapter.marker"
+
+// WithGenericScan selects private rows for adapter scans. This capability
+// is internal to storage and is never derived from a command or HTTP flag.
+type genericScanKey struct{}
+
+func WithGenericScan(ctx context.Context) context.Context {
+	return context.WithValue(ctx, genericScanKey{}, true)
+}
+
+func IsGenericScan(ctx context.Context) bool {
+	return ctx.Value(genericScanKey{}) == true
+}
+
+// GenericReader is the read-only portion of an adapter-owned transaction.
+// The graph and the hydrated issue must share this same snapshot.
+type GenericReader interface {
+	GetIssue(context.Context, string) (*types.Issue, error)
+	GetConfig(context.Context, string) (string, error)
+	GenericBodies(context.Context) ([]*types.Issue, error)
+}
