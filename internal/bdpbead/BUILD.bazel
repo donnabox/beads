@@ -18,6 +18,8 @@ go_library(
     ],
 )
 
+# Tags:
+#   dolt-server: verifies the temporary index on a dedicated SQL server.
 go_test(
     name = "bdpbead_test",
     srcs = ["index_server_test.go"],
