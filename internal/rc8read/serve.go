@@ -55,7 +55,7 @@ func serve(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	defer func() { _ = db.Close() }()
-	w, err := bdpbead.OpenReader(ctx, db, reg, "rc8read-v1")
+	w, err := bdpbead.OpenReader(ctx, db, reg.WithProtocolIDs(), "rc8read-v1")
 	if err != nil {
 		return err
 	}

@@ -136,6 +136,10 @@ func TestIndexedHTTP(t *testing.T) {
 		get("GET", "-/capabilities", Version, media, 200)
 		get("GET", "", "0.2.3", media, 406)
 		get("GET", "nodes/2", "bad", media, 400)
+		for _, path := range []string{"a/%2d", "%2D/list", "a/%40", "a/@", "a/%2f", "a//b", "a/%2e", "a/%2E.", "-/list?includeSystem=", "-/list?includeSystem=True", "-/list?includeSystem=true&includeSystem=true", "-/types?includeSystem=false"} {
+			get("GET", path, Version, media, 400)
+		}
+		get("GET", "", "0.2.3-rc.8", media, 406)
 		for _, path := range []string{"nodes/1", "never-created", "sys/capabilities", "-/unknown"} {
 			problem := get("GET", path, Version, media, 404)
 			if problem["code"] != "resource-not-found" || problem["retry"] != "after-state-change" || problem["status"] != float64(404) {
@@ -472,8 +476,8 @@ func TestReadClient(t *testing.T) {
 						fmt.Fprintf(w, `{"version":%q}`, v)
 					case mount + "-/capabilities":
 						fmt.Fprint(w, `{"scope":{"revisionModel":"unversioned","idModel":"reusable"},"intrinsics":{"show":{},"list":{}}}`)
-					case mount + "a/%2D":
-						id := "a/-"
+					case mount + "a/%252D":
+						id := "a/%2D"
 						if mode == "wrong-id" {
 							id = "other"
 						}
@@ -486,7 +490,7 @@ func TestReadClient(t *testing.T) {
 					}
 				}))
 				defer srv.Close()
-				args := []string{"show", "a/-"}
+				args := []string{"show", "a/%2D"}
 				want, n := 5, int32(1)
 				switch mode {
 				case "ok":

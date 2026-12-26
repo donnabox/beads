@@ -25,11 +25,15 @@ func pagePath(base, raw string) bool {
 }
 
 func target(base string, args []string) (string, bool, error) {
-	bad := errors.New("expected scope, show ID, list [--limit N] [--page-size N], or page URL")
+	bad := errors.New("expected scope, types, operations, show ID, list [--include-system] [--limit N] [--page-size N], or page URL")
 	if len(args) == 0 {
 		return "", false, bad
 	}
 	switch args[0] {
+	case "types", "operations":
+		if len(args) == 1 {
+			return "-/" + args[0], false, nil
+		}
 	case "scope":
 		if len(args) == 1 {
 			return "-/capabilities", false, nil
@@ -40,13 +44,11 @@ func target(base string, args []string) (string, bool, error) {
 		}
 		parts := strings.Split(args[1], "/")
 		for i, p := range parts {
-			if p == "" || p == "." || p == ".." || strings.ContainsAny(p, "\r\n\x00") {
+			if !validSegment(p) {
 				return "", false, bad
 			}
 			parts[i] = url.PathEscape(p)
-			if p == "-" {
-				parts[i] = "%2D"
-			}
+
 		}
 		return strings.Join(parts, "/"), false, nil
 	case "page":
@@ -57,6 +59,13 @@ func target(base string, args []string) (string, bool, error) {
 		fs := flag.NewFlagSet("list", flag.ContinueOnError)
 		fs.SetOutput(io.Discard)
 		q := url.Values{}
+		fs.BoolFunc("include-system", "", func(v string) error {
+			if v != "true" || q.Has("includeSystem") {
+				return bad
+			}
+			q.Set("includeSystem", "true")
+			return nil
+		})
 		for name, key := range map[string]string{"limit": "limit", "page-size": "bdp-page-size"} {
 			fs.Func(name, "", func(raw string) error {
 				n, e := strconv.ParseUint(raw, 10, 32)
