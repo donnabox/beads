@@ -38,6 +38,7 @@ go_library(
         "client.go",
         "contract.go",
         "handler.go",
+        "select.go",
         "serve.go",
     ],
     embedsrcs = ["contract.json"],
