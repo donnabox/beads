@@ -1,4 +1,5 @@
 load("@rules_go//go:def.bzl", "go_library", "go_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 go_library(
     name = "bdpbead",
@@ -18,22 +19,33 @@ go_library(
     ],
 )
 
-# Tags:
-#   dolt-server: verifies the temporary index on a dedicated SQL server.
 go_test(
-    name = "bdpbead_test",
+    name = "bdpbead_unit_test",
     srcs = ["index_server_test.go"],
     embed = [":bdpbead"],
-    env = {
-        "BEADS_TEST_DOLT_SERVER": "local",
-        "BEADS_TEST_REQUIRE_DOLT_CONTAINER": "1",
-    },
-    tags = ["dolt-server"],
     deps = [
         "//internal/storage/dolt",
         "//internal/testutil",
         "//internal/workspacegate",
     ],
+)
+
+# Tags:
+#   dolt-server: verifies the temporary index on a dedicated SQL server.
+sh_test(
+    name = "bdpbead_test",
+    srcs = ["//tools/bazel:go_test_variant.sh"],
+    args = [
+        "$(rootpath :bdpbead_unit_test)",
+        "-test.v",
+        "-test.count=1",
+    ],
+    data = [":bdpbead_unit_test"],
+    env = {
+        "BEADS_TEST_DOLT_SERVER": "local",
+        "BEADS_TEST_REQUIRE_DOLT_CONTAINER": "1",
+    },
+    tags = ["dolt-server"],
 )
 
 # --- begin repo_files (managed by tools/bazel/go_srcs.py; run `make bazel-sync`) ---
