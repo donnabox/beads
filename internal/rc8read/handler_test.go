@@ -3,6 +3,7 @@ package rc8read
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -698,6 +699,42 @@ func TestReadLiveBody(t *testing.T) {
 					}
 				})
 			}
+		}
+	}
+}
+
+func TestWorkspaceContract(t *testing.T) {
+	if got := fmt.Sprintf("%x", sha256.Sum256(stamped)); got != "877db98d0c479c57cc361d9543b5279addbbab53dd524b7712fe2072b961f414" {
+		t.Fatal("unexpected contract digest", got)
+	}
+	unpack := func(data []byte) any {
+		var v any
+		if err := json.Unmarshal(data, &v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	if _, e := compiledContracts(); e != nil {
+		t.Fatal(e)
+	}
+	for name, valid := range map[string]string{
+		"show":   `{"target":{"id":"a","rev":"1"},"select":{"include":[]}}`,
+		"list":   `{"includeSystem":false}`,
+		"update": `{"target":{"id":"a"},"ifRevision":"1"}`,
+		"delete": `{"target":{"id":"a"},"dryRun":true}`,
+		"create": `{"type":"Note","body":{}}`,
+	} {
+		key := name + ".arguments"
+		if !conforms(key, unpack([]byte(valid))) {
+			t.Fatal(name)
+		}
+		for _, input := range []string{`{"target":null}`, `{"unknown":true}`, `{"includeSystem":null}`, `{"type":4}`, `{"target":{"id":"a"},"ifRevision":false}`} {
+			if conforms(key, unpack([]byte(input))) {
+				t.Fatal(name, input)
+			}
+		}
+		if name != "list" && conforms(key, map[string]any{}) {
+			t.Fatal(name, "accepted missing required field")
 		}
 	}
 }

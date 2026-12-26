@@ -36,9 +36,11 @@ go_library(
     name = "rc8read",
     srcs = [
         "client.go",
+        "contract.go",
         "handler.go",
         "serve.go",
     ],
+    embedsrcs = ["contract.json"],
     importpath = "github.com/steveyegge/beads/internal/rc8read",
     visibility = ["//:__subpackages__"],
     deps = [
@@ -46,6 +48,7 @@ go_library(
         "//internal/configfile",
         "//internal/httpapi",
         "//internal/storage/dolt",
+        "@com_github_santhosh_tekuri_jsonschema_v6//:jsonschema",
         "@org_golang_x_mod//semver",
     ],
 )
