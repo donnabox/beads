@@ -100,6 +100,8 @@ requesting historical reads. The client requires Show and List, plus the
 requested inventory for Types or Operations. It expects exact wire version
 0.2.3-rc.8.1 and JSON responses at most 8 MiB. Usage errors exit 1, HTTP
 Problems exit 4 and invalid or incomplete responses exit 5.
+A missing or null body invalidates the whole current read, including a
+List page. False, zero and nested nulls remain intact.
 
 ## Boundaries
 

@@ -625,3 +625,79 @@ func TestReadClient(t *testing.T) {
 		}
 	}
 }
+
+func TestReadLiveBody(t *testing.T) {
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		for _, op := range []struct {
+			name string
+			args []string
+			path string
+		}{
+			{"show", []string{"show", "a"}, "a"},
+			{"list", []string{"list"}, "-/list"},
+			{"first", []string{"list", "--page-size", "2"}, "-/list?bdp-page-size=2"},
+			{"resume", []string{"page"}, "-/pages/abc"},
+		} {
+			for _, test := range []struct {
+				name, body string
+				ok         bool
+			}{
+				{"null", "null", false}, {"absent", "", false}, {"false", "false", true}, {"zero", "0", true}, {"empty-string", `""`, true}, {"empty-object", "{}", true}, {"empty-array", "[]", true}, {"nested", `{"value":null,"n":9007199254740993}`, true},
+			} {
+				t.Run(op.name+mount+test.name, func(t *testing.T) {
+					row := `{"id":{"id":"a","rev":"opaque-01"},"type":"Note"`
+					if test.body != "" {
+						row += `,"body":` + test.body
+					}
+					row += "}"
+					payload, media := row, "application/json"
+					if op.name != "show" {
+						payload = `[{"id":{"id":"b","rev":"v2"},"type":"Note","body":{}},` + row + "]"
+						if op.name != "list" {
+							payload = `{"items":` + payload + "}"
+							media = pageMedia
+						}
+					}
+					var calls atomic.Int32
+					srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						calls.Add(1)
+						if r.Method != "GET" || r.Header.Get("BDP-Version") != Version {
+							t.Error(r.Method, r.Header)
+						}
+						w.Header().Set("BDP-Version", Version)
+						w.Header().Set("Content-Type", "application/json")
+						switch r.URL.RequestURI() {
+						case mount:
+							fmt.Fprintf(w, `{"version":%q}`, Version)
+						case mount + "-/capabilities":
+							fmt.Fprint(w, `{"scope":{"revisionModel":"versioned","idModel":"permanent","provenance":true},"intrinsics":{"show":{},"list":{},"types":{},"operations":{}},"pages":{"maxPageSize":10,"minLifetimeSeconds":300}}`)
+						case mount + op.path:
+							w.Header().Set("Content-Type", media)
+							fmt.Fprint(w, payload)
+						default:
+							t.Errorf("unexpected request %q", r.URL.RequestURI())
+						}
+					}))
+					defer srv.Close()
+					base := srv.URL + mount
+					args := append([]string{"--scope", base}, op.args...)
+					if op.name == "resume" {
+						args = append(args, base+op.path)
+					}
+					var out strings.Builder
+					code, err := Run(t.Context(), args, &out)
+					if calls.Load() != 3 {
+						t.Fatalf("got %d requests", calls.Load())
+					}
+					if test.ok {
+						if code != 0 || err != nil || strings.TrimSpace(out.String()) != payload {
+							t.Fatal(code, err, out.String())
+						}
+					} else if code != 5 || err != invalidReply || out.Len() != 0 {
+						t.Fatal(code, err, out.String())
+					}
+				})
+			}
+		}
+	}
+}

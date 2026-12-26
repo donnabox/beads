@@ -136,7 +136,8 @@ func get(ctx context.Context, c *http.Client, address string, page bool) (json.R
 type item struct {
 	ID   struct{ ID string }
 	Type string
-	Body json.RawMessage
+	// Current whole rows require a body. Both missing and JSON null decode to nil.
+	Body *json.RawMessage
 }
 
 func (i item) valid() bool { return i.ID.ID != "" && i.Type != "" && i.Body != nil }
