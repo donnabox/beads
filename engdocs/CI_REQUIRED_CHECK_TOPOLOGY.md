@@ -849,13 +849,13 @@ In mode `remote`, `bazel.yml`'s `bazel-dolt-race` job (check name
 (`dolt-server lane`) and `bazel-proxied` (`proxied-server tier`) jobs.
 `--config=dolt-race` is the union of `--config=doltserver` and
 `--config=doltserver-proxied`, with one tag filter for both tiers, plus one
-line of its own, `test:dolt-race --jobs=71` (`bazelDoltRaceJobs`); `--jobs` is
+line of its own, `test:dolt-race --jobs=72` (`bazelDoltRaceJobs`); `--jobs` is
 in no action key, so every member target's test action is unchanged (`bazel
 aquery` at the cutover: the 27 + 35 = 62 `TestRunner` actions were
 byte-identical under the member configs and the union; there were 27 + 37 =
 64 once `//cmd/bd:bd_managed_local_test` ran as 3 shards, and 33 + 37 = 70
 since `//internal/httpclient:httpclient_served_provider_test`'s 6 shards
-joined the dolt-server tier, then 71 with the indexed reader). All must fit the union's `--jobs=71` at once
+joined the dolt-server tier, then 72 with the storage and HTTP readers). All must fit the union's `--jobs=72` at once
 (`scripts/bazel_dolt_race_test.go`), which leaves no headroom: another test
 action in either tier needs a `--jobs` or shard-count change first. One client
 waits on rbe-west for both tiers at once, so the job ends with the slower
