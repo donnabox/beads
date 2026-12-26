@@ -29,7 +29,7 @@ func (r *Registry) indexRows(rows []*types.Issue) (inventory, error) {
 		if row == nil || row.IssueType != Marker {
 			return inventory{}, errors.New("invalid reserved inventory")
 		}
-		_, e, err := privateData(row.Metadata)
+		_, e, err := r.privateData(row.Metadata)
 		if err != nil {
 			return inventory{}, err
 		}
@@ -89,7 +89,7 @@ type readView struct {
 }
 
 func (v *readView) read(id string) (Bead, error) {
-	if !publicPath(id) {
+	if !v.registry.publicPath(id) {
 		return Bead{}, ErrMissing
 	}
 	var key string

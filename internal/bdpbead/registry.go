@@ -45,8 +45,9 @@ type compiled struct {
 
 // Registry is an immutable snapshot. Keep prior snapshots for historical reads.
 type Registry struct {
-	types    map[TypeRef]compiled
-	closures map[string]string
+	protocolIDs bool
+	types       map[TypeRef]compiled
+	closures    map[string]string
 }
 
 func validPath(s string) bool {
@@ -58,6 +59,14 @@ func validPath(s string) bool {
 	return true
 }
 
+// WithProtocolIDs allows ordinary bdp/ and system sys/ rows on the isolated
+// RC8.1 reader. Visibility and List membership remain caller decisions.
+func (r *Registry) WithProtocolIDs() *Registry {
+	snapshot := *r
+	snapshot.protocolIDs = true
+	return &snapshot
+}
+
 func Compile(defs []Definition) (*Registry, error) {
 	return (&Registry{}).Next(defs)
 }
@@ -65,7 +74,7 @@ func Compile(defs []Definition) (*Registry, error) {
 // Next validates a complete replacement before it becomes visible. Remember
 // closure identities across unmounts, without mutating the previous registry.
 func (prev *Registry) Next(defs []Definition) (*Registry, error) {
-	r := &Registry{types: make(map[TypeRef]compiled), closures: map[string]string{}}
+	r := &Registry{protocolIDs: prev.protocolIDs, types: make(map[TypeRef]compiled), closures: map[string]string{}}
 	maps.Copy(r.closures, prev.closures)
 	pending := make(map[TypeRef]Definition)
 	for _, d := range defs {

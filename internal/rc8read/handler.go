@@ -19,14 +19,15 @@ import (
 	"golang.org/x/mod/semver"
 )
 
-const Version = "0.2.3-rc.8"
+const Version = "0.2.3-rc.8.1"
 const pageMedia = "application/json;bdp=page"
 
 type object = map[string]any
 
 type position struct {
-	after      string
-	left, size int
+	after         string
+	left, size    int
+	includeSystem bool
 }
 
 type handler struct {
@@ -147,6 +148,10 @@ func requestsExpansion(q url.Values) bool {
 
 const maxLimit = 1000
 
+func validSegment(s string) bool {
+	return s != "" && s != "." && s != ".." && s != "-" && !strings.ContainsAny(s, "@/\r\n\x00")
+}
+
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Vary", "Accept, BDP-Version")
 	w.Header().Set("Cache-Control", "no-store")
@@ -218,6 +223,14 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				invalid(w)
 				return
 			}
+			if name == "includeSystem" && !index {
+				if values[0] != "true" && values[0] != "false" {
+					invalid(w)
+					return
+				}
+				p.includeSystem = values[0] == "true"
+				continue
+			}
 			n, err := strconv.ParseUint(values[0], 10, 32)
 			if err != nil {
 				invalid(w)
@@ -272,9 +285,12 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			missing(w)
 			return
 		}
-		if strings.Contains(strings.ToLower(path), "%2f") {
-			invalid(w)
-			return
+		for segment := range strings.SplitSeq(path, "/") {
+			part, err := url.PathUnescape(segment)
+			if err != nil || !validSegment(part) {
+				invalid(w)
+				return
+			}
 		}
 		b, err := h.store.Read(r.Context(), strings.TrimPrefix(r.URL.Path, h.mount))
 		if errors.Is(err, bdpbead.ErrMissing) {
@@ -304,7 +320,9 @@ func (h *handler) list(w http.ResponseWriter, r *http.Request, p position) {
 	if p.size > 0 {
 		n = min(n, p.size+1)
 	}
-	rows, err := h.store.List(r.Context(), p.after, n, h.visible)
+	rows, err := h.store.List(r.Context(), p.after, n, func(b bdpbead.Bead) bool {
+		return (p.includeSystem || !strings.HasPrefix(b.ID, "sys/")) && h.visible(b)
+	})
 	if err != nil {
 		problem(w, 503, "temporarily-unavailable")
 		return
@@ -323,7 +341,9 @@ func (h *handler) list(w http.ResponseWriter, r *http.Request, p position) {
 	}
 	page := object{"items": items}
 	if len(rows) > p.size {
-		next := position{rows[p.size-1].ID, max(0, p.left-p.size), p.size}
+		next := p
+		next.after = rows[p.size-1].ID
+		next.left = max(0, p.left-p.size)
 		h.mu.Lock()
 		token := h.tokens[next]
 		if token == "" && len(h.pages) < 4096 {
