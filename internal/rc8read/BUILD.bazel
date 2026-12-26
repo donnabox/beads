@@ -1,16 +1,10 @@
 load("@rules_go//go:def.bzl", "go_library", "go_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
-# Tags:
-#   dolt-server: exercises stored HTTP reads through a real Dolt server.
 go_test(
-    name = "rc8read_test",
+    name = "rc8read_unit_test",
     srcs = ["handler_test.go"],
     embed = [":rc8read"],
-    env = {
-        "BEADS_TEST_DOLT_SERVER": "local",
-        "BEADS_TEST_REQUIRE_DOLT_CONTAINER": "1",
-    },
-    tags = ["dolt-server"],
     deps = [
         "//internal/bdpbead",
         "//internal/storage",
@@ -18,6 +12,24 @@ go_test(
         "//internal/testutil",
         "//internal/types",
     ],
+)
+
+# Tags:
+#   dolt-server: exercises stored HTTP reads through a real Dolt server.
+sh_test(
+    name = "rc8read_test",
+    srcs = ["//tools/bazel:go_test_variant.sh"],
+    args = [
+        "$(rootpath :rc8read_unit_test)",
+        "-test.v",
+        "-test.count=1",
+    ],
+    data = [":rc8read_unit_test"],
+    env = {
+        "BEADS_TEST_DOLT_SERVER": "local",
+        "BEADS_TEST_REQUIRE_DOLT_CONTAINER": "1",
+    },
+    tags = ["dolt-server"],
 )
 
 go_library(
