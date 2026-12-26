@@ -34,12 +34,18 @@ sh_test(
 
 go_library(
     name = "rc8read",
-    srcs = ["handler.go"],
+    srcs = [
+        "client.go",
+        "handler.go",
+        "serve.go",
+    ],
     importpath = "github.com/steveyegge/beads/internal/rc8read",
     visibility = ["//:__subpackages__"],
     deps = [
         "//internal/bdpbead",
+        "//internal/configfile",
         "//internal/httpapi",
+        "//internal/storage/dolt",
         "@org_golang_x_mod//semver",
     ],
 )

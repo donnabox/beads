@@ -3,7 +3,7 @@
 This package exercises the first read-only prerequisite in
 [BDP #1314](https://github.com/gastownhall/bdp/issues/1314#issuecomment-8075952731).
 It uses the [RC8 wire contract](https://github.com/gastownhall/bdp/blob/1c7028fbfde50e91fbf6fc229211ce3976f7cb80/specs/src/protocol.lumen.md)
-for a bounded JSON exercise. Only the test opens listeners. Existing commands,
+for a bounded JSON exercise. A leading `--rc8-read` opts into the rehearsal. Existing commands,
 including default `bd serve` and `bd connect`, keep their existing behavior.
 
 Run from the checkout with Bazel and the local Dolt server test prerequisites
@@ -42,9 +42,51 @@ done
 ```
 
 The log includes method, path, version, requested format and peer responses.
-Expect eight bdp invocations per run. Check the two warm samples for eight
+Expect eight bdp invocations per listener pair. Check the two warm samples for eight
 hydrations and zero inventory scans each. This counts adapter calls, not
 physical SQL rows examined. The cold build reads the complete inventory.
+
+## Reciprocal binary test
+
+Build from the checkout. Set PEER_BIN as above. TestNoteListener provisions
+a disposable server-mode Dolt database, starts the built bd once for each
+mount, and runs both clients against it. It checks the database hash after
+shutdown. To run with only bd, omit BDP_TEST_RC8_PEER and the PEER_BIN path.
+
+```sh
+bazel build //cmd/bd:bd
+bazel test //internal/rc8read:rc8read_test --config=doltserver \
+  --test_env=PATH="$PWD/bazel-bin/cmd/bd/bd_:$PEER_BIN:$PATH" \
+  --test_env=BDP_TEST_BD=1 --test_env=BDP_TEST_RC8_PEER=1 --test_output=all
+```
+
+The explicit server invocation is `bd --rc8-read serve --mount /v-bdp/`
+(or `/`). It prints a loopback URL including the trailing slash. Run it only
+inside a preprovisioned test directory matching TestNoteListener. The test
+creates .beads/metadata.json for a local root connection on a dedicated TCP
+port, database rc8read, workspace marker generic-v1:rc8read-v1 and Note rows
+with authority urn:test:rc8read. The body requires a string title and a
+boolean public. Only public rows are returned. Do not point this anonymous
+listener at real data. Stop it with Ctrl-C.
+
+With BASE set to a running listener URL, the commands below discover the
+scope before each read. The client accepts a numeric loopback address and
+an explicit port. It ignores saved connections and refuses redirects.
+Supply NEXT exactly as returned in the first page.
+
+```sh
+bd --rc8-read --scope "$BASE" scope
+bd --rc8-read --scope "$BASE" show nodes/2
+bd --rc8-read --scope "$BASE" list --limit 2 --page-size 1
+bd --rc8-read --scope "$BASE" page "$NEXT"
+```
+
+For the reverse check, start the pinned Rust peer with its disposable rows
+fixture. Use the same commands with that listener URL and Show ID a/one.
+Check that repeating the continuation returns the same second item b/-.
+The rehearsal expects unversioned reusable IDs, exact wire version
+0.2.3-rc.8 and JSON responses at most 8 MiB. Usage errors exit 1, HTTP
+Problems exit 4 and invalid or incomplete responses exit 5.
 
 ## Boundaries
 
@@ -58,3 +100,8 @@ one listener and live in memory. The only read examples here are JSON, local
 stored Show, List with a limit, and explicit JSON pages. No alternate model,
 installed operations, writes, auth, browser rendering, historical reads,
 general predicates, native client fallback, or release claim is included.
+
+For a boundary check, add `--test_env=BDP_TEST_ROWS=1002` to the test
+command above. Omitted and zero limits allow a paged walk past 1,000 rows.
+A single unpaged response that would exceed 1,000 rows fails with 422.
+An explicit limit above 1,000 fails with 400.

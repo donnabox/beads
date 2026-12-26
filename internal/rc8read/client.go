@@ -1,0 +1,230 @@
+package rc8read
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/steveyegge/beads/internal/httpapi"
+)
+
+var invalidReply = errors.New("invalid RC8 response")
+
+func pagePath(base, raw string) bool {
+	token, ok := strings.CutPrefix(raw, base+"-/pages/")
+	return ok && token != "" && token != "." && token != ".." && strings.Trim(token, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~") == ""
+}
+
+func target(base string, args []string) (string, bool, error) {
+	bad := errors.New("expected scope, show ID, list [--limit N] [--page-size N], or page URL")
+	if len(args) == 0 {
+		return "", false, bad
+	}
+	switch args[0] {
+	case "scope":
+		if len(args) == 1 {
+			return "-/capabilities", false, nil
+		}
+	case "show":
+		if len(args) != 2 {
+			return "", false, bad
+		}
+		parts := strings.Split(args[1], "/")
+		for i, p := range parts {
+			if p == "" || p == "." || p == ".." || strings.ContainsAny(p, "\r\n\x00") {
+				return "", false, bad
+			}
+			parts[i] = url.PathEscape(p)
+			if p == "-" {
+				parts[i] = "%2D"
+			}
+		}
+		return strings.Join(parts, "/"), false, nil
+	case "page":
+		if len(args) == 2 && pagePath(base, args[1]) {
+			return strings.TrimPrefix(args[1], base), true, nil
+		}
+	case "list":
+		fs := flag.NewFlagSet("list", flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		q := url.Values{}
+		for name, key := range map[string]string{"limit": "limit", "page-size": "bdp-page-size"} {
+			fs.Func(name, "", func(raw string) error {
+				n, e := strconv.ParseUint(raw, 10, 32)
+				if e != nil || q.Has(key) || (key == "bdp-page-size" && n == 0) {
+					return bad
+				}
+				q.Set(key, raw)
+				return nil
+			})
+		}
+		if fs.Parse(args[1:]) != nil || fs.NArg() != 0 {
+			return "", false, bad
+		}
+		path := "-/list"
+		if len(q) > 0 {
+			path += "?" + q.Encode()
+		}
+		return path, q.Has("bdp-page-size"), nil
+	}
+	return "", false, bad
+}
+
+func get(ctx context.Context, c *http.Client, address string, page bool) (json.RawMessage, int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return nil, 5, err
+	}
+	req.Header.Set("BDP-Version", Version)
+	req.Header.Set("Accept", "application/json")
+	if page {
+		req.Header.Set("Accept", pageMedia)
+	}
+	if _, err := httpapi.ValidateBindAddr(req.URL.Host, false); err != nil {
+		return nil, 1, err
+	}
+	// #nosec G704 -- literal loopback IP and port checked above. No proxy or redirects.
+	res, err := c.Do(req)
+	if err != nil {
+		return nil, 5, err
+	}
+	defer func() { _ = res.Body.Close() }()
+	const maxSize = 8 << 20
+	raw, err := io.ReadAll(io.LimitReader(res.Body, maxSize+1))
+	if err != nil || len(raw) > maxSize || !json.Valid(raw) || len(res.Header.Values("Content-Type")) != 1 {
+		return nil, 5, invalidReply
+	}
+	mt, params, err := mime.ParseMediaType(res.Header.Get("Content-Type"))
+	if err != nil {
+		return nil, 5, invalidReply
+	}
+	if res.StatusCode >= 400 && mt == "application/problem+json" {
+		var p struct {
+			Status int
+			Code   string
+		}
+		if json.Unmarshal(raw, &p) != nil || p.Status != res.StatusCode || p.Code == "" {
+			return nil, 5, invalidReply
+		}
+		return raw, 4, nil
+	}
+	versions := res.Header.Values("BDP-Version")
+	if res.StatusCode != 200 || len(versions) != 1 || versions[0] != Version || mt != "application/json" || page != (params["bdp"] == "page") {
+		return nil, 5, invalidReply
+	}
+	return raw, 0, nil
+}
+
+type item struct {
+	ID   struct{ ID string }
+	Type string
+	Body json.RawMessage
+}
+
+func (i item) valid() bool { return i.ID.ID != "" && i.Type != "" && i.Body != nil }
+
+func read(ctx context.Context, base string, args []string) (json.RawMessage, int, error) {
+	u, err := url.Parse(base)
+	if err != nil || u.Scheme != "http" || u.User != nil || (u.Path != "/" && u.Path != "/v-bdp/") || base != "http://"+u.Host+u.Path {
+		return nil, 1, errors.New("expected an explicit HTTP loopback scope ending in /")
+	}
+	if _, err = httpapi.ValidateBindAddr(u.Host, false); err != nil {
+		return nil, 1, err
+	}
+	path, page, err := target(base, args)
+	if err != nil {
+		return nil, 1, err
+	}
+	tr := &http.Transport{DisableKeepAlives: true}
+	defer tr.CloseIdleConnections()
+	c := &http.Client{Transport: tr, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	root, exit, err := get(ctx, c, base, false)
+	if exit != 0 {
+		return root, exit, err
+	}
+	var discovery struct{ Version string }
+	if json.Unmarshal(root, &discovery) != nil || discovery.Version != Version {
+		return nil, 5, invalidReply
+	}
+	caps, exit, err := get(ctx, c, base+"-/capabilities", false)
+	if exit != 0 {
+		return caps, exit, err
+	}
+	var doc struct {
+		Scope      struct{ RevisionModel, IDModel string }
+		Intrinsics map[string]object
+	}
+	if json.Unmarshal(caps, &doc) != nil || doc.Scope.RevisionModel != "unversioned" || doc.Scope.IDModel != "reusable" || doc.Intrinsics["show"] == nil || doc.Intrinsics["list"] == nil {
+		return nil, 5, invalidReply
+	}
+	if args[0] == "scope" {
+		return caps, 0, nil
+	}
+	raw, exit, err := get(ctx, c, base+path, page)
+	if exit != 0 {
+		return raw, exit, err
+	}
+	var items []item
+	switch {
+	case page:
+		var p struct {
+			Items []item
+			Next  json.RawMessage
+		}
+		if json.Unmarshal(raw, &p) != nil {
+			return nil, 5, invalidReply
+		}
+		var next string
+		if p.Next != nil && (json.Unmarshal(p.Next, &next) != nil || !pagePath(base, next)) {
+			return nil, 5, invalidReply
+		}
+		items = p.Items
+	case args[0] == "show":
+		var row item
+		if json.Unmarshal(raw, &row) != nil || row.ID.ID != args[1] {
+			return nil, 5, invalidReply
+		}
+		items = []item{row}
+	default:
+		if json.Unmarshal(raw, &items) != nil {
+			return nil, 5, invalidReply
+		}
+	}
+	if items == nil {
+		return nil, 5, invalidReply
+	}
+	for _, i := range items {
+		if !i.valid() {
+			return nil, 5, invalidReply
+		}
+	}
+	return raw, 0, nil
+}
+
+func Run(ctx context.Context, args []string, out io.Writer) (int, error) {
+	if len(args) > 0 && args[0] == "serve" {
+		if err := serve(ctx, args[1:], out); err != nil {
+			return 1, err
+		}
+		return 0, nil
+	}
+	if len(args) < 3 || args[0] != "--scope" {
+		return 1, errors.New("expected --scope URL COMMAND or serve")
+	}
+	raw, exit, err := read(ctx, args[1], args[2:])
+	if err == nil {
+		if _, e := fmt.Fprintln(out, string(raw)); e != nil {
+			return 5, e
+		}
+	}
+	return exit, err
+}
