@@ -2,7 +2,7 @@
 
 This package exercises the first read-only prerequisite in
 [BDP #1314](https://github.com/gastownhall/bdp/issues/1314#issuecomment-8075952731).
-It uses the [RC8 wire contract](https://github.com/gastownhall/bdp/blob/1c7028fbfde50e91fbf6fc229211ce3976f7cb80/specs/src/protocol.lumen.md)
+It uses the [RC8.1 wire contract](https://github.com/gastownhall/bdp/blob/4ea876c2472d4c4d97ec3431a1917428a999af41/specs/src/protocol.lumen.md)
 for a bounded JSON exercise. A leading `--rc8-read` opts into the rehearsal. Existing commands,
 including default `bd serve` and `bd connect`, keep their existing behavior.
 
@@ -28,9 +28,9 @@ that recovery. The persistent database hash must stay unchanged.
 
 ## Optional Rust peer
 
-Use a trusted local build of [the Rust read client](https://github.com/donnabox/bdp-rs/pull/70)
-at 023bdbb07c582709622643028f4b5c4c655483f6. Set PEER_BIN to the absolute
-directory containing that bdp executable. The test gives each peer a temporary
+Set PEER_BIN to a trusted local directory containing a compatible bdp
+executable with the same opt-in syntax and exact RC8.1 wire version.
+The earlier RC8 peer at 023bdbb0 is incompatible. The test gives each peer a temporary
 home and passes an explicit scope for discovery, Show, List and page retrieval.
 
 ```sh
@@ -76,16 +76,24 @@ Supply NEXT exactly as returned in the first page.
 
 ```sh
 bd --rc8-read --scope "$BASE" scope
+bd --rc8-read --scope "$BASE" types
+bd --rc8-read --scope "$BASE" operations
 bd --rc8-read --scope "$BASE" show nodes/2
+bd --rc8-read --scope "$BASE" list --include-system
 bd --rc8-read --scope "$BASE" list --limit 2 --page-size 1
 bd --rc8-read --scope "$BASE" page "$NEXT"
 ```
 
-For the reverse check, start the pinned Rust peer with its disposable rows
-fixture. Use the same commands with that listener URL and Show ID a/one.
-Check that repeating the continuation returns the same second item b/-.
+TestNoteListener has six ordinary visible rows including bdp/notes,
+notes/sys/x and sysadmin/x. Only IDs starting with lowercase sys/ are
+excluded from ordinary List. The positive switch includes sys/public in
+the same ordered walk. It cannot reveal sys/hidden. Show can read
+sys/public directly. Repeat the switch to check a local usage refusal.
+A single hyphen segment is invalid even when encoded. To show a literal
+percent sequence like b/%2D, pass it verbatim to the CLI.
+
 The rehearsal expects unversioned reusable IDs, exact wire version
-0.2.3-rc.8 and JSON responses at most 8 MiB. Usage errors exit 1, HTTP
+0.2.3-rc.8.1 and JSON responses at most 8 MiB. Usage errors exit 1, HTTP
 Problems exit 4 and invalid or incomplete responses exit 5.
 
 ## Boundaries

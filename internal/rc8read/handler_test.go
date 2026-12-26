@@ -313,9 +313,13 @@ func checkPeer(t *testing.T, binary, base string) {
 		t.Fatal("missing scope")
 	}
 	one := run("show", "nodes/2")
+	firstID, lastID := "nodes/2", "nodes/4"
+	if one["type"] == "Note" {
+		firstID, lastID = "bdp/notes", "nodes/2"
+	}
 	first := run("list", "--limit", "2", "--page-size", "1")
 	last := run("page", first["next"].(string))
-	if one["id"].(object)["id"] != "nodes/2" || first["items"].([]any)[0].(object)["id"].(object)["id"] != "nodes/2" || last["items"].([]any)[0].(object)["id"].(object)["id"] != "nodes/4" || last["next"] != nil {
+	if one["id"].(object)["id"] != "nodes/2" || first["items"].([]any)[0].(object)["id"].(object)["id"] != firstID || last["items"].([]any)[0].(object)["id"].(object)["id"] != lastID || last["next"] != nil {
 		t.Fatal(one, first, last)
 	}
 }
@@ -374,9 +378,16 @@ func TestNoteListener(t *testing.T) {
 	check(db.SetConfig(ctx, "issue_prefix", "bd"))
 	check(db.SetConfig(ctx, "types.custom", `["bdp"]`))
 	check(db.SetConfig(ctx, bdpbead.OwnerKey, "generic-v1:rc8read-v1"))
-	for i := 1; i <= 4; i++ {
+	for i, row := range []struct {
+		id     string
+		public bool
+	}{
+		{"nodes/1", false}, {"nodes/2", true}, {"nodes/3", false}, {"nodes/4", true},
+		{"sys/hidden", false}, {"sys/public", true}, {"sysadmin/x", true},
+		{"notes/sys/x", true}, {"z/bdp", true}, {"bdp/notes", true},
+	} {
 		key := fmt.Sprintf("bd-%05d", i)
-		data := fmt.Sprintf(`{"$bdp":{"id":"nodes/%d","authority":"urn:test:rc8read","type":"Note","v":1,"titleState":"missing","bodyState":"missing","properties":{"title":"Résumé","public":%t}}}`, i, i%2 == 0)
+		data := fmt.Sprintf(`{"$bdp":{"id":"%s","authority":"urn:test:rc8read","type":"Note","v":1,"titleState":"missing","bodyState":"missing","properties":{"title":"Résumé","public":%t}}}`, row.id, row.public)
 		_, err = db.DB().ExecContext(ctx, "INSERT INTO issues(id,title,description,issue_type,status,priority,created_at,updated_at,metadata,design,acceptance_criteria,notes) VALUES (?,?,'','bdp','open',2,now(),now(),?,'','','')", key, key, data)
 		check(err)
 	}
@@ -435,6 +446,7 @@ func TestNoteListener(t *testing.T) {
 			if os.Getenv("BDP_TEST_RC8_PEER") == "1" {
 				checkPeer(t, "bdp", base)
 			}
+			checkPopulation(t, ctx, base)
 			raw, code, err := read(ctx, base, []string{"list"})
 			if err != nil || code != 0 || !strings.Contains(string(raw), "Résumé") || strings.Contains(string(raw), "nodes/1") || strings.Contains(string(raw), "nodes/3") {
 				t.Fatal(string(raw), code, err)
@@ -446,7 +458,53 @@ func TestNoteListener(t *testing.T) {
 	}
 }
 
+func checkPopulation(t *testing.T, ctx context.Context, base string) {
+	t.Helper()
+	for _, system := range []bool{false, true} {
+		args := []string{"list", "--page-size", "2"}
+		want := "bdp/notes,nodes/2,nodes/4,notes/sys/x,sysadmin/x,z/bdp"
+		if system {
+			args = append(args, "--include-system")
+			want = "bdp/notes,nodes/2,nodes/4,notes/sys/x,sys/public,sysadmin/x,z/bdp"
+		}
+		var ids []string
+		for {
+			raw, exit, err := read(ctx, base, args)
+			var page struct {
+				Items []item
+				Next  string
+			}
+			if err != nil || exit != 0 || json.Unmarshal(raw, &page) != nil || len(page.Items) == 0 || len(page.Items) > 2 {
+				t.Fatal(args, exit, err, string(raw))
+			}
+			for _, row := range page.Items {
+				ids = append(ids, row.ID.ID)
+			}
+			if page.Next == "" {
+				break
+			}
+			if len(ids) >= 7 {
+				t.Fatal("extra page", ids)
+			}
+			args = []string{"page", page.Next}
+		}
+		if strings.Join(ids, ",") != want {
+			t.Fatal(system, ids)
+		}
+	}
+	for id, want := range map[string]int{"sys/public": 0, "sys/hidden": 4, "bdp/notes": 0} {
+		if _, code, err := read(ctx, base, []string{"show", id}); err != nil || code != want {
+			t.Fatal(id, code, err)
+		}
+	}
+}
+
 func TestReadClient(t *testing.T) {
+	for _, args := range [][]string{{"show", "a/-"}, {"show", "a/@b"}, {"list", "--include-system", "--include-system"}} {
+		if _, _, err := target("http://127.0.0.1:1/", args); err == nil {
+			t.Fatal("accepted", args)
+		}
+	}
 	for _, mount := range []string{"/", "/v-bdp/"} {
 		for _, mode := range []string{"ok", "old", "missing", "duplicate", "redirect", "wrong-id", "bad-next", "escape"} {
 			t.Run(mode+mount, func(t *testing.T) {
