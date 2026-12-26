@@ -100,3 +100,8 @@ one listener and live in memory. The only read examples here are JSON, local
 stored Show, List with a limit, and explicit JSON pages. No alternate model,
 installed operations, writes, auth, browser rendering, historical reads,
 general predicates, native client fallback, or release claim is included.
+
+For a boundary check, add `--test_env=BDP_TEST_ROWS=1002` to the test
+command above. Omitted and zero limits allow a paged walk past 1,000 rows.
+A single unpaged response that would exceed 1,000 rows fails with 422.
+An explicit limit above 1,000 fails with 400.

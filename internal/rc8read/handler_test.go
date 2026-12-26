@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -48,13 +49,15 @@ func TestIndexedHTTP(t *testing.T) {
 	check(err)
 	size := 5
 	switch os.Getenv("BDP_TEST_ROWS") {
+	case "1002":
+		size = 1002
 	case "105":
 		size = 105
 	case "10000":
 		size = 10000
 	case "":
 	default:
-		t.Fatal("expected BDP_TEST_ROWS 105 or 10000")
+		t.Fatal("expected BDP_TEST_ROWS 105, 1002 or 10000")
 	}
 	for start := 0; start < size; start += 100 {
 		var tuples []string
@@ -139,6 +142,35 @@ func TestIndexedHTTP(t *testing.T) {
 				t.Fatal(path, problem)
 			}
 		}
+		for _, sel := range []string{`{"expand":["owner"]}`, `{"include":["/body"],"expand":["peer"]}`} {
+			if get("GET", "nodes/2?select="+url.QueryEscape(sel), Version, media, 501)["code"] != "capability-not-supported" {
+				t.Fatal(sel)
+			}
+		}
+		for _, sel := range []string{`{"expand":[null]}`, `{"expand":["/bad"]}`, `{"expand":["owner"],"omit":["bad"]}`, `{"expand":[],"expand":[]}`} {
+			get("GET", "nodes/2?select="+url.QueryEscape(sel), Version, media, 400)
+		}
+		get("GET", "-/list?limit=1001", Version, media, 400)
+		get("GET", "-/list?limit=1001", Version, pageMedia, 400)
+		const field = "BDP-Request-Metadata"
+		for _, hdr := range []http.Header{
+			{"Bdp-Meta-Other": {"true"}}, {field: {`{}`, `{}`}}, {field: {`[]`}}, {field: {`null`}}, {field: {`{"a":{"x":1,"\u0078":2}}`}}, {field: {`{"OutputMode":null}`}}, {field: {`{"x":"π"}`}}, {field: {`{"x":[{"k":1,"k":2}]}`}},
+		} {
+			req := httptest.NewRequest("GET", base+"-/types", nil)
+			for k, vs := range hdr {
+				for _, v := range vs {
+					req.Header.Add(k, v)
+				}
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != 400 || !strings.Contains(rec.Body.String(), "invalid-parameter") {
+				t.Fatal(hdr, rec.Code)
+			}
+		}
+		if !validMetadata(http.Header{http.CanonicalHeaderKey(field): {`{"X":"\u03c0","x":[null,{"a":1}]}`}}) {
+			t.Fatal("valid metadata rejected")
+		}
 		get("GET", "-/operations", Version, pageMedia, 200)
 		get("GET", "-/types", Version, pageMedia, 200)
 		get("GET", "nodes/2", Version, "text/html", 406)
@@ -183,6 +215,45 @@ func TestIndexedHTTP(t *testing.T) {
 			check(source.active.Load().Close())
 			get("GET", path, Version, accept, 503)
 			get("GET", path, Version, accept, 200)
+		}
+		if size == 1002 {
+			all, err := New(srv.Listener.Addr(), mount, w, func(bdpbead.Bead) bool { return true })
+			check(err)
+			request := func(address, accept string, status int) object {
+				req := httptest.NewRequest("GET", address, nil)
+				req.Header.Set("Accept", accept)
+				rec := httptest.NewRecorder()
+				all.ServeHTTP(rec, req)
+				if rec.Code != status {
+					t.Fatal(address, rec.Code)
+				}
+				var reply object
+				check(json.Unmarshal(rec.Body.Bytes(), &reply))
+				return reply
+			}
+			request(base+"-/list", media, 422)
+			for _, query := range []string{"", "?limit=0", "?limit=1000"} {
+				path := base + "-/list" + query
+				seen := map[string]bool{}
+				for path != "" {
+					reply := request(path, pageMedia, 200)
+					for _, item := range reply["items"].([]any) {
+						id := item.(object)["id"].(object)["id"].(string)
+						if seen[id] {
+							t.Fatal("duplicate", id)
+						}
+						seen[id] = true
+					}
+					path, _ = reply["next"].(string)
+				}
+				want := size
+				if query == "?limit=1000" {
+					want = 1000
+				}
+				if len(seen) != want {
+					t.Fatal(query, len(seen))
+				}
+			}
 		}
 		w.Close()
 		get("GET", "nodes/2", Version, media, 503)
