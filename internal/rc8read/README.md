@@ -92,7 +92,12 @@ sys/public directly. Repeat the switch to check a local usage refusal.
 A single hyphen segment is invalid even when encoded. To show a literal
 percent sequence like b/%2D, pass it verbatim to the CLI.
 
-The rehearsal expects unversioned reusable IDs, exact wire version
+The Note listener uses unversioned reusable IDs. The opt-in client can
+also read current values from permanent scopes. It requires an explicit
+provenance boolean and accepts versioned scopes only with permanent IDs
+and provenance enabled. It preserves returned revision tokens without
+requesting historical reads. The client requires Show and List, plus the
+requested inventory for Types or Operations. It expects exact wire version
 0.2.3-rc.8.1 and JSON responses at most 8 MiB. Usage errors exit 1, HTTP
 Problems exit 4 and invalid or incomplete responses exit 5.
 

@@ -506,7 +506,7 @@ func TestReadClient(t *testing.T) {
 		}
 	}
 	for _, mount := range []string{"/", "/v-bdp/"} {
-		for _, mode := range []string{"ok", "old", "missing", "duplicate", "redirect", "wrong-id", "bad-next", "escape"} {
+		for _, mode := range []string{"ok", "permanent", "permanent-list", "reusable-versioned", "unknown-model", "missing-flag", "false-flag", "missing-show", "missing-list", "missing-index", "denied", "wrong-header", "permanent-unversioned", "old", "missing", "duplicate", "redirect", "wrong-id", "bad-next", "escape"} {
 			t.Run(mode+mount, func(t *testing.T) {
 				var calls atomic.Int32
 				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -516,6 +516,9 @@ func TestReadClient(t *testing.T) {
 					}
 					if mode != "missing" {
 						w.Header().Set("BDP-Version", Version)
+					}
+					if mode == "wrong-header" {
+						w.Header().Set("BDP-Version", "0.2.3-rc.8")
 					}
 					if mode == "duplicate" {
 						w.Header().Add("BDP-Version", Version)
@@ -533,8 +536,40 @@ func TestReadClient(t *testing.T) {
 						}
 						fmt.Fprintf(w, `{"version":%q}`, v)
 					case mount + "-/capabilities":
-						fmt.Fprint(w, `{"scope":{"revisionModel":"unversioned","idModel":"reusable"},"intrinsics":{"show":{},"list":{}}}`)
+						if mode == "denied" {
+							w.Header().Set("Content-Type", "application/problem+json")
+							w.WriteHeader(http.StatusForbidden)
+							fmt.Fprint(w, `{"status":403,"code":"forbidden"}`)
+							return
+						}
+						scope := object{"revisionModel": "versioned", "idModel": "permanent", "provenance": true}
+						offers := object{"show": object{}, "list": object{}}
+						switch mode {
+						case "ok", "bad-next", "wrong-id":
+							scope = object{"revisionModel": "unversioned", "idModel": "reusable", "provenance": false}
+						case "permanent-unversioned":
+							scope["revisionModel"] = "unversioned"
+						case "reusable-versioned":
+							scope["idModel"] = "reusable"
+						case "unknown-model":
+							scope["revisionModel"] = "future"
+						case "missing-flag":
+							delete(scope, "provenance")
+						case "false-flag":
+							scope["provenance"] = false
+						case "missing-show":
+							delete(offers, "show")
+						case "missing-list":
+							delete(offers, "list")
+						}
+						send(w, 200, "application/json", object{"scope": scope, "intrinsics": offers})
+					case mount + "-/list":
+						fmt.Fprint(w, `[{"id":{"id":"a/%2D","rev":"opaque-01"},"type":"Note","body":{"value":9007199254740993}}]`)
 					case mount + "a/%252D":
+						if mode == "permanent" {
+							fmt.Fprint(w, `{"id":{"id":"a/%2D","rev":"opaque-01"},"type":"Note","body":{"value":9007199254740993}}`)
+							return
+						}
 						id := "a/%2D"
 						if mode == "wrong-id" {
 							id = "other"
@@ -551,8 +586,18 @@ func TestReadClient(t *testing.T) {
 				args := []string{"show", "a/%2D"}
 				want, n := 5, int32(1)
 				switch mode {
-				case "ok":
+				case "ok", "permanent", "permanent-unversioned":
 					want, n = 0, 3
+				case "permanent-list":
+					want, n = 0, 3
+					args = []string{"list"}
+				case "denied":
+					want, n = 4, 2
+				case "missing-index":
+					n = 2
+					args = []string{"operations"}
+				case "unknown-model", "reusable-versioned", "missing-flag", "false-flag", "missing-show", "missing-list":
+					n = 2
 				case "wrong-id":
 					n = 3
 				case "bad-next":
@@ -564,6 +609,15 @@ func TestReadClient(t *testing.T) {
 				}
 				var out strings.Builder
 				code, err := Run(t.Context(), append([]string{"--scope", srv.URL + mount}, args...), &out)
+				if mode == "denied" {
+					if code != 4 || calls.Load() != 2 || err != nil || !strings.Contains(out.String(), "forbidden") {
+						t.Fatal(code, err, calls.Load(), out.String())
+					}
+					return
+				}
+				if (mode == "permanent" || mode == "permanent-list") && !strings.Contains(out.String(), `"rev":"opaque-01"`) {
+					t.Fatal("lost revision", out.String())
+				}
 				if code != want || calls.Load() != n || (want == 0) != (err == nil) || (want != 0 && out.Len() != 0) || (want == 0 && !strings.Contains(out.String(), "9007199254740993")) {
 					t.Fatal(code, err, calls.Load(), out.String())
 				}
