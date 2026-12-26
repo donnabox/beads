@@ -40,12 +40,12 @@ const (
 )
 
 // bazelDoltRaceJobs is the union's own --jobs: remote exec's 64 plus six
-// HTTP client shards and one reader action. This preserves the
+// HTTP client shards and two reader actions. This preserves the
 // one-wave budget TestBazelDoltRaceFitsTheJobsBudget holds the union to. It is
 // the union's only line that is not a member's (the closed #7542 pattern): the
 // members run their tiers alone, inside remote exec's 64, and --jobs is in no
 // action key, so the members' test actions stay byte-identical.
-const bazelDoltRaceJobs = 71
+const bazelDoltRaceJobs = 72
 
 // bazelDoltRaceNonMemberLines are the lines --config=dolt-race carries that
 // no member does; TestBazelDoltRaceConfigIsMemberUnion requires each exactly
@@ -566,15 +566,15 @@ func TestBazelDoltRaceArmsExactlyOnePerMode(t *testing.T) {
 	}
 }
 
-// bazelDoltRaceTestActions: the union's test actions, 34 dolt-server + 37
+// bazelDoltRaceTestActions: the union's test actions, 35 dolt-server + 37
 // proxied-server, each a target's shard (62 when item 5 A1b aquery-verified
 // them; 64 since bd_managed_local_test runs as 3 shards; 70 since
-// httpclient_served_provider_test's 6, plus one indexed reader).
+// httpclient_served_provider_test's 6, plus two indexed readers).
 // That is exactly the union's
-// --jobs=71 (bazelDoltRaceJobs), so the union has no headroom: any new test
+// --jobs=72 (bazelDoltRaceJobs), so the union has no headroom: any new test
 // action in either tier needs a --jobs or shard-count change
 // first.
-const bazelDoltRaceTestActions = 71
+const bazelDoltRaceTestActions = 72
 
 // TestBazelDoltRaceFitsTheJobsBudget pins the one-wave rule (closed PR
 // #7542): a union's total test actions must fit in the effective --jobs so
