@@ -14,12 +14,13 @@ import (
 // A verified, installed leaf type without managed relationships. Only the
 // service supplies this binding. The caller can never choose the validator.
 type leafType struct {
-	packageName, name, authority string
-	accepts                      func(object) bool
+	name, authority string
+	installed       []object
+	accepts         func(object) bool
 }
 
 func (t leafType) bound() bool {
-	return t.packageName != "" && t.name != "" && t.authority != "" && t.accepts != nil
+	return len(t.installed) != 0 && t.name != "" && t.authority != "" && t.accepts != nil
 }
 
 func writableID(id string) bool {
@@ -136,18 +137,60 @@ func bools(a object, keys ...string) bool {
 	return true
 }
 
-func (t leafType) resource(a object) (object, error) {
+// installed is the complete verified snapshot, before visibility filtering.
+// Only the configured record type can be written, even when a different
+// installed identity is an exact match for the supplied operand.
+func (t leafType) resolves(a object) bool {
 	name := str(a["type"])
-	if !t.bound() || name != t.name && name != t.packageName+"/"+t.name {
+	if name == "" || !t.bound() {
+		return false
+	}
+	if authority, explicit := a["authority"]; explicit {
+		return authority == t.authority && name == t.name
+	}
+	prefix, key, qualified := strings.Cut(name, "/")
+	var pkg object
+	match := false
+	ambiguous := false
+	for _, row := range t.installed {
+		body := obj(row["body"])
+		if qualified && row["type"] == "Package" && body["name"] == prefix {
+			pkg = body
+		}
+		if row["type"] != "BeadType" {
+			continue
+		}
+		memberName := str(body["memberName"])
+		same := memberName == t.name && body["packageAuthority"] == t.authority
+		if rowID(row) == name {
+			return same
+		}
+		if memberName == name || strings.HasSuffix(memberName, "/"+name) {
+			if same {
+				match = true
+			} else {
+				ambiguous = true
+			}
+		}
+	}
+	if pkg != nil {
+		return pkg["packageAuthority"] == t.authority && key == t.name
+	}
+	return match && !ambiguous
+}
+
+func (t leafType) resource(a object) (object, error) {
+	if !t.resolves(a) {
 		return nil, unsupported
 	}
-	if x, ok := a["authority"]; !ok || x != t.authority {
-		return nil, unsupported
+	body, present := a["body"]
+	if !present {
+		body = object{}
 	}
-	if !t.accepts(obj(a["body"])) {
+	if obj(body) == nil || !t.accepts(obj(body)) {
 		return nil, invalidState
 	}
-	r := object{"type": t.name, "authority": t.authority, "body": a["body"]}
+	r := object{"type": t.name, "authority": t.authority, "body": body}
 	if m, ok := a["metadata"]; ok {
 		if _, reserved := obj(m)["bdp.cli.paths"]; reserved || obj(m) == nil {
 			return nil, badInput

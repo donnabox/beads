@@ -975,7 +975,9 @@ func TestInstalledLimitsAndPlacement(t *testing.T) {
 }
 
 func testLeaf() leafType {
-	return leafType{packageName: "example", name: "Document", authority: "urn:example:document", accepts: func(m object) bool {
+	return leafType{installed: append(descriptors(),
+		object{"type": "Package", "body": object{"name": "example", "packageAuthority": "urn:example:document"}},
+		object{"type": "BeadType", "id": object{"id": "opaque/leaf"}, "body": object{"memberName": "Document", "packageAuthority": "urn:example:document"}}), name: "Document", authority: "urn:example:document", accepts: func(m object) bool {
 		_, ok := m["name"].(string)
 		return ok && hasOnly(m, "name")
 	}}
@@ -1047,6 +1049,7 @@ func TestJournalPlan(t *testing.T) {
 	input["type"] = "example/Document"
 	input["authority"] = "urn:example:other"
 	apply("create", input, unsupported, 0)
+	input["type"] = "Document"
 	input["authority"] = testLeaf().authority
 	for _, invalid := range []object{{}, {"name": nil}, {"name": true}, {"name": "x", "extra": 1}} {
 		input["body"] = invalid
@@ -1077,4 +1080,46 @@ func TestJournalPlan(t *testing.T) {
 		t.Fatal(commit)
 	}
 	apply("create", input, refusal{409, "identity-taken", ""}, 3)
+}
+
+func TestCreateResolution(t *testing.T) {
+	leaf := testLeaf()
+	for _, name := range []string{"Document", "example/Document", "opaque/leaf"} {
+		r, err := leaf.resource(object{"type": name, "body": object{"name": "yes"}})
+		if err != nil || r["authority"] != leaf.authority || r["type"] != "Document" {
+			t.Errorf("%s: %v %v", name, r, err)
+		}
+	}
+	for _, a := range []object{{"type": "Document", "authority": nil}, {"type": "Document", "authority": "other"}, {"type": "example/Document", "authority": leaf.authority}, {"type": "document"}, {"type": "core/Document"}} {
+		a["body"] = object{"name": "yes"}
+		if _, err := leaf.resource(a); err == nil {
+			t.Errorf("accepted %v", a)
+		}
+	}
+	if _, err := leaf.resource(object{"type": "Document"}); err != invalidState {
+		t.Errorf("required name: %v", err)
+	}
+	leaf.accepts = func(m object) bool { return len(m) == 0 }
+	r, err := leaf.resource(object{"type": "Document", "authority": leaf.authority})
+	if err != nil || obj(r["body"]) == nil {
+		t.Errorf("empty: %v %v", r, err)
+	}
+	for _, bad := range []any{nil, false, 0, []any{}} {
+		if _, err := leaf.resource(object{"type": "Document", "authority": leaf.authority, "body": bad}); err != invalidState {
+			t.Errorf("bad %v: %v", bad, err)
+		}
+	}
+}
+
+func TestCreateAmbiguous(t *testing.T) {
+	leaf := testLeaf()
+	leaf.installed = append(leaf.installed, object{"type": "BeadType", "id": object{"id": "hidden"}, "body": object{"memberName": "nested/Document", "packageAuthority": "urn:example:other"}})
+	b := batch{binding: leaf}
+	a := object{"type": "Document", "body": object{"name": "x"}}
+	if _, err := b.mutate("create", a); err == nil || len(b.changes) != 0 {
+		t.Fatal("ambiguous shorthand staged")
+	}
+	if !leaf.resolves(object{"type": "example/Document"}) || !leaf.resolves(object{"type": "Document", "authority": leaf.authority}) || leaf.resolves(object{"type": "hidden"}) {
+		t.Fatal("exact lookup failed")
+	}
 }
