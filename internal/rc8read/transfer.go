@@ -41,12 +41,23 @@ func duplicate(first, last int) error {
 }
 
 func (b *batch) restore(q url.Values, data []byte) (any, error) {
-	if !allowed(q, "dryRun conflict") || q.Get("dryRun") != "true" && q.Get("dryRun") != "false" {
+	if !allowed(q, "dryRun conflict segmented") {
 		return nil, badInput
 	}
+	for _, key := range []string{"dryRun", "segmented"} {
+		if q.Has(key) && q.Get(key) != "false" && q.Get(key) != "true" {
+			return nil, badInput
+		}
+	}
 	policy := q.Get("conflict")
-	if policy != "" && policy != "fail" && policy != "skip" && policy != "replace" {
+	if !q.Has("conflict") {
+		policy = "fail"
+	}
+	if policy != "fail" && policy != "skip" && policy != "replace" {
 		return nil, badInput
+	}
+	if q.Get("segmented") == "true" {
+		return nil, unsupported
 	}
 	// Check the entire file framing before validating resource identities or
 	// staging writes. Repeated logical IDs are argument errors, not framing.
@@ -131,7 +142,7 @@ func (b *batch) restore(q url.Values, data []byte) (any, error) {
 				continue
 			}
 			conflicts = append(conflicts, object{"ordinal": i + 1, "id": object{"id": id}, "reason": "different stored state"})
-			if policy == "" || policy == "fail" {
+			if policy == "fail" {
 				break
 			}
 			if policy != "replace" {
@@ -151,7 +162,7 @@ func (b *batch) restore(q url.Values, data []byte) (any, error) {
 	if policy == "skip" {
 		skipped = len(conflicts)
 	}
-	if len(conflicts) > 0 && (policy == "" || policy == "fail") {
+	if len(conflicts) > 0 && policy == "fail" {
 		same = 0
 		created = 0
 		updated = 0

@@ -1146,12 +1146,12 @@ func TestImportPlan(t *testing.T) {
 		return []byte(s.String())
 	}
 	change := func(frame object, key string, x any) object { r := unpack(encode(frame)); r[key] = x; return r }
-	check := func(data []byte, policy string, preview bool, want error, ordinal int64) object {
+	checkQuery := func(data []byte, q url.Values, want error, ordinal int64) object {
 		t.Helper()
 		var report object
 		err := j.Apply(t.Context(), true, func(c bdpbead.Cut) ([]bdpbead.Entry, error) {
 			plan := batch{binding: testLeaf(), cut: c}
-			v, err := plan.restore(url.Values{"dryRun": {strconv.FormatBool(preview)}, "conflict": {policy}}, data)
+			v, err := plan.restore(q, data)
 			report = obj(v)
 			return plan.finish(), err
 		})
@@ -1168,6 +1168,18 @@ func TestImportPlan(t *testing.T) {
 		}
 		return report
 	}
+	check := func(data []byte, policy string, preview bool, want error, ordinal int64) object {
+		t.Helper()
+		return checkQuery(data, url.Values{"dryRun": {strconv.FormatBool(preview)}, "conflict": {policy}}, want, ordinal)
+	}
+	for _, key := range []string{"dryRun", "segmented", "conflict"} {
+		for _, v := range [][]string{{""}, {"false", "false"}} {
+			q := url.Values{"dryRun": {"false"}}
+			q[key] = v
+			checkQuery(file(begin, a, b, end), q, badInput, 0)
+		}
+	}
+	checkQuery(file(begin, a, b, end), url.Values{"segmented": {"true"}}, unsupported, 0)
 	malformed := refusal{400, "malformed-request", ""}
 	for _, data := range [][]byte{file(begin, a, b), file(begin, a, b, change(end, "count", 5)), file(begin, a, begin, end), file(begin, a, end, end), file(change(begin, "changeEpoch", "e"), a, b, end), file(change(begin, "changeOrdinal", 0), a, b, end), file(begin, a, b, end, a)} {
 		check(data, "fail", false, malformed, 0)
@@ -1188,14 +1200,14 @@ func TestImportPlan(t *testing.T) {
 		t.Fatal(r)
 	}
 	intact := file(change(begin, "metadata", object{"x": nil}), a, b, change(end, "metadata", object{"x": []any{nil, object{}}}))
-	if r := check(intact, "fail", false, nil, 2); r["imported"] != 2 || r["created"] != 2 {
+	if r := checkQuery(intact, nil, nil, 2); r["imported"] != 2 || r["created"] != 2 {
 		t.Fatal(r)
 	}
-	if r := check(intact, "fail", false, nil, 2); r["unchanged"] != 2 || r["imported"] != 2 {
+	if r := checkQuery(intact, url.Values{"segmented": {"false"}, "dryRun": {"false"}}, nil, 2); r["unchanged"] != 2 || r["imported"] != 2 {
 		t.Fatal(r)
 	}
 	conflict := file(begin, row("a", "x"), row("b", "y"), end)
-	if r := check(conflict, "fail", false, nil, 2); r["imported"] != 0 || len(r["conflicts"].([]object)) != 1 {
+	if r := checkQuery(conflict, nil, nil, 2); r["imported"] != 0 || len(r["conflicts"].([]object)) != 1 {
 		t.Fatal(r)
 	}
 	if r := check(conflict, "skip", false, nil, 2); r["skipped"] != 2 || r["imported"] != 0 {
