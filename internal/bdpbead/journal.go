@@ -1,0 +1,328 @@
+package bdpbead
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"time"
+
+	"github.com/go-sql-driver/mysql"
+	"github.com/steveyegge/beads/internal/workspacegate"
+)
+
+// Journal is confined to a fresh, adapter-owned database. It never opens a
+// native workspace. The pinned session owns the disposable graph projection.
+type Journal struct {
+	db        *sql.DB
+	conn      *sql.Conn
+	hold      *workspacegate.Handle
+	gate      chan struct{}
+	epoch     string
+	indexed   bool
+	liveCount int
+}
+
+// Entry contains one immutable resource revision and its matching change event.
+type Entry struct {
+	ID, Rev              string
+	State, Event, Source json.RawMessage
+}
+
+// Cut is the current visible state and optionally its ordered revision history.
+type Cut struct {
+	Epoch   string
+	Ordinal int64
+	Heads   map[string]Entry
+	History []Entry
+}
+
+var journalName = regexp.MustCompile("^rc81_[A-Z2-7]{26}$")
+var epochName = regexp.MustCompile("^[A-Z2-7]{26}$")
+
+// OpenJournal requires a dedicated loopback Dolt server and an exclusive
+// workspace. Creation is explicit. Reopening verifies epoch and owner path.
+func OpenJournal(ctx context.Context, dir string, port int, create bool) (*Journal, error) {
+	if port < 1 || port > 65535 {
+		return nil, errors.New("invalid Dolt port")
+	}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	dir, err = filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil, err
+	}
+	marker := filepath.Join(dir, ".rc81-owner")
+	if _, e := os.Lstat(filepath.Join(dir, ".beads")); !os.IsNotExist(e) {
+		return nil, errors.New("native workspace forbidden")
+	}
+	if create {
+		files, e := os.ReadDir(dir)
+		if e != nil || len(files) != 0 {
+			return nil, errors.New("expected empty workspace")
+		}
+	}
+	g, err := workspacegate.ForWorkspace(dir)
+	if err != nil {
+		return nil, err
+	}
+	h, err := g.Acquire(ctx, workspacegate.Exclusive, workspacegate.Options{})
+	if err != nil {
+		return nil, err
+	}
+	j := &Journal{hold: h, gate: make(chan struct{}, 1)}
+	ok := false
+	defer func() {
+		if !ok {
+			j.Close()
+		}
+	}()
+	if create {
+		j.epoch = rand.Text()
+	} else {
+		info, e := os.Lstat(marker)
+		if e != nil || !info.Mode().IsRegular() {
+			return nil, errors.New("invalid workspace marker")
+		}
+		raw, e := os.ReadFile(marker)
+		if e != nil || !epochName.Match(raw) {
+			return nil, errors.New("missing workspace marker")
+		}
+		j.epoch = string(raw)
+	}
+	cfg := mysql.NewConfig()
+	cfg.Net = "tcp"
+	cfg.Addr = fmt.Sprintf("127.0.0.1:%d", port)
+	cfg.User = "root"
+	cfg.Timeout = 4 * time.Second
+	connector, err := mysql.NewConnector(cfg)
+	if err != nil {
+		return nil, err
+	}
+	j.db = sql.OpenDB(connector)
+	j.conn, err = j.db.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	name := "rc81_" + j.epoch
+	if create {
+		// Never initialize a database alongside an existing native store.
+		dbs, e := j.conn.QueryContext(ctx, "SHOW DATABASES")
+		if e != nil {
+			return nil, e
+		}
+		defer dbs.Close()
+		for dbs.Next() {
+			var db string
+			if e = dbs.Scan(&db); e != nil {
+				return nil, e
+			}
+			if db != "mysql" && db != "information_schema" && !journalName.MatchString(db) {
+				return nil, errors.New("expected dedicated disposable Dolt server")
+			}
+		}
+		if e = dbs.Err(); e != nil {
+			return nil, e
+		}
+		// Only a generated identifier can reach DDL. Never adopt an existing DB.
+		if _, err = j.conn.ExecContext(ctx, "CREATE DATABASE "+name); err != nil {
+			return nil, err
+		}
+	}
+	if _, err = j.conn.ExecContext(ctx, "USE "+name); err != nil {
+		return nil, err
+	}
+	if create {
+		for _, stmt := range []string{
+			"CREATE TABLE scope_log (epoch varchar(64) PRIMARY KEY, position_id bigint NOT NULL, owner_path text NOT NULL)",
+			"CREATE TABLE resource_heads (rid varbinary(1024) PRIMARY KEY, revision varchar(64) NOT NULL)",
+			"CREATE TABLE resource_log (seq bigint PRIMARY KEY, rid varbinary(1024) NOT NULL, revision varchar(64) NOT NULL UNIQUE, state_bytes longblob NOT NULL, event_bytes longblob NOT NULL, source_record longblob)"} {
+			if _, err = j.conn.ExecContext(ctx, stmt); err != nil {
+				return nil, err
+			}
+		}
+		if _, err = j.conn.ExecContext(ctx, "INSERT INTO scope_log VALUES (?,0,?)", j.epoch, dir); err != nil {
+			return nil, err
+		}
+		if err = os.WriteFile(marker, []byte(j.epoch), 0600); err != nil {
+			return nil, err
+		}
+	}
+	var owner string
+	if err = j.conn.QueryRowContext(ctx, "SELECT owner_path FROM scope_log WHERE epoch=?", j.epoch).Scan(&owner); err != nil || owner != dir {
+		return nil, errors.New("unowned journal")
+	}
+	ok = true
+	return j, nil
+}
+
+// Close releases the pinned connection and exclusive workspace lease.
+func (j *Journal) Close() {
+	if j.conn != nil {
+		_ = j.conn.Close()
+	}
+	if j.db != nil {
+		_ = j.db.Close()
+	}
+	_ = j.hold.Release()
+}
+
+// Rebuild only from committed heads. A lost or corrupt index fails the read.
+func (j *Journal) rebuild(ctx context.Context) error {
+	tx, err := j.conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	rows, err := tx.QueryContext(ctx, "SELECT l.rid,l.state_bytes FROM resource_heads h JOIN resource_log l ON h.revision=l.revision AND h.rid=l.rid")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	v := inventory{ids: map[string]string{}, types: map[string]TypeRef{}}
+	r := &Registry{types: map[TypeRef]compiled{}}
+	for rows.Next() {
+		var id string
+		var raw []byte
+		var rep struct {
+			TypeRef
+			Retired bool
+		}
+		if err = rows.Scan(&id, &raw); err != nil {
+			return err
+		}
+		if err = json.Unmarshal(raw, &rep); err != nil {
+			return err
+		}
+		if rep.Retired {
+			continue
+		}
+		key := fmt.Sprintf("%x", sha256.Sum256([]byte(id)))
+		v.ids[id] = key
+		v.types[key] = rep.TypeRef
+		r.types[rep.TypeRef] = compiled{ancestors: map[TypeRef]bool{rep.TypeRef: true}}
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	if err = v.load(ctx, tx, r); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	j.liveCount = len(v.ids)
+	j.indexed = true
+	return nil
+}
+
+// Apply serializes guard evaluation, immutable records and publication. A
+// callback returning no entries never advances the durable position.
+func (j *Journal) Apply(ctx context.Context, history bool, plan func(Cut) ([]Entry, error)) error {
+	select {
+	case j.gate <- struct{}{}:
+		defer func() { <-j.gate }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	if !j.indexed {
+		if err := j.rebuild(ctx); err != nil {
+			return err
+		}
+	}
+	tx, err := j.conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	cut := Cut{Epoch: j.epoch, Heads: map[string]Entry{}}
+	if err = tx.QueryRowContext(ctx, "SELECT position_id FROM scope_log WHERE epoch=?", j.epoch).Scan(&cut.Ordinal); err != nil {
+		return err
+	}
+	read := func(q string, live bool) error {
+		rows, e := tx.QueryContext(ctx, q)
+		if e != nil {
+			return e
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var a Entry
+			var body, event []byte
+			if e = rows.Scan(&a.ID, &a.Rev, &body, &event); e != nil {
+				return e
+			}
+			a.State = body
+			a.Event = event
+			if live {
+				cut.Heads[a.ID] = a
+			} else {
+				cut.History = append(cut.History, a)
+			}
+		}
+		return rows.Err()
+	}
+	if err = read("SELECT l.rid,l.revision,l.state_bytes,l.event_bytes FROM bead_identity i JOIN resource_heads h ON h.rid=i.bdp_id JOIN resource_log l ON l.revision=h.revision AND l.rid=h.rid", true); err != nil {
+		return err
+	}
+	if len(cut.Heads) != j.liveCount {
+		return errors.New("incomplete index")
+	}
+	if history {
+		var indexed int
+		if err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM resource_heads").Scan(&indexed); err != nil {
+			return err
+		}
+		if err = read("SELECT rid,revision,state_bytes,event_bytes FROM resource_log ORDER BY seq", false); err != nil {
+			return err
+		}
+		latest := map[string]string{}
+		for _, e := range cut.History {
+			latest[e.ID] = e.Rev
+		}
+		if len(latest) != indexed {
+			return errors.New("incomplete heads")
+		}
+		for id, e := range cut.Heads {
+			if latest[id] != e.Rev {
+				return errors.New("stale head")
+			}
+		}
+		if int64(len(cut.History)) != cut.Ordinal {
+			return errors.New("incomplete journal")
+		}
+	}
+	changes, err := plan(cut)
+	if err != nil || len(changes) == 0 {
+		return err
+	}
+	seen := map[string]bool{}
+	for i, a := range changes {
+		if seen[a.ID] || a.ID == "" || len(a.ID) > 1024 || a.Rev == "" || !json.Valid(a.State) || !json.Valid(a.Event) {
+			return errors.New("invalid journal change")
+		}
+		seen[a.ID] = true
+		if _, err = tx.ExecContext(ctx, "INSERT INTO resource_log VALUES (?,?,?,?,?,?)", cut.Ordinal+int64(i)+1, a.ID, a.Rev, []byte(a.State), []byte(a.Event), []byte(a.Source)); err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, "REPLACE INTO resource_heads VALUES (?,?)", a.ID, a.Rev); err != nil {
+			return err
+		}
+	}
+	res, err := tx.ExecContext(ctx, "UPDATE scope_log SET position_id=position_id+? WHERE epoch=? AND position_id=?", len(changes), j.epoch, cut.Ordinal)
+	if err != nil {
+		return err
+	}
+	if n, e := res.RowsAffected(); e != nil || n != 1 {
+		return errors.New("scope changed")
+	}
+	j.indexed = false
+	return tx.Commit()
+}

@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "graph.go",
         "index.go",
+        "journal.go",
         "registry.go",
         "row.go",
         "workspace.go",
@@ -16,6 +17,7 @@ go_library(
         "//internal/storage",
         "//internal/types",
         "//internal/workspacegate",
+        "@com_github_go_sql_driver_mysql//:mysql",
     ],
 )
 
@@ -27,6 +29,7 @@ go_test(
         "//internal/storage/dolt",
         "//internal/testutil",
         "//internal/workspacegate",
+        "@com_github_go_sql_driver_mysql//:mysql",
     ],
 )
 

@@ -2,10 +2,13 @@ package bdpbead
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/go-sql-driver/mysql"
 	"github.com/steveyegge/beads/internal/storage/dolt"
 	"github.com/steveyegge/beads/internal/testutil"
 	"github.com/steveyegge/beads/internal/workspacegate"
@@ -120,5 +123,142 @@ func TestGenericIndexServer(t *testing.T) {
 	}
 	if _, err := w.Read(ctx, "nodes/1"); err == nil {
 		t.Fatal("closed index permitted show")
+	}
+}
+
+func TestAtomicJournal(t *testing.T) {
+	testutil.RequireDoltBinary(t)
+	ctx := t.Context()
+	p := testutil.StartDoltSQLServer(t, t.TempDir())
+	dir := t.TempDir()
+	if j, err := OpenJournal(ctx, dir, p, false); err == nil {
+		j.Close()
+		t.Fatal("unmarked")
+	}
+	j, err := OpenJournal(ctx, dir, p, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if j != nil {
+			j.Close()
+		}
+	}()
+	copyDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(copyDir, ".rc81-owner"), []byte(j.epoch), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if copied, e := OpenJournal(ctx, copyDir, p, false); e == nil {
+		copied.Close()
+		t.Fatal("adopted another directory's marker")
+	}
+	entry := func(id, rev string, n int) Entry {
+		state := json.RawMessage(fmt.Sprintf(`{"id":{"id":%q,"rev":%q},"type":"Note","body":{},"provenance":{"principals":[],"inception":"create","committedAt":"2026-01-01T00:00:00Z"}}`, id, rev))
+		event := json.RawMessage(fmt.Sprintf(`{"epoch":%q,"ordinal":%d,"kind":"created","subject":{"id":%q,"rev":%q},"representation":%s,"at":"2026-01-01T00:00:00Z","transaction":"tx%d","lastInTransaction":true}`, j.epoch, n, id, rev, state, n))
+		return Entry{ID: id, Rev: rev, State: state, Event: event}
+	}
+	a, b := entry("a", "r1", 1), entry("b", "r2", 2)
+	put := func(entries ...Entry) error {
+		return j.Apply(ctx, true, func(Cut) ([]Entry, error) { return entries, nil })
+	}
+	if err = put(a); err != nil {
+		t.Fatal(err)
+	}
+	err = put(b, entry("c", "r1", 3))
+	var duplicate *mysql.MySQLError
+	if !errors.As(err, &duplicate) || duplicate.Number != 1062 {
+		t.Fatalf("expected duplicate revision 1062, got %v", err)
+	}
+	t.Log("second insert rejected", err)
+	j.Close()
+	j, err = OpenJournal(ctx, dir, p, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = j.Apply(ctx, true, func(c Cut) ([]Entry, error) {
+		if c.Ordinal != 1 || len(c.Heads) != 1 || len(c.History) != 1 || string(c.Heads["a"].State) != string(a.State) || string(c.History[0].Event) != string(a.Event) {
+			return nil, fmt.Errorf("rollback failure %+v", c)
+		}
+		return nil, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = put(b); err != nil {
+		t.Fatal(err)
+	}
+	if err = j.Apply(ctx, true, func(c Cut) ([]Entry, error) {
+		if c.Ordinal != 2 || len(c.Heads) != 2 || len(c.History) != 2 || string(c.History[1].Event) != string(b.Event) {
+			return nil, fmt.Errorf("bad recovery %+v", c)
+		}
+		return nil, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// A warm read must not silently fall back to the durable tables.
+	if _, err := j.conn.ExecContext(ctx, "DELETE FROM bead_identity WHERE bdp_id=?", []byte("a")); err != nil {
+		t.Fatal(err)
+	}
+	err = j.Apply(ctx, false, func(Cut) ([]Entry, error) {
+		t.Fatal("incomplete index reached plan")
+		return nil, nil
+	})
+	if err == nil || err.Error() != "incomplete index" {
+		t.Fatalf("lost index: %v", err)
+	}
+}
+
+func TestJournalRelativeOwner(t *testing.T) {
+	testutil.RequireDoltBinary(t)
+	ctx := t.Context()
+	port := testutil.StartDoltSQLServer(t, t.TempDir())
+	a, b := t.TempDir(), t.TempDir()
+	t.Chdir(a)
+	j, err := OpenJournal(ctx, ".", port, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	epoch := j.epoch
+	j.Close()
+	t.Chdir(b)
+	if err := os.WriteFile(".rc81-owner", []byte(epoch), 0600); err != nil {
+		t.Fatal(err)
+	}
+	other, err := OpenJournal(ctx, ".", port, false)
+	if err == nil {
+		other.Close()
+		t.Fatal("copied marker admitted from another working directory")
+	}
+	if err.Error() != "unowned journal" {
+		t.Fatal(err)
+	}
+	t.Chdir(a)
+	link := filepath.Join(b, "original")
+	if err := os.Symlink(a, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{".", a, link} {
+		owner, err := OpenJournal(ctx, path, port, false)
+		if err != nil {
+			t.Fatal(path, err)
+		}
+		if owner.epoch != epoch {
+			owner.Close()
+			t.Fatal("owner changed")
+		}
+		for _, alias := range []string{".", a, link} {
+			other, err := OpenJournal(ctx, alias, port, false)
+			if err == nil {
+				other.Close()
+				owner.Close()
+				t.Fatal("second owner", path, alias)
+			}
+			if !errors.Is(err, workspacegate.ErrBusy) {
+				owner.Close()
+				t.Fatal(path, alias, err)
+			}
+		}
+		owner.Close()
 	}
 }
