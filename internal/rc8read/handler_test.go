@@ -1,10 +1,12 @@
 package rc8read
 
 import (
+	"bufio"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -131,7 +133,12 @@ func TestIndexedHTTP(t *testing.T) {
 		get("GET", "-/capabilities", Version, media, 200)
 		get("GET", "", "0.2.3", media, 406)
 		get("GET", "nodes/2", "bad", media, 400)
-		get("GET", "nodes/1", Version, media, 404)
+		for _, path := range []string{"nodes/1", "never-created", "sys/capabilities", "-/unknown"} {
+			problem := get("GET", path, Version, media, 404)
+			if problem["code"] != "resource-not-found" || problem["retry"] != "after-state-change" || problem["status"] != float64(404) {
+				t.Fatal(path, problem)
+			}
+		}
 		get("GET", "-/operations", Version, pageMedia, 200)
 		get("GET", "-/types", Version, pageMedia, 200)
 		get("GET", "nodes/2", Version, "text/html", 406)
@@ -163,7 +170,7 @@ func TestIndexedHTTP(t *testing.T) {
 		get("GET", next+"?limit=1", Version, pageMedia, 400)
 		get("GET", next, "0.2.3", pageMedia, 400)
 		if os.Getenv("BDP_TEST_RC8_PEER") == "1" {
-			checkPeer(t, base)
+			checkPeer(t, "bdp", base)
 		}
 		if source.opens.Load() != 1 && mount == "/" {
 			t.Fatal("unexpected session replacement")
@@ -209,18 +216,18 @@ func (s *recordingStore) OpenGenericReader(ctx context.Context) (*sql.DB, *sql.C
 }
 
 // checkPeer is opt-in. Ordinary builds do not require the separate bdp CLI.
-func checkPeer(t *testing.T, base string) {
+func checkPeer(t *testing.T, binary, base string) {
 	t.Helper()
 	home := t.TempDir()
 	run := func(args ...string) object {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, "bdp", append([]string{"--rc8-read", "--scope", base}, args...)...)
+		cmd := exec.CommandContext(ctx, binary, append([]string{"--rc8-read", "--scope", base}, args...)...)
 		cmd.Dir = home
 		cmd.Env = []string{"HOME=" + home}
 		out, err := cmd.CombinedOutput()
-		t.Logf("bdp %q -> %s", args, out)
+		t.Logf("%s %q -> %s", binary, args, out)
 		var reply object
 		if err != nil || json.Unmarshal(out, &reply) != nil {
 			t.Fatalf("invalid bdp response %v: %s", err, out)
@@ -265,6 +272,169 @@ func TestReadListenerScope(t *testing.T) {
 		_, err := New(&net.TCPAddr{IP: net.ParseIP(tc.ip), Port: 8080}, "/", &bdpbead.Workspace{}, func(bdpbead.Bead) bool { return false })
 		if (err == nil) != tc.allowed {
 			t.Errorf("bind %s: %v", tc.ip, err)
+		}
+	}
+}
+
+// Exercise the actual command on a separate, preprovisioned disposable database.
+// Neither the command nor the HTTP API provisions the workspace.
+func TestNoteListener(t *testing.T) {
+	testutil.RequireDoltBinary(t)
+	ctx := t.Context()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	port := testutil.StartDoltSQLServer(t, t.TempDir())
+	home := t.TempDir()
+	dir := filepath.Join(home, ".beads")
+	check(os.Mkdir(dir, 0700))
+	metadata := fmt.Sprintf(`{"dolt_mode":"server","dolt_database":"rc8read","dolt_server_host":"127.0.0.1","dolt_server_port":%d,"dolt_server_user":"root"}`, port)
+	check(os.WriteFile(filepath.Join(dir, "metadata.json"), []byte(metadata), 0600))
+	db, err := dolt.New(ctx, &dolt.Config{Path: filepath.Join(dir, "dolt"), BeadsDir: dir, Database: "rc8read", ServerMode: true, ServerHost: "127.0.0.1", ServerPort: port, ServerUser: "root", CreateIfMissing: true, MaxOpenConns: 3})
+	check(err)
+	defer db.Close()
+	check(db.SetConfig(ctx, "issue_prefix", "bd"))
+	check(db.SetConfig(ctx, "types.custom", `["bdp"]`))
+	check(db.SetConfig(ctx, bdpbead.OwnerKey, "generic-v1:rc8read-v1"))
+	for i := 1; i <= 4; i++ {
+		key := fmt.Sprintf("bd-%05d", i)
+		data := fmt.Sprintf(`{"$bdp":{"id":"nodes/%d","authority":"urn:test:rc8read","type":"Note","v":1,"titleState":"missing","bodyState":"missing","properties":{"title":"Résumé","public":%t}}}`, i, i%2 == 0)
+		_, err = db.DB().ExecContext(ctx, "INSERT INTO issues(id,title,description,issue_type,status,priority,created_at,updated_at,metadata,design,acceptance_criteria,notes) VALUES (?,?,'','bdp','open',2,now(),now(),?,'','','')", key, key, data)
+		check(err)
+	}
+	root := func() string {
+		var rev string
+		check(db.DB().QueryRowContext(ctx, "SELECT DOLT_HASHOF_DB()").Scan(&rev))
+		return rev
+	}
+	before := root()
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		t.Run("listener"+mount, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+			defer cancel()
+			var base string
+			if os.Getenv("BDP_TEST_BD") == "1" {
+				cmd := exec.CommandContext(ctx, "bd", "--rc8-read", "serve", "--mount", mount)
+				cmd.Dir = home
+				cmd.Env = []string{"HOME=" + home}
+				cmd.Stderr = os.Stderr
+				pipe, e := cmd.StdoutPipe()
+				if e != nil {
+					t.Fatal(e)
+				}
+				if e = cmd.Start(); e != nil {
+					t.Fatal(e)
+				}
+				defer func() {
+					_ = cmd.Process.Signal(os.Interrupt)
+					if e := cmd.Wait(); e != nil {
+						t.Error(e)
+					}
+				}()
+				line, e := bufio.NewReader(pipe).ReadString('\n')
+				if e != nil {
+					t.Fatal(e)
+				}
+				base = strings.TrimSpace(line)
+				checkPeer(t, "bd", base)
+			} else {
+				t.Chdir(home)
+				r, w := io.Pipe()
+				done := make(chan error, 1)
+				go func() { err := serve(ctx, []string{"--mount", mount}, w); _ = w.CloseWithError(err); done <- err }()
+				defer func() {
+					cancel()
+					if err := <-done; err != nil {
+						t.Error(err)
+					}
+				}()
+				line, e := bufio.NewReader(r).ReadString('\n')
+				if e != nil {
+					t.Fatal(e)
+				}
+				base = strings.TrimSpace(line)
+			}
+			if os.Getenv("BDP_TEST_RC8_PEER") == "1" {
+				checkPeer(t, "bdp", base)
+			}
+			raw, code, err := read(ctx, base, []string{"list"})
+			if err != nil || code != 0 || !strings.Contains(string(raw), "Résumé") || strings.Contains(string(raw), "nodes/1") || strings.Contains(string(raw), "nodes/3") {
+				t.Fatal(string(raw), code, err)
+			}
+		})
+	}
+	if root() != before {
+		t.Fatal("listener modified durable state")
+	}
+}
+
+func TestReadClient(t *testing.T) {
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		for _, mode := range []string{"ok", "old", "missing", "duplicate", "redirect", "wrong-id", "bad-next", "escape"} {
+			t.Run(mode+mount, func(t *testing.T) {
+				var calls atomic.Int32
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					calls.Add(1)
+					if r.Method != "GET" || r.Header.Get("BDP-Version") != Version || r.Header.Get("Authorization") != "" {
+						t.Error(r.Method, r.Header)
+					}
+					if mode != "missing" {
+						w.Header().Set("BDP-Version", Version)
+					}
+					if mode == "duplicate" {
+						w.Header().Add("BDP-Version", Version)
+					}
+					w.Header().Set("Content-Type", "application/json")
+					switch r.URL.RequestURI() {
+					case mount:
+						if mode == "redirect" {
+							http.Redirect(w, r, mount+"another", 302)
+							return
+						}
+						v := Version
+						if mode == "old" {
+							v = "0.2.3"
+						}
+						fmt.Fprintf(w, `{"version":%q}`, v)
+					case mount + "-/capabilities":
+						fmt.Fprint(w, `{"scope":{"revisionModel":"unversioned","idModel":"reusable"},"intrinsics":{"show":{},"list":{}}}`)
+					case mount + "a/%2D":
+						id := "a/-"
+						if mode == "wrong-id" {
+							id = "other"
+						}
+						fmt.Fprintf(w, `{"id":{"id":%q},"type":"Note","body":{"value":9007199254740993}}`, id)
+					case mount + "-/list?bdp-page-size=1":
+						w.Header().Set("Content-Type", pageMedia)
+						fmt.Fprint(w, `{"items":[],"next":"http://127.0.0.1:1/-/pages/elsewhere"}`)
+					default:
+						t.Error(r.URL)
+					}
+				}))
+				defer srv.Close()
+				args := []string{"show", "a/-"}
+				want, n := 5, int32(1)
+				switch mode {
+				case "ok":
+					want, n = 0, 3
+				case "wrong-id":
+					n = 3
+				case "bad-next":
+					n = 3
+					args = []string{"list", "--page-size", "1"}
+				case "escape":
+					want, n = 1, 0
+					args = []string{"page", srv.URL + mount + "-/pages/../x"}
+				}
+				var out strings.Builder
+				code, err := Run(t.Context(), append([]string{"--scope", srv.URL + mount}, args...), &out)
+				if code != want || calls.Load() != n || (want == 0) != (err == nil) || (want != 0 && out.Len() != 0) || (want == 0 && !strings.Contains(out.String(), "9007199254740993")) {
+					t.Fatal(code, err, calls.Load(), out.String())
+				}
+			})
 		}
 	}
 }
