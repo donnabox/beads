@@ -792,3 +792,31 @@ func TestOrderBeforeProjection(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestPrevalidateList(t *testing.T) {
+	a := unpack([]byte(`{"id":{"id":"a"},"body":{"n":2}}`))
+	b := unpack([]byte(`{"id":{"id":"b"},"body":{"n":1}}`))
+	secondary := object{"field": []any{"body", "n"}}
+	for _, first := range []object{{"field": []any{"unknown"}}, {"field": []any{"type"}, "direction": "sideways"}} {
+		rows := []object{a, b}
+		if e := orderRows(rows, []any{first, secondary}); e != badInput || rowID(rows[0]) != "a" {
+			t.Error(e, rows)
+		}
+	}
+	// A number outside the comparison implementation's range detects premature evaluation.
+	obj(a["body"])["outside"] = json.Number("1e9999999999")
+	outside := object{"field": []any{"body", "outside"}}
+	rows := []object{a, b}
+	if e := orderRows(rows, []any{outside, secondary}); e != unsupported || rowID(rows[0]) != "a" {
+		t.Error(e, rows)
+	}
+	if e := orderRows(rows, []any{object{"field": []any{"unknown"}}, outside}); e != badInput {
+		t.Error(e)
+	}
+	terms := []any{object{"field": outside["field"], "kind": "compare", "op": "eq", "value": json.Number("1")}, object{"field": []any{"unknown"}, "kind": "compare", "op": "eq", "value": true}}
+	for _, row := range []object{nil, a} {
+		if _, e := matches(row, terms); e != badInput {
+			t.Error(e)
+		}
+	}
+}

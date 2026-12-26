@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"maps"
 	"math/big"
 	"slices"
 	"strconv"
@@ -129,8 +130,13 @@ func orderRows(rows []object, raw any) error {
 	if !ok {
 		return badInput
 	}
-	// Least significant key first. Ties retain the original ID order.
-	for _, spec := range slices.Backward(specs) {
+	// Validate every key before inspecting rows, even on an empty scan.
+	type column struct {
+		path []string
+		dir  int
+	}
+	columns := make([]column, 0, len(specs))
+	for _, spec := range specs {
 		m := obj(spec)
 		if !hasOnly(m, "field direction") {
 			return badInput
@@ -149,16 +155,31 @@ func orderRows(rows []object, raw any) error {
 				return badInput
 			}
 		}
-		keys := map[string]orderKey{}
-		for _, r := range rows {
-			k, e := keyFor(field(r, path))
+		columns = append(columns, column{path, dir})
+	}
+	// Compute the whole tuple before reordering. A refused key cannot
+	// leave a partially sorted result. Live rows have distinct local IDs.
+	keys := make(map[string][]orderKey, len(rows))
+	for _, r := range rows {
+		tuple := make([]orderKey, len(columns))
+		for i, c := range columns {
+			k, e := keyFor(field(r, c.path))
 			if e != nil {
 				return e
 			}
-			keys[rowID(r)] = k
+			tuple[i] = k
 		}
-		slices.SortStableFunc(rows, func(a, b object) int { return dir * keys[rowID(a)].compare(keys[rowID(b)]) })
+		keys[rowID(r)] = tuple
 	}
+	slices.SortStableFunc(rows, func(a, b object) int {
+		x, y := keys[rowID(a)], keys[rowID(b)]
+		for i, c := range columns {
+			if d := x[i].compare(y[i]); d != 0 {
+				return c.dir * d
+			}
+		}
+		return 0
+	})
 	return nil
 }
 
@@ -230,7 +251,7 @@ func (s selection) project(r object) object {
 	if m == nil {
 		m = object{}
 	}
-	m["id"], m["type"] = r["id"], r["type"]
+	m["id"], m["type"] = maps.Clone(obj(r["id"])), r["type"]
 	return m
 }
 
@@ -321,7 +342,12 @@ func matches(row object, cond any) (bool, error) {
 	if !ok {
 		return false, badInput
 	}
-	result := true
+	type predicate struct {
+		path []string
+		op   string
+		want any
+	}
+	checks := make([]predicate, 0, len(terms))
 	for _, term := range terms {
 		m := obj(term)
 		path, e := fieldPath(m["field"])
@@ -332,8 +358,22 @@ func matches(row object, cond any) (bool, error) {
 		if !ok {
 			return false, badInput
 		}
-		v, found := field(row, path)
-		pass, err := comparison(v, str(m["op"]), want)
+		op := str(m["op"])
+		switch op {
+		case "in":
+			if _, ok := want.([]any); !ok {
+				return false, badInput
+			}
+		case "eq", "ne", "lt", "le", "gt", "ge":
+		default:
+			return false, badInput
+		}
+		checks = append(checks, predicate{path, op, want})
+	}
+	result := true
+	for _, check := range checks {
+		v, found := field(row, check.path)
+		pass, err := comparison(v, check.op, check.want)
 		if err != nil {
 			return false, err
 		}
