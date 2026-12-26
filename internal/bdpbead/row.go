@@ -37,21 +37,21 @@ type envelope struct {
 
 func fitsV1Title(text string) bool { return len(text) > 0 && len(text) <= 500 }
 
-func publicPath(name string) bool {
+func (r *Registry) publicPath(name string) bool {
 	root, _, _ := strings.Cut(name, "/")
 	for part := range strings.SplitSeq(name, "/") {
 		if part == "-" {
 			return false
 		}
 	}
-	return utf8.ValidString(name) && !strings.ContainsAny(name, "\x00\r\n") && validPath(name) && root != "sys" && root != "bdp"
+	return utf8.ValidString(name) && !strings.ContainsAny(name, "\x00\r\n") && validPath(name) && ((r.protocolIDs && !strings.Contains(name, "@")) || (!r.protocolIDs && root != "sys" && root != "bdp"))
 }
 func (r *Registry) Decode(row *types.Issue) (Bead, error) {
 	if row == nil || row.IssueType != Marker {
 		return Bead{}, fmt.Errorf("expected generic bead")
 	}
 	invalid := func() (Bead, error) { return Bead{}, fmt.Errorf("invalid private bead data for %s", row.ID) }
-	md, e, err := privateData(row.Metadata)
+	md, e, err := r.privateData(row.Metadata)
 	if err != nil || !utf8.ValidString(row.Title) || !utf8.ValidString(row.Description) {
 		return invalid()
 	}
@@ -157,7 +157,7 @@ func UniqueJSON(raw []byte) bool {
 	return value()
 }
 
-func privateData(raw []byte) (Object, envelope, error) {
+func (r *Registry) privateData(raw []byte) (Object, envelope, error) {
 	var md, fields Object
 	var e envelope
 	if UniqueJSON(raw) && json.Unmarshal(raw, &md) == nil && json.Unmarshal(md[privateKey], &fields) == nil && (len(fields) == 7 || len(fields) == 8 && fields["commentOrder"] != nil) {
@@ -166,7 +166,7 @@ func privateData(raw []byte) (Object, envelope, error) {
 				return nil, e, fmt.Errorf("missing private field %s", name)
 			}
 		}
-		if json.Unmarshal(md[privateKey], &e) == nil && (len(fields) == 7 || e.CommentOrder > 0 && e.Type == "Comment") && e.V == 1 && publicPath(e.ID) && e.Properties != nil {
+		if json.Unmarshal(md[privateKey], &e) == nil && (len(fields) == 7 || e.CommentOrder > 0 && e.Type == "Comment") && e.V == 1 && r.publicPath(e.ID) && e.Properties != nil {
 			delete(md, privateKey)
 			return md, e, nil
 		}
