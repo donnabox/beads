@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -1121,5 +1122,89 @@ func TestCreateAmbiguous(t *testing.T) {
 	}
 	if !leaf.resolves(object{"type": "example/Document"}) || !leaf.resolves(object{"type": "Document", "authority": leaf.authority}) || leaf.resolves(object{"type": "hidden"}) {
 		t.Fatal("exact lookup failed")
+	}
+}
+func TestImportPlan(t *testing.T) {
+	testutil.RequireDoltBinary(t)
+	j, e := bdpbead.OpenJournal(t.Context(), t.TempDir(), testutil.StartDoltSQLServer(t, t.TempDir()), true)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer j.Close()
+	row := func(id, name string) object {
+		return object{"id": object{"id": id, "rev": "prior"}, "type": "Document", "authority": testLeaf().authority, "body": object{"name": name}}
+	}
+	a, b := row("a", "a"), row("b", "b")
+	begin := object{"kind": "export-begin", "scope": "https://example.org/", "cursor": "c"}
+	end := object{"kind": "export-end", "count": 2}
+	file := func(lines ...object) []byte {
+		var s strings.Builder
+		for _, line := range lines {
+			s.Write(encode(line))
+			s.WriteByte('\n')
+		}
+		return []byte(s.String())
+	}
+	change := func(frame object, key string, x any) object { r := unpack(encode(frame)); r[key] = x; return r }
+	check := func(data []byte, policy string, preview bool, want error, ordinal int64) object {
+		t.Helper()
+		var report object
+		err := j.Apply(t.Context(), true, func(c bdpbead.Cut) ([]bdpbead.Entry, error) {
+			plan := batch{binding: testLeaf(), cut: c}
+			v, err := plan.restore(url.Values{"dryRun": {strconv.FormatBool(preview)}, "conflict": {policy}}, data)
+			report = obj(v)
+			return plan.finish(), err
+		})
+		if err != want {
+			t.Fatalf("got %v want %v, %s", err, want, data)
+		}
+		if e := j.Apply(t.Context(), true, func(c bdpbead.Cut) ([]bdpbead.Entry, error) {
+			if c.Ordinal != ordinal || int64(len(c.History)) != ordinal {
+				t.Errorf("ordinal %d history %d", c.Ordinal, len(c.History))
+			}
+			return nil, nil
+		}); e != nil {
+			t.Fatal(e)
+		}
+		return report
+	}
+	malformed := refusal{400, "malformed-request", ""}
+	for _, data := range [][]byte{file(begin, a, b), file(begin, a, b, change(end, "count", 5)), file(begin, a, begin, end), file(begin, a, end, end), file(change(begin, "changeEpoch", "e"), a, b, end), file(change(begin, "changeOrdinal", 0), a, b, end), file(begin, a, b, end, a)} {
+		check(data, "fail", false, malformed, 0)
+	}
+	for _, v := range []any{nil, 1, true, "bad", []any{}} {
+		check(file(change(begin, "metadata", v), a, b, end), "skip", false, malformed, 0)
+		check(file(begin, a, b, change(end, "metadata", v)), "replace", false, malformed, 0)
+	}
+	check(file(change(begin, "history", true), a, b, end), "fail", false, unsupported, 0)
+	dup := file(begin, a, b, change(a, "id", object{"id": "a", "rev": "different"}), change(end, "count", 3))
+	for _, policy := range []string{"fail", "skip", "replace"} {
+		for _, dry := range []bool{true, false} {
+			check(dup, policy, dry, duplicate(1, 3), 0)
+		}
+	}
+	paired := change(change(change(begin, "history", false), "changeEpoch", "e"), "changeOrdinal", 0)
+	if r := check(file(paired, a, b, end), "fail", true, nil, 0); r["created"] != 2 {
+		t.Fatal(r)
+	}
+	intact := file(change(begin, "metadata", object{"x": nil}), a, b, change(end, "metadata", object{"x": []any{nil, object{}}}))
+	if r := check(intact, "fail", false, nil, 2); r["imported"] != 2 || r["created"] != 2 {
+		t.Fatal(r)
+	}
+	if r := check(intact, "fail", false, nil, 2); r["unchanged"] != 2 || r["imported"] != 2 {
+		t.Fatal(r)
+	}
+	conflict := file(begin, row("a", "x"), row("b", "y"), end)
+	if r := check(conflict, "fail", false, nil, 2); r["imported"] != 0 || len(r["conflicts"].([]object)) != 1 {
+		t.Fatal(r)
+	}
+	if r := check(conflict, "skip", false, nil, 2); r["skipped"] != 2 || r["imported"] != 0 {
+		t.Fatal(r)
+	}
+	if r := check(conflict, "replace", true, nil, 2); r["updated"] != 2 {
+		t.Fatal(r)
+	}
+	if r := check(conflict, "replace", false, nil, 4); r["updated"] != 2 || len(r["conflicts"].([]object)) != 2 {
+		t.Fatal(r)
 	}
 }
