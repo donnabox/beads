@@ -141,6 +141,35 @@ type item struct {
 
 func (i item) valid() bool { return i.ID.ID != "" && i.Type != "" && i.Body != nil }
 
+// Current intrinsic reads do not require history access. A versioned scope
+// must retain identity and provenance even when it offers no history listing.
+type readCapabilities struct {
+	Scope struct {
+		RevisionModel string `json:"revisionModel"`
+		IDModel       string `json:"idModel"`
+		Provenance    *bool  `json:"provenance"`
+	}
+	Intrinsics map[string]map[string]json.RawMessage
+}
+
+func (c readCapabilities) supports(command string) bool {
+	s := c.Scope
+	if s.Provenance == nil || c.Intrinsics["show"] == nil || c.Intrinsics["list"] == nil {
+		return false
+	}
+	if (command == "types" || command == "operations") && c.Intrinsics[command] == nil {
+		return false
+	}
+	switch s.RevisionModel {
+	case "unversioned":
+		return s.IDModel == "reusable" || s.IDModel == "permanent"
+	case "versioned":
+		return s.IDModel == "permanent" && *s.Provenance
+	default:
+		return false
+	}
+}
+
 func read(ctx context.Context, base string, args []string) (json.RawMessage, int, error) {
 	u, err := url.Parse(base)
 	if err != nil || u.Scheme != "http" || u.User != nil || (u.Path != "/" && u.Path != "/v-bdp/") || base != "http://"+u.Host+u.Path {
@@ -168,11 +197,8 @@ func read(ctx context.Context, base string, args []string) (json.RawMessage, int
 	if exit != 0 {
 		return caps, exit, err
 	}
-	var doc struct {
-		Scope      struct{ RevisionModel, IDModel string }
-		Intrinsics map[string]object
-	}
-	if json.Unmarshal(caps, &doc) != nil || doc.Scope.RevisionModel != "unversioned" || doc.Scope.IDModel != "reusable" || doc.Intrinsics["show"] == nil || doc.Intrinsics["list"] == nil {
+	var doc readCapabilities
+	if json.Unmarshal(caps, &doc) != nil || !doc.supports(args[0]) {
 		return nil, 5, invalidReply
 	}
 	if args[0] == "scope" {
