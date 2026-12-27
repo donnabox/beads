@@ -14,6 +14,7 @@ import (
 // A verified, installed leaf type without managed relationships. Only the
 // service supplies this binding. The caller can never choose the validator.
 type leafType struct {
+	graph           *graphRoles
 	name, authority string
 	installed       []object
 	accepts         func(object) bool

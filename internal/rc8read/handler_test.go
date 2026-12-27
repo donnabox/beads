@@ -3872,3 +3872,108 @@ func TestMarkdownEnvelope(t *testing.T) {
 		t.Fatal("unsafe terminal")
 	}
 }
+
+func sampleGraph() []object {
+	rows := sampleCatalog()
+	n := len(rows)
+	def, leaf, pkg := rows[n-3], rows[n-2], rows[n-1]
+	core, model := member("sys/packages/core"), member("sys/packages/model")
+	authority := str(obj(pkg["body"])["packageAuthority"])
+	doc := fmt.Sprintf(`---
+package: sample
+version: 1.0.0
+authority: %s
+imports:
+  model: {authority: %s, version: 0.2.3}
+  core: {authority: %s, version: 0.2.3}
+beadSchemas:
+  Route:
+    refines: model.Relationship
+    $metadata: {extern.bdp.reflexive: false, extern.bdp.onDelete: restrict}
+    properties:
+      source: {type: core.ref, arguments: [{type: Card}], access: computed}
+      target: {type: core.ref, arguments: [{type: Card}]}
+beadTypes:
+  Card:
+    refines: model.Bead
+    properties:
+      label: {type: string}
+      example: {type: core.ref, arguments: [{type: Card}], optional: true, enforce: true}
+      origin: {type: core.ref, arguments: [{type: Card}], optional: true, $metadata: {extern.bdp.relationship: Route}}
+      routes: {type: array, items: {type: Route}, optional: true}
+      serial: {type: string, access: readonly}
+      arrivals: {type: array, items: {type: core.ref, arguments: [{type: Card}]}, access: computed}
+---
+`, authority, obj(model["body"])["packageAuthority"], obj(core["body"])["packageAuthority"])
+	obj(def["body"])["document"] = doc
+	obj(def["id"])["id"] = "sys/definitions/" + shaHex([]byte(doc))
+	roles := graphRoles{"Route", "label", "example", "origin", "routes", "serial", "arrivals"}
+	ns, es := roles.schemas("Card", authority)
+	obj(leaf["body"])["bodySchema"] = ns
+	parent := object{"authority": model["authority"], "memberName": "Relationship"}
+	rel := object{"id": object{"id": rowID(pkg) + "/Route"}, "type": "RelationshipType", "authority": model["authority"], "storageClass": "intrinsic", "metadata": object{"extern.bdp.reflexive": false, "extern.bdp.onDelete": "restrict"}, "body": object{"memberName": "Route", "definition": def["id"], "packageAuthority": authority, "bodySchema": es, "supertypes": []any{parent}, "refines": object{"kind": "type-ref", "id": parent}}}
+	obj(obj(pkg["body"])["imports"])["core"] = core["id"]
+	obj(obj(pkg["body"])["members"])["Route"] = object{"id": rowID(rel)}
+	return append(rows, rel)
+}
+
+func TestGraphCatalog(t *testing.T) {
+	seal := func(rows []object) []byte {
+		for _, r := range rows[len(descriptors()):] {
+			obj(r["id"])["rev"] = extensionRevision(r)
+		}
+		b, err := json.Marshal(rows)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	raw := seal(sampleGraph())
+	a, e := activateProfile(raw, shaHex(raw), true)
+	if e != nil || a.graph == nil || a.graph.arc != "Route" || a.graph.inverse != "arrivals" {
+		t.Fatal(e)
+	}
+	if _, e = activate(raw, shaHex(raw)); e == nil {
+		t.Fatal("graph in ordinary mode")
+	}
+	plain, _ := json.Marshal(sampleCatalog())
+	if _, e = activateProfile(plain, shaHex(plain), true); e == nil {
+		t.Fatal("ordinary in graph mode")
+	}
+	for _, key := range []string{"reflexive", "refines", "supertypes", "open", "target", "computed", "import", "enforce", "missing"} {
+		t.Run(key, func(t *testing.T) {
+			rows := sampleGraph()
+			n := len(rows)
+			def, pkg, rel := rows[n-4], rows[n-2], rows[n-1]
+			rb := obj(rel["body"])
+			schema := obj(rb["bodySchema"])
+			props := schema["properties"].([]any)
+			switch key {
+			case "reflexive":
+				obj(rel["metadata"])["extern.bdp.reflexive"] = true
+			case "refines":
+				delete(rb, key)
+			case "supertypes":
+				rb[key] = []any{}
+			case "open":
+				schema[key] = true
+			case "target":
+				delete(obj(obj(props[1])["type"]), "to")
+			case "computed":
+				delete(obj(props[0]), "access")
+			case "import":
+				delete(obj(obj(pkg["body"])["imports"]), "core")
+			case "enforce":
+				doc := strings.Replace(str(obj(def["body"])["document"]), "enforce: true", "enforce: false", 1)
+				obj(def["body"])["document"] = doc
+				obj(def["id"])["id"] = "sys/definitions/" + shaHex([]byte(doc))
+			case "missing":
+				rows = rows[:n-1]
+			}
+			b := seal(rows)
+			if _, err := activateProfile(b, shaHex(b), true); err == nil {
+				t.Fatal("accepted mutation")
+			}
+		})
+	}
+}

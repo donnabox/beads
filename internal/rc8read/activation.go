@@ -22,6 +22,10 @@ func shaHex(raw []byte) string { return fmt.Sprintf("%x", sha256.Sum256(raw)) }
 // a digest read from the document itself or delivered by a remote peer.
 // Require the exact embedded installation plus one closed record extension.
 func activate(raw []byte, digest string) (leafType, error) {
+	return activateProfile(raw, digest, false)
+}
+
+func activateProfile(raw []byte, digest string, graph bool) (leafType, error) {
 	var zero leafType
 	if len(raw) > 8<<20 || shaHex(raw) != digest || !bdpbead.UniqueJSON(raw) {
 		return zero, invalidReply
@@ -33,7 +37,11 @@ func activate(raw []byte, digest string) (leafType, error) {
 		return zero, invalidReply
 	}
 	locked := descriptors()
-	if len(rows) != len(locked)+3 {
+	extra := 3
+	if graph {
+		extra++
+	}
+	if len(rows) != len(locked)+extra {
 		return zero, invalidReply
 	}
 	subset := make([]any, 0, len(locked))
@@ -58,7 +66,19 @@ func activate(raw []byte, digest string) (leafType, error) {
 		}
 		kind := str(r["type"])
 		_, classPresent := r["storageClass"]
-		if kind != "Package" && kind != "PackageDefinition" && kind != "BeadType" || ext[kind] != nil || !conforms("Resource", r) || !conforms(kind, r["body"]) || !hasOnly(r, "id type authority body storageClass") || classPresent != (kind == "BeadType") || classPresent && r["storageClass"] != "intrinsic" || !hasOnly(obj(r["id"]), "id rev") || str(obj(r["id"])["rev"]) == "" || str(obj(r["id"])["rev"]) != extensionRevision(r) {
+		allowed := "id type authority body storageClass"
+		relationship := graph && kind == "RelationshipType"
+		if relationship {
+			allowed += " metadata"
+		}
+		projected := kind == "BeadType" || relationship
+		if (!projected && kind != "Package" && kind != "PackageDefinition") || ext[kind] != nil ||
+			!conforms("Resource", r) || !conforms(kind, r["body"]) || !hasOnly(r, allowed) ||
+			classPresent != projected || (projected && r["storageClass"] != "intrinsic") ||
+			!hasOnly(obj(r["id"]), "id rev") {
+			return zero, invalidReply
+		}
+		if rev := str(obj(r["id"])["rev"]); rev == "" || rev != extensionRevision(r) {
 			return zero, invalidReply
 		}
 		ext[kind] = r
@@ -93,6 +113,13 @@ func activate(raw []byte, digest string) (leafType, error) {
 	doc := str(db["document"])
 	if !hasOnly(db, "packageAuthority document") || rowID(def) != "sys/definitions/"+shaHex([]byte(doc)) || !reflect.DeepEqual(pb["definition"], def["id"]) || !reflect.DeepEqual(lb["definition"], def["id"]) {
 		return zero, invalidReply
+	}
+	if graph {
+		roles := checkGraph(ext, verified.points)
+		if roles == nil {
+			return zero, invalidReply
+		}
+		return leafType{name: key, authority: a, installed: rows, graph: roles}, nil
 	}
 	if !hasOnly(pb, "name version packageAuthority definition members imports") || !reflect.DeepEqual(pb["members"], object{key: object{"id": rowID(leaf)}}) || !reflect.DeepEqual(pb["imports"], object{"model": model["id"]}) {
 		return zero, invalidReply
