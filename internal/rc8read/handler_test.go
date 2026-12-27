@@ -1220,3 +1220,78 @@ func TestImportPlan(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
+func TestWorkspaceMedia(t *testing.T) {
+	for _, base := range []string{"http://localhost/", "http://localhost/v-bdp/"} {
+		h := presentation{base: base, next: map[string]window{}}
+		for _, tc := range []struct {
+			path, op, accept, query, media string
+			status                         int
+		}{
+			{"", "", "*/*", "", mdMedia, 200},
+			{"-/list", "", "*/*", "", mdMedia, 200},
+			{"a", "", "*/*", "", jsonMedia, 200},
+			{"a", "", "application/json;q=0, */*;q=1", "", mdMedia, 200},
+			{"a", "", "application/json;q=0, application/json;q=1", "", jsonMedia, 200},
+			{"-/list", "", pageMedia + ", application/json", "", pageMedia, 200},
+			{"-/operations", "", mdMedia, "bdp-format=jsonl", linesMedia, 200},
+			{"-/types", "", "", "bdp-format=json&bdp-format=json", "", 400},
+			{"-/types", "", "", "bdp-format=SSE", "", 406},
+			{"-/capabilities", "", eventMedia, "", "", 406},
+			{"op", "list", eventMedia, "", eventMedia, 200},
+			{"op", "show", linesMedia, "", "", 406},
+			{"op", "list", "*/*", "bdp-page-size=2", "", 400},
+		} {
+			r := httptest.NewRequest("GET", base+tc.path+"?"+tc.query, nil)
+			if tc.accept != "" {
+				r.Header.Set("Accept", tc.accept)
+			}
+			got, status := h.negotiate(r, tc.path, tc.op, r.URL.Query(), nil)
+			if status != tc.status || got != tc.media {
+				t.Errorf("%v got %d %q", tc, status, got)
+			}
+		}
+		render := func(path, op, media string, value any) string {
+			w := httptest.NewRecorder()
+			h.present(w, path, op, media, value)
+			if w.Header().Get("Content-Type") != media || w.Header().Get("Content-Length") != strconv.Itoa(w.Body.Len()) {
+				t.Fatal(w.Header())
+			}
+			return w.Body.String()
+		}
+		for _, about := range []string{"", " Ω\r\n---\n [Types](" + base + "-/types) "} {
+			root := object{"version": "test", "about": about}
+			parts := strings.SplitN(render("", "", mdMedia, root), "\n---\n", 2)
+			front := unpack([]byte(strings.TrimPrefix(parts[0], "---\n")))
+			if len(parts) != 2 || parts[1] != about || obj(front["$bdp"])["bodyProperty"] != "about" || front["about"] != nil || root["about"] != about {
+				t.Fatal(parts)
+			}
+		}
+		if !strings.HasSuffix(render("", "", mdMedia, object{"version": "test"}), "\n---\n") {
+			t.Fatal("unexpected root navigation")
+		}
+		ref := object{"id": "dir/-/x", "rev": "r"}
+		row := object{"id": ref, "type": "Example", "body": object{"type": "literal", "$bdp": false, "n": json.Number("9007199254740993")}}
+		if !strings.Contains(render("a", "", mdMedia, row), "9007199254740993") || obj(obj(frontResource(row)["$bdp"])["fields"])["$bdp"] != false {
+			t.Fatal(row)
+		}
+		for _, media := range []string{linesMedia, eventMedia} {
+			if render("op", "list", media, []object{}) != "" {
+				t.Fatal("nonempty completion")
+			}
+			want := string(encode(row)) + "\n"
+			if media == eventMedia {
+				want = "data: " + want + "\n"
+			}
+			if render("op", "list", media, []object{row}) != want {
+				t.Fatal(media)
+			}
+		}
+		p := h.page("-/list", []object{row, row}, 1, "")
+		h.linkPage(p, mdMedia, "markdown")
+		got := render("-/list", "", mdMedia, p)
+		if !strings.Contains(got, base+"dir/%2D/x?revision=r") || !strings.Contains(got, "[Next page]("+str(p["next"])+")") {
+			t.Fatal(got)
+		}
+	}
+}
