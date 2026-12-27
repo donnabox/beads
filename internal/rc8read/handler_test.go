@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/steveyegge/beads/internal/bdpbead"
@@ -1739,5 +1740,78 @@ func TestInstalledReadBindings(t *testing.T) {
 		call("show", "", object{"target": rid}, 410)
 		call("show", "?target=a%40unavailable", nil, 404)
 		j.Close()
+	}
+}
+
+func TestRefuseBeforeDispatch(t *testing.T) {
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		h := exerciseHandler(nil, mount)
+		for _, tc := range []struct {
+			method, path, code string
+			body               io.Reader
+			status             int
+		}{
+			{"GET", "sys/packages/core/show/-/call?target=a", "invalid-parameter", strings.NewReader("x"), 400},
+			{"POST", "a/-/unknown", "resource-not-found", nil, 404},
+			{"POST", "-/unknown", "resource-not-found", nil, 404},
+			{"POST", "sys/packages/core/create/-/call", "malformed-request", io.MultiReader(strings.NewReader("{"), iotest.ErrReader(io.ErrUnexpectedEOF)), 400},
+			{"POST", "sys/packages/core/create/-/call", "request-too-large", strings.NewReader(strings.Repeat("x", (8<<20)+1)), 413},
+		} {
+			r := httptest.NewRequest(tc.method, mount+tc.path, tc.body)
+			r.Host = "127.0.0.1:8080"
+			r.Header.Set("Content-Type", jsonMedia)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != tc.status || unpack(w.Body.Bytes())["code"] != tc.code {
+				t.Errorf("%s %s got %d %s", tc.method, tc.path, w.Code, w.Body.String())
+			}
+		}
+	}
+}
+
+func TestFollowEpochBoundary(t *testing.T) {
+	testutil.RequireDoltBinary(t)
+	port := testutil.StartDoltSQLServer(t, t.TempDir())
+	open := func() *bdpbead.Journal {
+		j, err := bdpbead.OpenJournal(t.Context(), t.TempDir(), port, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(j.Close)
+		return j
+	}
+	empty, replacement := open(), open()
+	if err := replacement.Apply(t.Context(), true, func(c bdpbead.Cut) ([]bdpbead.Entry, error) {
+		b := batch{cut: c, binding: testLeaf()}
+		_, e := b.mutate("create", object{"type": "Document", "body": object{"name": "replacement"}})
+		return b.finish(), e
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h := exerciseHandler(empty, "/")
+	srv := httptest.NewUnstartedServer(h)
+	h.base = "http://" + srv.Listener.Addr().String() + "/"
+	srv.Start()
+	defer srv.Close()
+	client := srv.Client()
+	client.Timeout = 5 * time.Second
+	r, _ := http.NewRequestWithContext(t.Context(), "GET", h.base+"-/changes?limit=1", nil)
+	r.Header.Set("Accept", eventMedia)
+	res, err := client.Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 || res.Header.Get("BDP-Change-Epoch") == "" {
+		t.Fatal(res.Status)
+	}
+	h.mu.Lock()
+	h.journal = replacement
+	close(h.committed)
+	h.committed = nil
+	h.mu.Unlock()
+	data, e := io.ReadAll(res.Body)
+	if e != io.ErrUnexpectedEOF || len(data) != 0 {
+		t.Fatalf("log replacement leaked %q, err %v", data, e)
 	}
 }

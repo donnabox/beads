@@ -78,6 +78,10 @@ func (h *live) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		invalid(w)
 		return
 	}
+	if !knownAction(path) {
+		missing(w)
+		return
+	}
 	op := ""
 	if m, ok := strings.CutSuffix(path, "/-/call"); ok {
 		row := h.member(m)
@@ -125,7 +129,7 @@ func (h *live) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	safeGet := r.Method == "GET" && (op == "show" || op == "list")
 	if safeGet {
 		if r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
-			problem(w, 400, "malformed-request")
+			invalid(w)
 			return
 		}
 		method = "GET"
@@ -152,7 +156,12 @@ func (h *live) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		data, e = io.ReadAll(http.MaxBytesReader(w, r.Body, 8<<20))
 		if e != nil {
-			problem(w, 413, "request-too-large")
+			var tooLarge *http.MaxBytesError
+			if errors.As(e, &tooLarge) {
+				problem(w, 413, "request-too-large")
+			} else {
+				problem(w, 400, "malformed-request")
+			}
 			return
 		}
 	}
@@ -353,6 +362,27 @@ func (h *live) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	send(w, 200, media, value)
 }
+
+// Resolve the action fence before assigning an allowed method.
+func knownAction(path string) bool {
+	if path == "-" || strings.HasSuffix(path, "/-") {
+		return false
+	}
+	id, action, fence := strings.Cut("/"+path, "/-/")
+	if !fence {
+		return true
+	}
+	if id != "" {
+		return action == "call" || action == "revisions"
+	}
+	switch action {
+	case "capabilities", "list", "types", "operations", "changes", "export", "import":
+		return true
+	}
+	token, page := strings.CutPrefix(action, "pages/")
+	return page && token != "" && !strings.Contains(token, "/")
+}
+
 func resolvePath(raw string) (string, bool) {
 	if raw == "" {
 		return "", true
@@ -448,6 +478,8 @@ func (h *live) follow(w http.ResponseWriter, r *http.Request, q url.Values) {
 			return
 		}
 		if !started {
+			// Bind even a tail opened without a checkpoint to its initial log.
+			q.Set("epoch", epoch)
 			w.Header().Set("Content-Type", eventMedia)
 			w.Header().Set("BDP-Change-Epoch", epoch)
 			if control.Flush() != nil {
