@@ -1897,3 +1897,102 @@ func TestCatalogActivation(t *testing.T) {
 		}
 	}
 }
+
+func TestExplicitWorkspaceStart(t *testing.T) {
+	testutil.RequireDoltBinary(t)
+	port := strconv.Itoa(testutil.StartDoltSQLServer(t, t.TempDir()))
+	path := filepath.Join(t.TempDir(), "catalog.json")
+	t.Chdir(t.TempDir())
+	t.Setenv("BEADS_DOLT_PASSWORD", "")
+	t.Setenv("BEADS_DOLT_SERVER_SOCKET", "")
+	t.Setenv("BD_RC811_CATALOG", path)
+	raw := encode(sampleCatalog())
+	set := func(data []byte, digest string) {
+		t.Helper()
+		if e := os.WriteFile(path, data, 0600); e != nil {
+			t.Fatal(e)
+		}
+		t.Setenv("BD_RC811_CATALOG_SHA256", digest)
+	}
+	check := func(want int, args ...string) {
+		t.Helper()
+		var out strings.Builder
+		code, e := startWorkspace(t.Context(), args, &out)
+		if code != want || (code == 0) != (e == nil) || out.Len() != 0 {
+			t.Fatal(args, code, e, out.String())
+		}
+	}
+	initArgs := []string{"init", port, "--confirm"}
+	serveArgs := []string{"serve", port, "/", "--confirm"}
+	set(raw, "")
+	check(1, initArgs...)
+	set(raw, shaHex(raw))
+	check(1, "init", port)
+	check(1, "serve", port, "/other/", "--confirm")
+	check(5, serveArgs...)
+	check(0, initArgs...)
+	check(5, initArgs...)
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		t.Run("restart"+mount, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			r, w := io.Pipe()
+			done := make(chan error, 1)
+			go func() {
+				_, e := startWorkspace(ctx, []string{"serve", port, mount, "--confirm"}, w)
+				_ = w.CloseWithError(e)
+				done <- e
+			}()
+			defer func() {
+				cancel()
+				if e := <-done; e != nil {
+					t.Error(e)
+				}
+			}()
+			line, e := bufio.NewReader(r).ReadString('\n')
+			if e != nil {
+				t.Fatal(e)
+			}
+			base := strings.TrimSpace(line)
+			client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: 10 * time.Second}
+			if mount == "/" {
+				const req = `{"arguments":{"requestedId":{"kind":"exact","value":"a"},"type":"Card","body":{"name":"Alpha","size":0}}}`
+				res, e := client.Post(base+"sys/packages/core/create/-/call", "application/json", strings.NewReader(req))
+				if e != nil {
+					t.Fatal(e)
+				}
+				data, e := io.ReadAll(res.Body)
+				res.Body.Close()
+				if e != nil || res.StatusCode != 200 {
+					t.Fatal(e, res.StatusCode, string(data))
+				}
+			}
+			for _, id := range []string{"sys/packages/sample/Card", "a"} {
+				request, e := http.NewRequestWithContext(ctx, http.MethodGet, base+id, nil)
+				if e != nil {
+					t.Fatal(e)
+				}
+				request.Header.Set("Accept", "application/json")
+				res, e := client.Do(request)
+				if e != nil {
+					t.Fatal(e)
+				}
+				data, e := io.ReadAll(res.Body)
+				res.Body.Close()
+				row := unpack(data)
+				if e != nil || res.StatusCode != 200 || rowID(row) != id || id == "a" && obj(row["body"])["size"] != json.Number("0") {
+					t.Fatal(e, res.StatusCode, string(data))
+				}
+			}
+		})
+		if mount == "/" {
+			set(raw, "")
+			check(1, serveArgs...)
+			set(raw, shaHex(catalog))
+			check(5, serveArgs...)
+			changed := append(raw, '\n')
+			set(changed, shaHex(changed))
+			check(5, serveArgs...)
+			set(raw, shaHex(raw))
+		}
+	}
+}
