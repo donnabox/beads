@@ -43,6 +43,7 @@ go_library(
         "select.go",
         "serve.go",
         "transfer.go",
+        "view.go",
         "write.go",
     ],
     embedsrcs = [

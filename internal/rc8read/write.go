@@ -148,35 +148,50 @@ func (t leafType) resolves(a object) bool {
 	if authority, explicit := a["authority"]; explicit {
 		return authority == t.authority && name == t.name
 	}
+	return resolveType(t.installed, name) == (typeIdentity{t.authority, t.name})
+}
+
+type typeIdentity struct{ authority, name string }
+
+// Resolution is shared by creation and intrinsic filters. Never use a
+// partially filtered inventory to decide whether shorthand is unique.
+func resolveType(rows []object, name string) typeIdentity {
+	if name == "" {
+		return typeIdentity{}
+	}
 	prefix, key, qualified := strings.Cut(name, "/")
-	var pkg object
-	match := false
-	ambiguous := false
-	for _, row := range t.installed {
+	var pkg string
+	var candidates []typeIdentity
+	distinct := map[typeIdentity]bool{}
+	for _, row := range rows {
 		body := obj(row["body"])
 		if qualified && row["type"] == "Package" && body["name"] == prefix {
-			pkg = body
+			pkg = str(body["packageAuthority"])
 		}
 		if row["type"] != "BeadType" {
 			continue
 		}
-		memberName := str(body["memberName"])
-		same := memberName == t.name && body["packageAuthority"] == t.authority
+		id := typeIdentity{str(body["packageAuthority"]), str(body["memberName"])}
 		if rowID(row) == name {
-			return same
+			return id
 		}
-		if memberName == name || strings.HasSuffix(memberName, "/"+name) {
-			if same {
-				match = true
-			} else {
-				ambiguous = true
+		if id.name == name || strings.HasSuffix(id.name, "/"+name) {
+			distinct[id] = true
+		}
+		candidates = append(candidates, id)
+	}
+	if pkg != "" {
+		for _, id := range candidates {
+			if id.authority == pkg && id.name == key {
+				return id
 			}
 		}
+	} else if len(distinct) == 1 {
+		for id := range distinct {
+			return id
+		}
 	}
-	if pkg != nil {
-		return pkg["packageAuthority"] == t.authority && key == t.name
-	}
-	return match && !ambiguous
+	return typeIdentity{}
 }
 
 func (t leafType) resource(a object) (object, error) {

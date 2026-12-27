@@ -29,7 +29,7 @@ func validCut(m object, changes bool) bool {
 		return !hasEp && !hasN
 	}
 	token, ok := n.(json.Number)
-	if !ok || str(ep) == "" {
+	if !ok || !validEpoch.MatchString(str(ep)) {
 		return false
 	}
 	_, e := strconv.ParseUint(string(token), 10, 64)

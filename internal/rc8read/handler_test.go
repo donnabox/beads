@@ -1309,3 +1309,129 @@ func TestPageBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestCutList(t *testing.T) {
+	leaf := testLeaf()
+	h := view{installed: leaf.installed}
+	cut := bdpbead.Cut{Heads: map[string]bdpbead.Entry{}}
+	for id, value := range map[string]any{"a": true, "b": json.Number("9007199254740992"), "c": json.Number("9007199254740993"), "d": "1", "e": nil, "f": 1, "g": false} {
+		fields := object{"v": value}
+		if id == "g" {
+			delete(fields, "v")
+		}
+		cut.Heads[id] = bdpbead.Entry{ID: id, State: encode(object{"id": object{"id": id}, "type": "Document", "authority": leaf.authority, "body": fields})}
+	}
+	for raw, want := range map[string]string{"true": "a", "9007199254740993": "c", "9007199254740992.00": "b", `"1"`: "d", "null": "e", "1.0": "f"} {
+		q := url.Values{"type": {"example/Document"}, "body.v": {raw}, "limit": {"1"}, "bdp-page-size": {"1"}}
+		page, err := h.list("-/list", q, nil, cut)
+		if err != nil {
+			t.Fatal(raw, err)
+		}
+		rows := obj(page)["items"].([]object)
+		if len(rows) != 1 || rowID(rows[0]) != want {
+			t.Fatal(raw, rows)
+		}
+	}
+	for _, q := range []url.Values{{"body.v": {"01"}}, {"body.v": {"{}"}}, {"body.v": {"[]"}}, {"body.v": {"1", "1"}}, {"body.v.x": {"1"}}, {"type": {"example/Missing"}}, {"after": {"x"}}} {
+		if _, e := h.list("-/list", q, nil, bdpbead.Cut{}); e != badInput {
+			t.Fatal(q, e)
+		}
+	}
+	if _, err := h.list("op", nil, object{"where": []any{object{"kind": "unknown"}}}, bdpbead.Cut{}); err != badInput {
+		t.Fatal(err)
+	}
+	got, err := h.list("-/list", url.Values{"type": {"Operation"}, "includeSystem": {"true"}}, nil, cut)
+	if err != nil || len(got.([]object)) != 12 {
+		t.Fatal(err)
+	}
+}
+
+func TestCutHistory(t *testing.T) {
+	for _, base := range []string{"http://localhost/", "http://localhost/v-bdp/"} {
+		h := view{presentation: presentation{base: base, next: map[string]window{}}, installed: descriptors()}
+		id := "a/-/x"
+		cut := bdpbead.Cut{Epoch: "epoch", Heads: map[string]bdpbead.Entry{}}
+		appendEntry := func(rev string, dead bool) {
+			r := object{"type": "Document", "id": object{"id": id, "rev": rev}, "body": object{"name": rev}}
+			if dead {
+				r["retired"] = true
+				r["body"] = nil
+			}
+			entry := bdpbead.Entry{ID: id, Rev: rev, State: encode(r), Event: encode(object{"transaction": rev})}
+			cut.Heads[id] = entry
+			if dead {
+				delete(cut.Heads, id)
+			}
+			cut.History = append(cut.History, entry)
+			cut.Ordinal++
+		}
+		appendEntry("one", false)
+		appendEntry("two", false)
+		get := func(path string, q url.Values) (any, string) {
+			t.Helper()
+			w := httptest.NewRecorder()
+			v, err := h.get(w, path, q, cut)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return v, w.Header().Get("Link")
+		}
+		raw, _ := get("-/export", nil)
+		records := strings.Split(string(raw.([]byte)), "\n")
+		if len(records) != 4 || unpack([]byte(records[0]))["changeOrdinal"] != json.Number("2") || records[1] != string(cut.Heads[id].State) || unpack([]byte(records[2]))["count"] != json.Number("1") {
+			t.Fatal(records)
+		}
+		first, link := get(id+"/-/revisions", url.Values{"limit": {"1"}})
+		if !strings.HasPrefix(link, "<"+base+"a/%2D/x/-/revisions?") || len(first.([]object)) != 1 {
+			t.Fatal(link)
+		}
+		u, err := url.Parse(strings.TrimPrefix(strings.Split(link, ">")[0], "<"))
+		if err != nil || u.Query().Get("limit") != "1" {
+			t.Fatal(u, err)
+		}
+		appendEntry("three", true)
+		second, final := get(id+"/-/revisions", u.Query())
+		if final != "" || len(second.([]object)) != 1 || obj(second.([]object)[0]["id"])["rev"] != "two" {
+			t.Fatal(second, final)
+		}
+		for _, e := range cut.History {
+			got, service := get(id, url.Values{"revision": {e.Rev}})
+			if string(encode(got)) != string(e.State) || service != "<"+base+">; rel=\"service\"" {
+				t.Fatal(got, service)
+			}
+		}
+		if _, err := h.get(httptest.NewRecorder(), id, nil, cut); err != (refusal{410, "resource-erased", ""}) {
+			t.Fatal(err)
+		}
+		raw, _ = get("-/export", nil)
+		if strings.Count(string(raw.([]byte)), "\n") != 2 {
+			t.Fatal("export included retired resource")
+		}
+	}
+}
+
+func TestViewControls(t *testing.T) {
+	for _, base := range []string{"http://localhost/", "http://localhost/v-bdp/"} {
+		h := view{presentation: presentation{base: base}, installed: descriptors()}
+		c := bdpbead.Cut{Epoch: "e"}
+		w := httptest.NewRecorder()
+		if _, err := h.get(w, "-/capabilities", nil, c); err != nil || w.Header().Get("Link") != "<"+base+">; rel=\"service\"" || len(w.Header().Values("Link")) != 1 {
+			t.Error(w.Header(), err)
+		}
+		for _, epoch := range []string{"", "bad!", "é", strings.Repeat("a", 129)} {
+			if _, err := h.get(w, "-/changes", url.Values{"epoch": {epoch}}, c); err != badInput {
+				t.Errorf("epoch %q: %v", epoch, err)
+			}
+		}
+		if _, err := h.get(w, "-/changes", url.Values{"epoch": {strings.Repeat("a_-1", 32)}, "after": {"10"}}, c); err != (refusal{410, "cursor-expired", ""}) {
+			t.Error(err)
+		}
+		if _, err := h.get(w, "-/changes", url.Values{"epoch": {"e"}}, c); err != nil || w.Header().Get("BDP-Change-Epoch") != "e" {
+			t.Error(w.Header(), err)
+		}
+		sel := url.Values{"select": {`{"expand":["definition"]}`}}
+		if _, err := h.get(w, "sys/packages/core", sel, c); err != unsupported {
+			t.Error("unadvertised expand", err)
+		}
+	}
+}
