@@ -1772,6 +1772,27 @@ func TestInstalledReadBindings(t *testing.T) {
 		call("show", "?target=a", nil, 410)
 		call("show", "", object{"target": rid}, 410)
 		call("show", "?target=a%40unavailable", nil, 404)
+		srv := httptest.NewUnstartedServer(h)
+		h.base = "http://" + srv.Listener.Addr().String() + mount
+		srv.Start()
+		t.Cleanup(srv.Close)
+		for _, pin := range []object{obj(first["id"]), dead} {
+			for _, command := range []string{"show", "core show"} {
+				argv := append([]string{"--scope", h.base}, strings.Fields(command)...)
+				argv = append(argv, "a@"+str(pin["rev"]), "--select", `{"include":[]}`)
+				var out strings.Builder
+				code, e := RunWorkspace(t.Context(), argv, strings.NewReader(""), &out)
+				t.Log(argv, code)
+				selected := unpack([]byte(out.String()))
+				if command == "core show" {
+					selected = obj(obj(selected["outcome"])["value"])
+				}
+				if code != 0 || e != nil || !hasOnly(selected, "id type") || selected["type"] != "Document" || obj(selected["id"])["rev"] != pin["rev"] {
+					t.Fatal(e, out.String())
+				}
+			}
+		}
+		srv.Close()
 		j.Close()
 	}
 }
@@ -3606,6 +3627,91 @@ func TestFollowUsage(t *testing.T) {
 		argv := append([]string{"--scope", "http://127.0.0.1:1/"}, strings.Fields(args)...)
 		if code, _ := RunWorkspace(t.Context(), argv, strings.NewReader(""), io.Discard); code != 1 {
 			t.Fatal(argv, code)
+		}
+	}
+}
+
+func TestShowSelectionCLI(t *testing.T) {
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		t.Run(mount, func(t *testing.T) {
+			for _, tc := range []struct {
+				argv, selection string
+				code, count     int
+			}{
+				{`show a@r+1 b --select {"include":[]}`, `{"include":[]}`, 0, 2},
+				{`show --include /body/n --omit /body/title a@r+1 --include /body/ß --omit /metadata`, `{"include":["/body/n","/body/ß"],"omit":["/body/title","/metadata"]}`, 0, 1},
+				{`show a@r+1 --select {"expand":[],"include":[]}`, `{"expand":[],"include":[]}`, 0, 1},
+				{`core show a@r+1 b --expand parent --expand links --include /id`, `{"expand":["parent","links"],"include":["/id"]}`, 0, 2},
+				{`core show --target a@r+1 --select {"include":[]}`, `{"include":[]}`, 0, 1},
+				{`show a@r+1 --expand parent`, "", 3, 0},
+				{`core show --get a --include /body`, "", 1, 0},
+				{`list --include /body`, "", 1, 0},
+				{`list --select {}`, "", 1, 0},
+				{`show a --select {"include":[],"include":[]}`, "", 1, 0},
+				{`show a --select {} --omit /body`, "", 1, 0},
+				{`show a --include bad`, "", 1, 0},
+				{`show a --expand a/b`, "", 1, 0},
+				{`show a@r+1 --select {}`, "{}", 5, 1},
+			} {
+				var calls atomic.Int32
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("BDP-Version", wire811)
+					switch r.URL.Path {
+					case mount:
+						send(w, 200, jsonMedia, object{"version": wire811})
+						return
+					case mount + "-/capabilities":
+						send(w, 200, jsonMedia, caps81())
+						return
+					case mount + "-/operations":
+						send(w, 200, jsonMedia, []object{member("sys/packages/core/show")})
+						return
+					}
+					ref := object{"id": "a", "rev": "r+1"}
+					if calls.Add(1) == 2 {
+						ref = object{"id": "b", "rev": "b2"}
+					}
+					row := object{"id": ref, "type": "Note"}
+					if strings.HasPrefix(tc.argv, "core ") {
+						raw, _ := io.ReadAll(r.Body)
+						a := obj(unpack(raw)["arguments"])
+						if r.URL.Path != mount+"sys/packages/core/show/-/call" || r.Method != "POST" || string(encode(a["select"])) != tc.selection || rowID(object{"id": a["target"]}) != ref["id"] || ref["id"] == "a" && obj(a["target"])["rev"] != "r+1" {
+							t.Error(tc.argv, r.URL, string(raw))
+						}
+						send(w, 200, jsonMedia, object{"callId": "test", "cause": "test", "outcome": object{"kind": "success", "value": row}})
+					} else {
+						q := r.URL.Query()
+						if r.Method != "GET" || r.URL.Path != mount+str(ref["id"]) || len(q["select"]) != 1 || q.Get("select") != tc.selection || ref["id"] == "a" && q.Get("revision") != "r+1" {
+							t.Error(tc.argv, r.URL)
+						}
+						send(w, 200, jsonMedia, row)
+					}
+				}))
+				var out strings.Builder
+				argv := append([]string{"--scope", srv.URL + mount}, strings.Fields(tc.argv)...)
+				code, err := RunWorkspace(t.Context(), argv, strings.NewReader(""), &out)
+				srv.Close()
+				t.Log(argv, code, calls.Load())
+				if code != tc.code || int(calls.Load()) != tc.count || code == 0 && strings.Count(out.String(), `"type":"Note"`) != tc.count || code != 0 && out.Len() != 0 {
+					t.Error(tc.argv, code, err, calls.Load(), out.String())
+				}
+			}
+		})
+	}
+}
+
+func TestShowSelectedIdentity(t *testing.T) {
+	base := "http://127.0.0.1:9123/"
+	empty := object{"include": []any{}}
+	for _, raw := range []string{
+		`{"id":{"id":"a","rev":"wrong"},"type":"Note"}`,
+		`{"id":{"id":"a","rev":"r","scope":"http://other/"},"type":"Note"}`,
+		`{"id":{"id":"a","rev":"r"},"type":"Note","body":false}`,
+		`{"id":{"id":"a","rev":"r"}}`,
+		`{"id":{"id":"a","rev":null},"type":"Note"}`,
+	} {
+		if selectedAt(base, "a", "r", unpack([]byte(raw)), empty, true) {
+			t.Fatal(raw)
 		}
 	}
 }

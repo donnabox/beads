@@ -1,8 +1,10 @@
 package rc8read
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime"
 	"net/http"
@@ -97,6 +99,10 @@ func revisionWalk(ctx context.Context, c *http.Client, base string, first *url.U
 }
 
 func showMany(ctx context.Context, base string, args []string, out io.Writer, mapping, digest string) (int, error) {
+	return selectedShow(ctx, base, args, out, mapping, digest, nil, false)
+}
+
+func selectedShow(ctx context.Context, base string, args []string, out io.Writer, mapping, digest string, sel object, installed bool) (int, error) {
 	if len(args) == 0 {
 		return 1, usage81
 	}
@@ -113,6 +119,13 @@ func showMany(ctx context.Context, base string, args []string, out io.Writer, ma
 		if pin {
 			p += "?revision=" + intrinsicScalar(rev)
 		}
+		if sel != nil && !installed {
+			sep := "?"
+			if pin {
+				sep = "&"
+			}
+			p += sep + "select=" + intrinsicScalar(string(encode(sel)))
+		}
 		paths[i] = p
 	}
 	raw, exit, e := readWire(ctx, wire811, base, []string{"scope"})
@@ -126,18 +139,47 @@ func showMany(ctx context.Context, base string, args []string, out io.Writer, ma
 	defer tr.CloseIdleConnections()
 	c := &http.Client{Transport: tr, Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	versioned := obj(unpack(raw)["scope"])["revisionModel"] == "versioned"
-	if mapping != "" {
+	var caps readCapabilities
+	if json.Unmarshal(raw, &caps) != nil {
+		return 5, invalidReply
+	}
+	if installed && caps.Intrinsics["call"] == nil {
+		return 3, errors.New("Call unavailable")
+	}
+	if expand, _ := sel["expand"].([]any); !installed && len(expand) > 0 && string(caps.Intrinsics["show"]["expand"]) != "true" {
+		return 3, errors.New("expansion unavailable")
+	}
+	var callPath string
+	if mapping != "" || installed {
 		binding, err := loadBindings(mapping, base, digest)
 		if err != nil {
 			return 5, err
 		}
-		if _, code, e := resolveCore(ctx, c, base, "show", binding); code != 0 {
+		var code int
+		callPath, code, e = resolveCore(ctx, c, base, "show", binding)
+		if code != 0 {
 			return code, e
 		}
 	}
 	results := []json.RawMessage{}
 	for i, p := range paths {
-		body, code, err := getWire(ctx, wire811, c, base+p, false)
+		var body json.RawMessage
+		var code int
+		var err error
+		id, rev, pin := strings.Cut(args[i], "@")
+		if installed {
+			ref := object{"id": id}
+			if pin {
+				ref["rev"] = rev
+			}
+			payload := encode(object{"arguments": object{"target": ref, "select": sel}})
+			cmd := wireCommand{op: "core-show", method: "POST", call: "show", media: jsonMedia, content: jsonMedia, path: callPath, payload: payload}
+			var buf bytes.Buffer
+			code, err = exchangeWorkspace(ctx, c, base, &buf, cmd, raw, caps, "call")
+			body = buf.Bytes()
+		} else {
+			body, code, err = getWire(ctx, wire811, c, base+p, false)
+		}
 		if err != nil {
 			return 5, err
 		}
@@ -147,9 +189,8 @@ func showMany(ctx context.Context, base string, args []string, out io.Writer, ma
 				return code, err
 			}
 			exit = 4
-		} else {
-			id, rev, _ := strings.Cut(args[i], "@")
-			if !wholeAt(base, id, rev, unpack(body), false, versioned) {
+		} else if !installed {
+			if !selectedAt(base, id, rev, unpack(body), sel, versioned) {
 				return 5, invalidReply
 			}
 		}
@@ -164,4 +205,29 @@ func showMany(ctx context.Context, base string, args []string, out io.Writer, ma
 		return 5, e
 	}
 	return exit, nil
+}
+
+func selectedAt(base, id, pin string, row, sel object, versioned bool) bool {
+	include, provided := sel["include"].([]any)
+	omit, _ := sel["omit"].([]any)
+	if !provided && len(omit) == 0 {
+		return wholeAt(base, id, pin, row, false, versioned)
+	}
+	ref := obj(row["id"])
+	if id == "" || rowID(row) != id || str(row["type"]) == "" || ref["scope"] != nil && ref["scope"] != base {
+		return false
+	}
+	rev, has := ref["rev"]
+	if has && (!versioned || str(rev) == "") || pin != "" && rev != pin {
+		return false
+	}
+	if versioned && !has && row["type"] != "Operation" && row["type"] != "BeadType" && row["type"] != "RelationshipType" {
+		return false
+	}
+	if provided && len(include) == 0 && !hasOnly(row, "id type") {
+		return false
+	}
+	_, current := row["current"]
+	_, tx := row["transaction"]
+	return !current && !tx
 }

@@ -235,3 +235,47 @@ func planWorkspace(base, op, format string, args []string, safe bool, in io.Read
 	}
 	return wireCommand{op: op, args: args, path: path, media: media, method: method, content: content, call: call, payload: payload, safe: safe}, nil
 }
+
+// parseSelection keeps explicit empty arrays distinct from omitted fields.
+// A structured selector is a single alternative to repeated component flags.
+func parseSelection(args []string) ([]string, object, error) {
+	var operands []string
+	var sel object
+	whole := false
+	for len(args) > 0 {
+		k := args[0]
+		args = args[1:]
+		switch k {
+		case "--include", "--omit", "--expand", "--select":
+			if whole || len(args) == 0 || strings.HasPrefix(args[0], "--") {
+				return nil, nil, usage81
+			}
+			v := args[0]
+			args = args[1:]
+			if k == "--select" {
+				if sel != nil || !json.Valid([]byte(v)) || !bdpbead.UniqueJSON([]byte(v)) {
+					return nil, nil, usage81
+				}
+				sel = unpack([]byte(v))
+				whole = true
+				if sel == nil {
+					return nil, nil, usage81
+				}
+			} else {
+				if sel == nil {
+					sel = object{}
+				}
+				list, _ := sel[k[2:]].([]any)
+				sel[k[2:]] = append(list, v)
+			}
+		default:
+			operands = append(operands, k)
+		}
+	}
+	if sel != nil {
+		if _, err := selector(sel); err != nil {
+			return nil, nil, usage81
+		}
+	}
+	return operands, sel, nil
+}
