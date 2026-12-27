@@ -1295,3 +1295,17 @@ func TestWorkspaceMedia(t *testing.T) {
 		}
 	}
 }
+
+func TestPageBounds(t *testing.T) {
+	h := presentation{}
+	if got := string(encode(h.page("-/list", nil, 1, ""))); got != `{"items":[]}` {
+		t.Error(got)
+	}
+	huge := strings.Repeat("9", 400)
+	for raw, want := range map[string]int{huge: 100, huge + "z": -1, "0002": 2, "0": 0, "+2": -1, "": -1, "101": 100} {
+		q := url.Values{"bdp-page-size": {raw}}
+		if n := number(q, "bdp-page-size", 0); n != want {
+			t.Errorf("len %d got %d want %d", len(raw), n, want)
+		}
+	}
+}

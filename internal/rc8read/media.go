@@ -30,6 +30,22 @@ func number(q url.Values, k string, def int) int {
 	if !q.Has(k) {
 		return def
 	}
+	// Page sizes can exceed the machine integer range. Validate every
+	// digit even once the result has saturated at the advertised ceiling.
+	if k == "bdp-page-size" {
+		raw := q.Get(k)
+		if raw == "" || len(q[k]) != 1 {
+			return -1
+		}
+		size := 0
+		for _, c := range raw {
+			if c < '0' || c > '9' {
+				return -1
+			}
+			size = min(100, size*10+int(c-'0'))
+		}
+		return size
+	}
 	v, e := strconv.ParseUint(q.Get(k), 10, 31)
 	if e != nil {
 		return -1
@@ -37,6 +53,9 @@ func number(q url.Values, k string, def int) int {
 	return int(v)
 }
 func (h *presentation) page(path string, rows []object, n int, key string) object {
+	if rows == nil {
+		rows = []object{}
+	}
 	p := object{"items": rows[:min(n, len(rows))]}
 	if len(rows) > n {
 		p["next"] = pageLink{key, window{path: path, rows: rows[n:], step: n}}
