@@ -36,6 +36,7 @@ go_library(
     name = "rc8read",
     srcs = [
         "activation.go",
+        "binding.go",
         "client.go",
         "contract.go",
         "handler.go",
