@@ -738,3 +738,85 @@ func TestWorkspaceContract(t *testing.T) {
 		}
 	}
 }
+
+func TestListCompareKinds(t *testing.T) {
+	row := unpack([]byte(`{"body":{"n":9007199254740993,"arr":[{"k":1.0}]}}`))
+	for _, tc := range []struct {
+		field, op, want string
+		pass            bool
+	}{
+		{"n", "gt", "9007199254740992", true}, {"n", "le", "9007199254740992", false},
+		{"n", "ge", "9007199254740993", true}, {"n", "lt", "9007199254740994", true},
+		{"n", "ne", "9007199254740992", true}, {"n", "in", "[0,9007199254740993]", true},
+		{"n", "eq", "9007199254740992", false}, {"n", "gt", `"0"`, false},
+		{"missing", "ne", "null", false}, {"arr", "eq", `[{"k":1}]`, true},
+	} {
+		a := unpack([]byte(fmt.Sprintf(`{"where":[{"kind":"compare","field":["body",%q],"op":%q,"value":%s}]}`, tc.field, tc.op, tc.want)))
+		pass, err := matches(row, a["where"])
+		if err != nil || pass != tc.pass {
+			t.Fatal(tc, pass, err)
+		}
+	}
+}
+
+func TestOrderBeforeProjection(t *testing.T) {
+	rows := []object{unpack([]byte(`{"id":{"id":"a"},"type":"Note","body":{"n":9007199254740992}}`)), unpack([]byte(`{"id":{"id":"b","rev":"2"},"type":"Note","body":{"n":9007199254740993,"arr":[0,1,2,3]}}`))}
+	sort := unpack([]byte(`{"sort":[{"field":["body","n"],"direction":"desc"}]}`))
+	if err := orderRows(rows, sort["sort"]); err != nil {
+		t.Fatal(err)
+	}
+	if rowID(rows[0]) != "b" {
+		t.Fatal(rows)
+	}
+	original := string(encode(rows[0]))
+	for _, tc := range []struct{ spec, want string }{
+		{`{"include":["/body/arr/1","/body/arr/3"],"omit":["/body/arr/1"]}`, `{"body":{"arr":[3]},"id":{"id":"b","rev":"2"},"type":"Note"}`},
+		{`{"include":["/body/arr/1"],"omit":["/body/arr/1"]}`, `{"id":{"id":"b","rev":"2"},"type":"Note"}`},
+		{`{"include":["/body/arr"],"omit":["/body/arr/0","/body/arr/1","/body/arr/2","/body/arr/3"]}`, `{"body":{"arr":[]},"id":{"id":"b","rev":"2"},"type":"Note"}`},
+		{`{"include":[]}`, `{"id":{"id":"b","rev":"2"},"type":"Note"}`},
+	} {
+		s, e := selector(unpack([]byte(tc.spec)))
+		if e != nil {
+			t.Fatal(e)
+		}
+		if got := string(encode(s.project(rows[0]))); got != tc.want || string(encode(rows[0])) != original {
+			t.Fatal(tc, got)
+		}
+	}
+	for _, bad := range []string{`{"include":null}`, `{"omit":["/a~2"]}`, `{"expand":["a/b"]}`} {
+		if _, e := selector(unpack([]byte(bad))); e != badInput {
+			t.Fatal(bad, e)
+		}
+	}
+	if e := orderRows(nil, []any{object{"field": []any{"type"}}, object{"field": []any{"unknown"}}}); e != badInput {
+		t.Fatal(e)
+	}
+}
+
+func TestPrevalidateList(t *testing.T) {
+	a := unpack([]byte(`{"id":{"id":"a"},"body":{"n":2}}`))
+	b := unpack([]byte(`{"id":{"id":"b"},"body":{"n":1}}`))
+	secondary := object{"field": []any{"body", "n"}}
+	for _, first := range []object{{"field": []any{"unknown"}}, {"field": []any{"type"}, "direction": "sideways"}} {
+		rows := []object{a, b}
+		if e := orderRows(rows, []any{first, secondary}); e != badInput || rowID(rows[0]) != "a" {
+			t.Error(e, rows)
+		}
+	}
+	// A number outside the comparison implementation's range detects premature evaluation.
+	obj(a["body"])["outside"] = json.Number("1e9999999999")
+	outside := object{"field": []any{"body", "outside"}}
+	rows := []object{a, b}
+	if e := orderRows(rows, []any{outside, secondary}); e != unsupported || rowID(rows[0]) != "a" {
+		t.Error(e, rows)
+	}
+	if e := orderRows(rows, []any{object{"field": []any{"unknown"}}, outside}); e != badInput {
+		t.Error(e)
+	}
+	terms := []any{object{"field": outside["field"], "kind": "compare", "op": "eq", "value": json.Number("1")}, object{"field": []any{"unknown"}, "kind": "compare", "op": "eq", "value": true}}
+	for _, row := range []object{nil, a} {
+		if _, e := matches(row, terms); e != badInput {
+			t.Error(e)
+		}
+	}
+}
