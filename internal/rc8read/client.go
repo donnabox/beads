@@ -246,12 +246,12 @@ func readDocument(ctx context.Context, wire string, base string, args []string, 
 	if exit != 0 {
 		return raw, exit, err
 	}
-	var items []item
+	var items []json.RawMessage
 	more := false
 	switch {
 	case page:
 		var p struct {
-			Items []item
+			Items []json.RawMessage
 			Next  json.RawMessage
 		}
 		if json.Unmarshal(raw, &p) != nil {
@@ -264,16 +264,16 @@ func readDocument(ctx context.Context, wire string, base string, args []string, 
 		more = p.Next != nil
 		items = p.Items
 	case args[0] == "show":
-		var row item
-		if len(args) != 2 || json.Unmarshal(raw, &row) != nil || row.ID.ID != args[1] {
+		if len(args) != 2 {
 			return nil, 5, invalidReply
 		}
-		items = []item{row}
+		items = []json.RawMessage{raw}
 	default:
 		if json.Unmarshal(raw, &items) != nil {
 			return nil, 5, invalidReply
 		}
 	}
+	hideSystem := false
 	if wire == wire811 {
 		n := uint64(len(items))
 		if page && ceiling != 0 && n > ceiling {
@@ -287,6 +287,7 @@ func readDocument(ctx context.Context, wire string, base string, args []string, 
 			if e != nil {
 				return nil, 5, invalidReply
 			}
+			hideSystem = q.Get("includeSystem") != "true"
 			// target has already validated both decimal inputs.
 			limit, _ := strconv.ParseUint(q.Get("limit"), 10, 32)
 			size, _ := strconv.ParseUint(q.Get("bdp-page-size"), 10, 32)
@@ -298,10 +299,24 @@ func readDocument(ctx context.Context, wire string, base string, args []string, 
 	if items == nil {
 		return nil, 5, invalidReply
 	}
-	for _, i := range items {
-		if !i.valid() || wire == wire811 && !localScope(base, i.ID.Scope) {
+	// Validate every row before returning the original bytes. An opaque
+	// continuation does not reveal the initial system inclusion setting.
+	seen := make(map[string]bool, len(items))
+	for _, encoded := range items {
+		if wire != wire811 {
+			var i item
+			if json.Unmarshal(encoded, &i) != nil || !i.valid() || args[0] == "show" && i.ID.ID != args[1] {
+				return nil, 5, invalidReply
+			}
+			continue
+		}
+		row := unpack(encoded)
+		id := rowID(row)
+		if seen[id] || args[0] == "show" && id != args[1] || hideSystem && strings.HasPrefix(id, "sys/") ||
+			!wholeAt(base, id, "", row, false, doc.Scope.RevisionModel == "versioned") {
 			return nil, 5, invalidReply
 		}
+		seen[id] = true
 	}
 	return raw, 0, nil
 }
@@ -328,13 +343,6 @@ func runWire(ctx context.Context, wire string, args []string, out io.Writer) (in
 	return exit, err
 }
 
-func localScope(base string, raw json.RawMessage) bool {
-	if raw == nil || string(raw) == "null" {
-		return true
-	}
-	var scope string
-	return json.Unmarshal(raw, &scope) == nil && scope == base
-}
 func statusExit(s int) int {
 	switch {
 	case s == 501:
