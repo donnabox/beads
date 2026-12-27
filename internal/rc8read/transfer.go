@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"reflect"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/steveyegge/beads/internal/bdpbead"
 )
@@ -95,10 +97,14 @@ func (b *batch) restore(q url.Values, data []byte) (any, error) {
 	if history {
 		return nil, unsupported
 	}
+	// Protected records must match the preinstalled journal before any
+	// user row can be staged, regardless of order or conflict policy.
+	source := str(unpack(lines[0])["scope"])
+	installed := view{installed: b.binding.installed}
 	seen := map[string]int{}
 	for i, line := range lines[1 : len(lines)-1] {
 		id := rowID(unpack(line))
-		if !writableID(id) {
+		if !writableID(id) && !strings.HasPrefix(id, "sys/") {
 			return nil, badInput
 		}
 		if first := seen[id]; first != 0 {
@@ -106,11 +112,31 @@ func (b *batch) restore(q url.Values, data []byte) (any, error) {
 		}
 		seen[id] = i + 1
 	}
+	count := 0
+	for id, i := range seen {
+		if !strings.HasPrefix(id, "sys/") {
+			continue
+		}
+		local := installed.member(id)
+		if !protected(local) || !reflect.DeepEqual(local, unpack(b.cut.Heads[id].State)) || !sameInstallation(local, unpack(lines[i]), source) {
+			return nil, refusal{403, "forbidden", ""}
+		}
+		count++
+	}
+	// This fixed profile accepts standalone user rows or the complete
+	// installed closure. Fragments cannot attest the resolved imports.
+	if count != 0 && count != 6 {
+		return nil, badInput
+	}
 	conflicts := []object{}
 	created, updated, same := 0, 0, 0
 	for i, line := range lines[1 : len(lines)-1] {
 		row := unpack(line)
 		id := rowID(row)
+		if !writableID(id) {
+			same++
+			continue
+		}
 		if !b.binding.bound() || row["authority"] != b.binding.authority || row["type"] != b.binding.name || !hasOnly(row, "id type authority body metadata provenance createdAt storageClass current transaction retired") || !hasOnly(obj(row["id"]), "id rev") {
 			return nil, badInput
 		}
@@ -172,4 +198,40 @@ func (b *batch) restore(q url.Values, data []byte) (any, error) {
 		b.changes = nil
 	}
 	return object{"imported": created + updated + same, "created": created, "updated": updated, "unchanged": same, "skipped": skipped, "conflicts": conflicts}, nil
+}
+
+// Compare a whole protected row to a local, preverified template. A transfer
+// can describe a different source scope and revision, never different pins
+// inside a declaration or binding. No uploaded value becomes installed.
+func sameInstallation(template, actual object, source string) bool {
+	if !protected(template) || str(obj(template["id"])["rev"]) == "" || !conforms("Resource", actual) {
+		return false
+	}
+	at := str(actual["createdAt"])
+	if _, err := time.Parse(time.RFC3339Nano, at); err != nil {
+		return false
+	}
+	expected := maps.Clone(template)
+	expected["createdAt"] = at
+	expected["provenance"] = object{"inception": "create", "committedAt": at, "principals": []any{}, "creation": object{"committedAt": at, "principals": []any{}}}
+	if actual["storageClass"] == "durable" {
+		expected["storageClass"] = "durable"
+	}
+	if source != "" {
+		ref := obj(actual["id"])
+		if rowID(actual) != rowID(template) || !hasOnly(ref, "id scope rev") || ref["scope"] != nil && ref["scope"] != source {
+			return false
+		}
+		if rev, ok := ref["rev"]; ok && str(rev) == "" {
+			return false
+		}
+		expected["id"] = ref
+		if actual["current"] == true {
+			expected["current"] = true
+		}
+		if str(actual["transaction"]) != "" {
+			expected["transaction"] = actual["transaction"]
+		}
+	}
+	return reflect.DeepEqual(actual, expected)
 }

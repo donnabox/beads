@@ -35,7 +35,7 @@ func failure(e error) (int, object) {
 	_ = errors.As(e, &f)
 	retry := "never"
 	switch f.status {
-	case 404, 409, 412:
+	case 403, 404, 409, 412:
 		retry = "after-state-change"
 	case 503:
 		retry = "after-delay"
