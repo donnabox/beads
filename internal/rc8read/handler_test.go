@@ -1435,3 +1435,309 @@ func TestViewControls(t *testing.T) {
 		}
 	}
 }
+func exerciseHandler(j *bdpbead.Journal, mount string) *live {
+	leaf := testLeaf()
+	return &live{view: view{presentation: presentation{base: "http://127.0.0.1:8080" + mount, next: map[string]window{}}, installed: leaf.installed}, journal: j, mount: mount, binding: leaf}
+}
+func TestCurrentRawTargets(t *testing.T) {
+	for _, raw := range []string{"a/%2D", "a/%2d/-/call", "a/%2F", "a/%40", "a/%ff", "a//b", "a/%2E%2E", "%2D/list"} {
+		if _, ok := resolvePath(raw); ok {
+			t.Fatal(raw)
+		}
+	}
+	for raw, want := range map[string]string{"a/%252D/-/call": "a/%2D/-/call", "a/b+z": "a/b+z", "bdp/notes": "bdp/notes", "-/list": "-/list"} {
+		if got, ok := resolvePath(raw); !ok || got != want {
+			t.Fatal(raw, got)
+		}
+	}
+	for form, want := range map[bool]string{false: "r+1+&x=y%20", true: "r 1+&x=y%20"} {
+		q, err := scalarQuery("revision=r+1%2B%26x=y%2520", form)
+		if err != nil || q.Get("revision") != want {
+			t.Fatal(form, q, err)
+		}
+		for _, bad := range []string{"x=a&%78=a", "%ff=1", "x=%", "x=%ff", "x=1&"} {
+			if _, err = scalarQuery(bad, form); err == nil {
+				t.Fatal(bad)
+			}
+		}
+	}
+}
+
+func TestChangesFollow(t *testing.T) {
+	testutil.RequireDoltBinary(t)
+	port := testutil.StartDoltSQLServer(t, t.TempDir())
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		t.Run("mounted"+mount, func(t *testing.T) {
+			j, err := bdpbead.OpenJournal(t.Context(), t.TempDir(), port, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer j.Close()
+			h := exerciseHandler(j, mount)
+			srv := httptest.NewUnstartedServer(h)
+			h.base = "http://" + srv.Listener.Addr().String() + mount
+			srv.Start()
+			defer srv.Close()
+			c := srv.Client()
+			c.Timeout = 10 * time.Second
+			open := func(query, resume string, status int) *http.Response {
+				t.Helper()
+				req, e := http.NewRequestWithContext(t.Context(), "GET", h.base+"-/changes?"+query, nil)
+				if e != nil {
+					t.Fatal(e)
+				}
+				req.Header.Set("Accept", eventMedia)
+				if resume != "" {
+					req.Header.Set("Last-Event-ID", resume)
+				}
+				res, e := c.Do(req)
+				if e != nil {
+					t.Fatal(e)
+				}
+				if res.StatusCode != status {
+					res.Body.Close()
+					t.Fatal(res.StatusCode, query, resume)
+				}
+				return res
+			}
+			for _, s := range []string{"a", ":2", "a:", "a:0:1", "a:-1"} {
+				open("", s, 400).Body.Close()
+			}
+			open("epoch=bad!", "", 400).Body.Close()
+			open("epoch=", "", 400).Body.Close()
+			open("", "bad!:1", 400).Body.Close()
+			open("after=1", "", 400).Body.Close()
+			open("limit=0", "", 400).Body.Close()
+			open("", "bad:1", 410).Body.Close()
+			stream := open("limit=2", "", 200)
+			defer stream.Body.Close()
+			epoch := stream.Header.Get("BDP-Change-Epoch")
+			if epoch == "" || stream.Header.Get("Content-Type") != eventMedia {
+				t.Fatal(stream.Header)
+			}
+			for _, key := range []string{"a", "b"} {
+				request := fmt.Sprintf(`{"arguments":{"authority":"urn:example:document","body":{"name":"Beta"},"requestedId":{"kind":"exact","value":"%s"},"type":"Document"}}`, key)
+				res, e := c.Post(h.base+"sys/packages/core/create/-/call", "application/json", strings.NewReader(request))
+				if e != nil {
+					t.Fatal(e)
+				}
+				res.Body.Close()
+				if res.StatusCode != 200 {
+					t.Fatal(res.Status)
+				}
+			}
+			check := func(res *http.Response, n int) string {
+				data, e := io.ReadAll(res.Body)
+				if e != nil || strings.Count(string(data), "\n\n") != n {
+					t.Fatal(e, string(data))
+				}
+				return string(data)
+			}
+			both := check(stream, 2)
+			resumed := open("limit=1&after=8&epoch=old", epoch+":1", 200)
+			defer resumed.Body.Close()
+			last := check(resumed, 1)
+			if !strings.HasPrefix(both, "id: "+epoch+":1\ndata: {") || !strings.HasPrefix(last, "id: "+epoch+":2\ndata: {") || !strings.HasSuffix(both, last) {
+				t.Fatal(both, last)
+			}
+		})
+	}
+}
+
+func TestProposedValueFault(t *testing.T) {
+	testutil.RequireDoltBinary(t)
+	port := testutil.StartDoltSQLServer(t, t.TempDir())
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		t.Run("mount"+mount, func(t *testing.T) {
+			dir := t.TempDir()
+			open := func(create bool) *bdpbead.Journal {
+				j, e := bdpbead.OpenJournal(t.Context(), dir, port, create)
+				if e != nil {
+					t.Fatal(e)
+				}
+				return j
+			}
+			j := open(true)
+			defer func() { j.Close() }()
+			h := exerciseHandler(j, mount)
+			check := func(n int) {
+				t.Helper()
+				err := j.Apply(t.Context(), true, func(c bdpbead.Cut) ([]bdpbead.Entry, error) {
+					if c.Ordinal != int64(n) || len(c.Heads) != n || len(c.History) != n {
+						t.Errorf("ordinal %d heads %d history %d", c.Ordinal, len(c.Heads), len(c.History))
+					}
+					return nil, nil
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			serve := func(method, path string, body object, status int) (object, string) {
+				t.Helper()
+				r := httptest.NewRequest(method, h.base+path, strings.NewReader(string(encode(body))))
+				r.URL.Scheme = ""
+				r.URL.Host = ""
+				r.Header.Set("Accept", jsonMedia)
+				r.Header.Set("BDP-Version", wire811)
+				r.Header.Set("Content-Type", jsonMedia)
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, r)
+				if w.Code != status {
+					t.Fatalf("%s %d %s", path, w.Code, w.Body.String())
+				}
+				return unpack(w.Body.Bytes()), w.Header().Get("Content-Type")
+			}
+			const create = "sys/packages/core/create/-/call"
+			a := object{"requestedId": object{"kind": "exact", "value": "item"}, "authority": testLeaf().authority, "body": object{"name": "x"}}
+			request := object{"arguments": a}
+			p, mt := serve("POST", create, request, 400)
+			if p["code"] != "invalid-parameter" || mt != "application/problem+json" || p["outcome"] != nil {
+				t.Fatal(p, mt)
+			}
+			check(0)
+			a["type"] = "Document"
+			for _, raw := range []string{`{}`, `{"name":null}`, `{"name":"x","count":null}`, `{"name":"x","count":false}`, `{"name":"x","count":1.5}`, `{"name":"x","extra":1}`} {
+				a["body"] = unpack([]byte(raw))
+				reply, media := serve("POST", create, request, 400)
+				o := obj(reply["outcome"])
+				problem := obj(o["problem"])
+				if media != jsonMedia || !conforms("Reply", reply) || str(reply["callId"]) == "" || str(reply["cause"]) == "" || o["kind"] != "fault" || problem["code"] != "validation-failed" || problem["retry"] != "never" || problem["status"] != json.Number("400") {
+					t.Error(raw, reply, media)
+				}
+				serve("GET", "item", nil, 404)
+				check(0)
+			}
+			a["body"] = object{"name": "x"}
+			reply, _ := serve("POST", create, request, 200)
+			want := obj(obj(reply["outcome"])["value"])
+			if string(encode(want["body"])) != `{"name":"x"}` {
+				t.Fatal(want)
+			}
+			check(1)
+			edit := object{"arguments": object{"target": object{"id": "item"}, "body": object{"kind": "merge", "value": object{"count": false}}}}
+			fault, media := serve("POST", "sys/packages/core/update/-/call", edit, 400)
+			if media != jsonMedia || !conforms("Reply", fault) || obj(obj(fault["outcome"])["problem"])["code"] != "validation-failed" {
+				t.Fatal(fault, media)
+			}
+			check(1)
+			j.Close()
+			j = open(false)
+			h.journal = j
+			row, _ := serve("GET", "item", nil, 200)
+			if string(encode(row)) != string(encode(want)) {
+				t.Fatal(row, want)
+			}
+			check(1)
+		})
+	}
+}
+
+func TestCallPrecedence(t *testing.T) {
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		h := exerciseHandler(nil, mount)
+		for _, tc := range []struct {
+			op, query, media, accept, data, meta, code string
+			status                                     int
+		}{
+			{"invoke", "", "text/plain", "x", "", "", "method-not-allowed", 405},
+			{"export", "", "text/plain", "x", "", "", "method-not-allowed", 405},
+			{"create", "", "text/plain", "x", "{", "bad", "unsupported-media-type", 415},
+			{"create", "", "application/json", "x", `{"arguments":{"x":1,"x":2}}`, "bad", "malformed-request", 400},
+			{"create", "", "application/json", "application/json", `{"arguments":{"type":"Document"},"idempotencyKey":"a.b"}`, "", "malformed-request", 400},
+			{"create", "", "application/json", "application/json", `{"arguments":{"type":"Document"},"idempotencyKey":"ab"}`, "", "capability-not-supported", 501},
+			{"create", "", "application/json", "application/json", `{"arguments":{"type":"Document"},"outputFormat":"page"}`, "", "invalid-parameter", 400},
+			{"create", "?bdp-page-size=0", "application/json", pageMedia, `{"arguments":{"type":"Document"},"outputFormat":"page"}`, "", "not-acceptable", 406},
+		} {
+			r := httptest.NewRequest("POST", mount+"sys/packages/core/"+tc.op+"/-/call"+tc.query, strings.NewReader(tc.data))
+			r.Host = "127.0.0.1:8080"
+			r.Header.Set("Content-Type", tc.media)
+			r.Header.Set("Accept", tc.accept)
+			if tc.meta != "" {
+				r.Header.Set("BDP-Request-Metadata", tc.meta)
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != tc.status || unpack(w.Body.Bytes())["code"] != tc.code || w.Header().Get("Content-Type") != "application/problem+json" {
+				t.Errorf("%s got %d %s", tc.code, w.Code, w.Body.String())
+			}
+		}
+	}
+}
+
+func TestInstalledReadBindings(t *testing.T) {
+	testutil.RequireDoltBinary(t)
+	port := testutil.StartDoltSQLServer(t, t.TempDir())
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		j, err := bdpbead.OpenJournal(t.Context(), t.TempDir(), port, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := exerciseHandler(j, mount)
+		call := func(op, query string, args object, status int) object {
+			t.Helper()
+			method, data := "GET", ""
+			if args != nil {
+				method = "POST"
+				data = string(encode(object{"arguments": args}))
+			}
+			r := httptest.NewRequest(method, mount+"sys/packages/core/"+op+"/-/call"+query, strings.NewReader(data))
+			r.Host = "127.0.0.1:8080"
+			r.Header.Set("Accept", jsonMedia)
+			if args != nil {
+				r.Header.Set("Content-Type", jsonMedia)
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			reply := unpack(w.Body.Bytes())
+			if w.Code != status {
+				t.Fatalf("%s %s got %d %s", method, op, w.Code, w.Body.String())
+			}
+			if status != 200 {
+				if w.Header().Get("Content-Type") != "application/problem+json" || reply["outcome"] != nil {
+					t.Fatal(reply)
+				}
+				return reply
+			}
+			if args != nil {
+				if !conforms("Reply", reply) {
+					t.Fatal(reply)
+				}
+				reply = obj(reply["outcome"])
+			} else {
+				for _, key := range []string{"BDP-Call-Id", "BDP-Cause"} {
+					var v string
+					if len(w.Header().Values(key)) != 1 || json.Unmarshal([]byte(w.Header().Get(key)), &v) != nil || v == "" {
+						t.Fatal(key)
+					}
+				}
+			}
+			if reply["kind"] != "success" || !conforms(op+".success", reply["value"]) {
+				t.Fatal(reply)
+			}
+			return reply
+		}
+		first := obj(call("create", "", object{"requestedId": object{"kind": "exact", "value": "a"}, "type": "Document", "body": object{"name": "test"}}, 200)["value"])
+		for _, list := range []object{call("list", "?limit=1", nil, 200), call("list", "", object{"limit": 1}, 200)} {
+			if string(encode(list["value"])) != string(encode([]object{first})) {
+				t.Fatal(list)
+			}
+		}
+		rid := object{"id": "a"}
+		call("show", "?target=a", nil, 200)
+		call("show", "", object{"target": rid}, 200)
+		call("invoke", "", object{}, 405)
+		del := obj(call("delete", "", object{"target": rid, "dryRun": false, "cascade": false}, 200)["value"])
+		dead := obj(del["affected"].([]any)[0])
+		for _, pin := range []object{obj(first["id"]), dead} {
+			get := call("show", "?target=a%40"+str(pin["rev"]), nil, 200)
+			post := call("show", "", object{"target": pin}, 200)
+			if string(encode(get)) != string(encode(post)) || string(encode(obj(get["value"])["id"])) != string(encode(pin)) {
+				t.Fatal(get, post)
+			}
+		}
+		call("show", "?target=a", nil, 410)
+		call("show", "", object{"target": rid}, 410)
+		call("show", "?target=a%40unavailable", nil, 404)
+		j.Close()
+	}
+}
