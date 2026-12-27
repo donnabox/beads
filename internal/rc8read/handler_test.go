@@ -2408,3 +2408,55 @@ func TestReadShowPins(t *testing.T) {
 		}
 	}
 }
+
+func TestFiniteWorkspaceFiles(t *testing.T) {
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		t.Run(mount, func(t *testing.T) {
+			base := "http://127.0.0.1:9000" + mount
+			res := &http.Response{ProtoMajor: 1, ContentLength: -1, TransferEncoding: []string{"chunked"}, Header: http.Header{}}
+			row := `{"id":{"id":"a","rev":"r"},"type":"Note","body":9007199254740993}`
+			open := `{"kind":"export-begin","cursor":"c","scope":"` + base + `","changeEpoch":"e","changeOrdinal":8}` + "\n"
+			end := `{"kind":"export-end","count":1}` + "\n"
+			file := open + row + "\n" + end
+			res.Header.Set("Link", `<a,b>; title="a; b, rel=next"; rel=alternate`)
+			valid := func(s string) bool { return checkBackup(base, res, []byte(s), true, true) }
+			if !valid(file) || !valid(open+strings.Replace(end, "1", "0", 1)) {
+				t.Fatal("intact")
+			}
+			for _, bad := range []string{file[:len(file)-1], open + row + "\n", strings.Replace(file, "count\":1", "count\":2", 1), strings.Replace(file, `,"changeOrdinal":8`, "", 1), strings.Replace(file, base, "http://other/", 1), strings.Replace(file, "9007199254740993", "null", 1), open + row + "\n" + row + "\n" + strings.Replace(end, "1", "2", 1)} {
+				if valid(bad) {
+					t.Fatal(bad)
+				}
+			}
+			res.Header.Add("Link", `<a>; rel="alternate", <b>; rel="prev NEXT"`)
+			if valid(file) {
+				t.Fatal("contradictory link")
+			}
+			res.Header.Del("Link")
+			res.Header.Set("BDP-Change-Epoch", "e")
+			event := `{"epoch":"e","ordinal":8,"transaction":"tx","lastInTransaction":true,"at":"2026-01-02T03:04:05Z","kind":"created","subject":{"id":"a","rev":"r"},"representation":` + row + "}\n"
+			good := func(s string) bool { return checkChanges(base, res, []byte(s), "e", 4, true) }
+			if !good("") || !good(event) || !good(event+strings.Replace(event, "ordinal\":8", "ordinal\":10", 1)) {
+				t.Fatal("valid events")
+			}
+			for _, bad := range []string{event + event, event[:len(event)-1], event + "{}\n", strings.Replace(event, `"rev":"r"`, `"rev":"wrong"`, 1), strings.Replace(event, `"epoch":"e"`, `"epoch":"x"`, 1), strings.Replace(event, `"id":"a"`, `"scope":"http://other/","id":"a"`, 1), strings.Replace(event, "ordinal\":8", "ordinal\":4", 1)} {
+				if good(bad) {
+					t.Fatal(bad)
+				}
+			}
+			res.Header.Add("BDP-Change-Epoch", "e")
+			if good("") {
+				t.Fatal("repeated epoch")
+			}
+			res.Header.Set("BDP-Change-Epoch", "e")
+			res.TransferEncoding = nil
+			if valid(file) || good("") {
+				t.Fatal("close delimited")
+			}
+			res.ContentLength = int64(len(file))
+			if !valid(file) || good(event) {
+				t.Fatal("wrong length handling")
+			}
+		})
+	}
+}
