@@ -212,6 +212,22 @@ func readDocument(ctx context.Context, wire string, base string, args []string, 
 	if exit != 0 {
 		return caps, exit, err
 	}
+	var ceiling uint64
+	if wire == wire811 {
+		capability := unpack(caps)
+		if !conforms("Capabilities", capability) {
+			return nil, 5, invalidReply
+		}
+		if pages := obj(capability["pages"]); pages != nil {
+			k, e := keyFor(pages["maxPageSize"], true)
+			if e != nil || k.num == nil || !k.num.IsInt() || k.num.Sign() <= 0 {
+				return nil, 5, invalidReply
+			}
+			if k.num.Num().IsUint64() {
+				ceiling = k.num.Num().Uint64()
+			}
+		}
+	}
 	var doc readCapabilities
 	if json.Unmarshal(caps, &doc) != nil || !doc.supports(args[0]) {
 		return nil, 5, invalidReply
@@ -231,6 +247,7 @@ func readDocument(ctx context.Context, wire string, base string, args []string, 
 		return raw, exit, err
 	}
 	var items []item
+	more := false
 	switch {
 	case page:
 		var p struct {
@@ -244,6 +261,7 @@ func readDocument(ctx context.Context, wire string, base string, args []string, 
 		if p.Next != nil && (wire == wire811 && len(p.Items) == 0 || json.Unmarshal(p.Next, &next) != nil || !pagePath(base, next)) {
 			return nil, 5, invalidReply
 		}
+		more = p.Next != nil
 		items = p.Items
 	case args[0] == "show":
 		var row item
@@ -254,6 +272,27 @@ func readDocument(ctx context.Context, wire string, base string, args []string, 
 	default:
 		if json.Unmarshal(raw, &items) != nil {
 			return nil, 5, invalidReply
+		}
+	}
+	if wire == wire811 {
+		n := uint64(len(items))
+		if page && ceiling != 0 && n > ceiling {
+			return nil, 5, invalidReply
+		}
+		// Only the initial request carries the logical limit. Do not decode
+		// a continuation token or infer a remaining count from a short page.
+		if args[0] == "list" {
+			_, query, _ := strings.Cut(path, "?")
+			q, e := url.ParseQuery(query)
+			if e != nil {
+				return nil, 5, invalidReply
+			}
+			// target has already validated both decimal inputs.
+			limit, _ := strconv.ParseUint(q.Get("limit"), 10, 32)
+			size, _ := strconv.ParseUint(q.Get("bdp-page-size"), 10, 32)
+			if size != 0 && n > size || limit != 0 && (n > limit || more && n == limit) {
+				return nil, 5, invalidReply
+			}
 		}
 	}
 	if items == nil {

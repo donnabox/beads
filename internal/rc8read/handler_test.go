@@ -1999,7 +1999,7 @@ func TestExplicitWorkspaceStart(t *testing.T) {
 
 func TestWorkspaceReads(t *testing.T) {
 	for _, mount := range []string{"/", "/v-bdp/"} {
-		for _, mode := range []string{"scope", "valid", "foreign", "duplicate", "late", "empty", "empty-next", "501", "502", "legacy"} {
+		for _, mode := range []string{"missing-types", "missing-operations", "missing-storage", "over", "size", "ceiling", "exhausted", "zero", "resume", "scope", "valid", "foreign", "duplicate", "late", "empty", "empty-next", "501", "502", "legacy"} {
 			t.Run(mount+mode, func(t *testing.T) {
 				var seen atomic.Int32
 				wire := wire811
@@ -2016,8 +2016,17 @@ func TestWorkspaceReads(t *testing.T) {
 					case mount:
 						send(w, 200, jsonMedia, object{"version": wire, "about": "é"})
 					case mount + "-/capabilities":
-						send(w, 200, jsonMedia, caps81())
-					case mount + "-/list":
+						caps := caps81()
+						switch mode {
+						case "missing-storage":
+							delete(obj(caps["scope"]), "storageClasses")
+						case "missing-types", "missing-operations":
+							delete(obj(caps["intrinsics"]), strings.TrimPrefix(mode, "missing-"))
+						case "ceiling":
+							obj(caps["pages"])["maxPageSize"] = 1
+						}
+						send(w, 200, jsonMedia, caps)
+					case mount + "-/list", mount + "-/pages/key":
 						if mode == "501" || mode == "502" || mode == "legacy" {
 							status := 502
 							if mode == "501" {
@@ -2029,6 +2038,17 @@ func TestWorkspaceReads(t *testing.T) {
 						base := "http://" + r.Host + mount
 						row := object{"id": object{"scope": base, "id": "a", "rev": "v1"}, "type": "Card", "body": json.Number("9007199254740993")}
 						switch mode {
+						case "over", "zero", "exhausted", "size", "ceiling", "resume":
+							rows := []object{row, {"id": object{"id": "b", "rev": "v2"}, "type": "Card", "body": false}}
+							if mode == "over" || mode == "zero" {
+								send(w, 200, jsonMedia, rows)
+								return
+							}
+							if mode == "exhausted" || mode == "resume" {
+								rows = rows[:1]
+							}
+							send(w, 200, pageMedia, object{"items": rows, "next": base + "-/pages/key2"})
+							return
 						case "duplicate":
 							w.Header().Set("Content-Type", jsonMedia)
 							_, _ = io.WriteString(w, `[{"id":{"id":"a","id":"b"},"type":"Card","body":false}]`)
@@ -2056,6 +2076,27 @@ func TestWorkspaceReads(t *testing.T) {
 				count := int32(3)
 				want := 0
 				switch mode {
+				case "missing-storage", "missing-types", "missing-operations":
+					args[2] = "scope"
+					count = 2
+					want = 5
+				case "over":
+					args = append(args, "--limit", "1")
+					want = 5
+				case "zero":
+					args = append(args, "--limit", "0")
+				case "size":
+					args = append(args, "--page-size", "1")
+					want = 5
+				case "ceiling":
+					args = append(args, "--page-size", "3")
+					want = 5
+				case "exhausted":
+					args = append(args, "--limit", "1", "--page-size", "1")
+					want = 5
+				case "resume":
+					args[2] = "page"
+					args = append(args, srv.URL+mount+"-/pages/key")
 				case "scope":
 					args[2] = "scope"
 					count = 2
