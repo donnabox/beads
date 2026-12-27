@@ -2219,7 +2219,7 @@ func TestScopeBindings(t *testing.T) {
 
 func TestVerifiedCoreAddress(t *testing.T) {
 	for _, mount := range []string{"/", "/v-bdp/"} {
-		for _, mode := range []string{"match", "tokens", "alias", "wrong-kind", "unrelated", "computed", "duplicate", "changed-point", "changed-pin", "changed-type", "changed-operation", "stale-digest"} {
+		for _, mode := range []string{"match", "template-only", "inconsistent-time", "bad-creation", "wrong-import", "tokens", "alias", "wrong-kind", "unrelated", "computed", "duplicate", "changed-point", "changed-pin", "changed-type", "changed-operation", "stale-digest"} {
 			t.Run(mount+mode, func(t *testing.T) {
 				rows := descriptors()
 				var ops, types []object
@@ -2288,6 +2288,21 @@ func TestVerifiedCoreAddress(t *testing.T) {
 						pin := q.Has("revision")
 						if pin && (q.Get("revision") == "" || q.Get("revision") != obj(row["id"])["rev"]) {
 							t.Error(r.URL)
+						}
+						if protected(row) && mode != "template-only" {
+							at := "2026-01-01T00:00:00Z"
+							if mode == "inconsistent-time" && pin {
+								at = "2026-01-02T00:00:00Z"
+							}
+							row = unpack(encode(row))
+							row["createdAt"] = at
+							row["provenance"] = object{"inception": "create", "committedAt": at, "principals": []any{}, "creation": object{"principals": []any{}, "committedAt": at}}
+							if mode == "bad-creation" {
+								delete(obj(row["provenance"]), "creation")
+							}
+							if mode == "wrong-import" && id == "sys/packages/core" {
+								obj(obj(obj(row["body"])["imports"])["model"])["rev"] = "substitute"
+							}
 						}
 						if mode == "changed-pin" && pin || mode == "changed-point" && !pin {
 							row = object{}

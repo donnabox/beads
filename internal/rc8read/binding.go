@@ -188,6 +188,7 @@ func verifyInstallation(ctx context.Context, c *http.Client, base string, points
 	if !installedTypesMatch(ctx, c, base, points) {
 		return false
 	}
+	var installedAt string
 	for _, r := range points {
 		p, _, err := target(base, []string{"show", rowID(r)})
 		if err != nil {
@@ -197,11 +198,38 @@ func verifyInstallation(ctx context.Context, c *http.Client, base string, points
 		if rev := str(obj(r["id"])["rev"]); rev != "" {
 			suffixes = append(suffixes, "?revision="+intrinsicScalar(rev))
 		}
+		var current object
 		for _, suffix := range suffixes {
 			raw, code, e := getWire(ctx, wire811, c, base+p+suffix, false)
-			if code != 0 || e != nil || !bdpbead.UniqueJSON(raw) || !reflect.DeepEqual(unpack(raw), r) {
+			if code != 0 || e != nil || !bdpbead.UniqueJSON(raw) {
 				return false
 			}
+			actual := unpack(raw)
+			if suffix != "" && !reflect.DeepEqual(current, actual) {
+				return false
+			}
+			current = actual
+			if !protected(r) {
+				if !reflect.DeepEqual(r, actual) {
+					return false
+				}
+				continue
+			}
+			// Operator templates omit service-generated evidence. Every protected
+			// point must attest the same installation, including at the pinned URL.
+			if !sameInstallation(r, actual, "") {
+				return false
+			}
+			for _, k := range []string{"createdAt", "provenance"} {
+				if v, ok := r[k]; ok && !reflect.DeepEqual(v, actual[k]) {
+					return false
+				}
+			}
+			at := str(actual["createdAt"])
+			if installedAt != "" && installedAt != at {
+				return false
+			}
+			installedAt = at
 		}
 	}
 	return true
