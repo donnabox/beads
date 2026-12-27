@@ -23,7 +23,8 @@ const wire811 = "0.2.3-rc.8.1.1"
 // All reads operate on one caller-visible journal snapshot and the same
 // immutable verified installation. The owner serializes continuation access.
 type view struct {
-	graph *graphSnapshot
+	frames bool // Only for a scope authorized to read complete call contents.
+	graph  *graphSnapshot
 	presentation
 	installed []object
 }
@@ -164,6 +165,37 @@ func (h *view) list(path string, q url.Values, a object, c bdpbead.Cut) (any, er
 	}
 	return rows, nil
 }
+
+// A nil slot advances the physical cursor without consuming a visible
+// result. The journal has already validated every mixed ordinal and kind.
+func (h *view) changesAfter(c bdpbead.Cut, after int) ([]json.RawMessage, error) {
+	if c.Feed == nil {
+		if after < 0 || after > len(c.History) {
+			return nil, badInput
+		}
+		rows := make([]json.RawMessage, 0, len(c.History)-after)
+		for _, e := range c.History[after:] {
+			rows = append(rows, e.Event)
+		}
+		return rows, nil
+	}
+	if after < 0 || after > len(c.Feed) {
+		return nil, badInput
+	}
+	pending := c.Feed[after:]
+	if h.frames {
+		return pending, nil
+	}
+	visible := make([]json.RawMessage, len(pending))
+	for i, event := range pending {
+		switch str(unpack(event)["kind"]) {
+		case "created", "updated", "deleted":
+			visible[i] = event
+		}
+	}
+	return visible, nil
+}
+
 func (h *view) get(w http.ResponseWriter, path string, q url.Values, c bdpbead.Cut) (any, error) {
 	miss := refusal{404, "resource-not-found", ""}
 	expired := refusal{410, "cursor-expired", ""}
@@ -193,17 +225,24 @@ func (h *view) get(w http.ResponseWriter, path string, q url.Values, c bdpbead.C
 		if q.Has("epoch") && q.Get("epoch") != c.Epoch {
 			return nil, expired
 		}
-		if after > len(c.History) {
-			return nil, badInput
+		pending, err := h.changesAfter(c, after)
+		if err != nil {
+			return nil, err
 		}
 		w.Header().Set("BDP-Change-Epoch", c.Epoch)
 		var buf bytes.Buffer
-		for i, e := range c.History[after:] {
-			if n > 0 && i == n {
-				break
+		for _, event := range pending {
+			if event == nil {
+				continue
 			}
-			buf.Write(e.Event)
+			buf.Write(event)
 			buf.WriteByte('\n')
+			if n > 0 {
+				n--
+				if n == 0 {
+					break
+				}
+			}
 		}
 		return buf.Bytes(), nil
 	case "-/export":

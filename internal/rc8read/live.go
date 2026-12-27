@@ -457,7 +457,7 @@ func (h *live) follow(w http.ResponseWriter, r *http.Request, q url.Values) {
 	started := false
 	sent := 0
 	for {
-		var pending []bdpbead.Entry
+		var pending []json.RawMessage
 		var epoch string
 		h.mu.Lock()
 		if h.committed == nil {
@@ -469,11 +469,9 @@ func (h *live) follow(w http.ResponseWriter, r *http.Request, q url.Values) {
 			if q.Has("epoch") && q.Get("epoch") != epoch {
 				return nil, refusal{410, "cursor-expired", ""}
 			}
-			if after > len(c.History) {
-				return nil, badInput
-			}
-			pending = c.History[after:]
-			return nil, nil
+			var e error
+			pending, e = h.changesAfter(c, after)
+			return nil, e
 		})
 		h.mu.Unlock()
 		if err != nil {
@@ -495,11 +493,14 @@ func (h *live) follow(w http.ResponseWriter, r *http.Request, q url.Values) {
 			started = true
 		}
 		for _, entry := range pending {
+			after++
+			if entry == nil {
+				continue
+			}
 			if control.SetWriteDeadline(time.Now().Add(30*time.Second)) != nil {
 				return
 			}
-			after++
-			event := unpack(entry.Event)
+			event := unpack(entry)
 			if str(event["epoch"]) != epoch || event["ordinal"] != json.Number(strconv.Itoa(after)) || strings.ContainsAny(epoch, "\r\n:") {
 				panic(http.ErrAbortHandler)
 			}

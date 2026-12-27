@@ -2,6 +2,7 @@ package rc8read
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -4178,5 +4179,38 @@ func TestGraphRestore(t *testing.T) {
 				t.Fatal(key)
 			}
 		}
+	}
+}
+
+func TestChangesMixedWindows(t *testing.T) {
+	row := func(n int, kind string) json.RawMessage {
+		return encode(object{"ordinal": n, "kind": kind, "epoch": "e"})
+	}
+	c := bdpbead.Cut{Epoch: "e", Ordinal: 5, Feed: []json.RawMessage{row(1, "created"), row(2, "call-enter"), row(3, "updated"), row(4, "updated"), row(5, "call-leave")}}
+	for _, i := range []int{0, 2, 3} {
+		c.History = append(c.History, bdpbead.Entry{Event: c.Feed[i]})
+	}
+	h := view{}
+	for _, tt := range []struct {
+		after, limit int
+		want         []int
+	}{{0, 2, []int{1, 3}}, {2, 1, []int{3}}, {3, 1, []int{4}}, {4, 1, nil}, {5, 1, nil}} {
+		q := url.Values{"epoch": {"e"}, "after": {strconv.Itoa(tt.after)}, "limit": {strconv.Itoa(tt.limit)}}
+		got, err := h.get(httptest.NewRecorder(), "-/changes", q, c)
+		var want bytes.Buffer
+		for _, n := range tt.want {
+			want.Write(c.Feed[n-1])
+			want.WriteByte('\n')
+		}
+		if err != nil || !bytes.Equal(got.([]byte), want.Bytes()) {
+			t.Errorf("after %d limit %d got %v err %v", tt.after, tt.limit, got, err)
+		}
+	}
+
+	h.frames = true
+	q := url.Values{"epoch": {"e"}, "after": {"1"}, "limit": {"1"}}
+	got, err := h.get(httptest.NewRecorder(), "-/changes", q, c)
+	if err != nil || string(got.([]byte)) != string(c.Feed[1])+"\n" {
+		t.Fatal("visible frame", err)
 	}
 }
