@@ -158,3 +158,20 @@ Import requires `--dry-run` or `--commit` and reads a current backup from
 standard input. After an unknown outcome inspect durable state before
 deciding on another request. Stop the listener before stopping its dedicated
 Dolt process. Clean up only the disposable directories you created.
+
+### Independently approved installed Core
+
+For an alternate installation put `--core-map FILE --core-map-sha256 SHA256`
+after `--scope BASE` and before `core`. Verify the complete JSON file and
+digest independently of the listener. The file binds the exact `scope`,
+the pinned combined `manifest` digest and an `installation` array with
+both Packages, their pinned definitions and all member records.
+
+Alongside bound documents the client accepts the exact paired Model and
+Core source files at BDP f9dc15d2. Concatenate each package in manifest
+order with original front matter and one additional LF between files.
+The approved map supplies the authorities, pinned Model import, member
+addresses and all descriptors. Source text alone grants no authority.
+The client compares both inventories, current points and available pins
+before sending a Call. A computed member without a revision gets only
+the current point check. Keep test receipts separate from live inputs.

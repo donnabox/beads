@@ -2219,9 +2219,13 @@ func TestScopeBindings(t *testing.T) {
 
 func TestVerifiedCoreAddress(t *testing.T) {
 	for _, mount := range []string{"/", "/v-bdp/"} {
-		for _, mode := range []string{"match", "template-only", "inconsistent-time", "bad-creation", "wrong-import", "tokens", "alias", "wrong-kind", "unrelated", "computed", "duplicate", "changed-point", "changed-pin", "changed-type", "changed-operation", "stale-digest"} {
+		for _, mode := range []string{"match", "source", "source-bad-point", "source-wrong-import", "source-bad-index", "template-only", "inconsistent-time", "other-time", "bad-creation", "wrong-import", "tokens", "alias", "wrong-kind", "unrelated", "computed", "duplicate", "changed-point", "changed-pin", "changed-type", "changed-operation", "stale-digest"} {
 			t.Run(mount+mode, func(t *testing.T) {
 				rows := descriptors()
+				source := strings.HasPrefix(mode, "source")
+				if source {
+					sourceDocuments(t, rows)
+				}
 				var ops, types []object
 				points := map[string]object{}
 				for _, r := range rows {
@@ -2234,7 +2238,7 @@ func TestVerifiedCoreAddress(t *testing.T) {
 					default:
 						continue
 					}
-					if mode == "computed" {
+					if mode == "computed" || source {
 						delete(obj(r["id"]), "rev")
 					}
 				}
@@ -2272,7 +2276,7 @@ func TestVerifiedCoreAddress(t *testing.T) {
 							}
 							types = append(types, extra)
 						}
-						if mode == "changed-type" {
+						if mode == "changed-type" || mode == "source-bad-index" {
 							types = types[1:]
 						}
 						send(w, 200, jsonMedia, types)
@@ -2291,7 +2295,7 @@ func TestVerifiedCoreAddress(t *testing.T) {
 						}
 						if protected(row) && mode != "template-only" {
 							at := "2026-01-01T00:00:00Z"
-							if mode == "inconsistent-time" && pin {
+							if mode == "inconsistent-time" && pin || mode == "other-time" && id == "sys/packages/core" {
 								at = "2026-01-02T00:00:00Z"
 							}
 							row = unpack(encode(row))
@@ -2300,11 +2304,11 @@ func TestVerifiedCoreAddress(t *testing.T) {
 							if mode == "bad-creation" {
 								delete(obj(row["provenance"]), "creation")
 							}
-							if mode == "wrong-import" && id == "sys/packages/core" {
+							if (mode == "wrong-import" || mode == "source-wrong-import") && id == "sys/packages/core" {
 								obj(obj(obj(row["body"])["imports"])["model"])["rev"] = "substitute"
 							}
 						}
-						if mode == "changed-pin" && pin || mode == "changed-point" && !pin {
+						if mode == "changed-pin" && pin || mode == "changed-point" && !pin || mode == "source-bad-point" && id == "sys/packages/core/list" {
 							row = object{}
 						}
 						send(w, 200, jsonMedia, row)
@@ -2332,9 +2336,9 @@ func TestVerifiedCoreAddress(t *testing.T) {
 					t.Fatal(err)
 				}
 				path, code, e := resolveCore(t.Context(), srv.Client(), base, "list", b)
-				if mode == "tokens" || mode == "unrelated" || mode == "match" || mode == "computed" {
+				if mode == "tokens" || mode == "unrelated" || mode == "match" || mode == "computed" || mode == "source" {
 					expected := int32(54)
-					if mode == "computed" {
+					if mode == "computed" || source {
 						expected = 32
 					}
 					if path != "sys/packages/core/list/-/call" || code != 0 || e != nil || count.Load() != expected {
@@ -3203,5 +3207,86 @@ func TestProtectedTransfer(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// Restore the public f9dc15d2 file headers stripped by render_catalog.py.
+// The authority allocation and the member index stay in the scope map.
+func sourceDocuments(t *testing.T, rows []object) {
+	t.Helper()
+	for _, r := range rows {
+		if r["type"] != "PackageDefinition" {
+			continue
+		}
+		b := obj(r["body"])
+		_, body, ok := strings.Cut(str(b["document"]), "\n---\n")
+		if !ok {
+			t.Fatal("bound header")
+		}
+		status, decl := "draft", "package: model\nversion: 0.2.3\nfiles:\n  - values.lumen.md\n  - expressions.lumen.md\n  - distribution.lumen.md\n"
+		sections := []string{"Shared values", "Expressions over beads and graphs", "Publishing a package"}
+		if strings.Contains(body, "# Core wire formats\n") {
+			status, decl = "candidate", "package: core\nversion: 0.2.3\nimports:\n  model: \"^0.2\"\nfiles:\n  - wire.lumen.md\n"
+			sections = []string{"Core wire formats"}
+		}
+		header := "---\ndistribution: BDP\nstatus: " + status + "\nimplementation: partial\n"
+		for _, title := range sections {
+			needle := "\n# " + title + "\n"
+			body = strings.Replace(body, needle, header+"---\n"+needle, 1)
+		}
+		b["document"] = header + decl + "---\n" + body
+	}
+}
+
+func TestSourcePair(t *testing.T) {
+	const base = "http://127.0.0.1:12345/"
+	rows := descriptors()
+	sourceDocuments(t, rows)
+	data := encode(object{"scope": base, "manifest": manifest81, "installation": rows})
+	for _, change := range []string{"exact", "wrong-scope", "digest", "missing-digest", "mixed", "document", "authority", "import", "swapped", "intrinsic"} {
+		t.Run(change, func(t *testing.T) {
+			doc := unpack(data)
+			byID := map[string]object{}
+			for _, v := range doc["installation"].([]any) {
+				byID[rowID(obj(v))] = obj(v)
+			}
+			p := byID["sys/packages/core"]
+			b := obj(p["body"])
+			def := byID[rowIDRef(b["definition"])]
+			db := obj(def["body"])
+			members := obj(b["members"])
+			switch change {
+			case "wrong-scope":
+				doc["scope"] = base + "v-bdp/"
+			case "mixed":
+				db["document"] = obj(member(rowID(def))["body"])["document"]
+			case "document":
+				db["document"] = str(db["document"]) + " "
+			case "authority":
+				db["packageAuthority"] = "urn:example:wrong"
+			case "import":
+				obj(obj(b["imports"])["model"])["rev"] = "other"
+			case "swapped":
+				members["show"], members["list"] = members["list"], members["show"]
+			case "intrinsic":
+				def["storageClass"] = "intrinsic"
+			}
+			raw := encode(doc)
+			hash := shaHex(raw)
+			if change == "digest" {
+				hash = shaHex(catalog)
+			}
+			if change == "missing-digest" {
+				hash = ""
+			}
+			file := filepath.Join(t.TempDir(), "map.json")
+			if err := os.WriteFile(file, raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := loadBindings(file, base, hash)
+			if (err == nil) != (change == "exact") {
+				t.Fatal(change, err)
+			}
+		})
 	}
 }
