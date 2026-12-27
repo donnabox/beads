@@ -41,6 +41,7 @@ go_library(
         "contract.go",
         "handler.go",
         "installation.go",
+        "lines.go",
         "live.go",
         "media.go",
         "response.go",
