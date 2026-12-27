@@ -43,12 +43,27 @@ type Cut struct {
 	History []Entry
 }
 
-var journalName = regexp.MustCompile("^rc81_[A-Z2-7]{26}$")
+var journalName = regexp.MustCompile("^rc811?_[A-Z2-7]{26}$")
 var epochName = regexp.MustCompile("^[A-Z2-7]{26}$")
 
 // OpenJournal requires a dedicated loopback Dolt server and an exclusive
 // workspace. Creation is explicit. Reopening verifies epoch and owner path.
 func OpenJournal(ctx context.Context, dir string, port int, create bool) (*Journal, error) {
+	return openJournal(ctx, dir, port, create, "")
+}
+
+var installationHash = regexp.MustCompile("^[a-f0-9]{64}$")
+
+// OpenBoundJournal isolates catalog-bound scopes from earlier disposable
+// scopes. The caller verifies the catalog before opening or creating a store.
+func OpenBoundJournal(ctx context.Context, dir string, port int, create bool, digest string) (*Journal, error) {
+	if !installationHash.MatchString(digest) {
+		return nil, errors.New("expected lowercase installation SHA-256")
+	}
+	return openJournal(ctx, dir, port, create, digest)
+}
+
+func openJournal(ctx context.Context, dir string, port int, create bool, digest string) (*Journal, error) {
 	if port < 1 || port > 65535 {
 		return nil, errors.New("invalid Dolt port")
 	}
@@ -113,6 +128,10 @@ func OpenJournal(ctx context.Context, dir string, port int, create bool) (*Journ
 		return nil, err
 	}
 	name := "rc81_" + j.epoch
+	// An unbound opener must never be able to bypass the digest check.
+	if digest != "" {
+		name = "rc811_" + j.epoch
+	}
 	if create {
 		// Never initialize a database alongside an existing native store.
 		dbs, e := j.conn.QueryContext(ctx, "SHOW DATABASES")
@@ -152,6 +171,14 @@ func OpenJournal(ctx context.Context, dir string, port int, create bool) (*Journ
 		if _, err = j.conn.ExecContext(ctx, "INSERT INTO scope_log VALUES (?,0,?)", j.epoch, dir); err != nil {
 			return nil, err
 		}
+		if digest != "" {
+			if _, err = j.conn.ExecContext(ctx, "CREATE TABLE installation (epoch varchar(64) PRIMARY KEY, catalog_sha256 char(64) NOT NULL)"); err != nil {
+				return nil, err
+			}
+			if _, err = j.conn.ExecContext(ctx, "INSERT INTO installation VALUES (?,?)", j.epoch, digest); err != nil {
+				return nil, err
+			}
+		}
 		if err = os.WriteFile(marker, []byte(j.epoch), 0600); err != nil {
 			return nil, err
 		}
@@ -159,6 +186,12 @@ func OpenJournal(ctx context.Context, dir string, port int, create bool) (*Journ
 	var owner string
 	if err = j.conn.QueryRowContext(ctx, "SELECT owner_path FROM scope_log WHERE epoch=?", j.epoch).Scan(&owner); err != nil || owner != dir {
 		return nil, errors.New("unowned journal")
+	}
+	if digest != "" {
+		var stored string
+		if err = j.conn.QueryRowContext(ctx, "SELECT catalog_sha256 FROM installation WHERE epoch=?", j.epoch).Scan(&stored); err != nil || stored != digest {
+			return nil, errors.New("journal installation mismatch")
+		}
 	}
 	ok = true
 	return j, nil
