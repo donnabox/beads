@@ -103,18 +103,30 @@ func (b *batch) restore(q url.Values, data []byte) (any, error) {
 	installed := view{installed: b.binding.installed}
 	seen := map[string]int{}
 	for i, line := range lines[1 : len(lines)-1] {
-		row := unpack(line)
-		id := rowID(row)
-		if !writableID(id) {
-			local := installed.member(id)
-			if !strings.HasPrefix(id, "sys/") || !protected(local) || !reflect.DeepEqual(local, unpack(b.cut.Heads[id].State)) || !sameInstallation(local, row, source) {
-				return nil, badInput
-			}
+		id := rowID(unpack(line))
+		if !writableID(id) && !strings.HasPrefix(id, "sys/") {
+			return nil, badInput
 		}
 		if first := seen[id]; first != 0 {
 			return nil, duplicate(first, i+1)
 		}
 		seen[id] = i + 1
+	}
+	count := 0
+	for id, i := range seen {
+		if !strings.HasPrefix(id, "sys/") {
+			continue
+		}
+		local := installed.member(id)
+		if !protected(local) || !reflect.DeepEqual(local, unpack(b.cut.Heads[id].State)) || !sameInstallation(local, unpack(lines[i]), source) {
+			return nil, refusal{403, "forbidden", ""}
+		}
+		count++
+	}
+	// This fixed profile accepts standalone user rows or the complete
+	// installed closure. Fragments cannot attest the resolved imports.
+	if count != 0 && count != 6 {
+		return nil, badInput
 	}
 	conflicts := []object{}
 	created, updated, same := 0, 0, 0
