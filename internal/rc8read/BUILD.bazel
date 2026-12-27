@@ -41,6 +41,7 @@ go_library(
         "command.go",
         "contract.go",
         "dispatch.go",
+        "graph.go",
         "handler.go",
         "installation.go",
         "lines.go",
