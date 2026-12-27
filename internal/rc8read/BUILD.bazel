@@ -39,6 +39,7 @@ go_library(
         "contract.go",
         "handler.go",
         "installation.go",
+        "media.go",
         "select.go",
         "serve.go",
         "transfer.go",
