@@ -4109,3 +4109,74 @@ func TestGraphState(t *testing.T) {
 		t.Fatal(revived)
 	}
 }
+
+func TestGraphRestore(t *testing.T) {
+	rows := sampleGraph()
+	for _, r := range rows[len(rows)-4:] {
+		obj(r["id"])["rev"] = extensionRevision(r)
+	}
+	raw := encode(rows)
+	leaf, e := activateProfile(raw, shaHex(raw), true)
+	if e != nil {
+		t.Fatal(e)
+	}
+	card := func(id string) object {
+		return object{"id": object{"id": id, "rev": "foreign-" + id}, "authority": leaf.authority, "type": leaf.name, "body": object{"label": id, "serial": "seed-" + id, "arrivals": []any{object{"id": "forged"}}}}
+	}
+	file := func(a, b object) []byte {
+		return []byte(fmt.Sprintf("{\"kind\":\"export-begin\",\"cursor\":\"c\",\"scope\":\"https://example.org/\"}\n%s\n%s\n{\"kind\":\"export-end\",\"count\":2}\n", encode(a), encode(b)))
+	}
+	a, b := card("a"), card("b")
+	obj(b["body"])["origin"] = object{"id": "a"}
+	obj(b["body"])["example"] = object{"id": "a"}
+	for _, data := range [][]byte{file(a, b), file(b, a)} {
+		cut := bdpbead.Cut{Epoch: "e", Heads: map[string]bdpbead.Entry{}}
+		preview := batch{binding: leaf, cut: cut}
+		report, e := preview.restore(url.Values{"dryRun": {"true"}}, data)
+		if e != nil || obj(report)["created"] != 2 || len(preview.finish()) != 0 {
+			t.Fatal(report, e)
+		}
+		commit := batch{binding: leaf, cut: cut}
+		result, e := commit.restore(nil, data)
+		if e != nil || obj(result)["created"] != 2 || len(commit.finish()) != 2 {
+			t.Fatal(result, e)
+		}
+		for i, entry := range commit.changes {
+			state := unpack(entry.State)
+			ev := unpack(entry.Event)
+			image := obj(obj(ev["representation"])["body"])
+			want := "[]"
+			if entry.ID == "a" {
+				want = `[{"id":"b"}]`
+			}
+			if entry.Rev == "foreign-"+entry.ID || obj(state["body"])["arrivals"] != nil || obj(unpack(entry.Source)["body"])["arrivals"] != nil || string(encode(image["arrivals"])) != want || ev["lastInTransaction"] != (i == 1) {
+				t.Fatal(ev)
+			}
+			cut.Heads[entry.ID] = entry
+			cut.History = append(cut.History, entry)
+		}
+		for _, ref := range []any{nil, object{"id": "a", "rev": ""}, object{"id": "a", "rev": false}, object{"id": "a", "extra": 0}} {
+			bad := card("b")
+			obj(bad["body"])["example"] = ref
+			skip := batch{binding: leaf, cut: cut}
+			if _, e := skip.restore(url.Values{"conflict": {"skip"}}, file(a, bad)); e == nil {
+				t.Errorf("skipped malformed reference %v", ref)
+			}
+		}
+		replay := batch{binding: leaf, cut: cut}
+		result, e = replay.restore(nil, data)
+		if e != nil || obj(result)["unchanged"] != 2 || len(replay.finish()) != 0 {
+			t.Fatal(result, e)
+		}
+	}
+	for _, key := range []string{"serial", "routes", "origin", "example", "extra"} {
+		bad := card("c")
+		obj(bad["body"])[key] = map[string]any{"serial": "other", "routes": []any{object{"source": object{"id": "c"}, "target": object{"id": "a"}}}, "origin": object{"id": "missing"}, "example": object{"id": "a", "rev": "foreign-a"}, "extra": "x"}[key]
+		for _, dry := range []string{"false", "true"} {
+			op := batch{binding: leaf}
+			if _, e = op.restore(url.Values{"dryRun": {dry}}, file(a, bad)); e == nil {
+				t.Fatal(key)
+			}
+		}
+	}
+}
