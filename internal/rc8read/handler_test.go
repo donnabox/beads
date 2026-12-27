@@ -2561,9 +2561,9 @@ func TestWorkspaceSettlement(t *testing.T) {
 			code         int
 		}{
 			{`{"kind":"success","value":false}`, false, true, 5},
-			{`{"kind":"success","value":[{"id":{"id":"x"},"type":"Note","body":null}]}`, false, true, 5},
-			{`{"kind":"success","value":[{"id":{"id":"x"},"type":"Note"}]}`, false, true, 5},
-			{`{"kind":"success","value":[{"id":{"id":"x"},"type":"Note","body":0}]}`, false, false, 0},
+			{`{"kind":"success","value":[{"id":{"id":"x","rev":"r"},"type":"Note","body":null}]}`, false, true, 5},
+			{`{"kind":"success","value":[{"id":{"id":"x","rev":"r"},"type":"Note"}]}`, false, true, 5},
+			{`{"kind":"success","value":[{"id":{"id":"x","rev":"r"},"type":"Note","body":0}]}`, false, false, 0},
 			{`{"kind":"success","value":[]}`, true, true, 5},
 			{`{"kind":"canceled"}`, false, false, 0},
 			{`{"kind":"fault","problem":{"code":"revision-mismatch","status":412,"title":"conflict","type":"urn:test:problem","retry":"after-state-change"}}`, false, false, 4},
@@ -2837,6 +2837,101 @@ func TestWorkspaceExchange(t *testing.T) {
 				code, e := RunWorkspace(t.Context(), append([]string{"--scope", s.URL + mount}, strings.Fields(op)...), strings.NewReader("x"), &out)
 				if code != want || want == 1 && all.Load() != 0 || want != 1 && calls.Load() != 1 || (want == 0) != (out.Len() > 0) || want == 5 && !strings.Contains(fmt.Sprint(e), "unknown outcome") {
 					t.Fatal(code, e, out.String(), calls.Load(), all.Load())
+				}
+			})
+		}
+	}
+}
+
+func TestWorkspaceReceipt(t *testing.T) {
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		for _, tc := range []struct {
+			mode string
+			ok   bool
+		}{
+			{"order", false}, {"duplicate", false}, {"single-true", false}, {"double-false", false}, {"double", true}, {"single", true}, {"commit", true}, {"preview-pin", false}, {"commit-missing", false},
+			{"list-missing", false}, {"list-page-missing", false}, {"list-reusable", false}, {"list-page-reusable", false}, {"list-computed", true}, {"list-project", true},
+		} {
+			t.Run(mount+tc.mode, func(t *testing.T) {
+				mode := tc.mode
+				op := "delete"
+				if strings.HasPrefix(mode, "list-") {
+					op = "list"
+				}
+				calls := atomic.Int32{}
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("BDP-Version", wire811)
+					path := "sys/packages/core/" + op
+					switch r.URL.Path {
+					case mount:
+						send(w, 200, jsonMedia, object{"version": wire811})
+					case mount + "-/capabilities":
+						caps := caps81()
+						if strings.HasSuffix(mode, "reusable") {
+							caps["scope"] = object{"storageClasses": []string{"durable"}, "revisionModel": "unversioned", "idModel": "reusable", "provenance": false}
+							delete(obj(caps["intrinsics"]), "revisions")
+						}
+						send(w, 200, jsonMedia, caps)
+					case mount + "-/operations":
+						send(w, 200, jsonMedia, []object{member(path)})
+					case mount + path + "/-/call":
+						calls.Add(1)
+						a, b := object{"id": "a"}, object{"id": "b"}
+						var value any
+						if op == "list" {
+							row := object{"id": a, "type": "Note", "body": 0}
+							if strings.HasSuffix(mode, "reusable") {
+								a["rev"] = "r"
+							}
+							if mode == "list-computed" {
+								row["type"] = "BeadType"
+								row["storageClass"] = "intrinsic"
+							}
+							if mode == "list-project" {
+								delete(row, "body")
+							}
+							value = []object{row}
+							if strings.Contains(mode, "page") {
+								send(w, 200, pageMedia, object{"items": value})
+								return
+							}
+						} else {
+							rows := []object{a}
+							switch mode {
+							case "order":
+								rows = []object{b, a}
+							case "duplicate":
+								rows = []object{a, a}
+							case "double", "double-false":
+								rows = []object{a, b}
+							case "commit", "preview-pin":
+								a["rev"] = "r"
+							}
+							value = object{"affected": rows, "dryRun": !strings.HasPrefix(mode, "commit"), "cascadeRequired": mode == "single-true" || len(rows) > 1 && mode != "double-false"}
+						}
+						send(w, 200, jsonMedia, object{"callId": "i", "cause": "c", "outcome": object{"kind": "success", "value": value}})
+					default:
+						t.Error(r.URL)
+					}
+				}))
+				defer srv.Close()
+				args := []string{"--scope", srv.URL + mount, "core", op}
+				if op == "delete" {
+					args = append(args, "a")
+				}
+				if strings.HasPrefix(mode, "commit") {
+					args = append(args, "--dry-run=false", "--confirm")
+				}
+				if strings.Contains(mode, "page") {
+					args = append(args, "--page-size", "1")
+				}
+				if mode == "list-project" {
+					args = append(args, "--select", `{"include":[]}`)
+				}
+				var out strings.Builder
+				code, e := RunWorkspace(t.Context(), args, strings.NewReader(""), &out)
+				if calls.Load() != 1 || tc.ok != (code == 0 && out.Len() > 0) || !tc.ok && (code != 5 || out.Len() != 0 || !strings.Contains(fmt.Sprint(e), "unknown outcome")) {
+					t.Fatal(code, e, calls.Load(), out.String())
 				}
 			})
 		}

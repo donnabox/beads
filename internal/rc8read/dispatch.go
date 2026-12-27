@@ -338,20 +338,22 @@ func exchangeWorkspace(ctx context.Context, c *http.Client, base string, out io.
 				if v["dryRun"] != dry {
 					return 5, unknown(invalidReply)
 				}
-				found := false
+				seen := map[string]bool{}
 				affected, _ := v["affected"].([]any)
-				for _, ref := range affected {
+				if len(affected) == 0 || v["cascadeRequired"] != (len(affected) > 1) {
+					return 5, unknown(invalidReply)
+				}
+				for i, ref := range affected {
 					id := obj(ref)
 					_, pinned := id["rev"]
 					if str(id["id"]) == "" || id["scope"] != nil && id["scope"] != base || pinned != (!dry && versioned) || pinned && str(id["rev"]) == "" {
 						return 5, unknown(invalidReply)
 					}
-					if id["id"] == obj(a["target"])["id"] {
-						found = true
+					key := str(id["id"])
+					if seen[key] || i == 0 && key != obj(a["target"])["id"] {
+						return 5, unknown(invalidReply)
 					}
-				}
-				if !found {
-					return 5, unknown(invalidReply)
+					seen[key] = true
 				}
 			case "list":
 				rows, ok := o["value"].([]any)
@@ -405,10 +407,11 @@ func validCallList(base string, req *http.Request, payload, raw []byte, rows []a
 			return false
 		}
 	}
+	versioned := obj(unpack(raw)["scope"])["revisionModel"] == "versioned"
 	for _, x := range rows {
 		m := obj(x)
 		id := obj(m["id"])
-		if rowID(m) == "" || str(m["type"]) == "" || id["scope"] != nil && id["scope"] != base || a["select"] == nil && m["body"] == nil {
+		if rowID(m) == "" || str(m["type"]) == "" || id["scope"] != nil && id["scope"] != base || a["select"] == nil && !wholeAt(base, rowID(m), "", m, false, versioned) {
 			return false
 		}
 	}
