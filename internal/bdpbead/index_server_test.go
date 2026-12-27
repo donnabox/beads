@@ -262,3 +262,57 @@ func TestJournalRelativeOwner(t *testing.T) {
 		owner.Close()
 	}
 }
+
+func TestJournalCatalogOwner(t *testing.T) {
+	testutil.RequireDoltBinary(t)
+	ctx := t.Context()
+	port := testutil.StartDoltSQLServer(t, t.TempDir())
+	dir := t.TempDir()
+	a := fmt.Sprintf("%064x", 10)
+	b := fmt.Sprintf("%064x", 11)
+	for _, hash := range []string{"", a[:63], a + "0", fmt.Sprintf("%064X", 10)} {
+		if j, e := OpenBoundJournal(ctx, dir, port, true, hash); e == nil {
+			j.Close()
+			t.Fatal("accepted invalid digest", hash)
+		}
+	}
+	j, e := OpenBoundJournal(ctx, dir, port, true, a)
+	if e != nil {
+		t.Fatal(e)
+	}
+	epoch := j.epoch
+	j.Close()
+	if j, e := OpenJournal(ctx, dir, port, false); e == nil {
+		j.Close()
+		t.Fatal("unbound reopen")
+	}
+	if j, e := OpenBoundJournal(ctx, dir, port, false, b); e == nil {
+		j.Close()
+		t.Fatal("changed catalog")
+	}
+	j, e = OpenBoundJournal(ctx, dir, port, false, a)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if j.epoch != epoch {
+		t.Fatal("changed epoch")
+	}
+	if _, e = j.conn.ExecContext(ctx, "DELETE FROM installation"); e != nil {
+		t.Fatal(e)
+	}
+	j.Close()
+	if j, e := OpenBoundJournal(ctx, dir, port, false, a); e == nil {
+		j.Close()
+		t.Fatal("missing binding")
+	}
+	other := t.TempDir()
+	j, e = OpenJournal(ctx, other, port, true)
+	if e != nil {
+		t.Fatal(e)
+	}
+	j.Close()
+	if j, e := OpenBoundJournal(ctx, other, port, false, a); e == nil {
+		j.Close()
+		t.Fatal("adopted unbound journal")
+	}
+}
