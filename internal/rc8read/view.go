@@ -23,6 +23,7 @@ const wire811 = "0.2.3-rc.8.1.1"
 // All reads operate on one caller-visible journal snapshot and the same
 // immutable verified installation. The owner serializes continuation access.
 type view struct {
+	graph *graphSnapshot
 	presentation
 	installed []object
 }
@@ -108,7 +109,7 @@ func (h *view) list(path string, q url.Values, a object, c bdpbead.Cut) (any, er
 	if path != "-/types" && path != "-/operations" {
 		for id, e := range c.Heads {
 			if system || !strings.HasPrefix(id, "sys/") {
-				rows = append(rows, unpack(e.State))
+				rows = append(rows, h.graph.image(unpack(e.State)))
 			}
 		}
 	}
@@ -216,7 +217,11 @@ func (h *view) get(w http.ResponseWriter, path string, q url.Values, c bdpbead.C
 		enc := json.NewEncoder(&buf)
 		_ = enc.Encode(object{"kind": "export-begin", "scope": h.base, "cursor": rand.Text(), "history": false, "changeEpoch": c.Epoch, "changeOrdinal": c.Ordinal})
 		for _, k := range slices.Sorted(maps.Keys(c.Heads)) {
-			buf.Write(c.Heads[k].State)
+			raw := c.Heads[k].State
+			if h.graph != nil && !strings.HasPrefix(k, "sys/") {
+				raw = encode(h.graph.image(unpack(raw)))
+			}
+			buf.Write(raw)
 			buf.WriteByte('\n')
 		}
 		_ = enc.Encode(object{"kind": "export-end", "count": len(c.Heads)})
@@ -248,7 +253,7 @@ func (h *view) get(w http.ResponseWriter, path string, q url.Values, c bdpbead.C
 		} else {
 			for _, e := range c.History {
 				if e.ID == id {
-					rows = append(rows, unpack(e.State))
+					rows = append(rows, h.graph.image(unpack(e.State)))
 				}
 			}
 		}
@@ -300,13 +305,13 @@ func (h *view) show(w http.ResponseWriter, path string, q url.Values, c bdpbead.
 	if q.Has("revision") {
 		for _, e := range c.History {
 			if e.ID == path && e.Rev == q.Get("revision") {
-				return h.apply(sel, unpack(e.State)), nil
+				return h.apply(sel, h.graph.image(unpack(e.State))), nil
 			}
 		}
 		return nil, miss
 	}
 	if e, ok := c.Heads[path]; ok {
-		return h.apply(sel, unpack(e.State)), nil
+		return h.apply(sel, h.graph.image(unpack(e.State))), nil
 	}
 	for _, e := range c.History {
 		if e.ID == path {

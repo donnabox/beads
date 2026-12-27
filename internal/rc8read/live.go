@@ -283,6 +283,13 @@ func (h *live) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	err = h.journal.Apply(r.Context(), history, func(c bdpbead.Cut) ([]bdpbead.Entry, error) {
 		b.cut = c
 		var e error
+		read := h.view
+		if h.binding.graph != nil && (op == "show" || op == "list" || op == "" && path != "-/import" && path != "-/changes") {
+			read.graph, e = h.binding.snapshot(c, nil)
+			if e != nil {
+				return nil, e
+			}
+		}
 		switch {
 		case op == "show":
 			a := obj(req["arguments"])
@@ -306,16 +313,16 @@ func (h *live) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if sel, ok := a["select"]; ok {
 				params.Set("select", string(encode(sel)))
 			}
-			value, e = h.show(w, id, params, c, true)
+			value, e = read.show(w, id, params, c, true)
 			w.Header().Del("Link")
 		case op == "list":
-			value, e = h.list(path, q, obj(req["arguments"]), c)
+			value, e = read.list(path, q, obj(req["arguments"]), c)
 		case op != "":
 			value, e = b.mutate(op, obj(req["arguments"]))
 		case path == "-/import":
 			value, e = b.restore(q, data)
 		default:
-			value, e = h.get(w, path, q, c)
+			value, e = read.get(w, path, q, c)
 		}
 		return b.finish(), e
 	})
