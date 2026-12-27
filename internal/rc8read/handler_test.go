@@ -2286,3 +2286,125 @@ func TestIntrinsicRevisionTokens(t *testing.T) {
 		}
 	}
 }
+
+func TestReadWindows(t *testing.T) {
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		for _, mode := range []string{"valid", "duplicate", "foreign", "live-null", "empty", "repeat", "wrong-path", "version", "no-pin", "no-body", "retired-live"} {
+			t.Run(mount+mode, func(t *testing.T) {
+				calls := atomic.Int32{}
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if calls.Add(1) > 1 || r.Method != "GET" || r.RequestURI != mount+"a/-/revisions?after=k%2B1" || r.Header.Get("BDP-Version") != wire811 {
+						t.Error(r.RequestURI)
+					}
+					w.Header().Set("BDP-Version", wire811)
+					row := object{"id": object{"id": "a", "rev": "r2"}, "type": "Note", "body": nil, "retired": true}
+					switch mode {
+					case "duplicate":
+						obj(row["id"])["rev"] = "r1"
+					case "foreign":
+						obj(row["id"])["scope"] = "http://elsewhere/"
+					case "live-null":
+						delete(row, "retired")
+					case "empty":
+						send(w, 200, jsonMedia, []object{})
+						return
+					case "repeat":
+						w.Header().Set("Link", `<?after=k%2B1>; rel="next"`)
+					case "version":
+						w.Header().Add("BDP-Version", wire811)
+					case "no-pin":
+						delete(obj(row["id"]), "rev")
+					case "no-body":
+						delete(row, "body")
+					case "retired-live":
+						row["body"] = false
+					}
+					send(w, 200, jsonMedia, []object{row})
+				}))
+				defer srv.Close()
+				base := srv.URL + mount
+				first, err := url.Parse(base + "a/-/revisions")
+				if err != nil {
+					t.Fatal(err)
+				}
+				h := http.Header{}
+				h.Set("Link", `<?after=k%2B1>; rel="next"`)
+				if mode == "wrong-path" {
+					h.Set("Link", `</other?after=k%2B1>; rel="next"`)
+				}
+				data, err := revisionWalk(t.Context(), srv.Client(), base, first, "a", h, []byte(`[{"id":{"id":"a","rev":"r1"},"type":"Note","body":9007199254740993}]`))
+				if (mode == "valid") != (err == nil) || err != nil && len(data) != 0 || err == nil && (!strings.Contains(string(data), "9007199254740993") || !strings.Contains(string(data), "r2")) {
+					t.Fatal(string(data), err)
+				}
+				if (mode == "wrong-path") != (calls.Load() == 0) {
+					t.Fatal(calls.Load())
+				}
+			})
+		}
+	}
+}
+
+func TestReadShowPins(t *testing.T) {
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		for _, mode := range []string{"valid", "stale", "foreign", "null", "reusable", "reusable-pin", "missing", "computed", "durable"} {
+			t.Run(mount+mode, func(t *testing.T) {
+				var n atomic.Int32
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("BDP-Version", wire811)
+					n.Add(1)
+					switch r.URL.Path {
+					case mount:
+						send(w, 200, jsonMedia, object{"version": wire811})
+					case mount + "-/capabilities":
+						caps := caps81()
+						if strings.HasPrefix(mode, "reusable") {
+							caps["scope"] = object{"storageClasses": []string{"durable"}, "revisionModel": "unversioned", "idModel": "reusable", "provenance": false}
+							delete(obj(caps["intrinsics"]), "revisions")
+						}
+						send(w, 200, jsonMedia, caps)
+					case mount + "a":
+						send(w, 200, jsonMedia, object{"id": object{"id": "a", "rev": "a1"}, "type": "Note", "body": false})
+					case mount + "b":
+						row := object{"id": object{"id": "b", "rev": "r 1"}, "type": "Note", "body": 0}
+						if mode == "computed" || mode == "durable" {
+							delete(obj(row["id"]), "rev")
+							row["type"] = "Operation"
+							row["storageClass"] = "intrinsic"
+							if mode == "durable" {
+								row["storageClass"] = "durable"
+							}
+						} else if !strings.HasPrefix(mode, "reusable") && r.URL.RawQuery != "revision=r%201" {
+							t.Error(r.RequestURI)
+						}
+						switch mode {
+						case "reusable":
+							delete(obj(row["id"]), "rev")
+						case "stale":
+							obj(row["id"])["rev"] = "r+1"
+						case "foreign":
+							obj(row["id"])["scope"] = "http://elsewhere/"
+						case "null":
+							row["body"] = nil
+						case "missing":
+							delete(row, "body")
+						}
+						send(w, 200, jsonMedia, row)
+					default:
+						t.Error(r.RequestURI)
+					}
+				}))
+				defer srv.Close()
+				args := []string{"a", "b@r 1"}
+				if strings.HasPrefix(mode, "reusable") || mode == "computed" || mode == "durable" {
+					args = []string{"b"}
+				}
+				var out strings.Builder
+				code, e := showMany(t.Context(), srv.URL+mount, args, &out, "", "")
+				valid := mode == "valid" || mode == "reusable" || mode == "computed"
+				if valid != (code == 0 && e == nil) || !valid && (code != 5 || out.Len() != 0) || valid && !strings.Contains(out.String(), `"body":0`) || int(n.Load()) != 2+len(args) {
+					t.Fatal(code, e, out.String(), n.Load())
+				}
+			})
+		}
+	}
+}

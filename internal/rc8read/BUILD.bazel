@@ -43,6 +43,7 @@ go_library(
         "installation.go",
         "live.go",
         "media.go",
+        "response.go",
         "select.go",
         "serve.go",
         "start.go",
