@@ -20,7 +20,7 @@ import (
 	"github.com/steveyegge/beads/internal/configfile"
 )
 
-var usage81 = errors.New("expected --scope URL COMMAND, init PORT --confirm or serve PORT MOUNT --confirm for a dedicated anonymous loopback workspace")
+var usage81 = errors.New("expected --scope URL COMMAND, init PORT [--graph] --confirm or serve PORT MOUNT [--graph] --confirm for a dedicated anonymous loopback workspace")
 
 // Read a bounded local input. Never source a trust document from discovery.
 func operatorFile(path string) ([]byte, error) {
@@ -50,6 +50,10 @@ func startWorkspace(ctx context.Context, args []string, out io.Writer) (int, err
 	if len(args) < 3 || args[len(args)-1] != "--confirm" {
 		return 1, usage81
 	}
+	graph := args[len(args)-2] == "--graph"
+	if graph {
+		args = args[:len(args)-1]
+	}
 	create := args[0] == "init"
 	if !(create && len(args) == 3 || args[0] == "serve" && len(args) == 4 && (args[2] == "/" || args[2] == "/v-bdp/")) {
 		return 1, usage81
@@ -66,7 +70,7 @@ func startWorkspace(ctx context.Context, args []string, out io.Writer) (int, err
 	if err != nil {
 		return 1, errors.New("expected a regular local BD_RC811_CATALOG file")
 	}
-	binding, err := activate(raw, digest)
+	binding, err := activateProfile(raw, digest, graph)
 	if err != nil {
 		return 5, errors.New("unverified workspace catalog")
 	}

@@ -246,3 +246,15 @@ checks the structured data before writing a document. Redirecting a
 single result preserves its bytes. On a terminal, control characters
 other than tabs and line feeds and directional overrides are replaced.
 A refusal never triggers an alternative request. Keep writes in JSON.
+
+### Inspect an optional graph catalog
+
+For a separate fresh disposable installation, put `--graph` immediately
+before `--confirm` on both `init` and `serve`. Use the same independently
+approved catalog file and SHA-256 on both commands. A workspace created
+with the single-record profile cannot be opened with this catalog.
+
+The graph profile checks one closed record and one restricting,
+non-reflexive relationship against the pinned Model and Core imports.
+The Types index includes both descriptors. This stage supports inspection
+of the installation only. Graph data writes are unavailable.

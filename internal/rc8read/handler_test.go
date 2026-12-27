@@ -3977,3 +3977,22 @@ func TestGraphCatalog(t *testing.T) {
 		})
 	}
 }
+
+func TestGraphTypeIndex(t *testing.T) {
+	rows := sampleGraph()
+	h := view{installed: rows}
+	got, err := h.list("-/types", nil, nil, bdpbead.Cut{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	members := map[string]string{}
+	for _, r := range got.([]object) {
+		if members[rowID(r)] != "" {
+			t.Fatal("duplicate descriptor", rowID(r))
+		}
+		members[rowID(r)] = str(r["type"])
+	}
+	if members["sys/packages/sample/Card"] != "BeadType" || members["sys/packages/sample/Route"] != "RelationshipType" {
+		t.Fatal(members)
+	}
+}
