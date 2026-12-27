@@ -1996,3 +1996,99 @@ func TestExplicitWorkspaceStart(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkspaceReads(t *testing.T) {
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		for _, mode := range []string{"scope", "valid", "foreign", "duplicate", "late", "empty", "empty-next", "501", "502", "legacy"} {
+			t.Run(mount+mode, func(t *testing.T) {
+				var seen atomic.Int32
+				wire := wire811
+				if mode == "legacy" {
+					wire = Version
+				}
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					seen.Add(1)
+					if r.Method != "GET" || r.Header.Get("BDP-Version") != wire {
+						t.Error(r.Method, r.Header)
+					}
+					w.Header().Set("BDP-Version", wire)
+					switch r.URL.Path {
+					case mount:
+						send(w, 200, jsonMedia, object{"version": wire, "about": "é"})
+					case mount + "-/capabilities":
+						send(w, 200, jsonMedia, caps81())
+					case mount + "-/list":
+						if mode == "501" || mode == "502" || mode == "legacy" {
+							status := 502
+							if mode == "501" {
+								status = 501
+							}
+							problem(w, status, "capability-not-supported")
+							return
+						}
+						base := "http://" + r.Host + mount
+						row := object{"id": object{"scope": base, "id": "a", "rev": "v1"}, "type": "Card", "body": json.Number("9007199254740993")}
+						switch mode {
+						case "duplicate":
+							w.Header().Set("Content-Type", jsonMedia)
+							_, _ = io.WriteString(w, `[{"id":{"id":"a","id":"b"},"type":"Card","body":false}]`)
+							return
+						case "foreign":
+							obj(row["id"])["scope"] = "https://example.invalid/"
+						case "late":
+							send(w, 200, jsonMedia, []object{row, {"id": object{"id": "b"}, "type": "Card", "body": nil}})
+							return
+						case "empty", "empty-next":
+							page := object{"items": []any{}}
+							if mode == "empty-next" {
+								page["next"] = base + "-/pages/key"
+							}
+							send(w, 200, pageMedia, page)
+							return
+						}
+						send(w, 200, jsonMedia, []object{row})
+					default:
+						t.Error(r.URL)
+					}
+				}))
+				defer srv.Close()
+				args := []string{"--scope", srv.URL + mount, "list"}
+				count := int32(3)
+				want := 0
+				switch mode {
+				case "scope":
+					args[2] = "scope"
+					count = 2
+				case "foreign", "duplicate", "late", "502":
+					want = 5
+				case "501":
+					want = 3
+				case "legacy":
+					want = 4
+				case "empty", "empty-next":
+					args = append(args, "--page-size", "1")
+					if mode == "empty-next" {
+						want = 5
+					}
+				}
+				var out strings.Builder
+				code, e := runWire(t.Context(), wire, args, &out)
+				if code != want || seen.Load() != count {
+					t.Fatal(code, e, seen.Load(), out.String())
+				}
+				if mode == "scope" {
+					v := unpack([]byte(out.String()))
+					if obj(v["service"])["about"] != "é" || obj(v["capabilities"])["scope"] == nil {
+						t.Fatal(out.String())
+					}
+				}
+				if mode == "valid" && !strings.Contains(out.String(), "9007199254740993") {
+					t.Fatal(out.String())
+				}
+				if want == 5 && mode != "502" && (out.Len() != 0 || e == nil) {
+					t.Fatal(out.String(), e)
+				}
+			})
+		}
+	}
+}
