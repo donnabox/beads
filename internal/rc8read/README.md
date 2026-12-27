@@ -226,3 +226,23 @@ verified POST Call per operand and returns its Reply. Without selection
 it keeps the existing direct read. Explicit Call GET rejects structured
 selection. Intrinsic List rejects projection. No read retries without
 selection or fetches extra fields to fill a projection.
+
+### Read Markdown
+
+Use `--output-format markdown` before or after Show, List, Types,
+Operations or a page read. The leading workspace selector stays first.
+For example,
+
+```sh
+"$BD" --rc811-workspace --scope "$BASE" show a --output-format markdown
+"$BD" --rc811-workspace --output-format markdown --scope "$BASE" core list
+```
+
+Only the requested read negotiates Markdown. Discovery and binding checks
+continue to use JSON. This client accepts JSON-compatible front matter
+from the rehearsal server. Intrinsic List returns a Markdown Page.
+Installed List returns an array unless page size is requested. The reader
+checks the structured data before writing a document. Redirecting a
+single result preserves its bytes. On a terminal, control characters
+other than tabs and line feeds and directional overrides are replaced.
+A refusal never triggers an alternative request. Keep writes in JSON.

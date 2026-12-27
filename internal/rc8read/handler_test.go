@@ -1772,6 +1772,18 @@ func TestInstalledReadBindings(t *testing.T) {
 		call("show", "?target=a", nil, 410)
 		call("show", "", object{"target": rid}, 410)
 		call("show", "?target=a%40unavailable", nil, 404)
+		// This synthetic leaf supplies a name-only Package and an unpinned type for
+		// the resolver. Give both a local identity before exposing system rows.
+		for _, row := range h.installed {
+			if obj(row["body"])["packageAuthority"] != "urn:example:document" {
+				continue
+			}
+			if row["type"] == "Package" {
+				row["id"] = object{"id": "sys/packages/example", "rev": "p1"}
+			} else {
+				row["id"] = object{"id": "sys/packages/example/Document", "rev": "t1"}
+			}
+		}
 		srv := httptest.NewUnstartedServer(h)
 		h.base = "http://" + srv.Listener.Addr().String() + mount
 		srv.Start()
@@ -1790,6 +1802,15 @@ func TestInstalledReadBindings(t *testing.T) {
 				if code != 0 || e != nil || !hasOnly(selected, "id type") || selected["type"] != "Document" || obj(selected["id"])["rev"] != pin["rev"] {
 					t.Fatal(e, out.String())
 				}
+			}
+		}
+		for _, command := range []string{"show a@" + str(dead["rev"]), "core show --get a@" + str(obj(first["id"])["rev"]), "core list", "list", "types", "operations", "list --include-system --page-size 1", "core list --include-system --page-size 1"} {
+			argv := append([]string{"--output-format", "markdown", "--scope", h.base}, strings.Fields(command)...)
+			var out strings.Builder
+			code, e := RunWorkspace(t.Context(), argv, strings.NewReader(""), &out)
+			t.Log(argv, code)
+			if code != 0 || e != nil || !strings.HasPrefix(out.String(), "---\n") {
+				t.Fatal(e, out.String())
 			}
 		}
 		srv.Close()
@@ -3736,5 +3757,118 @@ func TestShowSelectedStorage(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestClientMarkdown(t *testing.T) {
+	const row = `{"id":{"id":"a","rev":"r"},"type":"Note","body":9007199254740993}`
+	const front = `{"$bdp":{"id":{"id":"a","rev":"r"},"body":9007199254740993},"type":"Note"}`
+	const projection = `{"$bdp":{"id":{"id":"a","rev":"r"},"bodyOmitted":true},"type":"Note"}`
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		t.Run(mount, func(t *testing.T) {
+			for _, tc := range []struct {
+				args, front string
+				code        int
+			}{
+				{"show a@r", front, 0},
+				{`show a@r --select {"include":[]}`, projection, 0},
+				{`core show a@r --select {"include":[]}`, projection, 0},
+				{"core show --get a@r", front, 0},
+				{"list --limit 1", `{"items":[` + row + `]}`, 0},
+				{"list", `{"items":[]}`, 0},
+				{"core list", "[" + row + "]", 0},
+				{"show a@r", projection, 5},
+				{"show a@r", strings.Replace(front, `"body":9007199254740993`, `"body":null`, 1), 5},
+				{"show a@r", strings.Replace(front, `"rev":"r"`, `"rev":"wrong"`, 1), 5},
+				{"list", "[" + row + "," + row + "]", 5},
+				{"list", `{"items":[],"next":"http://other/-/pages/a"}`, 5},
+				{"list", "[]", 5},
+				{"core list", `{"items":[]}`, 5},
+				{"core list", "canceled", 0},
+				{"show a@r", "refuse", 4},
+			} {
+				var calls atomic.Int32
+				md := "---\n" + tc.front + "\n---\n[naïve Δ](./a)\n"
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("BDP-Version", wire811)
+					if r.URL.Path == mount || r.URL.Path == mount+"-/capabilities" || r.URL.Path == mount+"-/operations" {
+						if r.Header.Get("Accept") != jsonMedia {
+							t.Error("discovery leakage")
+						}
+						switch r.URL.Path {
+						case mount:
+							send(w, 200, jsonMedia, object{"version": wire811})
+						case mount + "-/capabilities":
+							send(w, 200, jsonMedia, caps81())
+						default:
+							send(w, 200, jsonMedia, []object{member("sys/packages/core/show"), member("sys/packages/core/list")})
+						}
+						return
+					}
+					calls.Add(1)
+					if r.Header.Get("Accept") != mdMedia {
+						t.Error(r.Header)
+					}
+					if tc.front == "canceled" {
+						send(w, 200, jsonMedia, object{"callId": "id", "cause": "cause", "outcome": object{"kind": "canceled"}})
+						return
+					}
+					if tc.front == "refuse" {
+						send(w, 406, "application/problem+json", object{"type": "urn:test:problem", "status": 406, "code": "not-acceptable", "title": "refused", "retry": "never"})
+						return
+					}
+					w.Header().Set("Content-Type", mdMedia+"; charset=utf-8")
+					_, _ = io.WriteString(w, md)
+				}))
+				var out strings.Builder
+				argv := append([]string{"--scope", srv.URL + mount}, strings.Fields(tc.args)...)
+				if strings.Contains(tc.args, "show") {
+					argv = append(argv, "--output-format", "markdown")
+				} else {
+					argv = append([]string{"--output-format=markdown"}, argv...)
+				}
+				code, err := RunWorkspace(t.Context(), argv, strings.NewReader(""), &out)
+				srv.Close()
+				t.Log(argv, code, calls.Load())
+				if calls.Load() != 1 || code != tc.code || code == 0 && tc.front != "canceled" && out.String() != md || tc.front == "canceled" && !strings.Contains(out.String(), "canceled") || code == 5 && out.Len() != 0 {
+					t.Error(tc.args, err, code, calls.Load(), out.String())
+				}
+			}
+		})
+	}
+}
+
+func TestMarkdownBodyProperty(t *testing.T) {
+	for _, key := range []string{"", "-", ".", "..", "x@y", "a/b", "--", "~", "a.b", "%40", "0", ".x"} {
+		t.Run(key, func(t *testing.T) {
+			row := markdownResource(object{"type": "Note", "$bdp": object{"id": object{"id": "a"}, "bodyProperty": key}}, []byte("text"))
+			switch key {
+			case "", "-", ".", "..", "x@y", "a/b":
+				if row != nil {
+					t.Fatalf("accepted %q", key)
+				}
+			default:
+				if obj(row["body"])[key] != "text" {
+					t.Fatalf("lost literal property %q", key)
+				}
+			}
+		})
+	}
+}
+
+func TestMarkdownEnvelope(t *testing.T) {
+	for _, bad := range []string{
+		`{"body":null,"bodyOmitted":true}`, `{"body":{}}`, `{"fields":{"other":1}}`, `{"bodyProperty":"a/b"}`, `{"bodyProperty":"a","body":0}`, `{"bodyOmitted":false}`, `{"body":null,"retired":true}`,
+	} {
+		if markdownResource(object{"type": "Note", "$bdp": unpack([]byte(bad))}, []byte("text")) != nil {
+			t.Fatal(bad)
+		}
+	}
+	row := markdownResource(object{"type": "Note", "$bdp": object{"id": object{"id": "a"}, "fields": object{"type": false, "$bdp": "x"}, "bodyProperty": "text"}, "metadata": true}, []byte(" Δ\n---\n"))
+	if rowID(row) != "a" || string(encode(row["body"])) != `{"$bdp":"x","metadata":true,"text":" Δ\n---\n","type":false}` {
+		t.Fatal(row)
+	}
+	if terminalMarkdown([]byte("Δ\x1b[2J\r\u202e\n")) != "Δ�[2J��\n" {
+		t.Fatal("unsafe terminal")
 	}
 }

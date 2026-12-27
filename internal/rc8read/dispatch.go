@@ -38,7 +38,7 @@ func RunWorkspace(ctx context.Context, args []string, in io.Reader, out io.Write
 			} else {
 				format = strings.TrimPrefix(a, "--output-format=")
 			}
-			if format != "json" && format != "jsonl" && format != "sse" {
+			if format != "json" && format != "jsonl" && format != "sse" && format != "markdown" {
 				return 1, usage81
 			}
 		} else if a == "--output-mode" || strings.HasPrefix(a, "--output-mode=") {
@@ -89,6 +89,14 @@ func runRemote(ctx context.Context, base string, args []string, in io.Reader, ou
 	if format == "sse" && op != "changes" && op != "core-changes" || format != "" && file != (format == "jsonl" || format == "sse") {
 		return 1, usage81
 	}
+	markdown := format == "markdown"
+	if markdown {
+		switch op {
+		case "show", "core-show", "core-list", "types", "operations", "list", "page", "core-types", "core-operations":
+		default:
+			return 1, usage81
+		}
+	}
 	safe := len(args) > 0 && args[0] == "--get" && (op == "core-list" || op == "core-show")
 	if safe {
 		args = args[1:]
@@ -112,15 +120,33 @@ func runRemote(ctx context.Context, base string, args []string, in io.Reader, ou
 		if len(args) == 2 && args[0] == "--target" {
 			args = args[1:]
 		}
-		return selectedShow(ctx, base, args, out, mapping, digest, sel, op == "core-show" && sel != nil)
+		return selectedShow(ctx, base, args, out, mapping, digest, sel, op == "core-show" && sel != nil, markdown)
 	}
 	switch op {
 	case "scope", "types", "operations", "list", "page":
+		if markdown {
+			path, _, err := target(base, append([]string{op}, args...))
+			if err != nil {
+				return 1, err
+			}
+			return dispatchWorkspace(ctx, base, out, wireCommand{op: op, method: "GET", media: mdMedia, path: path})
+		}
 		return runWire(ctx, wire811, append([]string{"--scope", base, op}, args...), out)
+	}
+	if markdown {
+		format = ""
 	}
 	cmd, e := planWorkspace(base, op, format, args, safe, in)
 	if e != nil {
 		return 1, e
+	}
+	if markdown {
+		cmd.media = mdMedia
+		if cmd.method == "POST" {
+			request := unpack(cmd.payload)
+			delete(request, "outputFormat")
+			cmd.payload = encode(request)
+		}
 	}
 	cmd.mapping, cmd.digest = mapping, digest
 	return dispatchWorkspace(ctx, base, out, cmd)
@@ -144,13 +170,17 @@ func dispatchWorkspace(ctx context.Context, base string, out io.Writer, cmd wire
 	if call != "" {
 		offer = "call"
 	}
-	if caps.Intrinsics[offer] == nil {
+	if offer == "page" {
+		if obj(unpack(raw)["pages"]) == nil {
+			return 3, errors.New("pages unavailable")
+		}
+	} else if caps.Intrinsics[offer] == nil {
 		return 3, errors.New("intrinsic unavailable")
 	}
 	tr := &http.Transport{DisableKeepAlives: true}
 	defer tr.CloseIdleConnections()
 	c := &http.Client{Transport: tr, Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	if media == pageMedia && obj(unpack(raw)["pages"]) == nil {
+	if (media == pageMedia || strings.Contains(path, "bdp-page-size=")) && obj(unpack(raw)["pages"]) == nil {
 		return 3, errors.New("pages unavailable")
 	}
 	if call != "" || strings.HasPrefix(op, "core-") {
@@ -318,6 +348,16 @@ func exchangeWorkspace(ctx context.Context, c *http.Client, base string, out io.
 		if !conforms("Problem", fault) || str(fault["code"]) == "" || fault["status"] != json.Number(strconv.Itoa(res.StatusCode)) || mt != "application/problem+json" && mt != "application/json" || !bdpbead.UniqueJSON(body) {
 			return 5, unknown(invalidReply)
 		}
+	} else if media == mdMedia && mt == jsonMedia && call != "" {
+		r := settlement(unpack(body))
+		if !bdpbead.UniqueJSON(body) || !json.Valid(body) || params["bdp"] != "" || !conforms("Reply", r) || str(r["callId"]) == "" || str(r["cause"]) == "" || obj(r["outcome"])["kind"] != "canceled" {
+			return 5, unknown(invalidReply)
+		}
+	} else if media == mdMedia {
+		if mt != mdMedia || params["bdp"] != "" || params["charset"] != "" && !strings.EqualFold(params["charset"], "utf-8") || !validMarkdown(base, cmd, req, body, raw, versioned) {
+			return 5, unknown(invalidReply)
+		}
+		return printMarkdown(out, body)
 	} else if media == pageMedia && mt == jsonMedia && params["bdp"] == "page" {
 		page := unpack(body)
 		items, array := page["items"].([]any)

@@ -9,8 +9,11 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/steveyegge/beads/internal/bdpbead"
 )
@@ -99,10 +102,10 @@ func revisionWalk(ctx context.Context, c *http.Client, base string, first *url.U
 }
 
 func showMany(ctx context.Context, base string, args []string, out io.Writer, mapping, digest string) (int, error) {
-	return selectedShow(ctx, base, args, out, mapping, digest, nil, false)
+	return selectedShow(ctx, base, args, out, mapping, digest, nil, false, false)
 }
 
-func selectedShow(ctx context.Context, base string, args []string, out io.Writer, mapping, digest string, sel object, installed bool) (int, error) {
+func selectedShow(ctx context.Context, base string, args []string, out io.Writer, mapping, digest string, sel object, installed, markdown bool) (int, error) {
 	if len(args) == 0 {
 		return 1, usage81
 	}
@@ -167,13 +170,24 @@ func selectedShow(ctx context.Context, base string, args []string, out io.Writer
 		var code int
 		var err error
 		id, rev, pin := strings.Cut(args[i], "@")
-		if installed {
+		if installed || markdown {
 			ref := object{"id": id}
 			if pin {
 				ref["rev"] = rev
 			}
 			payload := encode(object{"arguments": object{"target": ref, "select": sel}})
 			cmd := wireCommand{op: "core-show", method: "POST", call: "show", media: jsonMedia, content: jsonMedia, path: callPath, payload: payload}
+			if markdown {
+				cmd.media = mdMedia
+				if !installed {
+					cmd.method = "GET"
+					cmd.call = ""
+					cmd.op = "show"
+					cmd.path = p
+					cmd.payload = nil
+					cmd.args = []string{args[i]}
+				}
+			}
 			var buf bytes.Buffer
 			code, err = exchangeWorkspace(ctx, c, base, &buf, cmd, raw, caps, "call")
 			body = buf.Bytes()
@@ -189,12 +203,25 @@ func selectedShow(ctx context.Context, base string, args []string, out io.Writer
 				return code, err
 			}
 			exit = 4
-		} else if !installed {
+		} else if !installed && !markdown {
 			if !selectedAt(base, id, rev, unpack(body), sel, versioned) {
 				return 5, invalidReply
 			}
 		}
 		results = append(results, body)
+	}
+	if markdown {
+		var docs bytes.Buffer
+		for i, item := range results {
+			if i > 0 {
+				docs.WriteByte('\n')
+			}
+			docs.Write(item)
+		}
+		if _, err := printMarkdown(out, docs.Bytes()); err != nil {
+			return 5, err
+		}
+		return exit, nil
 	}
 	if len(results) == 1 {
 		_, e = out.Write(results[0])
@@ -240,4 +267,144 @@ func selectedAt(base, id, pin string, row, sel object, versioned bool) bool {
 	_, current := row["current"]
 	_, tx := row["transaction"]
 	return !current && !tx
+}
+
+// This client accepts the JSON subset of YAML emitted by the workspace
+// renderer. Validate the envelope without reserializing the delivered bytes.
+func validMarkdown(base string, cmd wireCommand, req *http.Request, body, raw []byte, versioned bool) bool {
+	data, start := bytes.CutPrefix(body, []byte("---\n"))
+	front, prose, end := bytes.Cut(data, []byte("\n---\n"))
+	if !start || !end || !utf8.Valid(body) || !json.Valid(front) || !bdpbead.UniqueJSON(front) {
+		return false
+	}
+	op := strings.TrimPrefix(cmd.op, "core-")
+	if op == "show" {
+		row := markdownResource(unpack(front), prose)
+		var id, pin string
+		var sel object
+		if cmd.method == "POST" {
+			args := obj(unpack(cmd.payload)["arguments"])
+			target := obj(args["target"])
+			id, pin, sel = str(target["id"]), str(target["rev"]), obj(args["select"])
+		} else {
+			id, pin, _ = strings.Cut(cmd.args[0], "@")
+			if req.URL.Query().Has("select") {
+				// Direct selectors use strict percent decoding rather than form rules.
+				q, err := scalarQuery(req.URL.RawQuery, false)
+				if err != nil {
+					return false
+				}
+				sel = unpack([]byte(q.Get("select")))
+			}
+		}
+		return selectedAt(base, id, pin, row, sel, versioned)
+	}
+	var doc any
+	decoder := json.NewDecoder(bytes.NewReader(front))
+	decoder.UseNumber()
+	if decoder.Decode(&doc) != nil {
+		return false
+	}
+	page := obj(doc)
+	rows, ok := doc.([]any)
+	more := false
+	q := req.URL.Query()
+	wantPage := cmd.op == "list" || op == "page" || q.Has("bdp-page-size")
+	if (page != nil) != wantPage {
+		return false
+	}
+	if page != nil {
+		rows, ok = page["items"].([]any)
+		if next, has := page["next"]; has {
+			more = true
+			if !pagePath(base, str(next)) || len(rows) == 0 {
+				return false
+			}
+		}
+		k, e := keyFor(obj(unpack(raw)["pages"])["maxPageSize"], true)
+		if e != nil || k.num == nil || !k.num.IsInt() || k.num.Sign() <= 0 || k.num.Num().IsUint64() && uint64(len(rows)) > k.num.Num().Uint64() {
+			return false
+		}
+	}
+	if !ok || !validCallList(base, req, cmd.payload, raw, rows, more, q.Has("bdp-page-size")) {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, item := range rows {
+		id := rowID(obj(item))
+		if seen[id] || cmd.op == "list" && q.Get("includeSystem") != "true" && strings.HasPrefix(id, "sys/") {
+			return false
+		}
+		seen[id] = true
+	}
+	return true
+}
+
+func markdownResource(front object, prose []byte) object {
+	env := obj(front["$bdp"])
+	if env == nil || str(front["type"]) == "" {
+		return nil
+	}
+	if _, duplicate := env["type"]; duplicate {
+		return nil
+	}
+	env["type"] = front["type"]
+	delete(front, "type")
+	delete(front, "$bdp")
+	if escaped, ok := env["fields"]; ok {
+		if len(obj(escaped)) == 0 || !hasOnly(obj(escaped), "type $bdp") {
+			return nil
+		}
+		for key, v := range obj(escaped) {
+			front[key] = v
+		}
+		delete(env, "fields")
+	}
+	if name, ok := env["bodyProperty"]; ok {
+		key := str(name)
+		// Model NameSegment is already decoded. A literal %40 stays literal.
+		if _, dup := front[key]; dup || key == "" || key == "." || key == ".." || key == "-" || strings.ContainsAny(key, "/@") || env["retired"] == true {
+			return nil
+		}
+		front[key] = string(prose)
+		delete(env, "bodyProperty")
+	}
+	literal, has := env["body"]
+	if omitted, ok := env["bodyOmitted"]; ok {
+		if omitted != true || has || len(front) != 0 {
+			return nil
+		}
+		delete(env, "bodyOmitted")
+	} else if has {
+		if len(front) != 0 || obj(literal) != nil || env["retired"] == true && len(prose) > 0 {
+			return nil
+		}
+	} else {
+		env["body"] = front
+	}
+	return env
+}
+
+func terminalMarkdown(body []byte) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' {
+			return r
+		}
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
+			return '\uFFFD'
+		}
+		return r
+	}, string(body))
+}
+
+func printMarkdown(out io.Writer, body []byte) (int, error) {
+	if f, ok := out.(*os.File); ok {
+		if info, e := f.Stat(); e == nil && info.Mode()&os.ModeCharDevice != 0 {
+			body = []byte(terminalMarkdown(body))
+		}
+	}
+	if _, e := out.Write(body); e != nil {
+		return 5, e
+	}
+	return 0, nil
 }
