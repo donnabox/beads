@@ -175,3 +175,9 @@ addresses and all descriptors. Source text alone grants no authority.
 The client compares both inventories, current points and available pins
 before sending a Call. A computed member without a revision gets only
 the current point check. Keep test receipts separate from live inputs.
+
+If the operator map includes anonymous creation provenance on a Package
+or PackageDefinition, the entire point must match, including whether
+`createdAt` is present. Both creation and commit times must agree. A local
+template without provenance still requires the service to supply both
+`createdAt` and the anonymous creation evidence.
