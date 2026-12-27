@@ -1815,3 +1815,85 @@ func TestFollowEpochBoundary(t *testing.T) {
 		t.Fatalf("log replacement leaked %q, err %v", data, e)
 	}
 }
+
+func sampleCatalog() []object {
+	rows := descriptors()
+	model := member("sys/packages/model")
+	auth := str(obj(model["body"])["packageAuthority"])
+	const a = "urn:example:sample"
+	doc := fmt.Sprintf("---\npackage: sample\nversion: 1.0.0\nauthority: %s\nimports:\n  model:\n    authority: %s\n    version: %s\nbeadTypes:\n  Card:\n    refines: model.Bead\n    properties:\n      name: {type: string}\n      size: {type: model.integer, optional: true}\n---\n", a, auth, obj(model["body"])["version"])
+	add := func(id, kind string, body object) object {
+		body["packageAuthority"] = a
+		r := object{"id": object{"id": id}, "type": kind, "authority": auth, "storageClass": "intrinsic", "body": body}
+		obj(r["id"])["rev"] = extensionRevision(r)
+		rows = append(rows, r)
+		return r
+	}
+	def := add("sys/definitions/"+shaHex([]byte(doc)), "PackageDefinition", object{"document": doc})
+	parent := object{"authority": auth, "memberName": "Bead"}
+	const text = `{"type":"object","properties":{"name":{"type":"string"},"size":{"type":"integer"}},"required":["name"],"additionalProperties":false,"$defs":{}}`
+	leaf := add("sys/packages/sample/Card", "BeadType", object{"memberName": "Card", "definition": def["id"], "supertypes": []any{parent}, "refines": object{"kind": "type-ref", "id": parent}, "bodySchema": object{"kind": "json-type", "jsonSchema": object{"kind": "inline", "text": text}}})
+	add("sys/packages/sample", "Package", object{"name": "sample", "version": "1.0.0", "definition": def["id"], "imports": object{"model": model["id"]}, "members": object{"Card": object{"id": rowID(leaf)}}})
+	return rows
+}
+
+func TestCatalogActivation(t *testing.T) {
+	raw, _ := json.Marshal(sampleCatalog())
+	leaf, err := activate(raw, shaHex(raw))
+	if err != nil || !leaf.bound() || leaf.name != "Card" {
+		t.Fatal("approved catalog", err)
+	}
+	for _, body := range []string{`{"name":"x"}`, `{"name":"x","size":0}`, `{"name":"","size":9007199254740993}`, `{"name":"x","size":1.0}`} {
+		if !leaf.accepts(unpack([]byte(body))) {
+			t.Fatal(body)
+		}
+	}
+	for _, body := range []string{`{}`, `{"name":null}`, `{"name":"x","size":0.2}`, `{"name":"x","extra":false}`} {
+		if leaf.accepts(unpack([]byte(body))) {
+			t.Fatal(body)
+		}
+	}
+	for _, digest := range []string{"", shaHex(catalog)} {
+		if _, err := activate(raw, digest); err == nil {
+			t.Fatal("unexpected digest")
+		}
+	}
+	for _, change := range []string{"pin", "validator", "import", "binding", "document", "embedded", "duplicate", "missing", "authority"} {
+		rows := sampleCatalog()
+		n := len(rows)
+		pkg, typ, def := rows[n-1], rows[n-2], rows[n-3]
+		pb := obj(pkg["body"])
+		switch change {
+		case "pin":
+			obj(typ["id"])["rev"] = "wrong"
+		case "validator":
+			inline := obj(obj(obj(typ["body"])["bodySchema"])["jsonSchema"])
+			inline["text"] = strings.Replace(str(inline["text"]), "integer", "string", 1)
+		case "import":
+			obj(obj(pb["imports"])["model"])["rev"] = "old"
+		case "binding":
+			obj(obj(pb["members"])["Card"])["id"] = "other"
+		case "document":
+			obj(def["body"])["document"] = "changed"
+		case "embedded":
+			rows[0]["authority"] = "urn:other"
+		case "duplicate":
+			rows[0] = typ
+		case "missing":
+			rows = rows[1:]
+		case "authority":
+			pb["packageAuthority"] = "urn:other"
+		}
+		if change != "pin" {
+			for _, r := range []object{def, typ, pkg} {
+				obj(r["id"])["rev"] = extensionRevision(r)
+			}
+		}
+		data, _ := json.Marshal(rows)
+		for _, digest := range []string{shaHex(raw), shaHex(data)} {
+			if _, err := activate(data, digest); err == nil {
+				t.Fatal(change)
+			}
+		}
+	}
+}
