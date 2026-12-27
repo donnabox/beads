@@ -2937,3 +2937,93 @@ func TestWorkspaceReceipt(t *testing.T) {
 		}
 	}
 }
+
+func TestIntrinsicListRevisions(t *testing.T) {
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		for _, profile := range []string{"versioned", "unversioned"} {
+			for _, form := range []string{"list", "page", "resume"} {
+				t.Run(mount+profile+"/"+form, func(t *testing.T) {
+					versioned := profile == "versioned"
+					caps := caps81()
+					if !versioned {
+						caps["scope"] = object{"storageClasses": []string{"durable"}, "revisionModel": profile, "idModel": "reusable", "provenance": false}
+					}
+					for _, mode := range []string{"valid", "wrong", "empty", "null", "computed", "durable", "duplicate", "system"} {
+						first := object{"id": object{"id": "a"}, "type": "Note", "body": false}
+						ref := object{"id": "b"}
+						last := object{"id": ref, "type": "Note", "body": json.Number("9007199254740993")}
+						if versioned {
+							obj(first["id"])["rev"] = "r1"
+							ref["rev"] = "r2"
+						}
+						want := 5
+						switch mode {
+						case "valid":
+							want = 0
+						case "wrong":
+							if versioned {
+								delete(ref, "rev")
+							} else {
+								ref["rev"] = "r2"
+							}
+						case "empty":
+							ref["rev"] = ""
+						case "null":
+							ref["rev"] = nil
+						case "computed", "durable":
+							delete(ref, "rev")
+							last["type"] = "Operation"
+							if mode == "computed" {
+								last["storageClass"] = "intrinsic"
+								want = 0
+							} else if !versioned {
+								want = 0
+							}
+						case "duplicate":
+							ref["id"] = "a"
+						case "system":
+							ref["id"] = "sys/a"
+							if form == "resume" {
+								want = 0
+							}
+						}
+						rows := []object{first, last}
+						var calls atomic.Int32
+						srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+							calls.Add(1)
+							w.Header().Set("BDP-Version", wire811)
+							switch r.URL.Path {
+							case mount:
+								send(w, 200, jsonMedia, object{"version": wire811})
+							case mount + "-/capabilities":
+								send(w, 200, jsonMedia, caps)
+							case mount + "-/list", mount + "-/pages/x":
+								if form == "list" {
+									send(w, 200, jsonMedia, rows)
+								} else {
+									send(w, 200, pageMedia, object{"items": rows})
+								}
+							default:
+								t.Error(r.URL)
+							}
+						}))
+						args := []string{"--scope", srv.URL + mount, "list"}
+						if form == "page" {
+							args = append(args, "--page-size", "2")
+						}
+						if form == "resume" {
+							args[2] = "page"
+							args = append(args, srv.URL+mount+"-/pages/x")
+						}
+						var out strings.Builder
+						code, err := runWire(t.Context(), wire811, args, &out)
+						srv.Close()
+						if calls.Load() != 3 || code != want || want == 5 && (err == nil || out.Len() != 0) || want == 0 && (err != nil || !strings.Contains(out.String(), "9007199254740993")) {
+							t.Errorf("%s: code=%d want=%d calls=%d err=%v stdout=%q", mode, code, want, calls.Load(), err, out.String())
+						}
+					}
+				})
+			}
+		}
+	}
+}
