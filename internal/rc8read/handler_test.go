@@ -820,3 +820,156 @@ func TestPrevalidateList(t *testing.T) {
 		}
 	}
 }
+
+func TestInstalledClosure(t *testing.T) {
+	const base = "http://127.0.0.1:8123/v-bdp/"
+	fresh := func() object {
+		rows := []any{}
+		for _, r := range descriptors() {
+			rows = append(rows, r)
+		}
+		return object{"installation": rows}
+	}
+	doc := fresh()
+	binding, e := installation(base, doc)
+	if e != nil || len(binding.points) != 26 || len(binding.operations) != 12 {
+		t.Fatalf("closure: %v", e)
+	}
+	for _, id := range []string{"sys/packages/model", "sys/packages/core"} {
+		p := obj(binding.points[id]["body"])
+		if len(obj(p["members"])) != map[string]int{"model": 9, "core": 13}[str(p["name"])] {
+			t.Fatal(id)
+		}
+	}
+	for _, change := range []string{"duplicate", "missing", "member", "authority", "definition", "import", "argument", "document"} {
+		t.Run(change, func(t *testing.T) {
+			x := fresh()
+			rows := x["installation"].([]any)
+			index := map[string]object{}
+			for _, r := range rows {
+				index[rowID(obj(r))] = obj(obj(r)["body"])
+			}
+			p := index["sys/packages/core"]
+			switch change {
+			case "duplicate":
+				x["installation"] = append(rows, rows[0])
+			case "missing":
+				x["installation"] = rows[1:]
+			case "member":
+				delete(obj(p["members"]), "Alias")
+			case "authority":
+				p["packageAuthority"] = "urn:test:other"
+			case "definition":
+				obj(index["sys/packages/core/list"]["definition"])["rev"] = "wrong"
+			case "import":
+				obj(obj(p["imports"])["model"])["rev"] = "wrong"
+			case "argument":
+				obj(index["sys/packages/core/import"]["signature"])["parameters"] = []any{}
+			case "document":
+				index[rowIDRef(p["definition"])]["document"] = "---\npackage: other\n---\n"
+			}
+			if _, err := installation(base, x); err == nil {
+				t.Fatal("accepted inconsistent installation")
+			}
+		})
+	}
+}
+
+func TestComputedInstallationPins(t *testing.T) {
+	const base = "http://127.0.0.1:8123/v-bdp/"
+	for _, change := range []string{"computed", "null", "empty", "durable", "implicit-durable", "package", "definition", "retained", "import", "swapped"} {
+		t.Run(change, func(t *testing.T) {
+			rows := []any{}
+			byID := map[string]object{}
+			for _, r := range descriptors() {
+				if r["type"] == "Operation" || r["type"] == "BeadType" {
+					delete(obj(r["id"]), "rev")
+				} else {
+					r["storageClass"] = "durable"
+				}
+				byID[rowID(r)] = r
+				rows = append(rows, r)
+			}
+			m := byID["sys/packages/core/list"]
+			p := byID["sys/packages/core"]
+			b := obj(p["body"])
+			switch change {
+			case "null":
+				obj(m["id"])["rev"] = nil
+			case "empty":
+				obj(m["id"])["rev"] = ""
+			case "durable":
+				m["storageClass"] = "durable"
+			case "implicit-durable":
+				delete(m, "storageClass")
+			case "package":
+				delete(obj(p["id"]), "rev")
+			case "definition":
+				delete(obj(byID[rowIDRef(b["definition"])]["id"]), "rev")
+			case "retained":
+				m["createdAt"] = "2026-12-25T00:00:00Z"
+			case "import":
+				obj(obj(b["imports"])["model"])["rev"] = "stale"
+			case "swapped":
+				members := obj(b["members"])
+				members["list"], members["show"] = members["show"], members["list"]
+			}
+			_, e := installation(base, object{"installation": rows})
+			if (e == nil) != (change == "computed") {
+				t.Fatal(change, e)
+			}
+		})
+	}
+}
+
+func TestInstalledLimitsAndPlacement(t *testing.T) {
+	seen := map[string]bool{}
+	for _, r := range descriptors() {
+		if r["type"] != "Operation" {
+			continue
+		}
+		b := obj(r["body"])
+		n := str(b["memberName"])
+		if seen[n] || string(encode(obj(r["metadata"])["bdp.cli.paths"])) != fmt.Sprintf(`[{"outside":false,"words":["core",%q]}]`, n) {
+			t.Fatal(n, r["metadata"])
+		}
+		seen[n] = true
+		if n == "show" || n == "export" || n == "list" {
+			if b["safe"] != true || b["idempotent"] != true {
+				t.Fatal(n)
+			}
+		}
+		limits := map[string]string{
+			"list":   `{"conditions":["compare"],"maxLimit":1000,"selector":true,"sort":true}`,
+			"update": `{"ifAbsent":false,"ifRevision":true,"precondition":false}`,
+			"delete": `{"ifAffected":false,"ifRevision":true,"precondition":false}`,
+		}
+		if want, ok := limits[n]; ok {
+			if b["limitsFor"] != "0.2.3" || string(encode(b["limits"])) != want {
+				t.Fatal(n, b["limits"])
+			}
+		} else if b["limitsFor"] != nil || b["limits"] != nil {
+			t.Fatal(n)
+		}
+		params := obj(b["signature"])["parameters"].([]any)
+		if n == "list" && len(params) != 5 {
+			t.Fatal(n)
+		}
+		for _, raw := range params {
+			p := obj(raw)
+			if _, ok := p["required"].(bool); !ok || n == "list" && p["required"] != false {
+				t.Fatal(n, p["name"])
+			}
+			v, has := p["default"]
+			if has != (p["name"] == "includeSystem") || has && v != false {
+				t.Fatal(n, p["name"])
+			}
+			if n == "delete" && p["name"] == "dryRun" && obj(obj(p["metadata"])["extern.cli"])["default"] != true {
+				t.Fatal("delete CLI default")
+			}
+		}
+	}
+	if len(seen) != 12 {
+		t.Fatal(seen)
+	}
+}
