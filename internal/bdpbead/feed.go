@@ -34,7 +34,9 @@ func validateFeed(epoch string, pos int64, slots []feedSlot, history []Entry, re
 	out := make([]json.RawMessage, 0, len(slots))
 	calls := map[string]string{}
 	transactions := map[string]bool{}
-	var transaction, caller string
+	// This isolated profile serializes complete invocations. Independent
+	// resource batches are allowed only outside the active invocation.
+	var transaction, active string
 	n := 0
 	for i, s := range slots {
 		if s.seq != int64(i)+1 || (s.revision == "") == (s.frame == nil) {
@@ -61,17 +63,17 @@ func validateFeed(epoch string, pos int64, slots []feedSlot, history []Entry, re
 			if e.Kind != "created" && e.Kind != "updated" && e.Kind != "deleted" || e.Subject == nil || e.Subject.ID != row.ID || e.Subject.Rev != row.Rev || e.Transaction == "" || e.Last == nil {
 				return nil, errFeed
 			}
-			if e.CallID != "" && (e.Cause == "" || calls[e.CallID] != e.Cause) {
+			if e.CallID != active || active != "" && calls[active] != e.Cause {
 				return nil, errFeed
 			}
 			if transaction == "" {
 				if transactions[e.Transaction] {
 					return nil, errFeed
 				}
-				transaction, caller = e.Transaction, e.CallID
+				transaction = e.Transaction
 				transactions[transaction] = true
 			}
-			if transaction != e.Transaction || caller != e.CallID {
+			if transaction != e.Transaction {
 				return nil, errFeed
 			}
 			if *e.Last {
@@ -88,12 +90,13 @@ func validateFeed(epoch string, pos int64, slots []feedSlot, history []Entry, re
 			}
 			switch e.Kind {
 			case "call-enter":
-				if _, seen := calls[e.CallID]; seen || e.Operation == nil || e.Operation.ID == "" || e.Outcome != nil {
+				if _, seen := calls[e.CallID]; seen || active != "" || e.Operation == nil || e.Operation.ID == "" || e.Outcome != nil {
 					return nil, errFeed
 				}
-				calls[e.CallID] = e.Cause
+				active = e.CallID
+				calls[active] = e.Cause
 			case "call-leave":
-				if calls[e.CallID] != e.Cause || e.Operation != nil || e.Outcome == nil {
+				if active != e.CallID || calls[active] != e.Cause || e.Operation != nil || e.Outcome == nil {
 					return nil, errFeed
 				}
 				switch e.Outcome.Kind {
@@ -101,7 +104,7 @@ func validateFeed(epoch string, pos int64, slots []feedSlot, history []Entry, re
 				default:
 					return nil, errFeed
 				}
-				calls[e.CallID] = ""
+				active = ""
 			default:
 				return nil, errFeed
 			}
@@ -111,12 +114,8 @@ func validateFeed(epoch string, pos int64, slots []feedSlot, history []Entry, re
 	if n != len(history) || transaction != "" {
 		return nil, errFeed
 	}
-	if reopening {
-		for _, active := range calls {
-			if active != "" {
-				return nil, errFeed
-			}
-		}
+	if reopening && active != "" {
+		return nil, errFeed
 	}
 	return out, nil
 }

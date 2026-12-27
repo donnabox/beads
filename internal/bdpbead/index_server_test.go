@@ -501,6 +501,20 @@ func TestTracedJournal(t *testing.T) {
 	}
 	check(1, 1)
 	require(frame("a", true))
+	// This single-dispatch profile cannot interleave work from another
+	// call or lose the correlation on a resource-only commit.
+	if !errors.Is(frame("nested", true), errFeed) {
+		t.Error("concurrent call accepted")
+	}
+	for _, caller := range []string{"", "nested"} {
+		e := j.Apply(ctx, true, func(c Cut) ([]Entry, error) {
+			return []Entry{entry(c.Epoch, "bad", "r9", int(c.Ordinal+1), true, "other", caller)}, nil
+		})
+		if !errors.Is(e, errFeed) {
+			t.Errorf("accepted uncorrelated write %q", caller)
+		}
+	}
+	check(2, 1)
 	commit := func(pin string) error {
 		return j.Apply(ctx, true, func(c Cut) ([]Entry, error) {
 			return []Entry{entry(c.Epoch, "x", "r2", 3, false, "batch", "a"), entry(c.Epoch, "y", pin, 4, true, "batch", "a")}, nil
