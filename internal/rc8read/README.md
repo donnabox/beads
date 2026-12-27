@@ -267,5 +267,9 @@ image at commit time.
 
 Direct graph edits support merge, replacement and add, replace or remove
 on direct writable body properties in an ordered JSON Patch. Other
-patch operations and nested paths are unavailable. Graph restore is a
-separate capability.
+patch operations and nested paths are unavailable. For current graph restore, supply
+the stored read-only value assigned by this profile. The importer
+ignores the supplied computed inverse and derives it again after all
+conflict decisions, including when the owner precedes its target.
+Ordinary pinned references must resolve at the destination. Restore
+cannot revive a retired target in this profile.

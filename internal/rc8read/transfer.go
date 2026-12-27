@@ -128,6 +128,19 @@ func (b *batch) restore(q url.Values, data []byte) (any, error) {
 	if count != 0 && count != 6 {
 		return nil, badInput
 	}
+	leaf := b.binding
+	if g := leaf.graph; g != nil {
+		// The incoming inverse is computed. Check the stored, service-issued
+		// value independently of the ordinary write validator.
+		leaf.accepts = func(body object) bool {
+			fields := maps.Clone(body)
+			delete(fields, g.readonly)
+			if _, e := g.targets(body); e != nil {
+				return false
+			}
+			return g.writable(fields)
+		}
+	}
 	conflicts := []object{}
 	created, updated, same := 0, 0, 0
 	for i, line := range lines[1 : len(lines)-1] {
@@ -137,7 +150,7 @@ func (b *batch) restore(q url.Values, data []byte) (any, error) {
 			same++
 			continue
 		}
-		if !b.binding.bound() || row["authority"] != b.binding.authority || row["type"] != b.binding.name || !hasOnly(row, "id type authority body metadata provenance createdAt storageClass current transaction retired") || !hasOnly(obj(row["id"]), "id rev") {
+		if !leaf.bound() || row["authority"] != b.binding.authority || row["type"] != b.binding.name || !hasOnly(row, "id type authority body metadata provenance createdAt storageClass current transaction retired") || !hasOnly(obj(row["id"]), "id rev") {
 			return nil, badInput
 		}
 		if x, ok := row["storageClass"]; ok && x != "durable" {
@@ -146,7 +159,16 @@ func (b *batch) restore(q url.Values, data []byte) (any, error) {
 		if !conforms("Resource", row) || row["retired"] == true {
 			return nil, badInput
 		}
-		r, e := b.binding.resource(row)
+		if g := leaf.graph; g != nil {
+			body := obj(row["body"])
+			if body[g.readonly] != "seed-"+id {
+				return nil, badInput
+			}
+			// This row is local to the parser. Do not copy computed input
+			// into comparison, source evidence, or durable state.
+			delete(body, g.inverse)
+		}
+		r, e := leaf.resource(row)
 		if errors.Is(e, invalidState) {
 			// Transfer input validation precedes dispatch of the batch.
 			return nil, badInput
@@ -193,6 +215,13 @@ func (b *batch) restore(q url.Values, data []byte) (any, error) {
 		created = 0
 		updated = 0
 		b.changes = nil
+	}
+	// Only after all conflict decisions can we check forward references,
+	// including links to retained heads. Preview uses the identical cut.
+	if leaf.graph != nil && len(b.changes) > 0 {
+		if _, e := b.graphImages(); e != nil {
+			return nil, e
+		}
 	}
 	if q.Get("dryRun") == "true" {
 		b.changes = nil
