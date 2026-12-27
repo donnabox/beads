@@ -2522,3 +2522,323 @@ func TestPlanMissingOperand(t *testing.T) {
 		})
 	}
 }
+func TestWorkspaceRefusal(t *testing.T) {
+	for _, status := range []int{401, 403, 404, 501, 502} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			var count atomic.Int32
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				count.Add(1)
+				w.Header().Set("BDP-Version", wire811)
+				problem(w, status, "test")
+			}))
+			defer s.Close()
+			var out strings.Builder
+			code, err := RunWorkspace(t.Context(), []string{"--scope", s.URL + "/", "list"}, strings.NewReader(""), &out)
+			want := 4
+			if status == 501 {
+				want = 3
+			}
+			if status == 502 {
+				want = 5
+			}
+			if err != nil || code != want || count.Load() != 1 || !strings.Contains(out.String(), strconv.Itoa(status)) {
+				t.Fatal(code, err, out.String(), count.Load())
+			}
+		})
+	}
+	for _, args := range [][]string{{"init", "3306", "/"}, {"serve", "3306", "/", "--other"}, {"--scope", "http://127.0.0.1:1/", "core", "create", "--type", "Note", "--body", "{}"}, {"--scope", "http://127.0.0.1:1/", "core", "delete", "a", "--dry-run=false"}, {"--scope", "http://127.0.0.1:1/", "core", "update", "a", "--if-revision", "1", "--if-revision", "1", "--confirm"}} {
+		if code, _ := RunWorkspace(t.Context(), args, strings.NewReader(""), io.Discard); code != 1 {
+			t.Fatal(args, code)
+		}
+	}
+}
+
+func TestWorkspaceSettlement(t *testing.T) {
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		for _, tc := range []struct {
+			result       string
+			cut, unknown bool
+			code         int
+		}{
+			{`{"kind":"success","value":false}`, false, true, 5},
+			{`{"kind":"success","value":[{"id":{"id":"x"},"type":"Note","body":null}]}`, false, true, 5},
+			{`{"kind":"success","value":[{"id":{"id":"x"},"type":"Note"}]}`, false, true, 5},
+			{`{"kind":"success","value":[{"id":{"id":"x"},"type":"Note","body":0}]}`, false, false, 0},
+			{`{"kind":"success","value":[]}`, true, true, 5},
+			{`{"kind":"canceled"}`, false, false, 0},
+			{`{"kind":"fault","problem":{"code":"revision-mismatch","status":412,"title":"conflict","type":"urn:test:problem","retry":"after-state-change"}}`, false, false, 4},
+		} {
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("BDP-Version", wire811)
+				switch r.URL.Path {
+				case mount:
+					send(w, 200, "application/json", object{"version": wire811})
+				case mount + "-/capabilities":
+					send(w, 200, "application/json", caps81())
+				case mount + "-/operations":
+					send(w, 200, "application/json", []object{member("sys/packages/core/list")})
+				case mount + "sys/packages/core/list/-/call":
+					calls.Add(1)
+					if tc.cut {
+						w.Header().Set("Content-Length", "4096")
+					}
+					status := http.StatusOK
+					if tc.code == 4 {
+						status = http.StatusPreconditionFailed
+					}
+					send(w, status, "application/json", object{"cause": "c", "callId": "i", "outcome": unpack([]byte(tc.result))})
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			var out strings.Builder
+			code, e := RunWorkspace(t.Context(), []string{"--scope", srv.URL + mount, "core", "list"}, strings.NewReader(""), &out)
+			srv.Close()
+			if code != tc.code || calls.Load() != 1 || tc.unknown != (out.Len() == 0) || tc.unknown != strings.Contains(fmt.Sprint(e), "unknown outcome") {
+				t.Fatal(mount, tc, code, e, out.String(), calls.Load())
+			}
+		}
+	}
+}
+
+func TestDirectDispatch(t *testing.T) {
+	const targetID = "sys/packages/core/list"
+	const request = `{"arguments":{"limit":1}}`
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		for _, tc := range []struct {
+			command, method, correlation string
+			exit                         int
+		}{
+			{"list --get --limit 1", "GET", "ok", 0},
+			{"list --get --limit 1", "GET", "missing", 5},
+			{"list --get --limit 1", "GET", "multiple", 5},
+			{"invoke " + targetID + " --confirm", "POST", "ok", 0},
+			{"invoke " + targetID + "@r --confirm", "", "", 1},
+			{"invoke sys/packages/core/invoke --confirm", "", "", 3},
+			{"invoke sys/packages/core/changes --confirm", "", "", 3},
+			{"list --get --select {}", "", "", 1},
+		} {
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("BDP-Version") != wire811 {
+					t.Error("version")
+				}
+				w.Header().Set("BDP-Version", wire811)
+				switch r.URL.Path {
+				case mount:
+					send(w, 200, jsonMedia, object{"version": wire811})
+				case mount + "-/capabilities":
+					send(w, 200, jsonMedia, caps81())
+				case mount + "-/operations":
+					send(w, 200, jsonMedia, []object{member(targetID)})
+				case mount + targetID + "/-/call":
+					calls.Add(1)
+					raw, err := io.ReadAll(r.Body)
+					if err != nil || r.Method != tc.method {
+						t.Error("unexpected dispatch", r.Method, err)
+					}
+					outcome := object{"kind": "success", "value": []object{}}
+					if r.Method == "GET" {
+						if len(raw) > 0 || r.URL.RawQuery != "limit=1" {
+							t.Error("GET encoding", r.URL, string(raw))
+						}
+						w.Header().Set("BDP-Cause", `"c"`)
+						if tc.correlation != "missing" {
+							w.Header().Set("BDP-Call-Id", `"i"`)
+						}
+						if tc.correlation == "multiple" {
+							w.Header().Add("BDP-Call-Id", `"j"`)
+						}
+						send(w, 200, jsonMedia, outcome)
+					} else {
+						if string(raw) != request || r.URL.RawQuery != "" {
+							t.Error("wrapped request", r.URL, string(raw))
+						}
+						send(w, 200, jsonMedia, object{"cause": "c", "callId": "i", "outcome": outcome})
+					}
+				default:
+					t.Error("unexpected route", r.URL)
+					http.NotFound(w, r)
+				}
+			}))
+			var output strings.Builder
+			args := append([]string{"--scope", srv.URL + mount, "core"}, strings.Fields(tc.command)...)
+			code, e := RunWorkspace(t.Context(), args, strings.NewReader(request), &output)
+			srv.Close()
+			var want int32
+			if tc.method != "" {
+				want = 1
+			}
+			if code != tc.exit || calls.Load() != want || (code == 0) != (output.Len() > 0) {
+				t.Fatal(mount, tc, code, e, calls.Load(), output.String())
+			}
+		}
+	}
+}
+
+func TestGetSettlementAndScope(t *testing.T) {
+	const fault = `{"kind":"fault","problem":{"type":"tag:bdp.dev,2026:problem/precondition-failed","code":"precondition-failed","title":"Stale","retry":"after-state-change","status":412}}`
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		for _, mode := range []string{"scope", "fault", "missing", "duplicate", "invalid", "nonascii", "cut", "status", "wrapped", "bare"} {
+			t.Run(mount+mode, func(t *testing.T) {
+				var requests, calls atomic.Int32
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					requests.Add(1)
+					if r.Method != "GET" {
+						t.Error(r.Method)
+					}
+					w.Header().Set("BDP-Version", wire811)
+					switch r.URL.Path {
+					case mount:
+						send(w, 200, jsonMedia, object{"version": wire811, "about": "é"})
+					case mount + "-/capabilities":
+						send(w, 200, jsonMedia, caps81())
+					case mount + "-/operations":
+						send(w, 200, jsonMedia, []object{member("sys/packages/core/list")})
+					case mount + "sys/packages/core/list/-/call":
+						calls.Add(1)
+						if mode == "bare" {
+							send(w, 412, "application/problem+json", unpack([]byte(fault))["problem"])
+							return
+						}
+						w.Header().Set("BDP-Call-Id", `"call1"`)
+						w.Header().Set("BDP-Cause", `"cause1"`)
+						body := fault
+						switch mode {
+						case "missing":
+							w.Header().Del("BDP-Cause")
+						case "duplicate":
+							w.Header().Add("BDP-Call-Id", `"call1"`)
+						case "invalid":
+							w.Header().Set("BDP-Cause", "42")
+						case "nonascii":
+							w.Header().Set("BDP-Cause", `"é"`)
+						case "cut":
+							w.Header().Set("Content-Length", "4096")
+						case "status":
+							body = strings.Replace(body, "412", "409", 1)
+						case "wrapped":
+							body = `{"callId":"i","cause":"c","outcome":` + body + `}`
+						}
+						w.Header().Set("Content-Type", jsonMedia)
+						w.WriteHeader(412)
+						_, _ = io.WriteString(w, body)
+					default:
+						t.Error(r.URL)
+					}
+				}))
+				defer srv.Close()
+				args := []string{"--scope", srv.URL + mount}
+				if mode == "scope" {
+					args = append(args, "scope")
+				} else {
+					args = append(args, "core", "list", "--get")
+				}
+				var out strings.Builder
+				code, err := RunWorkspace(t.Context(), args, strings.NewReader(""), &out)
+				if mode == "scope" {
+					v := unpack([]byte(out.String()))
+					if code != 0 || err != nil || requests.Load() != 2 || obj(v["service"])["about"] != "é" || obj(v["capabilities"])["scope"] == nil {
+						t.Fatal(code, err, out.String())
+					}
+					return
+				}
+				if calls.Load() != 1 || requests.Load() != 4 {
+					t.Fatal(calls.Load(), requests.Load())
+				}
+				if mode == "fault" || mode == "bare" {
+					if code != 4 || err != nil || out.Len() == 0 || mode == "fault" && out.String() != fault {
+						t.Fatal(code, err, out.String())
+					}
+				} else if code != 5 || out.Len() != 0 || !strings.Contains(fmt.Sprint(err), "unknown outcome") {
+					t.Fatal(code, err, out.String())
+				}
+			})
+		}
+	}
+}
+
+func TestWorkspaceExchange(t *testing.T) {
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		for _, mode := range []string{"page", "late", "empty", "limit", "canceled", "cut-import", "bad-format", "bad-target", "redirect", "wrong-id", "committed"} {
+			t.Run(mount+mode, func(t *testing.T) {
+				var calls, all atomic.Int32
+				s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					all.Add(1)
+					w.Header().Set("BDP-Version", wire811)
+					switch r.URL.Path {
+					case mount:
+						send(w, 200, jsonMedia, object{"version": wire811})
+					case mount + "-/capabilities":
+						send(w, 200, jsonMedia, caps81())
+					case mount + "-/operations":
+						send(w, 200, jsonMedia, []object{member("sys/packages/core/list"), member("sys/packages/core/update")})
+					case mount + "-/import":
+						calls.Add(1)
+						w.Header().Set("Content-Length", "999")
+						send(w, 200, jsonMedia, object{})
+					case mount + "sys/packages/core/update/-/call":
+						calls.Add(1)
+						id := "a"
+						if mode == "wrong-id" {
+							id = "b"
+						}
+						send(w, 200, jsonMedia, object{"callId": "i", "cause": "c", "outcome": object{"kind": "success", "value": object{"id": object{"id": id, "rev": "r"}, "type": "Note", "body": false}}})
+					case mount + "sys/packages/core/list/-/call":
+						calls.Add(1)
+						if mode == "redirect" {
+							http.Redirect(w, r, "/wrong", 307)
+							return
+						}
+						if mode == "canceled" {
+							send(w, 200, jsonMedia, object{"callId": "i", "cause": "c", "outcome": object{"kind": "canceled"}})
+							return
+						}
+						row := object{"id": object{"id": "a", "rev": "r"}, "type": "Note", "body": 0}
+						page := object{"items": []object{row}}
+						switch mode {
+						case "empty":
+							page["items"] = []object{}
+							page["next"] = "http://" + r.Host + mount + "-/pages/next"
+						case "limit":
+							page["next"] = "http://" + r.Host + mount + "-/pages/next"
+						case "late":
+							page["items"] = []object{row, {"id": object{"id": "b"}, "type": "Note", "body": nil}}
+						}
+						send(w, 200, pageMedia, page)
+					default:
+						t.Error(r.URL)
+					}
+				}))
+				defer s.Close()
+				op := "core list --page-size 2 --limit 1"
+				want := 5
+				switch mode {
+				case "page", "canceled":
+					want = 0
+				case "late":
+					op = "core list --page-size 2"
+				case "bad-format":
+					op = "core delete a --dry-run=false --confirm --output-format markdown"
+					want = 1
+				case "bad-target":
+					op = "core show --get --target"
+					want = 1
+				case "cut-import":
+					op = "import --commit"
+				case "committed", "wrong-id":
+					op = "core update a --confirm"
+					if mode == "committed" {
+						want = 0
+					}
+				}
+				var out strings.Builder
+				code, e := RunWorkspace(t.Context(), append([]string{"--scope", s.URL + mount}, strings.Fields(op)...), strings.NewReader("x"), &out)
+				if code != want || want == 1 && all.Load() != 0 || want != 1 && calls.Load() != 1 || (want == 0) != (out.Len() > 0) || want == 5 && !strings.Contains(fmt.Sprint(e), "unknown outcome") {
+					t.Fatal(code, e, out.String(), calls.Load(), all.Load())
+				}
+			})
+		}
+	}
+}
