@@ -11,7 +11,7 @@ import (
 	"github.com/steveyegge/beads/internal/bdpbead"
 )
 
-// A verified, installed leaf type without managed relationships. Only the
+// A verified installed type in a dedicated single-family scope. Only the
 // service supplies this binding. The caller can never choose the validator.
 type leafType struct {
 	graph           *graphRoles
@@ -84,10 +84,15 @@ func (b *batch) stageRevision(id string, old, next object, kind, rev string) obj
 		if creation, ok := obj(b.source["provenance"])["creation"]; ok {
 			prov["creation"] = creation
 		}
-	case old == nil:
-		next["createdAt"] = b.at
+	case old == nil || old["retired"] == true:
+		if old == nil {
+			next["createdAt"] = b.at
+		} else {
+			prov["inception"] = "revive"
+		}
 		creation := maps.Clone(prov)
 		delete(creation, "inception")
+		delete(creation, "previousRevision")
 		prov["creation"] = creation
 	default:
 		prev := obj(old["provenance"])
@@ -221,6 +226,28 @@ func (t leafType) resource(a object) (object, error) {
 }
 
 func (b *batch) mutate(op string, a object) (any, error) {
+	if b.binding.graph == nil {
+		return b.planMutation(op, a)
+	}
+	// Keep transfer on its own admission path. Only this planner can assign
+	// the read-only property for a direct write.
+	b.binding.accepts = b.binding.graph.writable
+	v, err := b.planMutation(op, a)
+	if err != nil {
+		return nil, err
+	}
+	s, err := b.graphImages()
+	if err != nil {
+		return nil, err
+	}
+	if op == "delete" {
+		return v, nil
+	}
+	return s.image(obj(v)), nil
+}
+
+func (b *batch) planMutation(op string, a object) (any, error) {
+	g := b.binding.graph
 	if op != "create" && op != "update" && op != "delete" {
 		return nil, unsupported
 	}
@@ -253,6 +280,11 @@ func (b *batch) mutate(op string, a object) (any, error) {
 		if e != nil {
 			return nil, e
 		}
+		if g != nil {
+			body := maps.Clone(obj(r["body"]))
+			body[g.readonly] = "seed-" + id
+			r["body"] = body
+		}
 		return b.stage(id, nil, r, "created"), nil
 	}
 	target := obj(a["target"])
@@ -260,20 +292,25 @@ func (b *batch) mutate(op string, a object) (any, error) {
 	if !hasOnly(target, "id") || !writableID(id) || !bools(a, "dryRun", "cascade") {
 		return nil, badInput
 	}
-	if op == "update" && (!hasOnly(a, "target body metadata ifRevision ifAbsent upsert") || a["upsert"] == true || a["ifAbsent"] == true) {
+	allowedUpdate := "target body metadata ifRevision ifAbsent upsert"
+	if g != nil {
+		allowedUpdate += " type authority"
+	}
+	if op == "update" && (!hasOnly(a, allowedUpdate) || a["upsert"] == true && g == nil || a["ifAbsent"] == true) {
 		return nil, unsupported
 	}
 	if op == "delete" && !hasOnly(a, "target dryRun cascade ifRevision") {
 		return nil, unsupported
 	}
 	old := b.last(id)
-	if old == nil {
+	fresh := g != nil && op == "update" && a["upsert"] == true && (old == nil || old["retired"] == true)
+	if old == nil && !fresh {
 		return nil, refusal{404, "resource-not-found", ""}
 	}
-	if !b.binding.bound() || old["type"] != b.binding.name || old["authority"] != b.binding.authority {
+	if !b.binding.bound() || old != nil && (old["type"] != b.binding.name || old["authority"] != b.binding.authority) {
 		return nil, unsupported
 	}
-	if old["retired"] == true {
+	if old["retired"] == true && !fresh {
 		return nil, refusal{410, "resource-erased", ""}
 	}
 	if v, ok := a["ifRevision"]; ok {
@@ -285,6 +322,15 @@ func (b *batch) mutate(op string, a object) (any, error) {
 		}
 	}
 	if op == "delete" {
+		if g != nil {
+			s, e := b.binding.snapshot(b.cut, nil)
+			if e != nil {
+				return nil, e
+			}
+			if len(s.incoming[id]) > 0 {
+				return nil, refusal{409, "referential-integrity", ""}
+			}
+		}
 		dry := a["dryRun"] == true
 		ref := object{"id": id}
 		if !dry {
@@ -294,12 +340,37 @@ func (b *batch) mutate(op string, a object) (any, error) {
 		return object{"dryRun": dry, "cascadeRequired": false, "affected": []object{ref}}, nil
 	}
 	next := maps.Clone(old)
+	if g != nil {
+		if fresh {
+			if !b.binding.resolves(a) {
+				return nil, invalidState
+			}
+			next = object{"type": b.binding.name, "authority": b.binding.authority}
+		} else if _, ok := a["type"]; ok {
+			if !b.binding.resolves(a) {
+				return nil, unsupported
+			}
+		} else if _, ok := a["authority"]; ok {
+			return nil, badInput
+		}
+	}
 	for _, field := range []string{"body", "metadata"} {
 		raw, ok := a[field]
 		if !ok {
 			continue
 		}
 		edit := obj(raw)
+		if field == "body" && g != nil && edit["kind"] == "jsonpatch" {
+			if fresh {
+				return nil, invalidState
+			}
+			value, e := g.patch(obj(old["body"]), edit)
+			if e != nil {
+				return nil, e
+			}
+			next[field] = value
+			continue
+		}
 		v := obj(edit["value"])
 		if !hasOnly(edit, "kind value") || v == nil {
 			return nil, badInput
@@ -307,7 +378,7 @@ func (b *batch) mutate(op string, a object) (any, error) {
 		switch edit["kind"] {
 		case "merge":
 			m := object{}
-			maps.Copy(m, obj(old[field]))
+			maps.Copy(m, obj(next[field]))
 			maps.Copy(m, v)
 			next[field] = m
 		case "replace":
@@ -316,7 +387,25 @@ func (b *batch) mutate(op string, a object) (any, error) {
 			return nil, unsupported
 		}
 	}
-	if !b.binding.accepts(obj(next["body"])) {
+	if g != nil {
+		body := maps.Clone(obj(next["body"]))
+		if _, present := obj(obj(a["body"])["value"])[g.readonly]; present {
+			return nil, invalidState
+		}
+		delete(body, g.readonly)
+		if !g.writable(body) {
+			return nil, invalidState
+		}
+		if fresh {
+			body[g.readonly] = "seed-" + id
+		} else {
+			body[g.readonly] = obj(old["body"])[g.readonly]
+		}
+		next["body"] = body
+		if fresh {
+			return b.stage(id, old, next, "created"), nil
+		}
+	} else if !b.binding.accepts(obj(next["body"])) {
 		return nil, invalidState
 	}
 	if reflect.DeepEqual(old, next) {

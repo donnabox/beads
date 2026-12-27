@@ -247,7 +247,7 @@ single result preserves its bytes. On a terminal, control characters
 other than tabs and line feeds and directional overrides are replaced.
 A refusal never triggers an alternative request. Keep writes in JSON.
 
-### Inspect an optional graph catalog
+### Use an optional graph catalog
 
 For a separate fresh disposable installation, put `--graph` immediately
 before `--confirm` on both `init` and `serve`. Use the same independently
@@ -256,5 +256,16 @@ with the single-record profile cannot be opened with this catalog.
 
 The graph profile checks one closed record and one restricting,
 non-reflexive relationship against the pinned Model and Core imports.
-The Types index includes both descriptors. This stage supports inspection
-of the installation only. Graph data writes are unavailable.
+The Types index includes both descriptors. On this profile
+Create and revival assign the stored read-only string from the local ID
+with a `seed-` prefix. Live replacement preserves it. The ordinary typed
+reference may target an exact live revision. Managed targets must be
+local, live, unpinned and distinct from the owner. Both link forms
+restrict deletion while attached. Reads compute a sorted, distinct list
+of referring owners, including on historical reads. Changes retain the
+image at commit time.
+
+Direct graph edits support merge, replacement and add, replace or remove
+on direct writable body properties in an ordered JSON Patch. Other
+patch operations and nested paths are unavailable. Graph restore is a
+separate capability.

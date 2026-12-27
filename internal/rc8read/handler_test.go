@@ -3996,3 +3996,116 @@ func TestGraphTypeIndex(t *testing.T) {
 		t.Fatal(members)
 	}
 }
+
+func TestGraphState(t *testing.T) {
+	rows := sampleGraph()
+	for _, r := range rows[len(rows)-4:] {
+		obj(r["id"])["rev"] = extensionRevision(r)
+	}
+	raw := encode(rows)
+	leaf, err := activateProfile(raw, shaHex(raw), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	heads := map[string]bdpbead.Entry{}
+	cut := bdpbead.Cut{Epoch: "epoch", Heads: heads}
+	run := func(op string, a object, ok bool) object {
+		t.Helper()
+		b := batch{binding: leaf, cut: cut}
+		result, e := b.mutate(op, a)
+		if (e == nil) != ok {
+			t.Fatalf("%s %v: %v", op, a, e)
+		}
+		if e != nil {
+			if len(b.changes) > 0 {
+				t.Fatal("failed mutation staged")
+			}
+			return nil
+		}
+		for _, r := range b.finish() {
+			if obj(unpack(r.State)["body"])["arrivals"] != nil {
+				t.Fatal("stored inverse")
+			}
+			cut.History = append(cut.History, r)
+			cut.Ordinal++
+			if unpack(r.State)["retired"] == true {
+				delete(heads, r.ID)
+			} else {
+				heads[r.ID] = r
+			}
+		}
+		return obj(result)
+	}
+	ref := func(id string) object { return object{"id": id} }
+	create := func(id string, body object, ok bool) object {
+		return run("create", object{"requestedId": object{"kind": "exact", "value": id}, "type": "Card", "body": body}, ok)
+	}
+	edit := func(id, kind string, body object, ok bool) object {
+		return run("update", object{"target": ref(id), "body": object{"kind": kind, "value": body}}, ok)
+	}
+	create("a", object{"label": "A", "serial": "seed-a"}, false)
+	a := create("a", object{"label": "A"}, true)
+	if string(encode(a["body"])) != `{"arrivals":[],"label":"A","serial":"seed-a"}` {
+		t.Fatal(a)
+	}
+	create("b", object{"label": "B"}, true)
+	for _, bad := range []object{{"serial": "seed-b"}, {"arrivals": []any{}}, {"origin": a["id"]}, {"origin": ref("b")}, {"origin": object{"id": "a", "scope": "elsewhere"}}, {"origin": ref("missing")}, {"routes": []any{object{"source": ref("b"), "target": ref("a")}}}, {"example": ref("sys/packages/sample")}, {"example": object{"id": "a", "rev": "missing"}}} {
+		edit("b", "merge", bad, false)
+	}
+	edit("b", "merge", object{"origin": ref("a"), "example": a["id"], "routes": []any{object{"target": ref("a")}}}, true)
+	for _, dry := range []bool{true, false} {
+		for _, cascade := range []bool{true, false} {
+			run("delete", object{"target": ref("a"), "dryRun": dry, "cascade": cascade}, false)
+		}
+	}
+	editLabel := object{"op": "replace", "path": "/label", "value": "renamed"}
+	for _, p := range []string{"/serial", "/arrivals", "/routes/0/source", "/routes"} {
+		ops := []any{editLabel, object{"op": "add", "path": p, "value": []any{object{"source": ref("b"), "target": ref("a")}}}, object{"op": "remove", "path": p}}
+		run("update", object{"target": ref("b"), "body": object{"kind": "jsonpatch", "operations": ops}, "metadata": object{"kind": "merge", "value": object{"leak": true}}}, false)
+	}
+	patched := run("update", object{"target": ref("b"), "body": object{"kind": "jsonpatch", "operations": []any{editLabel}}}, true)
+	if obj(patched["body"])["label"] != "renamed" || patched["metadata"] != nil {
+		t.Fatal(patched)
+	}
+	checkPin := func(want string) {
+		t.Helper()
+		s, e := leaf.snapshot(cut, nil)
+		if e != nil {
+			t.Fatal(e)
+		}
+		h := view{graph: s, installed: leaf.installed}
+		pin, e := h.show(httptest.NewRecorder(), "a", url.Values{"revision": {str(obj(a["id"])["rev"])}}, cut, false)
+		if e != nil || obj(obj(pin)["body"])["label"] != "A" || string(encode(obj(obj(pin)["body"])["arrivals"])) != want {
+			t.Fatalf("pin %v %v", pin, e)
+		}
+	}
+	checkPin(`[{"id":"b"}]`)
+	changed := edit("a", "merge", object{"label": "next"}, true)
+	if string(encode(obj(changed["body"])["arrivals"])) != `[{"id":"b"}]` {
+		t.Fatal(changed)
+	}
+	image := unpack(heads["a"].Event)
+	if string(encode(obj(obj(image["content"])["representation"])["body"])) != string(encode(changed["body"])) {
+		t.Fatal(image)
+	}
+	next := edit("b", "replace", object{"label": "new", "example": ref("a")}, true)
+	checkPin("[]")
+	if string(encode(obj(obj(obj(unpack(heads["a"].Event)["content"])["representation"])["body"])["arrivals"])) != `[{"id":"b"}]` {
+		t.Fatal("commit image changed")
+	}
+	if obj(next["body"])["serial"] != "seed-b" {
+		t.Fatal(next)
+	}
+	run("delete", object{"target": ref("a")}, true)
+	edit("b", "merge", object{"label": "preserved"}, true)
+	edit("b", "merge", object{"example": ref("a")}, true)
+	edit("b", "merge", object{"example": a["id"]}, true)
+	tomb := cut.History[len(cut.History)-3]
+	args := object{"target": ref("a"), "upsert": true, "type": "Card", "ifRevision": "wrong", "body": object{"kind": "replace", "value": object{"label": "A3"}}}
+	run("update", args, false)
+	args["ifRevision"] = tomb.Rev
+	revived := run("update", args, true)
+	if obj(revived["body"])["serial"] != "seed-a" || revived["createdAt"] != a["createdAt"] || obj(revived["provenance"])["inception"] != "revive" {
+		t.Fatal(revived)
+	}
+}
