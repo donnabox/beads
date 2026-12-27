@@ -2133,3 +2133,125 @@ func TestWorkspaceReads(t *testing.T) {
 		}
 	}
 }
+
+func TestScopeBindings(t *testing.T) {
+	r := member("sys/packages/core/create")
+	r["id"] = object{"id": "custom/create", "rev": "r1"}
+	base := "http://127.0.0.1:1234/"
+	f := filepath.Join(t.TempDir(), "bindings.json")
+	write := func() {
+		t.Helper()
+		if e := os.WriteFile(f, encode(object{"scope": base, "manifest": manifest81, "operations": []object{r}}), 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
+	write()
+	bindings, e := loadBindings(f, base, "")
+	if e != nil || rowID(bindings.operations["create"]) != "custom/create" {
+		t.Fatal(e)
+	}
+	if _, e = loadBindings(f, base+"v-bdp/", ""); e == nil {
+		t.Fatal("wrong scope")
+	}
+	obj(r["body"])["signature"] = object{}
+	write()
+	if _, e = loadBindings(f, base, ""); e == nil {
+		t.Fatal("unverified signature")
+	}
+}
+
+func TestVerifiedCoreAddress(t *testing.T) {
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		for _, mode := range []string{"match", "computed", "duplicate", "changed-point", "changed-pin", "changed-type", "changed-operation", "stale-digest"} {
+			t.Run(mount+mode, func(t *testing.T) {
+				rows := descriptors()
+				var ops, types []object
+				points := map[string]object{}
+				for _, r := range rows {
+					points[rowID(r)] = r
+					switch r["type"] {
+					case "Operation":
+						ops = append(ops, r)
+					case "BeadType":
+						types = append(types, r)
+					default:
+						continue
+					}
+					if mode == "computed" {
+						delete(obj(r["id"]), "rev")
+					}
+				}
+				var count atomic.Int32
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					count.Add(1)
+					if r.Method != "GET" || r.Header.Get("BDP-Version") != wire811 || !strings.HasPrefix(r.URL.Path, mount) {
+						t.Error(r.Method, r.URL)
+					}
+					w.Header().Set("BDP-Version", wire811)
+					id := strings.TrimPrefix(r.URL.Path, mount)
+					switch id {
+					case "-/operations":
+						if mode == "duplicate" {
+							ops = append(ops, ops[0])
+						}
+						if mode == "changed-operation" {
+							obj(ops[0]["body"])["safe"] = "wrong"
+						}
+						send(w, 200, jsonMedia, ops)
+					case "-/types":
+						if mode == "changed-type" {
+							types = types[1:]
+						}
+						send(w, 200, jsonMedia, types)
+					default:
+						row := points[id]
+						if row == nil {
+							t.Error(id)
+						}
+						pin := r.URL.Query().Has("revision")
+						if pin && (r.URL.Query().Get("revision") == "" || r.URL.Query().Get("revision") != obj(row["id"])["rev"]) {
+							t.Error(r.URL)
+						}
+						if mode == "changed-pin" && pin || mode == "changed-point" && !pin {
+							row = object{}
+						}
+						send(w, 200, jsonMedia, row)
+					}
+				}))
+				defer srv.Close()
+				base := srv.URL + mount
+				p := filepath.Join(t.TempDir(), "map.json")
+				data := encode(object{"scope": base, "manifest": manifest81, "installation": rows})
+				if err := os.WriteFile(p, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+				digest := shaHex(data)
+				if mode == "stale-digest" {
+					digest = shaHex(catalog)
+				}
+				b, err := loadBindings(p, base, digest)
+				if mode == "stale-digest" {
+					if err == nil || count.Load() != 0 {
+						t.Fatal(err)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				path, code, e := resolveCore(t.Context(), srv.Client(), base, "list", b)
+				if mode == "match" || mode == "computed" {
+					expected := int32(54)
+					if mode == "computed" {
+						expected = 32
+					}
+					if path != "sys/packages/core/list/-/call" || code != 0 || e != nil || count.Load() != expected {
+						t.Fatal(path, code, e, count.Load())
+					}
+				} else if code != 5 || e == nil || path != "" {
+					t.Fatal(path, code, e)
+				}
+			})
+		}
+	}
+}
