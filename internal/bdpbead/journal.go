@@ -49,7 +49,7 @@ var epochName = regexp.MustCompile("^[A-Z2-7]{26}$")
 // OpenJournal requires a dedicated loopback Dolt server and an exclusive
 // workspace. Creation is explicit. Reopening verifies epoch and owner path.
 func OpenJournal(ctx context.Context, dir string, port int, create bool) (*Journal, error) {
-	return openJournal(ctx, dir, port, create, "")
+	return openJournal(ctx, dir, port, create, "", nil)
 }
 
 var installationHash = regexp.MustCompile("^[a-f0-9]{64}$")
@@ -60,10 +60,20 @@ func OpenBoundJournal(ctx context.Context, dir string, port int, create bool, di
 	if !installationHash.MatchString(digest) {
 		return nil, errors.New("expected lowercase installation SHA-256")
 	}
-	return openJournal(ctx, dir, port, create, digest)
+	return openJournal(ctx, dir, port, create, digest, nil)
 }
 
-func openJournal(ctx context.Context, dir string, port int, create bool, digest string) (*Journal, error) {
+// CreateInstalledJournal commits a verified operator snapshot with its
+// binding. The callback receives the new epoch to stamp the first events.
+// It must never consume transfer data.
+func CreateInstalledJournal(ctx context.Context, dir string, port int, digest string, seed func(string) []Entry) (*Journal, error) {
+	if seed == nil || !installationHash.MatchString(digest) {
+		return nil, errors.New("missing installation or invalid digest")
+	}
+	return openJournal(ctx, dir, port, true, digest, seed)
+}
+
+func openJournal(ctx context.Context, dir string, port int, create bool, digest string, seed func(string) []Entry) (*Journal, error) {
 	if port < 1 || port > 65535 {
 		return nil, errors.New("invalid Dolt port")
 	}
@@ -168,16 +178,37 @@ func openJournal(ctx context.Context, dir string, port int, create bool, digest 
 				return nil, err
 			}
 		}
-		if _, err = j.conn.ExecContext(ctx, "INSERT INTO scope_log VALUES (?,0,?)", j.epoch, dir); err != nil {
-			return nil, err
-		}
 		if digest != "" {
 			if _, err = j.conn.ExecContext(ctx, "CREATE TABLE installation (epoch varchar(64) PRIMARY KEY, catalog_sha256 char(64) NOT NULL)"); err != nil {
 				return nil, err
 			}
-			if _, err = j.conn.ExecContext(ctx, "INSERT INTO installation VALUES (?,?)", j.epoch, digest); err != nil {
+		}
+		// Dolt DDL precedes the transaction. An interrupted setup can leave
+		// an empty database but cannot publish a partial installation.
+		tx, e := j.conn.BeginTx(ctx, nil)
+		if e != nil {
+			return nil, e
+		}
+		defer func() { _ = tx.Rollback() }()
+		if _, err = tx.ExecContext(ctx, "INSERT INTO scope_log VALUES (?,0,?)", j.epoch, dir); err != nil {
+			return nil, err
+		}
+		if digest != "" {
+			if _, err = tx.ExecContext(ctx, "INSERT INTO installation VALUES (?,?)", j.epoch, digest); err != nil {
 				return nil, err
 			}
+		}
+		if seed != nil {
+			changes := seed(j.epoch)
+			if len(changes) == 0 {
+				return nil, errors.New("empty installation")
+			}
+			if err = j.appendEntries(ctx, tx, 0, changes); err != nil {
+				return nil, err
+			}
+		}
+		if err = tx.Commit(); err != nil {
+			return nil, err
 		}
 		if err = os.WriteFile(marker, []byte(j.epoch), 0600); err != nil {
 			return nil, err
@@ -336,26 +367,34 @@ func (j *Journal) Apply(ctx context.Context, history bool, plan func(Cut) ([]Ent
 	if err != nil || len(changes) == 0 {
 		return err
 	}
+	if err = j.appendEntries(ctx, tx, cut.Ordinal, changes); err != nil {
+		return err
+	}
+	j.indexed = false
+	return tx.Commit()
+}
+
+func (j *Journal) appendEntries(ctx context.Context, tx *sql.Tx, ordinal int64, changes []Entry) error {
+	var err error
 	seen := map[string]bool{}
 	for i, a := range changes {
 		if seen[a.ID] || a.ID == "" || len(a.ID) > 1024 || a.Rev == "" || !json.Valid(a.State) || !json.Valid(a.Event) {
 			return errors.New("invalid journal change")
 		}
 		seen[a.ID] = true
-		if _, err = tx.ExecContext(ctx, "INSERT INTO resource_log VALUES (?,?,?,?,?,?)", cut.Ordinal+int64(i)+1, a.ID, a.Rev, []byte(a.State), []byte(a.Event), []byte(a.Source)); err != nil {
+		if _, err = tx.ExecContext(ctx, "INSERT INTO resource_log VALUES (?,?,?,?,?,?)", ordinal+int64(i)+1, a.ID, a.Rev, []byte(a.State), []byte(a.Event), []byte(a.Source)); err != nil {
 			return err
 		}
 		if _, err = tx.ExecContext(ctx, "REPLACE INTO resource_heads VALUES (?,?)", a.ID, a.Rev); err != nil {
 			return err
 		}
 	}
-	res, err := tx.ExecContext(ctx, "UPDATE scope_log SET position_id=position_id+? WHERE epoch=? AND position_id=?", len(changes), j.epoch, cut.Ordinal)
+	res, err := tx.ExecContext(ctx, "UPDATE scope_log SET position_id=position_id+? WHERE epoch=? AND position_id=?", len(changes), j.epoch, ordinal)
 	if err != nil {
 		return err
 	}
 	if n, e := res.RowsAffected(); e != nil || n != 1 {
 		return errors.New("scope changed")
 	}
-	j.indexed = false
-	return tx.Commit()
+	return nil
 }

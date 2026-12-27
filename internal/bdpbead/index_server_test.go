@@ -316,3 +316,71 @@ func TestJournalCatalogOwner(t *testing.T) {
 		t.Fatal("adopted unbound journal")
 	}
 }
+
+func TestInstallationTransaction(t *testing.T) {
+	testutil.RequireDoltBinary(t)
+	ctx := t.Context()
+	port := testutil.StartDoltSQLServer(t, t.TempDir())
+	dir := t.TempDir()
+	digest := fmt.Sprintf("%064x", 10)
+	var epoch string
+	duplicate := true
+	seed := func(token string) []Entry {
+		epoch = token
+		var rows []Entry
+		for i, kind := range []string{"PackageDefinition", "Package"} {
+			id := "sys/" + kind
+			rev := fmt.Sprintf("%064x", i+1)
+			if duplicate {
+				rev = fmt.Sprintf("%064x", 1)
+			}
+			ref := map[string]string{"id": id, "rev": rev}
+			state, _ := json.Marshal(map[string]any{"id": ref, "type": kind, "body": map[string]string{}})
+			event, _ := json.Marshal(map[string]any{"subject": ref, "epoch": token, "ordinal": i + 1, "kind": "created", "representation": json.RawMessage(state)})
+			rows = append(rows, Entry{ID: id, Rev: rev, State: state, Event: event})
+		}
+		return rows
+	}
+	j, err := CreateInstalledJournal(ctx, dir, port, digest, seed)
+	if j != nil {
+		j.Close()
+		t.Fatal("published a partial installation")
+	}
+	var sqlErr *mysql.MySQLError
+	if !errors.As(err, &sqlErr) || sqlErr.Number != 1062 {
+		t.Fatal(err)
+	}
+	if _, err = os.Stat(filepath.Join(dir, ".rc81-owner")); !os.IsNotExist(err) {
+		t.Fatal("marker published on failure")
+	}
+	failed := epoch
+	duplicate = false
+	j, err = CreateInstalledJournal(ctx, dir, port, digest, seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer j.Close()
+	if !epochName.MatchString(failed) {
+		t.Fatal("bad epoch")
+	}
+	for _, table := range []string{"scope_log", "installation", "resource_log", "resource_heads"} {
+		var n int
+		if err = j.conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM rc811_"+failed+"."+table).Scan(&n); err != nil || n != 0 {
+			t.Fatalf("%s: %d %v", table, n, err)
+		}
+	}
+	j.Close()
+	reopened, err := OpenBoundJournal(ctx, dir, port, false, digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if err = reopened.Apply(ctx, true, func(c Cut) ([]Entry, error) {
+		if c.Epoch != epoch || c.Ordinal != 2 || len(c.Heads) != 2 || len(c.History) != 2 {
+			t.Fatal("incomplete installation")
+		}
+		return nil, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
