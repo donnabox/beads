@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"reflect"
 	"strings"
+	"time"
 
 	"github.com/steveyegge/beads/internal/bdpbead"
 )
@@ -217,15 +218,10 @@ func verifyInstallation(ctx context.Context, c *http.Client, base string, points
 			}
 			// Operator templates omit service-generated evidence. Every protected
 			// point must attest the same installation, including at the pinned URL.
-			if !sameInstallation(r, actual, "") {
+			at, verified := installationTime(r, actual)
+			if !verified {
 				return false
 			}
-			for _, k := range []string{"createdAt", "provenance"} {
-				if v, ok := r[k]; ok && !reflect.DeepEqual(v, actual[k]) {
-					return false
-				}
-			}
-			at := str(actual["createdAt"])
 			if installedAt != "" && installedAt != at {
 				return false
 			}
@@ -233,4 +229,27 @@ func verifyInstallation(ctx context.Context, c *http.Client, base string, points
 		}
 	}
 	return true
+}
+
+// For a complete external attestation the optional createdAt field must
+// match in presence as well as value. Never infer it for a local template.
+func installationTime(expected, actual object) (string, bool) {
+	if _, attested := expected["provenance"]; attested {
+		if !reflect.DeepEqual(expected, actual) || !durableDefinition(actual) {
+			return "", false
+		}
+		at := str(obj(actual["provenance"])["committedAt"])
+		if _, err := time.Parse(time.RFC3339Nano, at); err != nil {
+			return "", false
+		}
+		if created, present := actual["createdAt"]; present && created != at {
+			return "", false
+		}
+		evidence := object{"inception": "create", "committedAt": at, "principals": []any{}, "creation": object{"committedAt": at, "principals": []any{}}}
+		return at, reflect.DeepEqual(actual["provenance"], evidence)
+	}
+	if created, present := expected["createdAt"]; present && created != actual["createdAt"] {
+		return "", false
+	}
+	return str(actual["createdAt"]), sameInstallation(expected, actual, "")
 }

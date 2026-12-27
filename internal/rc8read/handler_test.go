@@ -3290,3 +3290,101 @@ func TestSourcePair(t *testing.T) {
 		})
 	}
 }
+
+func TestExternalInstallationEvidence(t *testing.T) {
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		for _, mode := range []string{"absent", "null", "injected", "creation", "commit", "missing-pin", "wrong-scope", "unattested", "bad-commit", "missing-creation"} {
+			t.Run(mount+mode, func(t *testing.T) {
+				rows := descriptors()
+				const at = "2026-01-01T00:00:00Z"
+				const other = "2026-01-02T00:00:00Z"
+				var ops, types []object
+				points := map[string]object{}
+				for _, r := range rows {
+					switch r["type"] {
+					case "Operation":
+						ops = append(ops, r)
+					case "BeadType":
+						types = append(types, r)
+					default:
+						if mode != "unattested" {
+							r["provenance"] = object{"inception": "create", "committedAt": at, "principals": []any{}, "creation": object{"committedAt": at, "principals": []any{}}}
+							if mode == "bad-commit" {
+								obj(r["provenance"])["committedAt"] = other
+							}
+							if mode == "missing-creation" {
+								delete(obj(r["provenance"]), "creation")
+							}
+						}
+					}
+					points[rowID(r)] = r
+				}
+				var calls atomic.Int32
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+					calls.Add(1)
+					w.Header().Set("BDP-Version", wire811)
+					id := strings.TrimPrefix(req.URL.Path, mount)
+					if req.Method != "GET" || strings.HasSuffix(id, "/-/call") {
+						t.Error("unexpected dispatch", req.URL)
+						w.WriteHeader(500)
+						return
+					}
+					switch id {
+					case "-/operations":
+						send(w, 200, jsonMedia, ops)
+					case "-/types":
+						send(w, 200, jsonMedia, types)
+					default:
+						row := unpack(encode(points[id]))
+						if id == "sys/packages/core" {
+							switch mode {
+							case "null":
+								row["createdAt"] = nil
+							case "injected":
+								row["createdAt"] = at
+							case "creation":
+								obj(obj(row["provenance"])["creation"])["committedAt"] = other
+							case "commit":
+								obj(row["provenance"])["committedAt"] = other
+							case "missing-pin":
+								delete(obj(row["id"]), "rev")
+							case "unattested":
+								row["provenance"] = object{"inception": "create", "committedAt": at, "principals": []any{}, "creation": object{"committedAt": at, "principals": []any{}}}
+							}
+						}
+						send(w, 200, jsonMedia, row)
+					}
+				}))
+				defer srv.Close()
+				base := srv.URL + mount
+				scope := base
+				if mode == "wrong-scope" {
+					scope += "other/"
+				}
+				file := filepath.Join(t.TempDir(), "map")
+				raw := encode(object{"scope": scope, "manifest": manifest81, "installation": rows})
+				if err := os.WriteFile(file, raw, 0600); err != nil {
+					t.Fatal(err)
+				}
+				b, err := loadBindings(file, base, shaHex(raw))
+				if err != nil {
+					if (mode != "wrong-scope" && mode != "missing-creation") || calls.Load() != 0 {
+						t.Fatal(err)
+					}
+					return
+				}
+				if mode == "wrong-scope" {
+					t.Fatal("wrong scope accepted")
+				}
+				path, code, err := resolveCore(t.Context(), srv.Client(), base, "list", b)
+				if mode == "absent" {
+					if code != 0 || err != nil || path != "sys/packages/core/list/-/call" || calls.Load() != 54 {
+						t.Fatal(path, code, err, calls.Load())
+					}
+				} else if code != 5 || err == nil || path != "" {
+					t.Fatal(path, code, err)
+				}
+			})
+		}
+	}
+}
