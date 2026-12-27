@@ -973,3 +973,153 @@ func TestInstalledLimitsAndPlacement(t *testing.T) {
 		t.Fatal(seen)
 	}
 }
+
+func testLeaf() leafType {
+	return leafType{installed: append(descriptors(),
+		object{"type": "Package", "body": object{"name": "example", "packageAuthority": "urn:example:document"}},
+		object{"type": "BeadType", "id": object{"id": "opaque/leaf"}, "body": object{"memberName": "Document", "packageAuthority": "urn:example:document"}}), name: "Document", authority: "urn:example:document", accepts: func(m object) bool {
+		_, ok := m["name"].(string)
+		return ok && hasOnly(m, "name")
+	}}
+}
+
+func TestWorkspaceContext(t *testing.T) {
+	b := batch{binding: testLeaf(), call: "call", cause: "cause", cut: bdpbead.Cut{Epoch: "e"}, provenance: object{"message": "first"}}
+	_, err := b.mutate("create", object{"type": "Document", "authority": testLeaf().authority, "requestedId": object{"kind": "exact", "value": "a"}, "body": object{"name": "first"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes := b.finish()
+	e := changes[0]
+	row := unpack(e.State)
+	for _, field := range []string{"transaction", "current"} {
+		if _, ok := row[field]; ok {
+			t.Fatal(field)
+		}
+	}
+	if obj(obj(row["provenance"])["creation"])["message"] != "first" || unpack(e.Event)["transaction"] != b.transaction || unpack(e.Event)["lastInTransaction"] != true {
+		t.Fatal(string(e.Event))
+	}
+	row["body"] = object{"x": nil}
+	for _, k := range []string{"x", "missing"} {
+		ok, err := matches(row, []any{object{"kind": "compare", "op": "eq", "field": []any{"body", k}, "value": nil}})
+		if err != nil || ok != (k == "x") {
+			t.Fatal(k, ok, err)
+		}
+	}
+}
+
+func TestJournalPlan(t *testing.T) {
+	testutil.RequireDoltBinary(t)
+	j, err := bdpbead.OpenJournal(t.Context(), t.TempDir(), testutil.StartDoltSQLServer(t, t.TempDir()), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer j.Close()
+	apply := func(op string, a object, expect error, n int) object {
+		t.Helper()
+		var result object
+		err := j.Apply(t.Context(), true, func(c bdpbead.Cut) ([]bdpbead.Entry, error) {
+			if !conforms(op+".arguments", a) {
+				return nil, badInput
+			}
+			if e := admitCore(op, a); e != nil {
+				return nil, e
+			}
+			b := batch{binding: testLeaf(), cut: c}
+			v, e := b.mutate(op, a)
+			result = obj(v)
+			return b.finish(), e
+		})
+		if err != expect {
+			t.Fatalf("%s %v want %v", op, err, expect)
+		}
+		if err = j.Apply(t.Context(), true, func(c bdpbead.Cut) ([]bdpbead.Entry, error) {
+			if len(c.History) != n || c.Ordinal != int64(n) {
+				t.Errorf("unexpected history %d ordinal %d", len(c.History), c.Ordinal)
+			}
+			return nil, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	input := object{"authority": testLeaf().authority, "requestedId": object{"kind": "exact", "value": "entry"}, "body": object{"name": "x"}}
+	apply("create", input, badInput, 0)
+	input["type"] = "example/Document"
+	input["authority"] = "urn:example:other"
+	apply("create", input, unsupported, 0)
+	input["type"] = "Document"
+	input["authority"] = testLeaf().authority
+	for _, invalid := range []object{{}, {"name": nil}, {"name": true}, {"name": "x", "extra": 1}} {
+		input["body"] = invalid
+		apply("create", input, invalidState, 0)
+	}
+	input["body"] = object{"name": "first"}
+	first := apply("create", input, nil, 1)
+	rev := str(obj(first["id"])["rev"])
+	if rev == "" {
+		t.Fatal(first)
+	}
+	target := object{"id": "entry"}
+	edit := object{"target": target, "body": object{"kind": "merge", "value": object{"name": "second"}}, "ifRevision": "wrong"}
+	apply("update", edit, refusal{412, "revision-mismatch", ""}, 1)
+	edit["ifRevision"] = rev
+	second := apply("update", edit, nil, 2)
+	if obj(second["provenance"])["previousRevision"] != rev || second["createdAt"] != first["createdAt"] {
+		t.Fatal(second)
+	}
+	del := object{"target": target, "dryRun": true, "ifRevision": obj(second["id"])["rev"]}
+	preview := apply("delete", del, nil, 2)
+	if obj(preview["affected"].([]object)[0])["rev"] != nil {
+		t.Fatal(preview)
+	}
+	del["dryRun"] = false
+	commit := apply("delete", del, nil, 3)
+	if str(commit["affected"].([]object)[0]["rev"]) == "" {
+		t.Fatal(commit)
+	}
+	apply("create", input, refusal{409, "identity-taken", ""}, 3)
+}
+
+func TestCreateResolution(t *testing.T) {
+	leaf := testLeaf()
+	for _, name := range []string{"Document", "example/Document", "opaque/leaf"} {
+		r, err := leaf.resource(object{"type": name, "body": object{"name": "yes"}})
+		if err != nil || r["authority"] != leaf.authority || r["type"] != "Document" {
+			t.Errorf("%s: %v %v", name, r, err)
+		}
+	}
+	for _, a := range []object{{"type": "Document", "authority": nil}, {"type": "Document", "authority": "other"}, {"type": "example/Document", "authority": leaf.authority}, {"type": "document"}, {"type": "core/Document"}} {
+		a["body"] = object{"name": "yes"}
+		if _, err := leaf.resource(a); err == nil {
+			t.Errorf("accepted %v", a)
+		}
+	}
+	if _, err := leaf.resource(object{"type": "Document"}); err != invalidState {
+		t.Errorf("required name: %v", err)
+	}
+	leaf.accepts = func(m object) bool { return len(m) == 0 }
+	r, err := leaf.resource(object{"type": "Document", "authority": leaf.authority})
+	if err != nil || obj(r["body"]) == nil {
+		t.Errorf("empty: %v %v", r, err)
+	}
+	for _, bad := range []any{nil, false, 0, []any{}} {
+		if _, err := leaf.resource(object{"type": "Document", "authority": leaf.authority, "body": bad}); err != invalidState {
+			t.Errorf("bad %v: %v", bad, err)
+		}
+	}
+}
+
+func TestCreateAmbiguous(t *testing.T) {
+	leaf := testLeaf()
+	leaf.installed = append(leaf.installed, object{"type": "BeadType", "id": object{"id": "hidden"}, "body": object{"memberName": "nested/Document", "packageAuthority": "urn:example:other"}})
+	b := batch{binding: leaf}
+	a := object{"type": "Document", "body": object{"name": "x"}}
+	if _, err := b.mutate("create", a); err == nil || len(b.changes) != 0 {
+		t.Fatal("ambiguous shorthand staged")
+	}
+	if !leaf.resolves(object{"type": "example/Document"}) || !leaf.resolves(object{"type": "Document", "authority": leaf.authority}) || leaf.resolves(object{"type": "hidden"}) {
+		t.Fatal("exact lookup failed")
+	}
+}
