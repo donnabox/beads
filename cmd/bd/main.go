@@ -3119,10 +3119,16 @@ func validateWorkspaceIdentity(ctx context.Context, s storage.DoltStorage, beads
 
 func main() {
 	initprocs.Done()
-	// The explicit read rehearsal never selects a native workspace or saved connection.
-	if len(os.Args) > 1 && os.Args[1] == "--rc8-read" {
+	// Neither explicit rehearsal selects a native workspace or saved connection.
+	if len(os.Args) > 1 && (os.Args[1] == "--rc8-read" || os.Args[1] == "--rc811-workspace") {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
-		code, err := rc8read.Run(ctx, os.Args[2:], os.Stdout)
+		var code int
+		var err error
+		if os.Args[1] == "--rc811-workspace" {
+			code, err = rc8read.RunWorkspace(ctx, os.Args[2:], os.Stdin, os.Stdout)
+		} else {
+			code, err = rc8read.Run(ctx, os.Args[2:], os.Stdout)
+		}
 		stop()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, remedy.PrintedText(err.Error()))

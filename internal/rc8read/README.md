@@ -120,3 +120,41 @@ For a boundary check, add `--test_env=BDP_TEST_ROWS=1002` to the test
 command above. Omitted and zero limits allow a paged walk past 1,000 rows.
 A single unpaged response that would exceed 1,000 rows fails with 422.
 An explicit limit above 1,000 fails with 400.
+
+## Separate writable workspace rehearsal
+
+Only a **leading** `--rc811-workspace` selects the dedicated
+[RC8.1.1 profile](https://github.com/gastownhall/bdp/blob/f9dc15d225461f46b4ef4541e45037a500ef97cb/specs/src/protocol.lumen.md).
+It uses a fresh anonymous loopback Dolt server, a fresh private working
+directory and an independently verified installation. Never point it at
+a native store, a shared database server or an existing workspace.
+
+Supply the complete installation as a regular local JSON file in
+`BD_RC811_CATALOG` and its independently approved lowercase SHA-256 in
+`BD_RC811_CATALOG_SHA256`. The embedded Model and Core records are the
+fixed subset. A separate validated record extension supplies the writable
+type. Never trust a file or digest supplied by the peer. From the dedicated
+directory, initialize once and serve using the same installation on reopen.
+
+```sh
+"$BD" --rc811-workspace init "$DOLT_PORT" --confirm
+"$BD" --rc811-workspace serve "$DOLT_PORT" /v-bdp/ --confirm
+```
+
+Use the printed loopback URL including its trailing slash in another shell.
+The root mount is also supported. For example, inspect both discovery
+documents and compare the intrinsic and verified installed List routes.
+
+```sh
+"$BD" --rc811-workspace --scope "$BASE" scope
+"$BD" --rc811-workspace --scope "$BASE" list --limit 2
+"$BD" --rc811-workspace --scope "$BASE" core list --get --limit 2
+```
+
+This client consumes bounded JSON documents and finite JSON Lines files.
+Create, Update and direct Invoke require explicit confirmation. Delete
+defaults to preview. Execution needs both `--dry-run=false` and `--confirm`.
+Import requires `--dry-run` or `--commit` and reads a current backup from
+standard input. After an unknown outcome inspect durable state before
+deciding on another request. Stop the listener before stopping its dedicated
+Dolt process. Clean up only the disposable directories you created.
