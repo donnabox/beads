@@ -38,6 +38,7 @@ go_library(
         "activation.go",
         "binding.go",
         "client.go",
+        "command.go",
         "contract.go",
         "handler.go",
         "installation.go",
