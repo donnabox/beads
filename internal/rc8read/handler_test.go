@@ -3120,3 +3120,66 @@ func TestStoredInstallationPrefix(t *testing.T) {
 		})
 	}
 }
+
+func TestProtectedTransfer(t *testing.T) {
+	const source = "https://example.org/"
+	raw := encode(sampleCatalog())
+	tpe, err := activate(raw, shaHex(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := bdpbead.Cut{Epoch: "target", Heads: map[string]bdpbead.Entry{}}
+	c.History = tpe.initialRows(c.Epoch, "tx", "2026-01-01T00:00:00Z")
+	for _, entry := range c.History {
+		c.Heads[entry.ID] = entry
+	}
+	if err := tpe.bindStored(c); err != nil {
+		t.Fatal(err)
+	}
+	incoming := tpe.initialRows("source", "other", "2026-01-02T00:00:00Z")
+	for _, policy := range []string{"fail", "skip", "replace"} {
+		for _, dry := range []string{"true", "false"} {
+			for _, mode := range []string{"match", "changed", "alias", "metadata", "principal", "foreign", "pin", "date", "unknown", "uninstalled"} {
+				b := batch{binding: tpe, cut: c}
+				row := unpack(incoming[1].State)
+				ref := obj(row["id"])
+				ref["rev"] = "source-revision"
+				ref["scope"] = source
+				switch mode {
+				case "changed":
+					obj(row["body"])["name"] = "changed"
+				case "alias":
+					row["authority"] = "urn:foreign"
+				case "metadata":
+					row["metadata"] = object{"unexpected": true}
+				case "principal":
+					obj(row["provenance"])["principals"] = []any{object{}}
+				case "foreign":
+					ref["scope"] = "https://other.example/"
+				case "pin":
+					obj(obj(row["body"])["definition"])["rev"] = "substituted"
+				case "date":
+					row["createdAt"] = "2026-01-01T00:00:00Z"
+				case "unknown":
+					ref["id"] = "sys/packages/extra"
+				case "uninstalled":
+					b.cut.Heads = nil
+				}
+				user := object{"id": object{"id": "doc"}, "type": tpe.name, "authority": tpe.authority, "body": object{"name": "data"}}
+				var data strings.Builder
+				for _, r := range []object{{"kind": "export-begin", "scope": source, "cursor": "a"}, user, row, {"kind": "export-end", "count": 2}} {
+					data.Write(encode(r))
+					data.WriteByte('\n')
+				}
+				res, err := b.restore(url.Values{"conflict": {policy}, "dryRun": {dry}}, []byte(data.String()))
+				if mode == "match" {
+					if err != nil || obj(res)["unchanged"] != 1 || obj(res)["created"] != 1 || obj(res)["imported"] != 2 || len(b.changes) != map[string]int{"true": 0, "false": 1}[dry] {
+						t.Fatal(policy, dry, res, err)
+					}
+				} else if err == nil || len(b.changes) != 0 {
+					t.Fatal(policy, dry, mode, err)
+				}
+			}
+		}
+	}
+}
