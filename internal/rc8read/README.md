@@ -187,3 +187,24 @@ those members, the client requires the addressed Operation to declare
 `atomic: true`. It refuses `safe: true` and malformed safety declarations.
 Omitted safety means unknown. These writes always use POST. An operator
 map that explicitly pins `safe: false` still requires that exact field.
+
+### Follow Changes
+
+Use `changes` for finite JSON Lines. For live server-sent events use
+`changes --follow` or `changes --output-format sse`. The installed
+`core changes` spelling verifies the installation first. For example,
+
+```sh
+"$BD" --rc811-workspace --scope "$BASE" changes --follow --limit 2
+"$BD" --rc811-workspace --scope "$BASE" core changes --follow --resume "$CHECKPOINT"
+```
+
+Set CHECKPOINT to the last durably applied event ID, such as `e1:57`.
+Resume sends Last-Event-ID on the Changes request only. Alternatively
+use `--epoch e1 --after 57`. Omit the position for earliest retained,
+or request `--after 0` explicitly for complete history. A stale checkpoint
+requires a fresh baseline. Each complete event is checked before output.
+An interrupted stream exits with an error and leaves prior output intact.
+There is no automatic retry or saved checkpoint. A limit counts events,
+which can split a transaction. Without a limit the reader waits for new
+commits until interrupted.
