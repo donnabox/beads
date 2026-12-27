@@ -221,8 +221,18 @@ func selectedAt(base, id, pin string, row, sel object, versioned bool) bool {
 	if has && (!versioned || str(rev) == "") || pin != "" && rev != pin {
 		return false
 	}
-	if versioned && !has && row["type"] != "Operation" && row["type"] != "BeadType" && row["type"] != "RelationshipType" {
-		return false
+	if versioned && !has {
+		if row["type"] != "Operation" && row["type"] != "BeadType" && row["type"] != "RelationshipType" {
+			return false
+		}
+		// A projection can hide the evidence of intrinsic storage. Only
+		// tolerate uncertainty when the selector actually removed that field.
+		fields, err := selector(sel)
+		class, present := row["storageClass"]
+		visible := (fields.include == nil || fields.include[""] || fields.include["/storageClass"]) && !fields.omit[""] && !fields.omit["/storageClass"]
+		if err != nil || (present || visible) && class != "intrinsic" || row["createdAt"] != nil || row["provenance"] != nil {
+			return false
+		}
 	}
 	if provided && len(include) == 0 && !hasOnly(row, "id type") {
 		return false

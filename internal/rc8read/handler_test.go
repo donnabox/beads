@@ -3715,3 +3715,26 @@ func TestShowSelectedIdentity(t *testing.T) {
 		}
 	}
 }
+
+func TestShowSelectedStorage(t *testing.T) {
+	for _, kind := range []string{"Operation", "BeadType", "RelationshipType"} {
+		if !selectedAt("http://127.0.0.1:1234/", "a", "", object{"type": kind, "id": object{"id": "a"}}, object{"include": []any{}}, true) {
+			t.Fatal(kind)
+		}
+		for _, sel := range []object{{"include": []any{"/storageClass"}}, {"omit": []any{"/body"}}} {
+			for _, class := range []string{"durable", "intrinsic", "hidden"} {
+				r := object{"id": object{"id": "a"}, "type": kind}
+				if class != "hidden" {
+					r["storageClass"] = class
+				}
+				if got := selectedAt("http://127.0.0.1:1234/", "a", "", r, sel, true); got != (class == "intrinsic") {
+					t.Errorf("%s %s %v = %v", kind, class, sel, got)
+				}
+				obj(r["id"])["rev"] = "r"
+				if !selectedAt("http://127.0.0.1:1234/", "a", "r", r, sel, true) {
+					t.Fatal(r)
+				}
+			}
+		}
+	}
+}
