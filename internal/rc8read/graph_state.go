@@ -48,6 +48,17 @@ func (g *graphRoles) writable(body object) bool {
 			return false
 		}
 	}
+	// A skipped conflict still needs a well-formed reference. Check
+	// target existence only for assignments in the final graph.
+	if raw, ok := body[g.reference]; ok {
+		ref := obj(raw)
+		if !hasOnly(ref, "id rev") || !writableID(str(ref["id"])) {
+			return false
+		}
+		if pin, present := ref["rev"]; present && str(pin) == "" {
+			return false
+		}
+	}
 	_, text := body[g.text].(string)
 	return text
 }

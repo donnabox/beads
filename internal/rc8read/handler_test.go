@@ -4155,6 +4155,14 @@ func TestGraphRestore(t *testing.T) {
 			cut.Heads[entry.ID] = entry
 			cut.History = append(cut.History, entry)
 		}
+		for _, ref := range []any{nil, object{"id": "a", "rev": ""}, object{"id": "a", "rev": false}, object{"id": "a", "extra": 0}} {
+			bad := card("b")
+			obj(bad["body"])["example"] = ref
+			skip := batch{binding: leaf, cut: cut}
+			if _, e := skip.restore(url.Values{"conflict": {"skip"}}, file(a, bad)); e == nil {
+				t.Errorf("skipped malformed reference %v", ref)
+			}
+		}
 		replay := batch{binding: leaf, cut: cut}
 		result, e = replay.restore(nil, data)
 		if e != nil || obj(result)["unchanged"] != 2 || len(replay.finish()) != 0 {
