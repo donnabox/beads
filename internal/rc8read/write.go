@@ -59,7 +59,11 @@ func (b *batch) stage(id string, old, next object, kind string) object {
 		b.transaction = rand.Text()
 		b.at = time.Now().UTC().Format(time.RFC3339Nano)
 	}
-	ref := object{"id": id, "rev": rand.Text()}
+	return b.stageRevision(id, old, next, kind, rand.Text())
+}
+
+func (b *batch) stageRevision(id string, old, next object, kind, rev string) object {
+	ref := object{"id": id, "rev": rev}
 	prov := object{"principals": []any{}, "inception": "create", "committedAt": b.at}
 	maps.Copy(prov, b.provenance)
 	if old != nil {

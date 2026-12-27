@@ -106,11 +106,16 @@ func (h *view) list(path string, q url.Values, a object, c bdpbead.Cut) (any, er
 	}
 	rows := []object{}
 	if path != "-/types" && path != "-/operations" {
-		for _, e := range c.Heads {
-			rows = append(rows, unpack(e.State))
+		for id, e := range c.Heads {
+			if system || !strings.HasPrefix(id, "sys/") {
+				rows = append(rows, unpack(e.State))
+			}
 		}
 	}
 	for _, r := range h.installed {
+		if _, stored := c.Heads[rowID(r)]; stored {
+			continue
+		}
 		if path == "-/types" && r["type"] == "BeadType" && obj(r["body"])["definition"] != nil || path == "-/operations" && r["type"] == "Operation" || system && path != "-/types" && path != "-/operations" {
 			rows = append(rows, r)
 		}
@@ -282,9 +287,8 @@ func (h *view) show(w http.ResponseWriter, path string, q url.Values, c bdpbead.
 		}
 		w.Header().Set("Link", "<"+h.base+">; rel=\"service\"")
 	}
-	// The fixed installation is computed from locked inputs. Its content
-	// pins are addressable but do not add durable revisions or change events.
-	if m := h.member(path); m != nil {
+	// Only the projected members are computed. Protected records use journal pins.
+	if m := h.member(path); m != nil && !protected(m) {
 		if q.Has("revision") && obj(m["id"])["rev"] != q.Get("revision") {
 			return nil, miss
 		}

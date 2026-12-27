@@ -57,7 +57,8 @@ func activate(raw []byte, digest string) (leafType, error) {
 			continue
 		}
 		kind := str(r["type"])
-		if kind != "Package" && kind != "PackageDefinition" && kind != "BeadType" || ext[kind] != nil || !conforms("Resource", r) || !conforms(kind, r["body"]) || !hasOnly(r, "id type authority body storageClass") || r["storageClass"] != "intrinsic" || !hasOnly(obj(r["id"]), "id rev") || str(obj(r["id"])["rev"]) == "" || str(obj(r["id"])["rev"]) != extensionRevision(r) {
+		_, classPresent := r["storageClass"]
+		if kind != "Package" && kind != "PackageDefinition" && kind != "BeadType" || ext[kind] != nil || !conforms("Resource", r) || !conforms(kind, r["body"]) || !hasOnly(r, "id type authority body storageClass") || classPresent != (kind == "BeadType") || classPresent && r["storageClass"] != "intrinsic" || !hasOnly(obj(r["id"]), "id rev") || str(obj(r["id"])["rev"]) == "" || str(obj(r["id"])["rev"]) != extensionRevision(r) {
 			return zero, invalidReply
 		}
 		ext[kind] = r

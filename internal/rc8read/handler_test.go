@@ -1825,6 +1825,9 @@ func sampleCatalog() []object {
 	add := func(id, kind string, body object) object {
 		body["packageAuthority"] = a
 		r := object{"id": object{"id": id}, "type": kind, "authority": auth, "storageClass": "intrinsic", "body": body}
+		if kind != "BeadType" {
+			delete(r, "storageClass")
+		}
 		obj(r["id"])["rev"] = extensionRevision(r)
 		rows = append(rows, r)
 		return r
@@ -1965,6 +1968,60 @@ func TestExplicitWorkspaceStart(t *testing.T) {
 				if e != nil || res.StatusCode != 200 {
 					t.Fatal(e, res.StatusCode, string(data))
 				}
+			}
+			read := func(path, accept string) string {
+				t.Helper()
+				request, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				request.Header.Set("Accept", accept)
+				response, err := client.Do(request)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer response.Body.Close()
+				data, err := io.ReadAll(response.Body)
+				if err != nil || response.StatusCode != 200 {
+					t.Fatalf("%s: %d %v", path, response.StatusCode, err)
+				}
+				return strings.TrimSpace(string(data))
+			}
+			lines := strings.Split(read("-/export", linesMedia), "\n")
+			if len(lines) != 9 {
+				t.Fatalf("export contains %d rows, want six protected and a", len(lines)-2)
+			}
+			events := strings.Split(read("-/changes", linesMedia), "\n")
+			if len(events) != 7 {
+				t.Fatal("installation events", len(events))
+			}
+			saved := map[string]object{}
+			for _, line := range lines[1:8] {
+				r := unpack([]byte(line))
+				saved[rowID(r)] = r
+			}
+			txn := str(unpack([]byte(events[0]))["transaction"])
+			for i, line := range events[:6] {
+				ev := unpack([]byte(line))
+				r := obj(ev["representation"])
+				id := rowID(r)
+				if txn == "" || ev["transaction"] != txn || ev["lastInTransaction"] != (i == 5) || ev["ordinal"] != json.Number(strconv.Itoa(i+1)) || !strings.HasPrefix(id, "sys/") || string(encode(saved[id])) != string(encode(r)) || r["createdAt"] == nil || r["storageClass"] != nil {
+					t.Fatal("incorrect installation event", i, id)
+				}
+				delete(saved, id)
+				pin := str(obj(r["id"])["rev"])
+				for _, path := range []string{id, id + "?revision=" + pin} {
+					if string(encode(unpack([]byte(read(path, jsonMedia))))) != string(encode(r)) {
+						t.Fatal("point mismatch", path)
+					}
+				}
+				var versions []object
+				if json.Unmarshal([]byte(read(id+"/-/revisions", jsonMedia)), &versions) != nil || len(versions) != 1 || string(encode(versions[0])) != string(encode(r)) {
+					t.Fatal("history mismatch", id)
+				}
+			}
+			if len(saved) != 1 || saved["a"] == nil {
+				t.Fatal("unexpected backup")
 			}
 			for _, id := range []string{"sys/packages/sample/Card", "a"} {
 				request, e := http.NewRequestWithContext(ctx, http.MethodGet, base+id, nil)
@@ -3025,5 +3082,41 @@ func TestIntrinsicListRevisions(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+func TestStoredInstallationPrefix(t *testing.T) {
+	for _, mode := range []string{"match", "empty", "missing", "body", "event", "head", "extra", "reordered"} {
+		t.Run(mode, func(t *testing.T) {
+			binding := leafType{installed: sampleCatalog()}
+			c := bdpbead.Cut{Epoch: "example", Heads: map[string]bdpbead.Entry{}}
+			c.History = binding.initialRows(c.Epoch, "tx", "2026-01-01T01:02:03Z")
+			for _, e := range c.History {
+				c.Heads[e.ID] = e
+			}
+			first := &c.History[0]
+			switch mode {
+			case "empty":
+				c.History = nil
+			case "missing":
+				c.History = c.History[:5]
+			case "body":
+				r := unpack(first.State)
+				obj(r["body"])["document"] = "different"
+				first.State = encode(r)
+				c.Heads[first.ID] = *first
+			case "event":
+				first.Event = encode(object{})
+			case "head":
+				delete(c.Heads, first.ID)
+			case "extra":
+				c.History = append(c.History, *first)
+			case "reordered":
+				c.History[0], c.History[1] = c.History[1], c.History[0]
+			}
+			if (binding.bindStored(c) == nil) != (mode == "match") {
+				t.Fatal("prefix disposition", mode)
+			}
+		})
 	}
 }
