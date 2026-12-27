@@ -332,6 +332,15 @@ func (h *presentation) present(w http.ResponseWriter, path, op, media string, va
 
 func (h *presentation) markdownRef(ref object) string {
 	id := str(ref["id"])
+	dest := h.base + escapedID(id)
+	if rev := str(ref["rev"]); rev != "" {
+		dest += "?revision=" + url.QueryEscape(rev)
+	}
+	label := strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]", "<", "&lt;", ">", "&gt;", "\n", " ", "\r", " ").Replace(id)
+	return "[" + label + "](" + dest + ")"
+}
+
+func escapedID(id string) string {
 	segments := strings.Split(id, "/")
 	for i, s := range segments {
 		segments[i] = url.PathEscape(s)
@@ -339,10 +348,5 @@ func (h *presentation) markdownRef(ref object) string {
 			segments[i] = "%2D"
 		}
 	}
-	dest := h.base + strings.Join(segments, "/")
-	if rev := str(ref["rev"]); rev != "" {
-		dest += "?revision=" + url.QueryEscape(rev)
-	}
-	label := strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]", "<", "&lt;", ">", "&gt;", "\n", " ", "\r", " ").Replace(id)
-	return "[" + label + "](" + dest + ")"
+	return strings.Join(segments, "/")
 }
