@@ -1,6 +1,7 @@
 package bdpbead
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -26,6 +27,7 @@ type Journal struct {
 	gate      chan struct{}
 	epoch     string
 	indexed   bool
+	traced    bool
 	liveCount int
 }
 
@@ -41,15 +43,16 @@ type Cut struct {
 	Ordinal int64
 	Heads   map[string]Entry
 	History []Entry
+	Feed    []json.RawMessage
 }
 
-var journalName = regexp.MustCompile("^rc811?_[A-Z2-7]{26}$")
+var journalName = regexp.MustCompile("^rc81(1t?)?_[A-Z2-7]{26}$")
 var epochName = regexp.MustCompile("^[A-Z2-7]{26}$")
 
 // OpenJournal requires a dedicated loopback Dolt server and an exclusive
 // workspace. Creation is explicit. Reopening verifies epoch and owner path.
 func OpenJournal(ctx context.Context, dir string, port int, create bool) (*Journal, error) {
-	return openJournal(ctx, dir, port, create, "", nil)
+	return openJournal(ctx, dir, port, create, "", nil, false)
 }
 
 var installationHash = regexp.MustCompile("^[a-f0-9]{64}$")
@@ -60,7 +63,7 @@ func OpenBoundJournal(ctx context.Context, dir string, port int, create bool, di
 	if !installationHash.MatchString(digest) {
 		return nil, errors.New("expected lowercase installation SHA-256")
 	}
-	return openJournal(ctx, dir, port, create, digest, nil)
+	return openJournal(ctx, dir, port, create, digest, nil, false)
 }
 
 // CreateInstalledJournal commits a verified operator snapshot with its
@@ -70,10 +73,19 @@ func CreateInstalledJournal(ctx context.Context, dir string, port int, digest st
 	if seed == nil || !installationHash.MatchString(digest) {
 		return nil, errors.New("missing installation or invalid digest")
 	}
-	return openJournal(ctx, dir, port, true, digest, seed)
+	return openJournal(ctx, dir, port, true, digest, seed, false)
 }
 
-func openJournal(ctx context.Context, dir string, port int, create bool, digest string, seed func(string) []Entry) (*Journal, error) {
+// OpenTracedJournal uses a separate database family. Supply a verified
+// seed only for initialization. Never admit an unbound or ordinary database.
+func OpenTracedJournal(ctx context.Context, dir string, port int, digest string, seed func(string) []Entry) (*Journal, error) {
+	if !installationHash.MatchString(digest) {
+		return nil, errors.New("invalid installation digest")
+	}
+	return openJournal(ctx, dir, port, seed != nil, digest, seed, true)
+}
+
+func openJournal(ctx context.Context, dir string, port int, create bool, digest string, seed func(string) []Entry, traced bool) (*Journal, error) {
 	if port < 1 || port > 65535 {
 		return nil, errors.New("invalid Dolt port")
 	}
@@ -103,7 +115,7 @@ func openJournal(ctx context.Context, dir string, port int, create bool, digest 
 	if err != nil {
 		return nil, err
 	}
-	j := &Journal{hold: h, gate: make(chan struct{}, 1)}
+	j := &Journal{traced: traced, hold: h, gate: make(chan struct{}, 1)}
 	ok := false
 	defer func() {
 		if !ok {
@@ -141,6 +153,9 @@ func openJournal(ctx context.Context, dir string, port int, create bool, digest 
 	// An unbound opener must never be able to bypass the digest check.
 	if digest != "" {
 		name = "rc811_" + j.epoch
+		if traced {
+			name = "rc811t_" + j.epoch
+		}
 	}
 	if create {
 		// Never initialize a database alongside an existing native store.
@@ -179,6 +194,11 @@ func openJournal(ctx context.Context, dir string, port int, create bool, digest 
 			}
 		}
 		if digest != "" {
+			if traced {
+				if _, err = j.conn.ExecContext(ctx, "CREATE TABLE mixed_feed (seq bigint PRIMARY KEY, revision varbinary(64), frame_bytes longblob)"); err != nil {
+					return nil, err
+				}
+			}
 			if _, err = j.conn.ExecContext(ctx, "CREATE TABLE installation (epoch varchar(64) PRIMARY KEY, catalog_sha256 char(64) NOT NULL)"); err != nil {
 				return nil, err
 			}
@@ -222,6 +242,11 @@ func openJournal(ctx context.Context, dir string, port int, create bool, digest 
 		var stored string
 		if err = j.conn.QueryRowContext(ctx, "SELECT catalog_sha256 FROM installation WHERE epoch=?", j.epoch).Scan(&stored); err != nil || stored != digest {
 			return nil, errors.New("journal installation mismatch")
+		}
+	}
+	if traced && !create {
+		if err = j.apply(ctx, true, func(Cut) ([]Entry, error) { return nil, nil }, nil, true); err != nil {
+			return nil, err
 		}
 	}
 	ok = true
@@ -291,6 +316,20 @@ func (j *Journal) rebuild(ctx context.Context) error {
 // Apply serializes guard evaluation, immutable records and publication. A
 // callback returning no entries never advances the durable position.
 func (j *Journal) Apply(ctx context.Context, history bool, plan func(Cut) ([]Entry, error)) error {
+	return j.apply(ctx, history, plan, nil, false)
+}
+
+// AppendFrame commits one admitted, schema-checked frame using the same
+// sequence and writer gate as resource changes. The encoder gets the next
+// ordinal under the gate and may not initiate another journal operation.
+func (j *Journal) AppendFrame(ctx context.Context, encode func(string, int64) json.RawMessage) error {
+	if !j.traced || encode == nil {
+		return errFeed
+	}
+	return j.apply(ctx, true, nil, encode, false)
+}
+
+func (j *Journal) apply(ctx context.Context, history bool, plan func(Cut) ([]Entry, error), frame func(string, int64) json.RawMessage, reopening bool) error {
 	select {
 	case j.gate <- struct{}{}:
 		defer func() { <-j.gate }()
@@ -339,7 +378,7 @@ func (j *Journal) Apply(ctx context.Context, history bool, plan func(Cut) ([]Ent
 	if len(cut.Heads) != j.liveCount {
 		return errors.New("incomplete index")
 	}
-	if history {
+	if history || j.traced {
 		var indexed int
 		if err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM resource_heads").Scan(&indexed); err != nil {
 			return err
@@ -359,9 +398,29 @@ func (j *Journal) Apply(ctx context.Context, history bool, plan func(Cut) ([]Ent
 				return errors.New("stale head")
 			}
 		}
-		if int64(len(cut.History)) != cut.Ordinal {
+		if j.traced {
+			if cut.Feed, err = j.readFeed(ctx, tx, cut.Ordinal, reopening); err != nil {
+				return err
+			}
+		} else if int64(len(cut.History)) != cut.Ordinal {
 			return errors.New("incomplete journal")
 		}
+	}
+	if frame != nil {
+		raw := frame(j.epoch, cut.Ordinal+1)
+		if len(raw) == 0 {
+			return errFeed
+		}
+		if _, err = tx.ExecContext(ctx, "INSERT INTO mixed_feed VALUES (?,NULL,?)", cut.Ordinal+1, []byte(raw)); err != nil {
+			return err
+		}
+		if _, err = j.readFeed(ctx, tx, cut.Ordinal+1, false); err != nil {
+			return err
+		}
+		if err = j.advance(ctx, tx, cut.Ordinal, 1); err != nil {
+			return err
+		}
+		return tx.Commit()
 	}
 	changes, err := plan(cut)
 	if err != nil || len(changes) == 0 {
@@ -385,11 +444,24 @@ func (j *Journal) appendEntries(ctx context.Context, tx *sql.Tx, ordinal int64, 
 		if _, err = tx.ExecContext(ctx, "INSERT INTO resource_log VALUES (?,?,?,?,?,?)", ordinal+int64(i)+1, a.ID, a.Rev, []byte(a.State), []byte(a.Event), []byte(a.Source)); err != nil {
 			return err
 		}
+		if j.traced {
+			if _, err = tx.ExecContext(ctx, "INSERT INTO mixed_feed VALUES (?,?,NULL)", ordinal+int64(i)+1, a.Rev); err != nil {
+				return err
+			}
+		}
 		if _, err = tx.ExecContext(ctx, "REPLACE INTO resource_heads VALUES (?,?)", a.ID, a.Rev); err != nil {
 			return err
 		}
 	}
-	res, err := tx.ExecContext(ctx, "UPDATE scope_log SET position_id=position_id+? WHERE epoch=? AND position_id=?", len(changes), j.epoch, ordinal)
+	if j.traced {
+		if _, err = j.readFeed(ctx, tx, ordinal+int64(len(changes)), false); err != nil {
+			return err
+		}
+	}
+	return j.advance(ctx, tx, ordinal, len(changes))
+}
+func (j *Journal) advance(ctx context.Context, tx *sql.Tx, ordinal int64, count int) error {
+	res, err := tx.ExecContext(ctx, "UPDATE scope_log SET position_id=position_id+? WHERE epoch=? AND position_id=?", count, j.epoch, ordinal)
 	if err != nil {
 		return err
 	}
@@ -397,4 +469,47 @@ func (j *Journal) appendEntries(ctx context.Context, tx *sql.Tx, ordinal int64, 
 		return errors.New("scope changed")
 	}
 	return nil
+}
+
+// readFeed checks both sides of the join. Missing slots, orphan resources
+// and revision pointers moved to a different sequence all fail closed.
+func (j *Journal) readFeed(ctx context.Context, tx *sql.Tx, pos int64, reopening bool) ([]json.RawMessage, error) {
+	var count int64
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM resource_log").Scan(&count); err != nil {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT f.seq,f.revision,f.frame_bytes,l.rid,l.revision,l.event_bytes FROM mixed_feed f LEFT JOIN resource_log l ON l.seq=f.seq ORDER BY f.seq")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var slots []feedSlot
+	var entries []Entry
+	for rows.Next() {
+		var s feedSlot
+		var rev, frame, id, pin, event []byte
+		if err := rows.Scan(&s.seq, &rev, &frame, &id, &pin, &event); err != nil {
+			return nil, err
+		}
+		if rev == nil {
+			if pin != nil || len(frame) == 0 {
+				return nil, errFeed
+			}
+			s.frame = frame
+		} else {
+			if len(id) == 0 || len(rev) == 0 || frame != nil || !bytes.Equal(pin, rev) {
+				return nil, errFeed
+			}
+			s.revision = string(rev)
+			entries = append(entries, Entry{ID: string(id), Rev: string(pin), Event: event})
+		}
+		slots = append(slots, s)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if int64(len(entries)) != count {
+		return nil, errFeed
+	}
+	return validateFeed(j.epoch, pos, slots, entries, reopening)
 }

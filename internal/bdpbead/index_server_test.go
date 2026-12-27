@@ -437,3 +437,112 @@ func TestMixedFeed(t *testing.T) {
 		reject(slots, altered)
 	}
 }
+
+func TestTracedJournal(t *testing.T) {
+	testutil.RequireDoltBinary(t)
+	ctx := t.Context()
+	dir, port := t.TempDir(), testutil.StartDoltSQLServer(t, t.TempDir())
+	digest := fmt.Sprintf("%064x", 12)
+	entry := func(epoch, id, rev string, n int, last bool, tx, call string) Entry {
+		ref := map[string]string{"id": id, "rev": rev}
+		state, _ := json.Marshal(map[string]any{"id": ref, "type": "Note", "body": map[string]string{}})
+		evt := map[string]any{"epoch": epoch, "ordinal": n, "at": "2026-01-01T00:00:00Z", "kind": "created", "transaction": tx, "lastInTransaction": last, "subject": ref, "representation": json.RawMessage(state)}
+		if call != "" {
+			evt["callId"] = call
+			evt["cause"] = "work"
+		}
+		event, _ := json.Marshal(evt)
+		return Entry{ID: id, Rev: rev, State: state, Event: event}
+	}
+	seed := func(epoch string) []Entry { return []Entry{entry(epoch, "seed", "r1", 1, true, "install", "")} }
+	j, err := OpenTracedJournal(ctx, dir, port, digest, seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if j != nil {
+			j.Close()
+		}
+	}()
+	frame := func(id string, enter bool) error {
+		return j.AppendFrame(ctx, func(epoch string, n int64) json.RawMessage {
+			f := map[string]any{"epoch": epoch, "ordinal": n, "at": "2026-01-01T00:00:01Z", "cause": "work", "callId": id}
+			if enter {
+				f["kind"] = "call-enter"
+				f["operation"] = map[string]string{"id": "operation"}
+				f["outputFormat"] = "markdown"
+			} else {
+				f["kind"] = "call-leave"
+				f["outcome"] = map[string]any{"kind": "fault", "problem": map[string]string{"code": "revision-mismatch"}}
+				f["outputFormat"] = "json"
+			}
+			raw, _ := json.Marshal(f)
+			return raw
+		})
+	}
+	require := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(pos, records int) {
+		t.Helper()
+		require(j.Apply(ctx, true, func(c Cut) ([]Entry, error) {
+			if c.Ordinal != int64(pos) || len(c.Feed) != pos || len(c.History) != records || len(c.Heads) != records {
+				t.Fatalf("cut %d %d %d %d", c.Ordinal, len(c.Feed), len(c.History), len(c.Heads))
+			}
+			return nil, nil
+		}))
+	}
+	check(1, 1)
+	if !errors.Is(frame("a", false), errFeed) {
+		t.Fatal("orphan settlement")
+	}
+	check(1, 1)
+	require(frame("a", true))
+	commit := func(pin string) error {
+		return j.Apply(ctx, true, func(c Cut) ([]Entry, error) {
+			return []Entry{entry(c.Epoch, "x", "r2", 3, false, "batch", "a"), entry(c.Epoch, "y", pin, 4, true, "batch", "a")}, nil
+		})
+	}
+	var dup *mysql.MySQLError
+	if err := commit("r1"); !errors.As(err, &dup) || dup.Number != 1062 {
+		t.Fatal(err)
+	}
+	check(2, 1)
+	require(commit("r3"))
+	check(4, 3)
+	if !errors.Is(frame("wrong", false), errFeed) {
+		t.Fatal("mismatched leave")
+	}
+	check(4, 3)
+	require(frame("a", false))
+	require(frame("b", true))
+	require(frame("b", false))
+	check(7, 3)
+	j.Close()
+	if other, e := OpenBoundJournal(ctx, dir, port, false, digest); e == nil {
+		other.Close()
+		t.Fatal("opened untraced")
+	}
+	j, err = OpenTracedJournal(ctx, dir, port, digest, nil)
+	require(err)
+	check(7, 3)
+	// Refuse a valid revision pointer at the wrong ordinal. Restore
+	// the test fixture before exercising a separate interrupted writer.
+	_, err = j.conn.ExecContext(ctx, "UPDATE mixed_feed SET revision='r3' WHERE seq=3")
+	require(err)
+	if e := j.Apply(ctx, false, func(Cut) ([]Entry, error) { t.Fatal("planned on corrupt feed"); return nil, nil }); !errors.Is(e, errFeed) {
+		t.Fatal(e)
+	}
+	_, err = j.conn.ExecContext(ctx, "UPDATE mixed_feed SET revision='r2' WHERE seq=3")
+	require(err)
+	check(7, 3)
+	require(frame("interrupted", true))
+	j.Close()
+	j, err = OpenTracedJournal(ctx, dir, port, digest, nil)
+	if !errors.Is(err, errFeed) {
+		t.Fatal("unsettled reopen", err)
+	}
+}
