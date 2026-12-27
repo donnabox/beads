@@ -214,6 +214,32 @@ new_workspace() {
     echo "$dir"
 }
 
+# Diagnostic branch only. Never echo raw command output, environment or
+# paths. Report only known message fragments from the first 4 KiB.
+trace_stage() {
+    local stage="$1" status="$2" sample="${3:0:4096}" fragment matches=""
+    for fragment in "bd migrate schema" "Found existing" "schema" "migrat" \
+        "lock" "timeout" "deadline exceeded" "refused" "permission denied" \
+        "no such file" "not found" "not initialized" "no space" "panic:" "fatal:"; do
+        if [[ "$sample" == *"$fragment"* ]]; then matches+=" [$fragment]"; fi
+    done
+    if [[ -z "$sample" ]]; then matches=" empty"; fi
+    printf 'upgrade-probe stage=%s exit=%s fragments=%s\n' "$stage" "$status" "${matches:-redacted}" >&2
+}
+
+trace_id() {
+    local key="$1" value="$2" listed=unknown
+    if [[ "$value" =~ ^bd-upgrade-[a-zA-Z0-9_-]{1,64}$ ]]; then
+        if [[ $# == 3 ]]; then
+            listed=no
+            if [[ "$3" == *"\"$value\""* ]]; then listed=yes; fi
+        fi
+    else
+        value=unavailable
+    fi
+    printf 'upgrade-probe fixture=%s id=%s listed=%s\n' "$key" "$value" "$listed" >&2
+}
+
 # Run previous/candidate binary FROM the workspace directory.
 # This is critical: git operations (beads.role, remote detection) must use
 # $WS's git repo, not whichever repo this script is running from.
@@ -230,6 +256,14 @@ cand_init() { cand init --quiet --non-interactive --skip-hooks --skip-agents; }
 # it too. Tolerates a workspace the old binary could not initialize (the
 # migrate is a no-op failure there and cand_init creates a fresh database).
 cand_upgrade() {
+    if [[ "${1:-}" == trace ]]; then
+        local rc err
+        err=$(cand migrate schema 2>&1 >/dev/null) && rc=0 || rc=$?
+        trace_stage migrate "$rc" "$err"
+        { err=$(cand_init 2>&1 >&3) && rc=0 || rc=$?; } 3>&1
+        trace_stage init "$rc" "$err"
+        return 0
+    fi
     cand migrate schema >/dev/null 2>&1 || true
     cand_init 2>/dev/null || true
 }
@@ -269,7 +303,11 @@ git -C "$WS" config beads.role maintainer
 _CREATED_ID=""
 prev_create --title "Pre-upgrade issue" --type task --priority 1 || true
 ID1="${_CREATED_ID}"
+_CREATED_ID=""
 prev_create --title "Another issue" --type bug || true
+ID2="${_CREATED_ID}"
+trace_id task "$ID1"
+trace_id bug "$ID2"
 
 # Migration-consent gate: before consenting, an ordinary candidate command on
 # the old-schema database must either work as-is (previous release already
@@ -281,6 +319,8 @@ if ! embedded_db_exists; then
     pass "Consent gate check skipped (old binary could not initialize a database)"
 else
     GATE_OUT=$(cand list 2>&1) && GATE_RC=0 || GATE_RC=$?
+    # Preserve the original combined stream for the consent predicate.
+    trace_stage gate-combined "$GATE_RC" "$GATE_OUT"
     if [ "$GATE_RC" -eq 0 ]; then
         pass "Candidate operates database directly (schema already current)"
     elif echo "$GATE_OUT" | grep -q "bd migrate schema"; then
@@ -291,7 +331,7 @@ else
 fi
 
 # Upgrade: consent + candidate init (simulates upgrade)
-cand_upgrade
+cand_upgrade trace
 
 # Verify
 ROLE=$(git -C "$WS" config --get beads.role 2>/dev/null || echo "MISSING")
@@ -302,7 +342,12 @@ else
 fi
 
 if [ -n "${ID1:-}" ]; then
-    LIST_OUT=$(cand list --json 2>/dev/null || echo "")
+    LIST_ERR=$(mktemp) || LIST_ERR=/dev/null
+    LIST_OUT=$(cand list --json 2>"$LIST_ERR") && LIST_RC=0 || LIST_RC=$?
+    trace_stage list "$LIST_RC" "$(head -c 4096 "$LIST_ERR")"
+    if [[ "$LIST_ERR" != /dev/null ]]; then rm -f "$LIST_ERR" || true; fi
+    trace_id task "$ID1" "$LIST_OUT"
+    trace_id bug "$ID2" "$LIST_OUT"
     if echo "$LIST_OUT" | grep -q "Pre-upgrade issue"; then
         pass "Pre-upgrade issues visible after upgrade"
     else
