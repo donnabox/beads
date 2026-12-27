@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/steveyegge/beads/internal/bdpbead"
 	"github.com/steveyegge/beads/internal/httpapi"
 )
 
@@ -88,12 +89,12 @@ func target(base string, args []string) (string, bool, error) {
 	return "", false, bad
 }
 
-func get(ctx context.Context, c *http.Client, address string, page bool) (json.RawMessage, int, error) {
+func getWire(ctx context.Context, wire string, c *http.Client, address string, page bool) (json.RawMessage, int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return nil, 5, err
 	}
-	req.Header.Set("BDP-Version", Version)
+	req.Header.Set("BDP-Version", wire)
 	req.Header.Set("Accept", "application/json")
 	if page {
 		req.Header.Set("Accept", pageMedia)
@@ -109,7 +110,7 @@ func get(ctx context.Context, c *http.Client, address string, page bool) (json.R
 	defer func() { _ = res.Body.Close() }()
 	const maxSize = 8 << 20
 	raw, err := io.ReadAll(io.LimitReader(res.Body, maxSize+1))
-	if err != nil || len(raw) > maxSize || !json.Valid(raw) || len(res.Header.Values("Content-Type")) != 1 {
+	if err != nil || len(raw) > maxSize || !json.Valid(raw) || wire == wire811 && !bdpbead.UniqueJSON(raw) || len(res.Header.Values("Content-Type")) != 1 {
 		return nil, 5, invalidReply
 	}
 	mt, params, err := mime.ParseMediaType(res.Header.Get("Content-Type"))
@@ -124,17 +125,23 @@ func get(ctx context.Context, c *http.Client, address string, page bool) (json.R
 		if json.Unmarshal(raw, &p) != nil || p.Status != res.StatusCode || p.Code == "" {
 			return nil, 5, invalidReply
 		}
-		return raw, 4, nil
+		if wire == Version {
+			return raw, 4, nil
+		}
+		return raw, statusExit(res.StatusCode), nil
 	}
 	versions := res.Header.Values("BDP-Version")
-	if res.StatusCode != 200 || len(versions) != 1 || versions[0] != Version || mt != "application/json" || page != (params["bdp"] == "page") {
+	if res.StatusCode != 200 || len(versions) != 1 || versions[0] != wire || mt != "application/json" || page != (params["bdp"] == "page") {
 		return nil, 5, invalidReply
 	}
 	return raw, 0, nil
 }
 
 type item struct {
-	ID   struct{ ID string }
+	ID struct {
+		ID    string
+		Scope json.RawMessage
+	}
 	Type string
 	// Current whole rows require a body. Both missing and JSON null decode to nil.
 	Body *json.RawMessage
@@ -172,6 +179,13 @@ func (c readCapabilities) supports(command string) bool {
 }
 
 func read(ctx context.Context, base string, args []string) (json.RawMessage, int, error) {
+	return readWire(ctx, Version, base, args)
+}
+func readWire(ctx context.Context, wire string, base string, args []string) (json.RawMessage, int, error) {
+	return readDocument(ctx, wire, base, args, false)
+}
+
+func readDocument(ctx context.Context, wire string, base string, args []string, renderScope bool) (json.RawMessage, int, error) {
 	u, err := url.Parse(base)
 	if err != nil || u.Scheme != "http" || u.User != nil || (u.Path != "/" && u.Path != "/v-bdp/") || base != "http://"+u.Host+u.Path {
 		return nil, 1, errors.New("expected an explicit HTTP loopback scope ending in /")
@@ -186,30 +200,54 @@ func read(ctx context.Context, base string, args []string) (json.RawMessage, int
 	tr := &http.Transport{DisableKeepAlives: true}
 	defer tr.CloseIdleConnections()
 	c := &http.Client{Transport: tr, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	root, exit, err := get(ctx, c, base, false)
+	root, exit, err := getWire(ctx, wire, c, base, false)
 	if exit != 0 {
 		return root, exit, err
 	}
 	var discovery struct{ Version string }
-	if json.Unmarshal(root, &discovery) != nil || discovery.Version != Version {
+	if json.Unmarshal(root, &discovery) != nil || discovery.Version != wire {
 		return nil, 5, invalidReply
 	}
-	caps, exit, err := get(ctx, c, base+"-/capabilities", false)
+	caps, exit, err := getWire(ctx, wire, c, base+"-/capabilities", false)
 	if exit != 0 {
 		return caps, exit, err
+	}
+	var ceiling uint64
+	if wire == wire811 {
+		capability := unpack(caps)
+		if !conforms("Capabilities", capability) {
+			return nil, 5, invalidReply
+		}
+		if pages := obj(capability["pages"]); pages != nil {
+			k, e := keyFor(pages["maxPageSize"], true)
+			if e != nil || k.num == nil || !k.num.IsInt() || k.num.Sign() <= 0 {
+				return nil, 5, invalidReply
+			}
+			if k.num.Num().IsUint64() {
+				ceiling = k.num.Num().Uint64()
+			}
+		}
 	}
 	var doc readCapabilities
 	if json.Unmarshal(caps, &doc) != nil || !doc.supports(args[0]) {
 		return nil, 5, invalidReply
 	}
 	if args[0] == "scope" {
+		if renderScope {
+			data, e := json.Marshal(map[string]json.RawMessage{"service": root, "capabilities": caps})
+			if e != nil {
+				return nil, 5, e
+			}
+			return data, 0, nil
+		}
 		return caps, 0, nil
 	}
-	raw, exit, err := get(ctx, c, base+path, page)
+	raw, exit, err := getWire(ctx, wire, c, base+path, page)
 	if exit != 0 {
 		return raw, exit, err
 	}
 	var items []item
+	more := false
 	switch {
 	case page:
 		var p struct {
@@ -220,13 +258,14 @@ func read(ctx context.Context, base string, args []string) (json.RawMessage, int
 			return nil, 5, invalidReply
 		}
 		var next string
-		if p.Next != nil && (json.Unmarshal(p.Next, &next) != nil || !pagePath(base, next)) {
+		if p.Next != nil && (wire == wire811 && len(p.Items) == 0 || json.Unmarshal(p.Next, &next) != nil || !pagePath(base, next)) {
 			return nil, 5, invalidReply
 		}
+		more = p.Next != nil
 		items = p.Items
 	case args[0] == "show":
 		var row item
-		if json.Unmarshal(raw, &row) != nil || row.ID.ID != args[1] {
+		if len(args) != 2 || json.Unmarshal(raw, &row) != nil || row.ID.ID != args[1] {
 			return nil, 5, invalidReply
 		}
 		items = []item{row}
@@ -235,11 +274,32 @@ func read(ctx context.Context, base string, args []string) (json.RawMessage, int
 			return nil, 5, invalidReply
 		}
 	}
+	if wire == wire811 {
+		n := uint64(len(items))
+		if page && ceiling != 0 && n > ceiling {
+			return nil, 5, invalidReply
+		}
+		// Only the initial request carries the logical limit. Do not decode
+		// a continuation token or infer a remaining count from a short page.
+		if args[0] == "list" {
+			_, query, _ := strings.Cut(path, "?")
+			q, e := url.ParseQuery(query)
+			if e != nil {
+				return nil, 5, invalidReply
+			}
+			// target has already validated both decimal inputs.
+			limit, _ := strconv.ParseUint(q.Get("limit"), 10, 32)
+			size, _ := strconv.ParseUint(q.Get("bdp-page-size"), 10, 32)
+			if size != 0 && n > size || limit != 0 && (n > limit || more && n == limit) {
+				return nil, 5, invalidReply
+			}
+		}
+	}
 	if items == nil {
 		return nil, 5, invalidReply
 	}
 	for _, i := range items {
-		if !i.valid() {
+		if !i.valid() || wire == wire811 && !localScope(base, i.ID.Scope) {
 			return nil, 5, invalidReply
 		}
 	}
@@ -247,7 +307,10 @@ func read(ctx context.Context, base string, args []string) (json.RawMessage, int
 }
 
 func Run(ctx context.Context, args []string, out io.Writer) (int, error) {
-	if len(args) > 0 && args[0] == "serve" {
+	return runWire(ctx, Version, args, out)
+}
+func runWire(ctx context.Context, wire string, args []string, out io.Writer) (int, error) {
+	if wire == Version && len(args) > 0 && args[0] == "serve" {
 		if err := serve(ctx, args[1:], out); err != nil {
 			return 1, err
 		}
@@ -256,11 +319,32 @@ func Run(ctx context.Context, args []string, out io.Writer) (int, error) {
 	if len(args) < 3 || args[0] != "--scope" {
 		return 1, errors.New("expected --scope URL COMMAND or serve")
 	}
-	raw, exit, err := read(ctx, args[1], args[2:])
+	raw, exit, err := readDocument(ctx, wire, args[1], args[2:], wire == wire811)
 	if err == nil {
 		if _, e := fmt.Fprintln(out, string(raw)); e != nil {
 			return 5, e
 		}
 	}
 	return exit, err
+}
+
+func localScope(base string, raw json.RawMessage) bool {
+	if raw == nil || string(raw) == "null" {
+		return true
+	}
+	var scope string
+	return json.Unmarshal(raw, &scope) == nil && scope == base
+}
+func statusExit(s int) int {
+	switch {
+	case s == 501:
+		return 3
+	case s >= 500:
+		return 5
+	case s >= 400:
+		return 4
+	case s == 200:
+		return 0
+	}
+	return 5
 }
