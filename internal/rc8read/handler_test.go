@@ -4214,3 +4214,95 @@ func TestChangesMixedWindows(t *testing.T) {
 		t.Fatal("visible frame", err)
 	}
 }
+
+func TestMixedDelivery(t *testing.T) {
+	testutil.RequireDoltBinary(t)
+	ctx := t.Context()
+	port := testutil.StartDoltSQLServer(t, t.TempDir())
+	var epoch string
+	resource := func(n int, id string) bdpbead.Entry {
+		ref := object{"id": id, "rev": "r" + id}
+		state := object{"id": ref, "type": "Note", "body": object{}}
+		event := object{"kind": "created", "epoch": epoch, "ordinal": n, "at": "2026-12-26T00:00:00Z", "subject": ref, "transaction": "seed", "lastInTransaction": n != 3, "representation": state}
+		if n != 1 {
+			event["callId"] = "c"
+			event["cause"] = "work"
+			event["transaction"] = "pair"
+		}
+		return bdpbead.Entry{ID: id, Rev: "r" + id, State: encode(state), Event: encode(event)}
+	}
+	j, err := bdpbead.OpenTracedJournal(ctx, t.TempDir(), port, strings.Repeat("a", 64), func(token string) []bdpbead.Entry { epoch = token; return []bdpbead.Entry{resource(1, "x")} })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer j.Close()
+	frame := func(open bool) {
+		if err := j.AppendFrame(ctx, func(e string, n int64) json.RawMessage {
+			f := object{"epoch": e, "ordinal": n, "callId": "c", "cause": "work", "at": "2026-12-26T00:00:01Z", "outputFormat": "json"}
+			if open {
+				f["operation"] = object{"id": "op"}
+				f["kind"] = "call-enter"
+			} else {
+				f["kind"] = "call-leave"
+				f["outcome"] = object{"kind": "success", "value": true}
+			}
+			return encode(f)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	frame(true)
+	if err := j.Apply(ctx, true, func(bdpbead.Cut) ([]bdpbead.Entry, error) {
+		return []bdpbead.Entry{resource(3, "a"), resource(4, "b")}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	frame(false)
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		for _, frames := range []bool{false, true} {
+			h := exerciseHandler(j, mount)
+			h.frames = frames
+			srv := httptest.NewUnstartedServer(h)
+			h.base = "http://" + srv.Listener.Addr().String() + mount
+			srv.Start()
+			defer srv.Close()
+			client := srv.Client()
+			client.Timeout = 5 * time.Second
+			for _, media := range []string{eventMedia, linesMedia} {
+				for _, n := range []int{1, 3} {
+					want := n + 1
+					if !frames && n == 1 {
+						want = 3
+					}
+					req, e := http.NewRequestWithContext(ctx, "GET", h.base+"-/changes?limit=1&epoch="+epoch+"&after="+strconv.Itoa(n), nil)
+					if e != nil {
+						t.Fatal(e)
+					}
+					req.Header.Set("Accept", media)
+					if media == eventMedia {
+						req.Header.Set("Last-Event-ID", epoch+":"+strconv.Itoa(n))
+					}
+					res, e := client.Do(req)
+					if e != nil {
+						t.Fatal(e)
+					}
+					raw, e := io.ReadAll(res.Body)
+					res.Body.Close()
+					if e != nil || res.StatusCode != 200 || res.Header.Get("BDP-Change-Epoch") != epoch || res.Header.Get("Content-Type") != media {
+						t.Fatal(e, res.Status, res.Header)
+					}
+					if media == eventMedia {
+						prefix := fmt.Sprintf("id: %s:%d\ndata: ", epoch, want)
+						if !bytes.HasPrefix(raw, []byte(prefix)) || !bytes.HasSuffix(raw, []byte("\n\n")) {
+							t.Fatalf("%q", raw)
+						}
+						raw = raw[len(prefix):]
+					}
+					if unpack(raw)["ordinal"] != json.Number(strconv.Itoa(want)) {
+						t.Fatalf("%d %s", want, raw)
+					}
+				}
+			}
+		}
+	}
+}
