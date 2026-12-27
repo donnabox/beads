@@ -1409,3 +1409,29 @@ func TestCutHistory(t *testing.T) {
 		}
 	}
 }
+
+func TestViewControls(t *testing.T) {
+	for _, base := range []string{"http://localhost/", "http://localhost/v-bdp/"} {
+		h := view{presentation: presentation{base: base}, installed: descriptors()}
+		c := bdpbead.Cut{Epoch: "e"}
+		w := httptest.NewRecorder()
+		if _, err := h.get(w, "-/capabilities", nil, c); err != nil || w.Header().Get("Link") != "<"+base+">; rel=\"service\"" || len(w.Header().Values("Link")) != 1 {
+			t.Error(w.Header(), err)
+		}
+		for _, epoch := range []string{"", "bad!", "é", strings.Repeat("a", 129)} {
+			if _, err := h.get(w, "-/changes", url.Values{"epoch": {epoch}}, c); err != badInput {
+				t.Errorf("epoch %q: %v", epoch, err)
+			}
+		}
+		if _, err := h.get(w, "-/changes", url.Values{"epoch": {strings.Repeat("a_-1", 32)}, "after": {"10"}}, c); err != (refusal{410, "cursor-expired", ""}) {
+			t.Error(err)
+		}
+		if _, err := h.get(w, "-/changes", url.Values{"epoch": {"e"}}, c); err != nil || w.Header().Get("BDP-Change-Epoch") != "e" {
+			t.Error(w.Header(), err)
+		}
+		sel := url.Values{"select": {`{"expand":["definition"]}`}}
+		if _, err := h.get(w, "sys/packages/core", sel, c); err != unsupported {
+			t.Error("unadvertised expand", err)
+		}
+	}
+}

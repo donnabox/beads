@@ -8,12 +8,15 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/steveyegge/beads/internal/bdpbead"
 )
+
+var validEpoch = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
 const wire811 = "0.2.3-rc.8.1.1"
 
@@ -163,6 +166,7 @@ func (h *view) get(w http.ResponseWriter, path string, q url.Values, c bdpbead.C
 		if path == "" {
 			return object{"version": wire811, "about": fmt.Sprintf("[Capabilities](%s-/capabilities)\n\n[Types](%s-/types)\n\n[Operations](%s-/operations)", h.base, h.base, h.base)}, nil
 		}
+		w.Header().Set("Link", "<"+h.base+">; rel=\"service\"")
 		return caps81(), nil
 	case "-/list", "-/types", "-/operations":
 		return h.list(path, q, nil, c)
@@ -172,6 +176,9 @@ func (h *view) get(w http.ResponseWriter, path string, q url.Values, c bdpbead.C
 		}
 		after, n := number(q, "after", 0), number(q, "limit", 0)
 		if after < 0 || n < 0 || n == 0 && q.Has("limit") || after > 0 && !q.Has("epoch") {
+			return nil, badInput
+		}
+		if q.Has("epoch") && !validEpoch.MatchString(q.Get("epoch")) {
 			return nil, badInput
 		}
 		if q.Has("epoch") && q.Get("epoch") != c.Epoch {
@@ -249,6 +256,11 @@ func (h *view) get(w http.ResponseWriter, path string, q url.Values, c bdpbead.C
 		}
 		return rows, nil
 	}
+	return h.show(w, path, q, c, false)
+}
+
+func (h *view) show(w http.ResponseWriter, path string, q url.Values, c bdpbead.Cut, installed bool) (any, error) {
+	miss := refusal{404, "resource-not-found", ""}
 	var sel selection
 	if q.Has("select") {
 		raw := []byte(q.Get("select"))
@@ -264,7 +276,12 @@ func (h *view) get(w http.ResponseWriter, path string, q url.Values, c bdpbead.C
 	if !allowed(q, "revision select") || q.Has("revision") && q.Get("revision") == "" {
 		return nil, badInput
 	}
-	w.Header().Set("Link", "<"+h.base+">; rel=\"service\"")
+	if !installed {
+		if len(sel.expand) > 0 {
+			return nil, unsupported
+		}
+		w.Header().Set("Link", "<"+h.base+">; rel=\"service\"")
+	}
 	// The fixed installation is computed from locked inputs. Its content
 	// pins are addressable but do not add durable revisions or change events.
 	if m := h.member(path); m != nil {
