@@ -84,11 +84,12 @@ def digest(s):
     return hashlib.sha256(s.encode()).hexdigest()
 
 def seal(r):
-    r['id']['rev'] = digest(json.dumps(r, sort_keys=True, separators=(',', ':')))
+    r['id']['rev'] = digest(json.dumps(r, ensure_ascii=False, sort_keys=True, separators=(',', ':')))
     return r['id']
 
 def intrinsic(id, t, b):
     r = dict(id=dict(id=id), type=t, authority=model, storageClass='intrinsic', body=b)
+    if t in ("Package", "PackageDefinition"): r.pop("storageClass")
     items.append(r)
     return seal(r)
 pkgs = {}
