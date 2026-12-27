@@ -384,3 +384,165 @@ func TestInstallationTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestMixedFeed(t *testing.T) {
+	event := func(n int, kind, fields string) json.RawMessage {
+		return json.RawMessage(fmt.Sprintf(`{"kind":%q,"at":"2026-12-26T01:02:03Z","epoch":"e","ordinal":%d,"callId":"c","cause":"root",%s}`, kind, n, fields))
+	}
+	enter := event(1, "call-enter", `"operation":{"id":"op"},"outputFormat":"json"`)
+	leave := func(n int) json.RawMessage {
+		return event(n, "call-leave", `"outcome":{"kind":"fault","problem":{}},"outputFormat":"json"`)
+	}
+	rows := []Entry{
+		{ID: "a", Rev: "r1", Event: event(2, "created", `"transaction":"tx","lastInTransaction":false,"subject":{"id":"a","rev":"r1"}`)},
+		{ID: "b", Rev: "r2", Event: event(3, "created", `"transaction":"tx","lastInTransaction":true,"subject":{"id":"b","rev":"r2"}`)},
+	}
+	slots := []feedSlot{{seq: 1, frame: enter}, {seq: 2, revision: "r1"}, {seq: 3, revision: "r2"}, {seq: 4, frame: leave(4)}}
+	full, err := validateFeed("e", 4, slots, rows, true)
+	if err != nil || len(full) != 4 || string(full[2]) != string(rows[1].Event) {
+		t.Fatal(err)
+	}
+	if _, err = validateFeed("e", 2, []feedSlot{slots[0], {seq: 2, frame: leave(2)}}, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = validateFeed("e", 3, slots[:3], rows, false); err != nil {
+		t.Fatal(err)
+	}
+	reject := func(in []feedSlot, entries []Entry) {
+		t.Helper()
+		if _, err := validateFeed("e", int64(len(in)), in, entries, true); !errors.Is(err, errFeed) {
+			t.Fatal("accepted inconsistent feed")
+		}
+	}
+	reject(slots[:3], rows)
+	reject(slots[1:], rows)
+	reject(slots, rows[:1])
+	reject(slots, []Entry{rows[1], rows[0]})
+	reject(slots[:2], rows[:1])
+	for _, bad := range []feedSlot{
+		{seq: 4}, {seq: 4, frame: leave(3)}, {seq: 4, revision: "r2", frame: leave(4)},
+		{seq: 4, frame: event(4, "call-leave", `"outputFormat":"json"`)},
+		{seq: 4, frame: event(4, "call-enter", `"operation":{"id":"op"},"outputFormat":"json"`)},
+	} {
+		reject(append(slots[:3:3], bad), rows)
+	}
+	for _, k := range []string{"epoch", "cause", "transaction", "callId", "subject", "lastInTransaction"} {
+		var doc map[string]any
+		if err := json.Unmarshal(rows[1].Event, &doc); err != nil {
+			t.Fatal(err)
+		}
+		doc[k] = "wrong"
+		altered := append([]Entry(nil), rows...)
+		altered[1].Event, _ = json.Marshal(doc)
+		reject(slots, altered)
+	}
+}
+
+func TestTracedJournal(t *testing.T) {
+	testutil.RequireDoltBinary(t)
+	ctx := t.Context()
+	dir, port := t.TempDir(), testutil.StartDoltSQLServer(t, t.TempDir())
+	digest := fmt.Sprintf("%064x", 12)
+	entry := func(epoch, id, rev string, n int, last bool, tx, call string) Entry {
+		ref := map[string]string{"id": id, "rev": rev}
+		state, _ := json.Marshal(map[string]any{"id": ref, "type": "Note", "body": map[string]string{}})
+		evt := map[string]any{"epoch": epoch, "ordinal": n, "at": "2026-01-01T00:00:00Z", "kind": "created", "transaction": tx, "lastInTransaction": last, "subject": ref, "representation": json.RawMessage(state)}
+		if call != "" {
+			evt["callId"] = call
+			evt["cause"] = "work"
+		}
+		event, _ := json.Marshal(evt)
+		return Entry{ID: id, Rev: rev, State: state, Event: event}
+	}
+	seed := func(epoch string) []Entry { return []Entry{entry(epoch, "seed", "r1", 1, true, "install", "")} }
+	j, err := OpenTracedJournal(ctx, dir, port, digest, seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if j != nil {
+			j.Close()
+		}
+	}()
+	frame := func(id string, enter bool) error {
+		return j.AppendFrame(ctx, func(epoch string, n int64) json.RawMessage {
+			f := map[string]any{"epoch": epoch, "ordinal": n, "at": "2026-01-01T00:00:01Z", "cause": "work", "callId": id}
+			if enter {
+				f["kind"] = "call-enter"
+				f["operation"] = map[string]string{"id": "operation"}
+				f["outputFormat"] = "markdown"
+			} else {
+				f["kind"] = "call-leave"
+				f["outcome"] = map[string]any{"kind": "fault", "problem": map[string]string{"code": "revision-mismatch"}}
+				f["outputFormat"] = "json"
+			}
+			raw, _ := json.Marshal(f)
+			return raw
+		})
+	}
+	require := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(pos, records int) {
+		t.Helper()
+		require(j.Apply(ctx, true, func(c Cut) ([]Entry, error) {
+			if c.Ordinal != int64(pos) || len(c.Feed) != pos || len(c.History) != records || len(c.Heads) != records {
+				t.Fatalf("cut %d %d %d %d", c.Ordinal, len(c.Feed), len(c.History), len(c.Heads))
+			}
+			return nil, nil
+		}))
+	}
+	check(1, 1)
+	if !errors.Is(frame("a", false), errFeed) {
+		t.Fatal("orphan settlement")
+	}
+	check(1, 1)
+	require(frame("a", true))
+	commit := func(pin string) error {
+		return j.Apply(ctx, true, func(c Cut) ([]Entry, error) {
+			return []Entry{entry(c.Epoch, "x", "r2", 3, false, "batch", "a"), entry(c.Epoch, "y", pin, 4, true, "batch", "a")}, nil
+		})
+	}
+	var dup *mysql.MySQLError
+	if err := commit("r1"); !errors.As(err, &dup) || dup.Number != 1062 {
+		t.Fatal(err)
+	}
+	check(2, 1)
+	require(commit("r3"))
+	check(4, 3)
+	if !errors.Is(frame("wrong", false), errFeed) {
+		t.Fatal("mismatched leave")
+	}
+	check(4, 3)
+	require(frame("a", false))
+	require(frame("b", true))
+	require(frame("b", false))
+	check(7, 3)
+	j.Close()
+	if other, e := OpenBoundJournal(ctx, dir, port, false, digest); e == nil {
+		other.Close()
+		t.Fatal("opened untraced")
+	}
+	j, err = OpenTracedJournal(ctx, dir, port, digest, nil)
+	require(err)
+	check(7, 3)
+	// Refuse a valid revision pointer at the wrong ordinal. Restore
+	// the test fixture before exercising a separate interrupted writer.
+	_, err = j.conn.ExecContext(ctx, "UPDATE mixed_feed SET revision='r3' WHERE seq=3")
+	require(err)
+	if e := j.Apply(ctx, false, func(Cut) ([]Entry, error) { t.Fatal("planned on corrupt feed"); return nil, nil }); !errors.Is(e, errFeed) {
+		t.Fatal(e)
+	}
+	_, err = j.conn.ExecContext(ctx, "UPDATE mixed_feed SET revision='r2' WHERE seq=3")
+	require(err)
+	check(7, 3)
+	require(frame("interrupted", true))
+	j.Close()
+	j, err = OpenTracedJournal(ctx, dir, port, digest, nil)
+	if !errors.Is(err, errFeed) {
+		t.Fatal("unsettled reopen", err)
+	}
+}
