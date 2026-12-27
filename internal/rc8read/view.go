@@ -116,7 +116,10 @@ func (h *view) list(path string, q url.Values, a object, c bdpbead.Cut) (any, er
 		if _, stored := c.Heads[rowID(r)]; stored {
 			continue
 		}
-		if path == "-/types" && r["type"] == "BeadType" && obj(r["body"])["definition"] != nil || path == "-/operations" && r["type"] == "Operation" || system && path != "-/types" && path != "-/operations" {
+		graphType := r["type"] == "BeadType" || r["type"] == "RelationshipType"
+		if path == "-/types" && graphType && obj(r["body"])["definition"] != nil ||
+			path == "-/operations" && r["type"] == "Operation" ||
+			system && path != "-/types" && path != "-/operations" {
 			rows = append(rows, r)
 		}
 	}
