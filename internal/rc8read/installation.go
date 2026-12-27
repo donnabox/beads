@@ -4,6 +4,7 @@ import (
 	"bytes"
 	_ "embed"
 	"encoding/json"
+	"net/url"
 	"reflect"
 	"strings"
 
@@ -76,6 +77,7 @@ func installation(base string, doc object) (*coreBinding, error) {
 		}
 	}
 	used := map[string]bool{}
+	sourceCount := 0
 	for n, p := range packages {
 		body := obj(p["body"])
 		a := str(body["packageAuthority"])
@@ -104,7 +106,19 @@ func installation(base string, doc object) (*coreBinding, error) {
 		if n == "model" && members["Relationship"] != nil {
 			kinds["Relationship"] = "RelationshipType"
 		}
-		if !boundDefinition(str(obj(def["body"])["document"]), n, a, model, kinds) || len(members) != len(kinds) {
+		document := str(obj(def["body"])["document"])
+		if exactSource(n, document) {
+			// The independently digested scope map supplies the external
+			// authority and the exact member index for this source pair.
+			u, err := url.Parse(a)
+			if err != nil || !u.IsAbs() || !durableDefinition(p) || !durableDefinition(def) || len(kinds) != len(obj(local["members"])) {
+				return nil, invalidReply
+			}
+			sourceCount++
+		} else if !boundDefinition(document, n, a, model, kinds) {
+			return nil, invalidReply
+		}
+		if len(members) != len(kinds) {
 			return nil, invalidReply
 		}
 		for name, kind := range kinds {
@@ -123,7 +137,7 @@ func installation(base string, doc object) (*coreBinding, error) {
 			}
 		}
 	}
-	if len(used) != len(rows) {
+	if len(used) != len(rows) || sourceCount == 1 {
 		return nil, invalidReply
 	}
 	return &coreBinding{operations: results, points: byID}, nil
@@ -206,4 +220,22 @@ func compatibleParams(actual, local object) bool {
 		delete(expected, name)
 	}
 	return len(expected) == 0
+}
+
+func durableDefinition(r object) bool {
+	class, explicit := r["storageClass"]
+	return !explicit || class == "durable"
+}
+
+// exactSource recognizes the f9dc15d2 manifest files in declaration order,
+// including each front matter and one LF between files. This identifies
+// syntax only. Authority and addresses never come from a document digest.
+func exactSource(name, document string) bool {
+	switch name {
+	case "model": // model, values, expressions, distribution
+		return shaHex([]byte(document)) == "231c71dc15feface7c847015710c0d7328f63d05f10608ec9afb1996fa231cb6"
+	case "core": // core, wire
+		return shaHex([]byte(document)) == "49b93a0c125aa23489482ee84e738810529f91526fefb7e243cdf9dada43c071"
+	}
+	return false
 }
