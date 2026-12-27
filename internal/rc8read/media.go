@@ -334,7 +334,7 @@ func (h *presentation) markdownRef(ref object) string {
 	id := str(ref["id"])
 	dest := h.base + escapedID(id)
 	if rev := str(ref["rev"]); rev != "" {
-		dest += "?revision=" + url.QueryEscape(rev)
+		dest += "?revision=" + intrinsicScalar(rev)
 	}
 	label := strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]", "<", "&lt;", ">", "&gt;", "\n", " ", "\r", " ").Replace(id)
 	return "[" + label + "](" + dest + ")"

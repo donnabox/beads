@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"strings"
 
 	"github.com/steveyegge/beads/internal/bdpbead"
 )
@@ -135,7 +136,11 @@ func resolveCore(ctx context.Context, c *http.Client, base, name string, binding
 // record too, including the definition pin and the declared member identity.
 func installedTypesMatch(ctx context.Context, c *http.Client, base string, points map[string]object) bool {
 	expected := map[string]object{}
+	authorities := map[string]bool{}
 	for id, r := range points {
+		if r["type"] == "Package" {
+			authorities[str(obj(r["body"])["packageAuthority"])] = true
+		}
 		if r["type"] == "BeadType" {
 			expected[id] = r
 		}
@@ -165,9 +170,18 @@ func installedTypesMatch(ctx context.Context, c *http.Client, base string, point
 				return false
 			}
 			delete(expected, id)
+		} else if points[id] != nil || authorities[str(obj(r["body"])["packageAuthority"])] {
+			// Both package maps are complete. An extra member under either
+			// authority or a type using another trusted point is a collision.
+			return false
 		}
 	}
 	return len(expected) == 0
+}
+
+// Only GET Call decodes a plus sign as a space (Protocol §3).
+func intrinsicScalar(value string) string {
+	return strings.ReplaceAll(url.QueryEscape(value), "+", "%20")
 }
 
 func verifyInstallation(ctx context.Context, c *http.Client, base string, points map[string]object) bool {
@@ -181,7 +195,7 @@ func verifyInstallation(ctx context.Context, c *http.Client, base string, points
 		}
 		suffixes := []string{""}
 		if rev := str(obj(r["id"])["rev"]); rev != "" {
-			suffixes = append(suffixes, "?revision="+url.QueryEscape(rev))
+			suffixes = append(suffixes, "?revision="+intrinsicScalar(rev))
 		}
 		for _, suffix := range suffixes {
 			raw, code, e := getWire(ctx, wire811, c, base+p+suffix, false)

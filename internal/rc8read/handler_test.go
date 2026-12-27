@@ -2162,7 +2162,7 @@ func TestScopeBindings(t *testing.T) {
 
 func TestVerifiedCoreAddress(t *testing.T) {
 	for _, mount := range []string{"/", "/v-bdp/"} {
-		for _, mode := range []string{"match", "computed", "duplicate", "changed-point", "changed-pin", "changed-type", "changed-operation", "stale-digest"} {
+		for _, mode := range []string{"match", "tokens", "alias", "wrong-kind", "unrelated", "computed", "duplicate", "changed-point", "changed-pin", "changed-type", "changed-operation", "stale-digest"} {
 			t.Run(mount+mode, func(t *testing.T) {
 				rows := descriptors()
 				var ops, types []object
@@ -2179,6 +2179,11 @@ func TestVerifiedCoreAddress(t *testing.T) {
 					}
 					if mode == "computed" {
 						delete(obj(r["id"]), "rev")
+					}
+				}
+				if mode == "tokens" {
+					for i, v := range []string{"r 1", "r+1", "r%201"} {
+						obj(types[i]["id"])["rev"] = v
 					}
 				}
 				var count atomic.Int32
@@ -2199,6 +2204,17 @@ func TestVerifiedCoreAddress(t *testing.T) {
 						}
 						send(w, 200, jsonMedia, ops)
 					case "-/types":
+						if mode == "alias" || mode == "wrong-kind" || mode == "unrelated" {
+							extra := unpack(encode(types[0]))
+							obj(extra["id"])["id"] = "other"
+							if mode != "alias" {
+								obj(extra["body"])["packageAuthority"] = "urn:example:other"
+							}
+							if mode == "wrong-kind" {
+								obj(extra["id"])["id"] = rowID(ops[0])
+							}
+							types = append(types, extra)
+						}
 						if mode == "changed-type" {
 							types = types[1:]
 						}
@@ -2208,8 +2224,12 @@ func TestVerifiedCoreAddress(t *testing.T) {
 						if row == nil {
 							t.Error(id)
 						}
-						pin := r.URL.Query().Has("revision")
-						if pin && (r.URL.Query().Get("revision") == "" || r.URL.Query().Get("revision") != obj(row["id"])["rev"]) {
+						q, err := scalarQuery(r.URL.RawQuery, false)
+						if err != nil {
+							t.Error(err)
+						}
+						pin := q.Has("revision")
+						if pin && (q.Get("revision") == "" || q.Get("revision") != obj(row["id"])["rev"]) {
 							t.Error(r.URL)
 						}
 						if mode == "changed-pin" && pin || mode == "changed-point" && !pin {
@@ -2240,7 +2260,7 @@ func TestVerifiedCoreAddress(t *testing.T) {
 					t.Fatal(err)
 				}
 				path, code, e := resolveCore(t.Context(), srv.Client(), base, "list", b)
-				if mode == "match" || mode == "computed" {
+				if mode == "tokens" || mode == "unrelated" || mode == "match" || mode == "computed" {
 					expected := int32(54)
 					if mode == "computed" {
 						expected = 32
@@ -2252,6 +2272,17 @@ func TestVerifiedCoreAddress(t *testing.T) {
 					t.Fatal(path, code, e)
 				}
 			})
+		}
+	}
+}
+
+func TestIntrinsicRevisionTokens(t *testing.T) {
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		h := presentation{base: "http://127.0.0.1:9000" + mount}
+		for raw, want := range map[string]string{"r 1": "r%201", "r+1": "r%2B1", "r%201": "r%25201"} {
+			if got := h.markdownRef(object{"id": "a", "rev": raw}); got != "[a]("+h.base+"a?revision="+want+")" {
+				t.Fatal(got)
+			}
 		}
 	}
 }
