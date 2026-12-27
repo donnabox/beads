@@ -50,16 +50,16 @@ func (g graphRoles) declarations(node string) (object, object) {
 	links := object{"extern.bdp.relationship": g.arc}
 	policy := object{"extern.bdp.reflexive": false, "extern.bdp.onDelete": "restrict"}
 	return object{node: object{"refines": "model.Bead", "properties": object{
-			g.text:      object{"type": "string"},
-			g.reference: object{"type": "core.ref", "arguments": args, "optional": true, "enforce": true},
-			g.compact:   object{"type": "core.ref", "arguments": args, "optional": true, "$metadata": links},
-			g.many:      object{"type": "array", "items": object{"type": g.arc}, "optional": true},
-			g.readonly:  object{"type": "string", "access": "readonly"},
-			g.inverse:   object{"type": "array", "items": object{"type": "core.ref", "arguments": args}, "access": "computed"},
-		}}}, object{g.arc: object{"refines": "model.Relationship", "$metadata": policy, "properties": object{
-			"source": object{"type": "core.ref", "arguments": args, "access": "computed"},
-			"target": object{"type": "core.ref", "arguments": args},
-		}}}
+		g.text:      object{"type": "string"},
+		g.reference: object{"type": "core.ref", "arguments": args, "optional": true, "enforce": true},
+		g.compact:   object{"type": "core.ref", "arguments": args, "optional": true, "$metadata": links},
+		g.many:      object{"type": "array", "items": object{"type": g.arc}, "optional": true},
+		g.readonly:  object{"type": "string", "access": "readonly"},
+		g.inverse:   object{"type": "array", "items": object{"type": "core.ref", "arguments": args}, "access": "computed"},
+	}}}, object{g.arc: object{"refines": "model.Relationship", "$metadata": policy, "properties": object{
+		"source": object{"type": "core.ref", "arguments": args, "access": "computed"},
+		"target": object{"type": "core.ref", "arguments": args},
+	}}}
 }
 
 func (g graphRoles) schemas(node, authority string) (object, object) {
@@ -67,16 +67,16 @@ func (g graphRoles) schemas(node, authority string) (object, object) {
 	rel := object{"authority": authority, "memberName": g.arc}
 	text := object{"kind": "scalar", "of": "string"}
 	return object{"kind": "record", "open": false, "properties": []any{
-			object{"name": g.text, "required": true, "type": text},
-			object{"name": g.reference, "required": false, "type": typed},
-			object{"name": g.compact, "required": false, "metadata": object{"extern.bdp.relationship": g.arc}, "type": object{"kind": "link", "compact": true, "relationship": rel}},
-			object{"name": g.many, "required": false, "type": object{"kind": "array", "element": object{"kind": "link", "compact": false, "relationship": rel}}},
-			object{"name": g.readonly, "required": true, "access": "readonly", "type": text},
-			object{"name": g.inverse, "required": true, "access": "computed", "type": object{"kind": "array", "element": object{"kind": "ref"}}},
-		}}, object{"kind": "record", "open": false, "properties": []any{
-			object{"name": "source", "required": true, "type": typed, "access": "computed"},
-			object{"name": "target", "required": true, "type": typed},
-		}}
+		object{"name": g.text, "required": true, "type": text},
+		object{"name": g.reference, "required": false, "type": typed},
+		object{"name": g.compact, "required": false, "metadata": object{"extern.bdp.relationship": g.arc}, "type": object{"kind": "link", "compact": true, "relationship": rel}},
+		object{"name": g.many, "required": false, "type": object{"kind": "array", "element": object{"kind": "link", "compact": false, "relationship": rel}}},
+		object{"name": g.readonly, "required": true, "access": "readonly", "type": text},
+		object{"name": g.inverse, "required": true, "access": "computed", "type": object{"kind": "array", "element": object{"kind": "ref"}}},
+	}}, object{"kind": "record", "open": false, "properties": []any{
+		object{"name": "source", "required": true, "type": typed, "access": "computed"},
+		object{"name": "target", "required": true, "type": typed},
+	}}
 }
 
 // Verify both the declaration and the exact published projection. The digest
