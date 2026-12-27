@@ -44,6 +44,7 @@ go_library(
         "media.go",
         "select.go",
         "serve.go",
+        "start.go",
         "transfer.go",
         "view.go",
         "write.go",
