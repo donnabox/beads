@@ -2460,3 +2460,65 @@ func TestFiniteWorkspaceFiles(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkspacePlan(t *testing.T) {
+	for _, test := range []struct{ op, args, method, path string }{
+		{"create", "--type Note --id demo --body 9007199254740993 --confirm", "POST", ""},
+		{"create", "--type Note --confirm", "POST", ""},
+		{"create", "--type Note --body 0", "", ""},
+		{"create", "--type Note --body 0 --body 1 --confirm", "", ""},
+		{"update", "demo --body {\"kind\":\"replace\",\"value\":false} --confirm", "POST", ""},
+		{"update", "demo@r --confirm", "", ""},
+		{"update", "demo --if-revision a --if-revision b --confirm", "", ""},
+		{"delete", "demo", "POST", ""},
+		{"delete", "demo --dry-run=false", "", ""},
+		{"delete", "demo --dry-run=false --confirm", "POST", ""},
+		{"delete", "demo@r --dry-run=false --confirm", "", ""},
+		{"list", "--get --limit 1", "GET", "?limit=1"},
+		{"list", "--get --select {}", "", ""},
+		{"list", "--confirm", "", ""},
+		{"show", "--get demo@r+1", "GET", "?target=demo%40r%2B1"},
+		{"changes", "--epoch a --after -1", "", ""},
+		{"changes", "--epoch a --after 2", "GET", "-/changes?epoch=a&after=2"},
+		{"revisions", "demo", "GET", "demo/-/revisions"},
+		{"import", "--commit --conflict skip", "POST", "-/import?dryRun=false&conflict=skip"},
+		{"import", "", "", ""},
+		{"export", "", "GET", "-/export"},
+	} {
+		t.Run(test.op+" "+test.args, func(t *testing.T) {
+			args := strings.Fields(test.args)
+			safe := len(args) > 0 && args[0] == "--get"
+			if safe {
+				args = args[1:]
+			}
+			c, e := planWorkspace("http://127.0.0.1:8080/", "core-"+test.op, "", args, safe, strings.NewReader("data"))
+			if (e == nil) != (test.method != "") || c.method != test.method || c.path != test.path {
+				t.Fatal(c, e)
+			}
+			if test.op == "delete" && test.args == "demo" && obj(unpack(c.payload)["arguments"])["dryRun"] != true {
+				t.Fatal("implicit commit")
+			}
+			if strings.Contains(test.args, "9007199254740993") && obj(unpack(c.payload)["arguments"])["body"] != json.Number("9007199254740993") {
+				t.Fatal(string(c.payload))
+			}
+		})
+	}
+}
+
+func TestPlanMissingOperand(t *testing.T) {
+	for _, tc := range []struct {
+		op, args string
+		ok       bool
+	}{
+		{"core-show", "--target", false}, {"core-show", "--target --target", false}, {"core-show", "--target --get", false}, {"core-show", "--target -a", true},
+		{"core-invoke", "--confirm --confirm", false}, {"core-invoke", "--target --confirm", false}, {"core-invoke", "-a --confirm", true},
+		{"core-revisions", "--get", false}, {"revisions", "--target", false}, {"revisions", "-a", true},
+	} {
+		t.Run(tc.op+" "+tc.args, func(t *testing.T) {
+			_, e := planWorkspace("http://127.0.0.1:9000/", tc.op, "", strings.Fields(tc.args), tc.op == "core-show", strings.NewReader(`{"arguments":{}}`))
+			if tc.ok != (e == nil) {
+				t.Fatalf("ok=%v, err=%v", tc.ok, e)
+			}
+		})
+	}
+}

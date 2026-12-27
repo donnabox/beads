@@ -16,7 +16,7 @@ import (
 	"github.com/steveyegge/beads/internal/configfile"
 )
 
-var usage81 = errors.New("expected init PORT --confirm or serve PORT MOUNT --confirm for a dedicated anonymous loopback workspace")
+var usage81 = errors.New("expected --scope URL COMMAND, init PORT --confirm or serve PORT MOUNT --confirm for a dedicated anonymous loopback workspace")
 
 // Read a bounded local input. Never source a trust document from discovery.
 func operatorFile(path string) ([]byte, error) {
