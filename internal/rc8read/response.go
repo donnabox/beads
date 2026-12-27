@@ -362,7 +362,8 @@ func markdownResource(front object, prose []byte) object {
 	}
 	if name, ok := env["bodyProperty"]; ok {
 		key := str(name)
-		if _, dup := front[key]; dup || key == "" || strings.Contains(key, "/") || env["retired"] == true {
+		// Model NameSegment is already decoded. A literal %40 stays literal.
+		if _, dup := front[key]; dup || key == "" || key == "." || key == ".." || key == "-" || strings.ContainsAny(key, "/@") || env["retired"] == true {
 			return nil
 		}
 		front[key] = string(prose)

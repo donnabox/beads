@@ -3838,6 +3838,24 @@ func TestClientMarkdown(t *testing.T) {
 	}
 }
 
+func TestMarkdownBodyProperty(t *testing.T) {
+	for _, key := range []string{"", "-", ".", "..", "x@y", "a/b", "--", "~", "a.b", "%40", "0", ".x"} {
+		t.Run(key, func(t *testing.T) {
+			row := markdownResource(object{"type": "Note", "$bdp": object{"id": object{"id": "a"}, "bodyProperty": key}}, []byte("text"))
+			switch key {
+			case "", "-", ".", "..", "x@y", "a/b":
+				if row != nil {
+					t.Fatalf("accepted %q", key)
+				}
+			default:
+				if obj(row["body"])[key] != "text" {
+					t.Fatalf("lost literal property %q", key)
+				}
+			}
+		})
+	}
+}
+
 func TestMarkdownEnvelope(t *testing.T) {
 	for _, bad := range []string{
 		`{"body":null,"bodyOmitted":true}`, `{"body":{}}`, `{"fields":{"other":1}}`, `{"bodyProperty":"a/b"}`, `{"bodyProperty":"a","body":0}`, `{"bodyOmitted":false}`, `{"body":null,"retired":true}`,
