@@ -208,3 +208,21 @@ An interrupted stream exits with an error and leaves prior output intact.
 There is no automatic retry or saved checkpoint. A limit counts events,
 which can split a transaction. Without a limit the reader waits for new
 commits until interrupted.
+
+### Select fields on workspace reads
+
+Pass repeated `--include` and `--omit` JSON Pointers and `--expand`
+property names, or one `--select` JSON object. For example,
+
+```sh
+"$BD" --rc811-workspace --scope "$BASE" show a b --select '{"include":[]}'
+"$BD" --rc811-workspace --scope "$BASE" core show "a@$PIN" --include /body/title
+"$BD" --rc811-workspace --scope "$BASE" core list --omit /metadata
+```
+
+Direct Show sends one resource GET per operand. Expansion needs an
+explicit intrinsic offer. With selection, installed Core Show sends one
+verified POST Call per operand and returns its Reply. Without selection
+it keeps the existing direct read. Explicit Call GET rejects structured
+selection. Intrinsic List rejects projection. No read retries without
+selection or fetches extra fields to fill a projection.

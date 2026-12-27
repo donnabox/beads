@@ -93,11 +93,26 @@ func runRemote(ctx context.Context, base string, args []string, in io.Reader, ou
 	if safe {
 		args = args[1:]
 	}
+	if op == "core-list" && !safe {
+		rest, sel, err := parseSelection(args)
+		if err != nil {
+			return 1, err
+		}
+		args = rest
+		if sel != nil {
+			args = append(args, "--select", string(encode(sel)))
+		}
+	}
 	if (op == "core-show" && !safe) || op == "show" {
+		rest, sel, err := parseSelection(args)
+		if err != nil {
+			return 1, err
+		}
+		args = rest
 		if len(args) == 2 && args[0] == "--target" {
 			args = args[1:]
 		}
-		return showMany(ctx, base, args, out, mapping, digest)
+		return selectedShow(ctx, base, args, out, mapping, digest, sel, op == "core-show" && sel != nil)
 	}
 	switch op {
 	case "scope", "types", "operations", "list", "page":
@@ -172,6 +187,15 @@ func dispatchWorkspace(ctx context.Context, base string, out io.Writer, cmd wire
 
 		if code != 0 {
 			return code, e
+		}
+		if call == "list" && obj(unpack(payload)["arguments"])["select"] != nil {
+			want := member("sys/packages/core/list")
+			if bindings != nil {
+				want = bindings.operations["list"]
+			}
+			if obj(obj(want["body"])["limits"])["selector"] == false {
+				return 3, errors.New("selection unavailable")
+			}
 		}
 		if safe {
 			want := member("sys/packages/core/" + call)
@@ -341,7 +365,7 @@ func exchangeWorkspace(ctx context.Context, c *http.Client, base string, out io.
 				if safe {
 					id, pin, _ = strings.Cut(args[0], "@")
 				}
-				if obj(v["id"])["scope"] != nil && obj(v["id"])["scope"] != base || rowID(v) != id || pin != "" && obj(v["id"])["rev"] != pin || a["select"] == nil && !wholeAt(base, id, pin, v, false, versioned) {
+				if !selectedAt(base, id, pin, v, obj(a["select"]), versioned) {
 					return 5, unknown(invalidReply)
 				}
 			case "create", "update":
