@@ -181,3 +181,9 @@ or PackageDefinition, the entire point must match, including whether
 `createdAt` is present. Both creation and commit times must agree. A local
 template without provenance still requires the service to supply both
 `createdAt` and the anonymous creation evidence.
+
+Before Create, Update or Delete, including a literal Invoke of one of
+those members, the client requires the addressed Operation to declare
+`atomic: true`. It refuses `safe: true` and malformed safety declarations.
+Omitted safety means unknown. These writes always use POST. An operator
+map that explicitly pins `safe: false` still requires that exact field.
