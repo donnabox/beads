@@ -35,7 +35,7 @@ func planWorkspace(base, op, format string, args []string, safe bool, in io.Read
 		}
 		path = "-/" + strings.TrimPrefix(op, "core-")
 	case "core-revisions", "revisions":
-		if len(args) != 1 {
+		if len(args) != 1 || strings.HasPrefix(args[0], "--") {
 			return wireCommand{}, usage81
 		}
 		p, _, e := target(base, []string{"show", args[0]})
@@ -80,7 +80,7 @@ func planWorkspace(base, op, format string, args []string, safe bool, in io.Read
 			return wireCommand{}, usage81
 		}
 	case "core-invoke":
-		if len(args) != 2 || args[1] != "--confirm" {
+		if len(args) != 2 || strings.HasPrefix(args[0], "--") || args[1] != "--confirm" {
 			return wireCommand{}, usage81
 		}
 		if _, _, err := target(base, []string{"show", args[0]}); err != nil {
@@ -100,7 +100,7 @@ func planWorkspace(base, op, format string, args []string, safe bool, in io.Read
 		if len(args) == 2 && args[0] == "--target" {
 			args = args[1:]
 		}
-		if len(args) != 1 {
+		if len(args) != 1 || strings.HasPrefix(args[0], "--") {
 			return wireCommand{}, usage81
 		}
 		id, rev, pin := strings.Cut(args[0], "@")

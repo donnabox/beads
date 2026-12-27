@@ -2504,3 +2504,21 @@ func TestWorkspacePlan(t *testing.T) {
 		})
 	}
 }
+
+func TestPlanMissingOperand(t *testing.T) {
+	for _, tc := range []struct {
+		op, args string
+		ok       bool
+	}{
+		{"core-show", "--target", false}, {"core-show", "--target --target", false}, {"core-show", "--target --get", false}, {"core-show", "--target -a", true},
+		{"core-invoke", "--confirm --confirm", false}, {"core-invoke", "--target --confirm", false}, {"core-invoke", "-a --confirm", true},
+		{"core-revisions", "--get", false}, {"revisions", "--target", false}, {"revisions", "-a", true},
+	} {
+		t.Run(tc.op+" "+tc.args, func(t *testing.T) {
+			_, e := planWorkspace("http://127.0.0.1:9000/", tc.op, "", strings.Fields(tc.args), tc.op == "core-show", strings.NewReader(`{"arguments":{}}`))
+			if tc.ok != (e == nil) {
+				t.Fatalf("ok=%v, err=%v", tc.ok, e)
+			}
+		})
+	}
+}
