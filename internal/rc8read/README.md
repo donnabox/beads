@@ -3,8 +3,15 @@
 This package exercises the first read-only prerequisite in
 [BDP #1314](https://github.com/gastownhall/bdp/issues/1314#issuecomment-8075952731).
 It uses the [RC8.1 wire contract](https://github.com/gastownhall/bdp/blob/4ea876c2472d4c4d97ec3431a1917428a999af41/specs/src/protocol.lumen.md)
-for a bounded JSON exercise. A leading `--rc8-read` opts into the rehearsal. Existing commands,
-including default `bd serve` and `bd connect`, keep their existing behavior.
+for a bounded JSON exercise. Both rehearsal entrypoints belong exclusively to the test executable.
+Build it in the checkout before using the isolated examples below.
+
+```sh
+bazel build //internal/rc8read:rc8read_unit_test
+TEST_BIN="$PWD/bazel-bin/internal/rc8read/rc8read_unit_test_/rc8read_unit_test"
+```
+
+These exercises provide regression evidence only. They do not exercise shipping bd.
 
 Run from the checkout with Bazel and the local Dolt server test prerequisites
 in [TESTING.md](../../engdocs/TESTING.md).
@@ -49,18 +56,17 @@ physical SQL rows examined. The cold build reads the complete inventory.
 ## Reciprocal binary test
 
 Build from the checkout. Set PEER_BIN as above. TestNoteListener provisions
-a disposable server-mode Dolt database, starts the built bd once for each
+a disposable server-mode Dolt database, starts the test executable once for each
 mount, and runs both clients against it. It checks the database hash after
-shutdown. To run with only bd, omit BDP_TEST_RC8_PEER and the PEER_BIN path.
+shutdown. To run with only the test executable, omit BDP_TEST_RC8_PEER and the PEER_BIN path.
 
 ```sh
-bazel build //cmd/bd:bd
 bazel test //internal/rc8read:rc8read_test --config=doltserver \
-  --test_env=PATH="$PWD/bazel-bin/cmd/bd/bd_:$PEER_BIN:$PATH" \
+  --test_env=PATH="$PEER_BIN:$PATH" \
   --test_env=BDP_TEST_BD=1 --test_env=BDP_TEST_RC8_PEER=1 --test_output=all
 ```
 
-The explicit server invocation is `bd --rc8-read serve --mount /v-bdp/`
+The explicit server invocation is `"$TEST_BIN" --rc8-read serve --mount /v-bdp/`
 (or `/`). It prints a loopback URL including the trailing slash. Run it only
 inside a preprovisioned test directory matching TestNoteListener. The test
 creates .beads/metadata.json for a local root connection on a dedicated TCP
@@ -75,13 +81,13 @@ an explicit port. It ignores saved connections and refuses redirects.
 Supply NEXT exactly as returned in the first page.
 
 ```sh
-bd --rc8-read --scope "$BASE" scope
-bd --rc8-read --scope "$BASE" types
-bd --rc8-read --scope "$BASE" operations
-bd --rc8-read --scope "$BASE" show nodes/2
-bd --rc8-read --scope "$BASE" list --include-system
-bd --rc8-read --scope "$BASE" list --limit 2 --page-size 1
-bd --rc8-read --scope "$BASE" page "$NEXT"
+"$TEST_BIN" --rc8-read --scope "$BASE" scope
+"$TEST_BIN" --rc8-read --scope "$BASE" types
+"$TEST_BIN" --rc8-read --scope "$BASE" operations
+"$TEST_BIN" --rc8-read --scope "$BASE" show nodes/2
+"$TEST_BIN" --rc8-read --scope "$BASE" list --include-system
+"$TEST_BIN" --rc8-read --scope "$BASE" list --limit 2 --page-size 1
+"$TEST_BIN" --rc8-read --scope "$BASE" page "$NEXT"
 ```
 
 TestNoteListener has six ordinary visible rows including bdp/notes,
@@ -137,8 +143,8 @@ type. Never trust a file or digest supplied by the peer. From the dedicated
 directory, initialize once and serve using the same installation on reopen.
 
 ```sh
-"$BD" --rc811-workspace init "$DOLT_PORT" --confirm
-"$BD" --rc811-workspace serve "$DOLT_PORT" /v-bdp/ --confirm
+"$TEST_BIN" --rc811-workspace init "$DOLT_PORT" --confirm
+"$TEST_BIN" --rc811-workspace serve "$DOLT_PORT" /v-bdp/ --confirm
 ```
 
 Use the printed loopback URL including its trailing slash in another shell.
@@ -146,9 +152,9 @@ The root mount is also supported. For example, inspect both discovery
 documents and compare the intrinsic and verified installed List routes.
 
 ```sh
-"$BD" --rc811-workspace --scope "$BASE" scope
-"$BD" --rc811-workspace --scope "$BASE" list --limit 2
-"$BD" --rc811-workspace --scope "$BASE" core list --get --limit 2
+"$TEST_BIN" --rc811-workspace --scope "$BASE" scope
+"$TEST_BIN" --rc811-workspace --scope "$BASE" list --limit 2
+"$TEST_BIN" --rc811-workspace --scope "$BASE" core list --get --limit 2
 ```
 
 This client consumes bounded JSON documents and finite JSON Lines files.

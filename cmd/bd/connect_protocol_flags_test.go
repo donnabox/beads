@@ -249,3 +249,17 @@ func TestConnectAnonymousRoot(t *testing.T) {
 		})
 	}
 }
+
+func TestRehearsalEntrypointsExcluded(t *testing.T) {
+	binary := buildBDForInitTests(t)
+	for _, flag := range []string{"--rc8-read", "--rc811-workspace"} {
+		t.Run(flag, func(t *testing.T) {
+			cmd := exec.CommandContext(t.Context(), binary, flag)
+			cmd.Dir = t.TempDir()
+			cmd.Env = []string{"HOME=" + cmd.Dir}
+			if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "unknown flag: "+flag) {
+				t.Fatalf("expected ordinary flag rejection for %q, got %v: %s", flag, err, out)
+			}
+		})
+	}
+}

@@ -37,7 +37,6 @@ import (
 	"github.com/steveyegge/beads/internal/metrics"
 	"github.com/steveyegge/beads/internal/migration"
 	"github.com/steveyegge/beads/internal/molecules"
-	"github.com/steveyegge/beads/internal/rc8read"
 	"github.com/steveyegge/beads/internal/remedy"
 	"github.com/steveyegge/beads/internal/remotecache"
 	"github.com/steveyegge/beads/internal/routing"
@@ -3119,22 +3118,6 @@ func validateWorkspaceIdentity(ctx context.Context, s storage.DoltStorage, beads
 
 func main() {
 	initprocs.Done()
-	// Neither explicit rehearsal selects a native workspace or saved connection.
-	if len(os.Args) > 1 && (os.Args[1] == "--rc8-read" || os.Args[1] == "--rc811-workspace") {
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
-		var code int
-		var err error
-		if os.Args[1] == "--rc811-workspace" {
-			code, err = rc8read.RunWorkspace(ctx, os.Args[2:], os.Stdin, os.Stdout)
-		} else {
-			code, err = rc8read.Run(ctx, os.Args[2:], os.Stdout)
-		}
-		stop()
-		if err != nil {
-			fmt.Fprintln(os.Stderr, remedy.PrintedText(err.Error()))
-		}
-		os.Exit(code)
-	}
 	// BD_NAME overrides the binary name in help text (e.g. BD_NAME=ops makes
 	// "ops --help" show "ops" instead of "bd"). Useful for multi-instance
 	// setups where wrapper scripts set BEADS_DIR for routing.

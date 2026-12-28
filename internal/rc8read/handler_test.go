@@ -14,10 +14,12 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"testing/iotest"
 	"time"
@@ -28,6 +30,28 @@ import (
 	"github.com/steveyegge/beads/internal/testutil"
 	"github.com/steveyegge/beads/internal/types"
 )
+
+// Only the test binary accepts the historical subprocess protocols.
+// Normal Bazel test invocations still run the complete registered suite.
+func TestMain(m *testing.M) {
+	// Neither explicit rehearsal selects a native workspace or saved connection.
+	if len(os.Args) > 1 && (os.Args[1] == "--rc8-read" || os.Args[1] == "--rc811-workspace") {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+		var code int
+		var err error
+		if os.Args[1] == "--rc811-workspace" {
+			code, err = RunWorkspace(ctx, os.Args[2:], os.Stdin, os.Stdout)
+		} else {
+			code, err = Run(ctx, os.Args[2:], os.Stdout)
+		}
+		stop()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
+	os.Exit(m.Run())
+}
 
 func TestIndexedHTTP(t *testing.T) {
 	testutil.RequireDoltBinary(t)
@@ -406,7 +430,11 @@ func TestNoteListener(t *testing.T) {
 			defer cancel()
 			var base string
 			if os.Getenv("BDP_TEST_BD") == "1" {
-				cmd := exec.CommandContext(ctx, "bd", "--rc8-read", "serve", "--mount", mount)
+				binary, err := os.Executable()
+				if err != nil {
+					t.Fatal(err)
+				}
+				cmd := exec.CommandContext(ctx, binary, "--rc8-read", "serve", "--mount", mount)
 				cmd.Dir = home
 				cmd.Env = []string{"HOME=" + home}
 				cmd.Stderr = os.Stderr
@@ -428,7 +456,7 @@ func TestNoteListener(t *testing.T) {
 					t.Fatal(e)
 				}
 				base = strings.TrimSpace(line)
-				checkPeer(t, "bd", base)
+				checkPeer(t, binary, base)
 			} else {
 				t.Chdir(home)
 				r, w := io.Pipe()
