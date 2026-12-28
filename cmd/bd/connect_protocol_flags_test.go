@@ -858,6 +858,19 @@ func TestSavedApplication(t *testing.T) {
 			if err := httpclient.SaveTarget(dir, httpclient.Target{BaseURL: u, Protocol: "bdp", AnonymousBDP: true, V0NotOffered: true}); err != nil {
 				t.Fatal(err)
 			}
+			for _, kind := range []string{"intrinsic", "ephemeral", "urn"} {
+				source, class := "https://example.org"+mount, kind
+				if kind == "urn" {
+					source, class = "urn:example:x", "durable"
+				}
+				raw := `{"kind":"export-begin","scope":"` + source + `","cursor":"s"}
+{"id":{"id":"a","rev":"1"},"type":"Note","storageClass":"` + class + `","body":{}}
+{"kind":"export-end","count":1}
+`
+				if err := os.WriteFile(filepath.Join(home, kind+".jsonl"), []byte(raw), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			for _, tc := range []struct {
 				argv     string
 				status   int
@@ -900,6 +913,9 @@ func TestSavedApplication(t *testing.T) {
 				{"export --output-format json", 1, 0},
 				{"export --request-metadata={\"x\":true}", 1, 0},
 				{"import - --dry-run=true", 3, 4},
+				{"import --file intrinsic.jsonl", 5, 0},
+				{"import --file ephemeral.jsonl", 5, 0},
+				{"import --file urn.jsonl", 5, 0},
 				{"import --file - --conflict=replace", 3, 4},
 				{"import --input - --conflict skip --dry-run=false", 3, 4},
 				{"import --file missing.jsonl", 5, 0},

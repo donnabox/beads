@@ -9,6 +9,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -129,7 +130,9 @@ func currentBackup(base string, data []byte, changes, versioned bool) bool {
 		case 0:
 			if supplied {
 				base = str(row["scope"])
-				if base == "" {
+				// A backup scope is an identity, never a destination to dial.
+				u, err := url.Parse(base)
+				if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || strings.ContainsAny(base, "?#") {
 					return false
 				}
 				_, changes = row["changeEpoch"]
@@ -143,6 +146,12 @@ func currentBackup(base string, data []byte, changes, versioned bool) bool {
 			}
 		default:
 			id := rowID(row)
+			if class, explicit := row["storageClass"]; explicit && class != "durable" {
+				return false
+			}
+			if _, _, e := target("", []string{"show", id}); e != nil {
+				return false
+			}
 			if supplied {
 				_, versioned = obj(row["id"])["rev"]
 			}

@@ -4566,8 +4566,27 @@ func TestOrdinaryTransfer(t *testing.T) {
 		}
 	}
 	for _, mount := range []string{"/", "/v-bdp/"} {
-		for _, mode := range []string{"current", "truncated", "extra", "skip", "wrong-id", "bad-report", "lost", "size", "not-atomic", "no-import", "no-export"} {
+		for _, scope := range []string{"https://example.org" + mount, "http://example.org" + mount, "urn:example:x", "ftp://example.org" + mount, "https:///path"} {
+			for _, class := range []string{"intrinsic", "ephemeral", "durable"} {
+				file := strings.Replace(backup, "https://example.org/", scope, 1)
+				file = strings.Replace(file, `"type":"Note"`, `"storageClass":"`+class+`","type":"Note"`, 1)
+				op, e := PlanApplication("import", []string{"-"}, nil)
+				if e != nil {
+					t.Fatal(e)
+				}
+				valid := class == "durable" && (scope == "https://example.org"+mount || scope == "http://example.org"+mount)
+				if (op.LoadBackup(strings.NewReader(file)) == nil) != valid || valid && string(op.upload) != file || !valid && op.upload != nil {
+					t.Errorf("unexpected upload admission %s %s", scope, class)
+				}
+			}
+		}
+		for _, mode := range []string{"current", "durable", "intrinsic", "ephemeral", "truncated", "extra", "skip", "wrong-id", "bad-report", "lost", "size", "not-atomic", "no-import", "no-export"} {
 			t.Run(mount+mode, func(t *testing.T) {
+				fileBytes := backup
+				switch mode {
+				case "durable", "intrinsic", "ephemeral":
+					fileBytes = strings.Replace(backup, `"type":"Note"`, `"storageClass":"`+mode+`","type":"Note"`, 1)
+				}
 				var calls atomic.Int32
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					w.Header().Set("BDP-Version", wire811)
@@ -4583,7 +4602,7 @@ func TestOrdinaryTransfer(t *testing.T) {
 							t.Error("unexpected export request")
 						}
 						w.Header().Set("Content-Type", "application/jsonl")
-						file := strings.Replace(backup, "https://example.org/", "http://"+r.Host+mount, 1)
+						file := strings.Replace(fileBytes, "https://example.org/", "http://"+r.Host+mount, 1)
 						if mode == "truncated" {
 							file = file[:len(file)-1]
 						}
@@ -4623,13 +4642,13 @@ func TestOrdinaryTransfer(t *testing.T) {
 				base := server.URL + mount
 				want, code, n := "", 5, int32(1)
 				switch mode {
-				case "current", "truncated", "extra", "no-export":
+				case "current", "durable", "intrinsic", "ephemeral", "truncated", "extra", "no-export":
 					op, e = PlanApplication("export", nil, map[string]string{"history": "false"})
 					if e != nil {
 						t.Fatal(e)
 					}
-					if mode == "current" {
-						want, code = strings.Replace(backup, "https://example.org/", base, 1), 0
+					if mode == "current" || mode == "durable" {
+						want, code = strings.Replace(fileBytes, "https://example.org/", base, 1), 0
 					}
 					if mode == "no-export" {
 						delete(intr, "export")
