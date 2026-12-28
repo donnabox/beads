@@ -49,7 +49,7 @@ var epochName = regexp.MustCompile("^[A-Z2-7]{26}$")
 // OpenJournal requires a dedicated loopback Dolt server and an exclusive
 // workspace. Creation is explicit. Reopening verifies epoch and owner path.
 func OpenJournal(ctx context.Context, dir string, port int, create bool) (*Journal, error) {
-	return openJournal(ctx, dir, port, create, "", nil)
+	return openJournal(ctx, dir, port, create, "", nil, false)
 }
 
 var installationHash = regexp.MustCompile("^[a-f0-9]{64}$")
@@ -60,7 +60,7 @@ func OpenBoundJournal(ctx context.Context, dir string, port int, create bool, di
 	if !installationHash.MatchString(digest) {
 		return nil, errors.New("expected lowercase installation SHA-256")
 	}
-	return openJournal(ctx, dir, port, create, digest, nil)
+	return openJournal(ctx, dir, port, create, digest, nil, false)
 }
 
 // CreateInstalledJournal commits a verified operator snapshot with its
@@ -70,10 +70,27 @@ func CreateInstalledJournal(ctx context.Context, dir string, port int, digest st
 	if seed == nil || !installationHash.MatchString(digest) {
 		return nil, errors.New("missing installation or invalid digest")
 	}
-	return openJournal(ctx, dir, port, true, digest, seed)
+	return openJournal(ctx, dir, port, true, digest, seed, false)
 }
 
-func openJournal(ctx context.Context, dir string, port int, create bool, digest string, seed func(string) []Entry) (*Journal, error) {
+// ProvisionJournal initializes an operator-designated directory exactly once.
+// A nil seed selects the empty kernel. The caller must verify the catalog
+// before entry. Only a committed and cleanly closed journal yields an epoch.
+func ProvisionJournal(ctx context.Context, dir string, port int, digest string, seed func(string) []Entry) (string, error) {
+	if !installationHash.MatchString(digest) {
+		return "", errors.New("expected lowercase installation SHA-256")
+	}
+	j, err := openJournal(ctx, dir, port, true, digest, seed, true)
+	if err != nil {
+		return "", err
+	}
+	if err = j.closeChecked(); err != nil {
+		return "", err
+	}
+	return j.epoch, nil
+}
+
+func openJournal(ctx context.Context, dir string, port int, create bool, digest string, seed func(string) []Entry, provision bool) (*Journal, error) {
 	if port < 1 || port > 65535 {
 		return nil, errors.New("invalid Dolt port")
 	}
@@ -111,6 +128,22 @@ func openJournal(ctx context.Context, dir string, port int, create bool, digest 
 		}
 	}()
 	if create {
+		if provision {
+			// A contender may have waited behind another creator. The durable
+			// attempt record outlives a lost owner marker or a failed transaction.
+			// It never grants permission to reopen, complete or repair a journal.
+			files, e := os.ReadDir(dir)
+			if e != nil || len(files) != 0 {
+				return nil, errors.New("expected unused operator directory")
+			}
+			record, e := os.OpenFile(filepath.Join(dir, ".rc811-provisioned"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+			if e != nil {
+				return nil, e
+			}
+			if e = record.Close(); e != nil {
+				return nil, e
+			}
+		}
 		j.epoch = rand.Text()
 	} else {
 		info, e := os.Lstat(marker)
@@ -229,14 +262,17 @@ func openJournal(ctx context.Context, dir string, port int, create bool, digest 
 }
 
 // Close releases the pinned connection and exclusive workspace lease.
-func (j *Journal) Close() {
+func (j *Journal) Close() { _ = j.closeChecked() }
+
+func (j *Journal) closeChecked() error {
+	var connErr, dbErr error
 	if j.conn != nil {
-		_ = j.conn.Close()
+		connErr = j.conn.Close()
 	}
 	if j.db != nil {
-		_ = j.db.Close()
+		dbErr = j.db.Close()
 	}
-	_ = j.hold.Release()
+	return errors.Join(connErr, dbErr, j.hold.Release())
 }
 
 // Rebuild only from committed heads. A lost or corrupt index fails the read.
