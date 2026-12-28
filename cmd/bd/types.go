@@ -76,6 +76,12 @@ Examples:
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if cmd.Context().Value(inventoryTargetKey{}) != nil {
+			if cmd.Flags().Changed("sections") || len(args) > 0 {
+				return HandleErrorRespectJSON("BDP types takes no arguments or --sections")
+			}
+			return showSavedDiscovery(cmd)
+		}
 		evt := metrics.NewCommandEvent("types")
 		defer func() {
 			if c := metrics.Global(); c != nil {

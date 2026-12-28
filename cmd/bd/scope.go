@@ -15,32 +15,65 @@ import (
 
 func init() {
 	rootCmd.AddCommand(&cobra.Command{
+		Use: "operations", Short: "Read the saved BDP operation inventory", GroupID: "setup",
+		Args: cobra.NoArgs, Annotations: map[string]string{skipStoreAnnotation: "1"},
+		RunE: func(cmd *cobra.Command, _ []string) error { return showSavedDiscovery(cmd) },
+	})
+	rootCmd.AddCommand(&cobra.Command{
 		Use: "scope", Short: "Read the saved BDP service descriptor and capabilities", GroupID: "setup",
 		Args: cobra.NoArgs, Annotations: map[string]string{skipStoreAnnotation: "1"},
-		RunE: func(cmd *cobra.Command, _ []string) error { return showSavedScope(cmd) },
+		RunE: func(cmd *cobra.Command, _ []string) error { return showSavedDiscovery(cmd) },
 	})
 }
 
-// savedReader never resolves the native provider for current BDP reads.
-// Preserve the target's CA and transport policy across process boundaries.
-func savedReader(cmd *cobra.Command) (*httpclient.Conn, string, error) {
+type inventoryTargetKey struct{}
+
+// activeTarget ignores detached sidecars. An unreadable active backend
+// cannot establish that a local command is safe to run.
+func activeTarget(cmd *cobra.Command) (*httpclient.Target, error) {
 	dir := selectedNoDBBeadsDir(cmd)
 	if dir == "" {
-		return nil, "", bdpLocalError("no saved BDP target, run 'bd connect <url>'")
+		return nil, nil
 	}
 	cfg, err := configfile.LoadForDiscovery(dir)
-	if err != nil || cfg == nil || cfg.GetBackend() != httpclient.Backend {
-		return nil, "", bdpLocalError("scope requires a saved BDP target, run 'bd connect <url>'")
+	if err != nil {
+		return nil, bdpLocalError("reading workspace configuration: %v", err)
+	}
+	if cfg == nil || cfg.GetBackend() != httpclient.Backend {
+		return nil, nil
 	}
 	target, err := httpclient.LoadTarget(dir)
-	if errors.Is(err, httpclient.ErrNotConnected) {
-		return nil, "", bdpLocalError("no saved BDP target, run 'bd connect <url>'")
-	}
 	if err != nil {
-		return nil, "", bdpLocalError("reading %s: %v", httpclient.TargetFileName, err)
+		return nil, bdpLocalError("reading %s: %v", httpclient.TargetFileName, err)
+	}
+	return &target, nil
+}
+
+// Only the current anonymous discriminator reroutes the native types command.
+func selectSavedTypes(cmd *cobra.Command) (bool, error) {
+	target, err := activeTarget(cmd)
+	if err != nil || target == nil || !target.AnonymousBDP {
+		return false, err
+	}
+	cmd.SetContext(context.WithValue(cmd.Context(), inventoryTargetKey{}, *target))
+	return true, nil
+}
+
+// savedReader keeps the CA but never resolves credentials.
+func savedReader(cmd *cobra.Command) (*httpclient.Conn, string, error) {
+	target, ok := cmd.Context().Value(inventoryTargetKey{}).(httpclient.Target)
+	if !ok {
+		t, err := activeTarget(cmd)
+		if err != nil {
+			return nil, "", err
+		}
+		if t == nil {
+			return nil, "", bdpLocalError("%s requires a saved BDP target, run 'bd connect <url>'", cmd.Name())
+		}
+		target = *t
 	}
 	if target.Protocol != string(wire.ProtocolBDP) {
-		return nil, "", bdpLocalError("scope requires a saved BDP target, this workspace uses v0")
+		return nil, "", bdpLocalError("%s requires a saved BDP target, this workspace uses v0", cmd.Name())
 	}
 	if target.ExpectProjectID != "" {
 		return nil, "", bdpLocalError("cannot confirm the saved project pin through BDP discovery")
@@ -52,17 +85,29 @@ func savedReader(cmd *cobra.Command) (*httpclient.Conn, string, error) {
 	return conn, target.String(), nil
 }
 
-func showSavedScope(cmd *cobra.Command) error {
+func showSavedDiscovery(cmd *cobra.Command) error {
 	ctx := cmd.Context()
 	conn, server, err := savedReader(cmd)
 	if err != nil {
 		return err
 	}
 	pair, err := readDiscovery(ctx, conn.Client)
+	if err == nil && cmd.Name() != "scope" {
+		body, links, indexErr := conn.Client.InventoryJSON(ctx, rc8read.CurrentVersion, cmd.Name())
+		if indexErr == nil {
+			if !rc8read.ValidInventory(conn.Client.BaseURL().JoinPath("/").String(), cmd.Name(), pair.caps, body, links) {
+				return bdpLocalError("invalid or incomplete BDP %s inventory", cmd.Name())
+			}
+			_, err = fmt.Fprintf(os.Stdout, "%s\n", body)
+			return err
+		}
+		err = indexErr
+		pair.problem = body
+	}
 	if err != nil {
 		var p *wire.ProblemError
 		if errors.As(err, &p) && rc8read.ValidDiscoveryProblem(pair.problem, p.Status) {
-			return bdpReportProblem(os.Stdout, "raw", "scope", server, p.Status, pair.problem)
+			return bdpReportProblem(os.Stdout, "raw", cmd.Name(), server, p.Status, pair.problem)
 		}
 		return bdpLocalError("reading BDP discovery: %v", err)
 	}

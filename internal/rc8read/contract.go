@@ -27,7 +27,7 @@ var compiledContracts = sync.OnceValues(func() (map[string]*jsonschema.Schema, e
 		return nil, err
 	}
 	result := map[string]*jsonschema.Schema{}
-	keys := []string{"ServiceDescriptor", "Capabilities", "Request", "Reply", "ImportReport", "Problem", "ExportRecord", "Resource", "ChangeEvent"}
+	keys := []string{"ServiceDescriptor", "Capabilities", "Request", "Reply", "ImportReport", "Problem", "ExportRecord", "Resource", "ChangeEvent", "rep__model.Operation", "rep__model.GraphType"}
 	for _, op := range []string{"show", "create", "update", "delete", "list"} {
 		keys = append(keys, op+".arguments", op+".success")
 	}

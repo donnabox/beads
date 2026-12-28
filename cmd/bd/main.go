@@ -1656,6 +1656,16 @@ var rootCmd = &cobra.Command{
 			skipsStoreInit = true
 		}
 
+		if commandRegistryPath(cmd) == "types" {
+			current, err := selectSavedTypes(cmd)
+			if err != nil {
+				return err
+			}
+			if current {
+				skipsStoreInit = true
+			}
+		}
+
 		// A `config get` whose key lives in config.yaml, git config or the
 		// user-global config never reads the store, so it must not open one
 		// just because a database exists. In server mode FindDatabasePath

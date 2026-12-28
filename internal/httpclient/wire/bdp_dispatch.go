@@ -401,12 +401,26 @@ func (c *Client) CoreCapabilities(ctx context.Context) (map[string]json.RawMessa
 // DiscoveryJSON reads one fixed machine discovery route at the selected
 // mount. Do not follow redirects or retry a refused negotiation as a Call.
 func (c *Client) DiscoveryJSON(ctx context.Context, version string, capabilities bool) ([]byte, error) {
-	if c.protocol != ProtocolBDP || version == "" {
-		return nil, errors.New("BDP discovery requires a selected version")
-	}
 	path := "/"
 	if capabilities {
 		path = "-/capabilities"
+	}
+	raw, _, err := c.currentJSON(ctx, version, path)
+	return raw, err
+}
+
+// InventoryJSON reads a single complete index. The caller must verify
+// its rows and rule out continuations before consuming any result.
+func (c *Client) InventoryJSON(ctx context.Context, version, index string) ([]byte, []string, error) {
+	if index != "operations" && index != "types" {
+		return nil, nil, errors.New("unknown BDP inventory")
+	}
+	return c.currentJSON(ctx, version, "-/"+index)
+}
+
+func (c *Client) currentJSON(ctx context.Context, version, path string) ([]byte, []string, error) {
+	if c.protocol != ProtocolBDP || version == "" {
+		return nil, nil, errors.New("BDP discovery requires a selected version")
 	}
 	r := discoveryRequest(path)
 	r.Header = http.Header{
@@ -414,19 +428,19 @@ func (c *Client) DiscoveryJSON(ctx context.Context, version string, capabilities
 	}
 	u, err := c.resolve(path, nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	req, err := c.newRequest(ctx, r, u, nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	res, err := c.roundTripOnce(ctx, r, u, req, c.headerTimeout, time.Time{})
 	if err != nil {
-		return nil, c.relabel(err)
+		return nil, nil, c.relabel(err)
 	}
 	versions := res.header.Values("BDP-Version")
-	if !capabilities && res.status == http.StatusNotFound && len(versions) == 0 && unmatchedRoot(res) {
-		return nil, ErrNativeRouteMiss
+	if path == "/" && res.status == http.StatusNotFound && len(versions) == 0 && unmatchedRoot(res) {
+		return nil, nil, ErrNativeRouteMiss
 	}
 	media, params, err := mime.ParseMediaType(res.header.Get("Content-Type"))
 	if res.status != http.StatusOK {
@@ -442,12 +456,12 @@ func (c *Client) DiscoveryJSON(ctx context.Context, version string, capabilities
 		if err == nil && media == "application/problem+json" && len(res.header.Values("Content-Type")) == 1 && confirmed {
 			raw = res.body
 		}
-		return raw, c.relabel(mapProblem(c.target(r), res.status, res.header, res.body, c.maxRetry))
+		return raw, nil, c.relabel(mapProblem(c.target(r), res.status, res.header, res.body, c.maxRetry))
 	}
 	if err != nil || media != "application/json" || params["bdp"] != "" || len(res.header.Values("Content-Type")) != 1 || len(versions) != 1 || versions[0] != version {
-		return nil, errors.New("BDP discovery requires JSON and the selected version")
+		return nil, nil, errors.New("BDP discovery requires JSON and the selected version")
 	}
-	return res.body, nil
+	return res.body, res.header.Values("Link"), nil
 }
 
 // ErrNativeRouteMiss is returned only for an unversioned native router

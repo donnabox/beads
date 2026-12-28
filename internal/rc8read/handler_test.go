@@ -3872,3 +3872,40 @@ func checkKernelConditions(t *testing.T, ctx context.Context, client *http.Clien
 	read("-/types?unknown=1", jsonMedia, "*", 400)
 	read("-/types", "image/png", "*", 406)
 }
+
+func TestWholeInventory(t *testing.T) {
+	caps := []byte(`{"scope":{"revisionModel":"versioned","idModel":"permanent","storageClasses":["durable"],"provenance":true},"intrinsics":{"show":{},"list":{},"types":{},"operations":{}}}`)
+	for _, base := range []string{"http://localhost/", "http://localhost/v-bdp/"} {
+		check := func(index string, data []byte, want bool, links ...string) {
+			t.Helper()
+			if ValidInventory(base, index, caps, data, links) != want {
+				t.Fatalf("%s %s want %v: %.150s", base, index, want, data)
+			}
+		}
+		for _, idx := range []string{"types", "operations"} {
+			check(idx, []byte("[]"), true)
+			check(idx, []byte("null"), false)
+			check(idx, []byte(`{"items":[]}`), false)
+			check(idx, []byte("[]"), false, `</-/pages/p>; rel="next"`)
+		}
+		op := member("sys/packages/core/show")
+		bead := member("sys/packages/model/Bead")
+		arc := unpack(encode(bead))
+		arc["type"] = "RelationshipType"
+		arc["id"] = object{"id": "graph/arc", "scope": base}
+		obj(arc["body"])["memberName"] = "Arc"
+		check("types", encode([]object{bead, arc}), true)
+		check("types", encode([]object{op}), false)
+		check("operations", encode([]object{op}), true)
+		check("operations", encode([]object{op, bead}), false)
+		check("operations", encode([]object{op, op}), false)
+		check("operations", []byte(`[{"id":null,`+string(encode(op))[1:]+"]"), false)
+		for _, change := range []object{{"body": nil}, {"body": object{}}, {"storageClass": "durable", "id": object{"id": "nopin"}}, {"id": object{"id": "wrong", "scope": "http://other/"}}, {"id": object{"id": "empty", "rev": ""}}, {"id": object{"id": "a/-/b"}}, {"retired": true}, {"transaction": object{}}, {"current": true}} {
+			bad := member("sys/packages/core/list")
+			for k, v := range change {
+				bad[k] = v
+			}
+			check("operations", encode([]object{op, bad}), false)
+		}
+	}
+}
