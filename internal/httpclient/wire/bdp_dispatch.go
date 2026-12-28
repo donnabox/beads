@@ -414,6 +414,15 @@ func (c *Client) DiscoveryFields(ctx context.Context, version string, capabiliti
 	return c.currentIndexOrDiscovery(ctx, version, path, fields, "application/json")
 }
 
+// DiscoveryMarkdown reads a requested representation after JSON bootstrap.
+func (c *Client) DiscoveryMarkdown(ctx context.Context, version string, capabilities bool, fields http.Header) ([]byte, http.Header, error) {
+	path := "/"
+	if capabilities {
+		path = "-/capabilities"
+	}
+	return c.currentIndexOrDiscovery(ctx, version, path, fields, "text/markdown")
+}
+
 // Inventory reads a single complete index. The caller must verify
 // its rows and rule out continuations before consuming any result.
 func (c *Client) Inventory(ctx context.Context, version, index string, fields http.Header, format string) ([]byte, http.Header, error) {

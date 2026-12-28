@@ -31,6 +31,8 @@ import (
 	"github.com/steveyegge/beads/internal/storage/dolt"
 	"github.com/steveyegge/beads/internal/testutil"
 	"github.com/steveyegge/beads/internal/types"
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/extension"
 )
 
 // Only the test binary accepts the historical subprocess protocols.
@@ -4161,5 +4163,205 @@ func TestOrdinaryListBoundary(t *testing.T) {
 		} else {
 			check(`{"arguments":{"includeSystem":true}}`, true, system)
 		}
+	}
+}
+
+func TestCapabilitiesPresentation(t *testing.T) {
+	for _, base := range []string{"http://localhost/", "http://localhost/v-bdp/"} {
+		for _, installed := range []bool{false, true} {
+			caps := caps81()
+			offers := obj(caps["intrinsics"])
+			if !installed {
+				delete(offers, "call")
+				delete(offers, "import")
+			}
+			h := presentation{base: base}
+			w := httptest.NewRecorder()
+			h.present(w, "-/capabilities", "", mdMedia, caps)
+			front, prose, ok := strings.Cut(w.Body.String(), "\n---\n")
+			expected, _ := json.MarshalIndent(caps, "", "  ")
+			if !ok || front != "---\n"+string(expected) {
+				t.Fatal("changed front matter")
+			}
+			for _, part := range []string{"# Capabilities", "durable", "versioned", "permanent", "Provenance: true", "- Show\n", "- List (limit up to 1000)", "- Changes (SSE: true)", "- Export (history: false, continuation: false)", "- Revisions\n", "- Types\n", "- Operations\n", "100 items", "300 seconds"} {
+				if !strings.Contains(prose, part) {
+					t.Errorf("%s: missing %q in %s", base, part, prose)
+				}
+			}
+			if installed != strings.Contains(prose, "- Call\n") || installed != strings.Contains(prose, "- Import (history: false, atomic: true)") || strings.Contains(prose, "{") {
+				t.Errorf("offers: %q", prose)
+			}
+		}
+	}
+	caps := caps81()
+	obj(caps["scope"])["provenance"] = false
+	delete(obj(obj(caps["intrinsics"])["list"]), "maxLimit")
+	delete(caps, "pages")
+	obj(caps["intrinsics"])["changes"] = object{"sse": false}
+	w := httptest.NewRecorder()
+	new(presentation).present(w, "-/capabilities", "", mdMedia, caps)
+	_, prose, _ := strings.Cut(w.Body.String(), "\n---\n")
+	if strings.Contains(prose, "up to") || strings.Contains(prose, "Pages") || !strings.Contains(prose, "Provenance: false") || !strings.Contains(prose, "SSE: false") {
+		t.Fatal(prose)
+	}
+}
+
+func TestIndexMarkdown(t *testing.T) {
+	for _, base := range []string{"http://localhost/", "http://localhost/v-bdp/"} {
+		for _, index := range []struct{ path, title, fallback string }{
+			{"-/types", "Types", "Installed type"},
+			{"-/operations", "Operations", "Installed operation"},
+		} {
+			t.Run(base+index.path, func(t *testing.T) {
+				h := presentation{base: base, next: map[string]window{}}
+				first := object{"id": object{"id": "alpha/x%20", "rev": "r 1"}, "body": object{"memberName": "Shared", "about": "Visible [bad](https://bad)\n# false heading"}}
+				second := object{"id": object{"id": "beta/name", "rev": "r+1"}, "body": object{"memberName": "Shared"}}
+				rows := []object{first, second}
+				render := func(path string, value any) string {
+					t.Helper()
+					w := httptest.NewRecorder()
+					h.present(w, path, "", mdMedia, value)
+					parts := strings.SplitN(w.Body.String(), "\n---\n", 2)
+					if len(parts) != 2 || !json.Valid([]byte(strings.TrimPrefix(parts[0], "---\n"))) || !strings.HasPrefix(parts[1], "# "+index.title+"\n") {
+						t.Fatalf("expected structured index and heading: %s", w.Body)
+					}
+					return parts[1]
+				}
+				if got := render(index.path, []object{}); !strings.Contains(got, "No "+strings.ToLower(index.title)+" are visible.") {
+					t.Error(got)
+				}
+				// A projected descriptor at a reserved ID is not a second
+				// visible installation when storage already owns that identity.
+				hidden := object{"id": object{"id": "sys/hidden"}, "type": "Operation", "body": object{"memberName": "secret", "definition": object{}}}
+				if index.path == "-/types" {
+					hidden["type"] = "BeadType"
+				}
+				v := view{presentation: h, installed: []object{hidden}}
+				filtered, err := v.list(index.path, nil, nil, bdpbead.Cut{Heads: map[string]bdpbead.Entry{"sys/hidden": {}}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := render(index.path, filtered); strings.Contains(got, "secret") || strings.Contains(got, "sys/hidden") || !strings.Contains(got, "are visible.") {
+					t.Error(got)
+				}
+				hostile := object{"id": object{"id": "x/a b&c?d#e"}, "body": object{"memberName": "x](evil)\n# title", "about": "<a href='evil'>bad</a>\n![](/image)"}}
+				quoted := render(index.path, []object{hostile})
+				want := "# " + index.title + "\n\n" + `- [x\]\(evil\) \# title](` + base + `x/a%20b%26c%3Fd%23e) — \<a href='evil'\>bad\</a\> \!\[\]\(/image\)` + "\n"
+				if quoted != want {
+					t.Errorf("unsafe rendering: got %q, want %q", quoted, want)
+				}
+				auto := object{"id": object{"id": "alpha/contact"}, "body": object{"memberName": "Contact", "about": "Visit www.example.org or mail owner@example.org"}}
+				var rendered bytes.Buffer
+				md := goldmark.New(goldmark.WithExtensions(extension.GFM))
+				if err := md.Convert([]byte(render(index.path, []object{auto})), &rendered); err != nil {
+					t.Fatal(err)
+				}
+				html := rendered.String()
+				if strings.Count(html, "<a ") != 1 || !strings.Contains(html, `href="`+base+`alpha/contact"`) || !strings.Contains(html, "Visit www.example.org or mail owner@example.org") {
+					t.Errorf("unexpected automatic link or lost visible text: %s", html)
+				}
+				got := render(index.path, rows)
+				for _, s := range []string{"[Shared](" + base + "alpha/x%2520)", "[Shared](" + base + "beta/name)", "Visible ", index.fallback} {
+					if strings.Count(got, s) != 1 {
+						t.Errorf("missing or duplicate %q in %s", s, got)
+					}
+				}
+				if strings.Count(got, "](") != 2 || strings.Contains(got, "\n# false") || strings.Contains(got, "?revision=") {
+					t.Error(got)
+				}
+				page := h.page(index.path, rows, 1, "")
+				h.linkPage(page, mdMedia, "markdown")
+				next := str(page["next"])
+				suffix := strings.SplitN(strings.TrimPrefix(next, base), "?", 2)[0]
+				if firstPage := render(index.path, page); !strings.Contains(firstPage, "[Next page]("+next+")") || strings.Contains(firstPage, "beta/name") {
+					t.Error(firstPage)
+				}
+				if last := render(suffix, object{"items": []object{second}}); !strings.Contains(last, "[Shared]("+base+"beta/name)") || strings.Contains(last, "Next page") {
+					t.Error(last)
+				}
+				fallback := render(index.path, []object{{"id": object{"id": "fallback/id"}, "body": object{}}})
+				if !strings.Contains(fallback, "[fallback/id]("+base+"fallback/id)") {
+					t.Error(fallback)
+				}
+			})
+		}
+	}
+}
+
+func TestJournalDelivery(t *testing.T) {
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		t.Run(mount, func(t *testing.T) {
+			frame := func(n string) string {
+				return "id: e:" + n + "\ndata: " + `{"epoch":"e","ordinal":` + n + `,"transaction":"tx","lastInTransaction":true,"at":"2026-01-02T03:04:05Z","kind":"created","subject":{"id":"a","rev":"r"},"representation":{"id":{"id":"a","rev":"r"},"type":"Note","body":9007199254740993}}` + "\n\n"
+			}
+			first, last := frame("8"), frame("11")
+			for _, tc := range []struct {
+				name, body string
+				code       int
+				want       string
+			}{
+				{"gap", first + last, 0, first + last},
+				{"comment", ":keep\n" + first + last, 0, ":keep\n" + first + last},
+				{"hidden", ":keep\rdata: {}\r\r:tail\n" + first + last, 5, ""},
+				{"crlf", strings.ReplaceAll(first+last, "\n", "\r\n"), 0, strings.ReplaceAll(first+last, "\n", "\r\n")},
+				{"missing", "", 1, ""},
+				{"default", first + last, 0, first + last},
+				{"reply", first + last, 5, ""}, {"duplicate", first + first, 5, first}, {"cut", first + strings.TrimSuffix(last, "\n"), 5, first}, {"early", first, 5, first}, {"wrongEpoch", first + strings.Replace(last, `"epoch":"e"`, `"epoch":"x"`, 1), 5, first}, {"wrongID", strings.Replace(first, "e:8", "e:9", 1), 5, ""}, {"old", frame("4"), 5, ""}, {"scope", strings.Replace(first, `"id":"a"`, `"scope":"http://other/","id":"a"`, 1), 5, ""}, {"denied", "", 3, ""}, {"expired", "", 4, ""},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					var calls atomic.Int32
+					srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						w.Header().Set("BDP-Version", wire811)
+						if r.Method != "GET" {
+							t.Error(r.Method)
+						}
+						if r.URL.Path != mount+"-/changes" {
+							t.Error(r.URL)
+							return
+						}
+						calls.Add(1)
+						if r.Header.Get("Accept") != eventMedia || r.Header.Get("Last-Event-ID") != "" || r.URL.RawQuery != "epoch=e&after=4&limit=2" {
+							t.Error(r.Header, r.URL)
+						}
+						if tc.name == "expired" {
+							send(w, 410, "application/problem+json", object{"code": "cursor-expired", "status": 410, "title": "expired", "type": "tag:bdp.dev,2026:problem/cursor-expired", "retry": "after-state-change"})
+							return
+						}
+						w.Header().Set("Content-Type", eventMedia)
+						w.Header().Set("BDP-Change-Epoch", "e")
+						_, _ = io.WriteString(w, tc.body)
+					}))
+					defer srv.Close()
+					var out strings.Builder
+					caps := caps81()
+					switch tc.name {
+					case "denied":
+						obj(obj(caps["intrinsics"])["changes"])["sse"] = false
+					case "default", "missing", "reply":
+						field := object{"name": "region", "type": object{"kind": "scalar", "of": "string"}, "required": true}
+						if tc.name == "default" {
+							field["default"] = "north"
+						}
+						if tc.name == "reply" {
+							caps["replyMetadata"] = []object{field}
+						} else {
+							caps["requestMetadata"] = []object{field}
+						}
+					}
+					plan, err := PlanChanges("e", "4", "2", true)
+					if err != nil {
+						t.Fatal(err)
+					}
+					code, err := plan.Read(t.Context(), srv.Client(), srv.URL+mount, encode(caps), nil, &out)
+					wantCalls := int32(1)
+					if tc.name == "denied" || tc.name == "missing" {
+						wantCalls = 0
+					}
+					if code != tc.code || calls.Load() != wantCalls || tc.name != "expired" && out.String() != tc.want {
+						t.Fatal(tc.name, code, err, calls.Load(), out.String())
+					}
+				})
+			}
+		})
 	}
 }

@@ -893,3 +893,197 @@ func TestSavedApplication(t *testing.T) {
 		})
 	}
 }
+
+func TestScopeMarkdownPair(t *testing.T) {
+	bd := buildBDForInitTests(t)
+	const v = "0.2.3-rc.8.1.1"
+	const root = `{"version":"0.2.3-rc.8.1.1"}`
+	const caps = `{"scope":{"revisionModel":"versioned","idModel":"permanent","storageClasses":["durable"],"provenance":true},"intrinsics":{"show":{},"list":{},"types":{},"operations":{}}}`
+	const serviceMD = "---\nversion: 0.2.3-rc.8.1.1\n$bdp: {bodyProperty: about}\n---\nA\n---\nverbatim with no final LF"
+	const capsMD = "---\n" + caps + "\n---\n# Capabilities\r\n"
+	const refusal = `{"type":"tag:bdp.dev,2026:problem/not-acceptable","title":"Not Acceptable","code":"not-acceptable","status":406,"retry":"never"}`
+	const denial = `{"type":"tag:bdp.dev,2026:problem/forbidden","title":"Forbidden","code":"forbidden","status":403,"retry":"never"}`
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		for _, tc := range []struct {
+			mode         string
+			status, gets int
+			want         string
+		}{
+			{"pipe", 0, 4, serviceMD + capsMD}, {"drift", 5, 3, ""}, {"lost", 5, 3, ""}, {"stable", 0, 4, strings.Replace(serviceMD, "$bdp", "scope: urn:scope:A\n$bdp", 1) + capsMD}, {"metadata", 0, 4, serviceMD + capsMD}, {"406", 4, 4, refusal + "\n"}, {"denied", 4, 4, denial + "\n"}, {"truncated", 5, 4, ""}, {"bad-root", 5, 3, ""}, {"duplicate", 5, 4, ""}, {"wrong-media", 5, 4, ""},
+		} {
+			t.Run(mount+tc.mode, func(t *testing.T) {
+				var count atomic.Int32
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					n := int(count.Add(1))
+					path, accept, body := mount, "application/json", root
+					if n%2 == 0 {
+						path += "-/capabilities"
+						body = caps
+					}
+					if n > 2 {
+						accept = "text/markdown"
+						body = serviceMD
+					}
+					meta := ""
+					if tc.mode == "metadata" && n > 2 {
+						meta = `{"region":"north"}`
+					}
+					if r.Method != "GET" || r.RequestURI != path || r.Header.Get("Accept") != accept || r.Header.Get("BDP-Version") != v || r.Header.Get("Authorization") != "" || r.Header.Get("BDP-Request-Metadata") != meta {
+						t.Errorf("unexpected leg %d %s %s", n, r.Method, r.RequestURI)
+					}
+					w.Header().Set("BDP-Version", v)
+					w.Header().Set("Content-Type", accept)
+					if n == 1 && (tc.mode == "drift" || tc.mode == "lost" || tc.mode == "stable") {
+						body = strings.Replace(root, "}", `,"scope":"urn:scope:A","about":"initial"}`, 1)
+					}
+					if n == 3 && (tc.mode == "drift" || tc.mode == "stable") {
+						scope := "urn:scope:A"
+						if tc.mode == "drift" {
+							scope = "urn:scope:a"
+						}
+						body = strings.Replace(serviceMD, "$bdp", "scope: "+scope+"\n$bdp", 1)
+					}
+					if n == 3 && tc.mode == "bad-root" {
+						body = strings.Replace(serviceMD, "about", "other", 1)
+					}
+					if n == 4 {
+						body = capsMD
+						switch tc.mode {
+						case "406":
+							w.Header().Set("Content-Type", "application/problem+json")
+							w.WriteHeader(406)
+							body = refusal
+						case "denied":
+							w.Header().Set("Content-Type", "application/problem+json")
+							w.WriteHeader(403)
+							body = denial
+						case "truncated":
+							body = "---\n" + caps
+						case "duplicate":
+							body = "---\nscope: {}\nscope: {}\n---\n"
+						case "wrong-media":
+							w.Header().Set("Content-Type", "application/json")
+							body = caps
+						}
+					}
+					_, _ = io.WriteString(w, body)
+				}))
+				defer srv.Close()
+				home := t.TempDir()
+				dir := filepath.Join(home, ".beads")
+				if err := os.Mkdir(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "metadata.json"), []byte(`{"backend":"http"}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+				u, err := url.Parse(srv.URL + mount)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = httpclient.SaveTarget(dir, httpclient.Target{BaseURL: u, Protocol: "bdp", AnonymousBDP: true, V0NotOffered: true}); err != nil {
+					t.Fatal(err)
+				}
+				args := []string{"scope", "--output-format", "markdown"}
+				if mount == "/" {
+					args = []string{"--output-format=markdown", "scope"}
+				}
+				if tc.mode == "metadata" {
+					args = append(args, "--request-metadata", `{"region":"north"}`)
+				}
+				cmd := exec.CommandContext(t.Context(), bd, args...)
+				cmd.Dir = home
+				cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "BD_DISABLE_METRICS=1", "BD_DISABLE_EVENT_FLUSH=1"}
+				out, _ := cmd.Output()
+				if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != tc.status || int(count.Load()) != tc.gets || string(out) != tc.want {
+					t.Errorf("exit %v gets %d out %q", cmd.ProcessState, count.Load(), out)
+				}
+			})
+		}
+	}
+}
+
+func TestScopeTerminalControls(t *testing.T) {
+	var text strings.Builder
+	docs := [2][]byte{[]byte("root\x1b[2J\r"), []byte("caps\u202e\n")}
+	if err := writeScopeMarkdown(&text, docs, true); err != nil {
+		t.Fatal(err)
+	}
+	if text.String() != "== Service ==\nroot\\u001b[2J\\u000d\n== Capabilities ==\ncaps\\u202e\n" {
+		t.Fatal(text.String())
+	}
+}
+
+func TestSavedChanges(t *testing.T) {
+	bd := buildBDForInitTests(t)
+	const event = `{"epoch":"e","ordinal":8,"transaction":"tx","lastInTransaction":false,"at":"2026-01-02T03:04:05Z","kind":"created","subject":{"id":"a","rev":"r"},"representation":{"id":{"id":"a","rev":"r"},"type":"Note","body":9007199254740993}}`
+	const live = "id: e:8\ndata: " + event + "\n\n"
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		for _, tc := range []struct {
+			argv, query, accept, body, want string
+			code, gets                      int
+		}{
+			{"changes", "", "application/jsonl", event + "\n", event + "\n", 0, 3},
+			{"--output-format jsonl changes --after 0", "after=0", "application/jsonl", "", "", 0, 3},
+			{"changes --limit 1 --after 3 --epoch e --output-format sse", "epoch=e&after=3&limit=1", "text/event-stream", live, live, 0, 3},
+			{"changes --limit 1 --output-format=sse", "limit=1", "text/event-stream", ":keep\rdata: {}\r\r:tail\n" + live, "", 5, 3},
+			{"changes --output-format=sse", "", "text/event-stream", live + "id: e:9\n", live, 5, 3},
+			{"changes --after 8 --epoch e", "epoch=e&after=8", "application/jsonl", event + "\n", "", 5, 3},
+			{"changes --epoch other", "epoch=other", "application/jsonl", "", "", 5, 3},
+			{"changes --limit 1", "limit=1", "application/jsonl", event + "\n" + strings.Replace(event, ":8,", ":9,", 1) + "\n", "", 5, 3},
+			{"changes --after 1", "", "", "", "", 1, 0},
+			{"changes --limit 0", "", "", "", "", 1, 0},
+			{"changes --epoch e --epoch e", "", "", "", "", 1, 0},
+			{"changes --output-format=json", "", "", "", "", 1, 0},
+		} {
+			t.Run(mount+tc.argv, func(t *testing.T) {
+				var count atomic.Int32
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					n := int(count.Add(1))
+					want, accept, body := mount, "application/json", `{"version":"0.2.3-rc.8.1.1"}`
+					if n == 2 {
+						want += "-/capabilities"
+						body = `{"scope":{"revisionModel":"versioned","idModel":"permanent","storageClasses":["durable"],"provenance":true},"intrinsics":{"changes":{"sse":true},"show":{},"list":{},"types":{},"operations":{}}}`
+					}
+					if n == 3 {
+						want += "-/changes"
+						if tc.query != "" {
+							want += "?" + tc.query
+						}
+						accept, body = tc.accept, tc.body
+						w.Header().Set("BDP-Change-Epoch", "e")
+					}
+					if r.RequestURI != want || r.Header.Get("Accept") != accept || r.Method != "GET" || r.Header.Get("Authorization") != "" || r.Header.Get("BDP-Version") != "0.2.3-rc.8.1.1" {
+						t.Errorf("unexpected request %s", r.RequestURI)
+					}
+					w.Header().Set("BDP-Version", "0.2.3-rc.8.1.1")
+					w.Header().Set("Content-Type", accept)
+					_, _ = io.WriteString(w, body)
+				}))
+				defer srv.Close()
+				home := t.TempDir()
+				dir := filepath.Join(home, ".beads")
+				if err := os.Mkdir(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "metadata.json"), []byte(`{"backend":"http"}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+				u, err := url.Parse(srv.URL + mount)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := httpclient.SaveTarget(dir, httpclient.Target{BaseURL: u, Protocol: "bdp", AnonymousBDP: true, V0NotOffered: true}); err != nil {
+					t.Fatal(err)
+				}
+				proc := exec.Command(bd, strings.Fields(tc.argv)...)
+				proc.Dir = home
+				proc.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "BEADS_HTTP_TOKEN=invalid", "BD_DISABLE_METRICS=1", "BD_DISABLE_EVENT_FLUSH=1"}
+				out, _ := proc.Output()
+				if proc.ProcessState == nil || proc.ProcessState.ExitCode() != tc.code || int(count.Load()) != tc.gets || string(out) != tc.want {
+					t.Errorf("exit %v requests %d output %q", proc.ProcessState, count.Load(), out)
+				}
+			})
+		}
+	}
+}

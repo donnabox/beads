@@ -1245,7 +1245,7 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&actor, "actor", "", "Actor name for audit trail (default: $BEADS_ACTOR, git user.name, $USER)")
 	rootCmd.PersistentFlags().BoolVar(&jsonOutput, "json", false, "Output in JSON format")
 	rootCmd.PersistentFlags().StringArray("request-metadata", nil, "Supply BDP request metadata as a `JSON` object")
-	rootCmd.PersistentFlags().StringArray("output-format", nil, "Select response `format` (json, jsonl or markdown for BDP indexes)")
+	rootCmd.PersistentFlags().StringArray("output-format", nil, "Select response `format` (json, markdown for BDP scope or indexes, jsonl for BDP indexes)")
 	rootCmd.PersistentFlags().String("format", "", "Output format (json). Alias for --json")
 	_ = rootCmd.PersistentFlags().MarkHidden("format") // Hidden alias for CLI ergonomics
 	rootCmd.PersistentFlags().BoolVar(&sandboxMode, "sandbox", false, "Sandbox mode: disables Dolt auto-push")
@@ -1399,9 +1399,11 @@ var rootCmd = &cobra.Command{
 				if err := flags.Set("json", "true"); err != nil {
 					return err
 				}
-			case "jsonl", "markdown":
-				if commandRegistryPath(cmd) != "types" && commandRegistryPath(cmd) != "operations" {
-					return HandleError("%s requires a BDP index", values[0])
+			case "jsonl", "markdown", "sse":
+				path := commandRegistryPath(cmd)
+				index := path == "types" || path == "operations"
+				if !(index && values[0] != "sse" || path == "scope" && values[0] == "markdown" || path == "changes" && values[0] != "markdown") {
+					return HandleError("unsupported --output-format for %s", path)
 				}
 				if enabled, _ := flags.GetBool("json"); enabled && flags.Changed("json") {
 					return HandleError("cannot combine --json and --output-format %s", values[0])

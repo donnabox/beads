@@ -281,3 +281,19 @@ extension, caller identity or provider flag. Incomplete or inconsistent
 proof stops dispatch. Without a visible member, only an available direct
 read is eligible. This slice does not handle paged inventories, provider
 declarations, arbitrary placements or domain-specific options.
+
+## Change log on a saved anonymous connection
+
+Use `bd changes` for finite JSONL. Use `bd changes --output-format sse`
+to follow an advertised live stream. Both commands take `--limit N` for a
+positive event count. Omit the position to start at the earliest retained
+event, or use `--after 0` to require complete history. To resume, supply
+`--epoch E --after N` for the same authorized scope. A positive ordinal
+requires its epoch. Gaps between ordinals are allowed.
+
+The client publishes a complete JSONL window or one validated SSE frame at
+a time. On interruption the client exits without retrying. Previously
+written frames remain on stdout. Persist the epoch and ordinal only after
+applying the associated transaction. A limit can split a transaction. If
+you lose a pending prefix, resume from the last applied boundary. A lost
+cursor requires a new baseline.

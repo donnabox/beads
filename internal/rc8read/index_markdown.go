@@ -153,3 +153,39 @@ func indexScalar(s string) (any, bool) {
 	}
 	return json.Number(sign + whole + exp), true
 }
+
+// DiscoveryFrontMatter reconstructs only the service descriptor's explicit
+// verbatim about extraction. Capabilities prose is never structured input.
+func DiscoveryFrontMatter(raw []byte, root bool) ([]byte, bool) {
+	front, ok := IndexFrontMatter(raw)
+	if !ok {
+		return nil, false
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(front, &fields) != nil || fields == nil {
+		return nil, false
+	}
+	marker, marked := fields["$bdp"]
+	if !root {
+		return front, !marked
+	}
+	_, body, found := bytes.Cut(raw[4:], []byte("\n---\n"))
+	if !found || fields["about"] != nil {
+		return nil, false
+	}
+	if !marked {
+		return front, len(body) == 0
+	}
+	var binding map[string]string
+	if json.Unmarshal(marker, &binding) != nil || len(binding) != 1 || binding["bodyProperty"] != "about" {
+		return nil, false
+	}
+	delete(fields, "$bdp")
+	about, err := json.Marshal(string(body))
+	if err != nil {
+		return nil, false
+	}
+	fields["about"] = about
+	data, err := json.Marshal(fields)
+	return data, err == nil
+}

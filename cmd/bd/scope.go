@@ -98,6 +98,9 @@ func showSavedDiscovery(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
+	format, _ := ctx.Value(indexFormatKey{}).(string)
+	terminal := ui.IsTerminal()
+	markdown := cmd.Name() == "scope" && (format == "markdown" || terminal && !jsonOutput)
 	pair, err := readDiscovery(ctx, conn.Client, nil)
 	var headers http.Header
 	if err == nil {
@@ -106,16 +109,15 @@ func showSavedDiscovery(cmd *cobra.Command) error {
 		if err != nil {
 			return HandleError("%v", err)
 		}
-		if len(headers) > 0 && cmd.Name() == "scope" {
+		if (len(headers) > 0 || markdown) && cmd.Name() == "scope" {
 			bootstrap := pair.caps
-			pair, err = readDiscovery(ctx, conn.Client, headers)
+			pair, err = readDiscoveryPair(ctx, conn.Client, headers, markdown, pair.root)
 			if err == nil && !rc8read.SameMetadataPolicy(bootstrap, pair.caps) {
 				return bdpLocalError("service metadata changed during discovery")
 			}
 		}
 	}
 	if err == nil && cmd.Name() != "scope" {
-		format, _ := ctx.Value(indexFormatKey{}).(string)
 		if format == "" {
 			format = "json"
 		}
@@ -152,27 +154,93 @@ func showSavedDiscovery(cmd *cobra.Command) error {
 		}
 		return bdpLocalError("reading BDP discovery: %v", err)
 	}
+	if markdown {
+		return writeScopeMarkdown(os.Stdout, pair.documents, terminal)
+	}
 	_, err = fmt.Fprintf(os.Stdout, "{\"service\":%s,\"capabilities\":%s}\n", pair.root, pair.caps)
 	return err
 }
 
+func writeScopeMarkdown(w io.Writer, documents [2][]byte, terminal bool) error {
+	var out strings.Builder
+	for i, doc := range documents {
+		if !terminal {
+			out.Write(doc)
+			continue
+		}
+		if i == 0 {
+			out.WriteString("== Service ==\n")
+		} else {
+			out.WriteString("== Capabilities ==\n")
+		}
+		for _, r := range string(doc) {
+			if r != '\n' && (unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029') {
+				fmt.Fprintf(&out, "\\u%04x", r)
+			} else {
+				out.WriteRune(r)
+			}
+		}
+		if len(doc) == 0 || doc[len(doc)-1] != '\n' {
+			out.WriteByte('\n')
+		}
+	}
+	_, err := io.WriteString(w, out.String())
+	return err
+}
+
 type discoveryPair struct {
+	documents           [2][]byte
 	root, caps, problem []byte
 	policy              rc8read.DiscoveryFields
 }
 
 func readDiscovery(ctx context.Context, conn *wire.Client, fields http.Header) (discoveryPair, error) {
-	root, rh, err := conn.DiscoveryFields(ctx, rc8read.CurrentVersion, false, fields)
+	return readDiscoveryPair(ctx, conn, fields, false, nil)
+}
+
+func readDiscoveryPair(ctx context.Context, conn *wire.Client, fields http.Header, markdown bool, bootstrap []byte) (discoveryPair, error) {
+	get := conn.DiscoveryFields
+	var docs [2][]byte
+	if markdown {
+		get = conn.DiscoveryMarkdown
+	}
+	root, rh, err := get(ctx, rc8read.CurrentVersion, false, fields)
 	if err != nil {
 		return discoveryPair{problem: root}, err
+	}
+	if markdown {
+		docs[0] = root
+		var ok bool
+		root, ok = rc8read.DiscoveryFrontMatter(root, true)
+		if !ok {
+			return discoveryPair{}, errors.New("invalid service Markdown")
+		}
 	}
 	_, err = rc8read.CheckService(root)
 	if err != nil {
 		return discoveryPair{}, err
 	}
-	caps, ch, err := conn.DiscoveryFields(ctx, rc8read.CurrentVersion, true, fields)
+	// Compare the validated identity before requesting the second document.
+	// Presentation fields such as about may differ across representations.
+	if bootstrap != nil {
+		var previous, current struct {
+			Scope string `json:"scope"`
+		}
+		if json.Unmarshal(bootstrap, &previous) != nil || json.Unmarshal(root, &current) != nil || previous.Scope != current.Scope {
+			return discoveryPair{}, errors.New("BDP scope changed during discovery")
+		}
+	}
+	caps, ch, err := get(ctx, rc8read.CurrentVersion, true, fields)
 	if err != nil {
 		return discoveryPair{problem: caps}, err
+	}
+	if markdown {
+		docs[1] = caps
+		var ok bool
+		caps, ok = rc8read.DiscoveryFrontMatter(caps, false)
+		if !ok {
+			return discoveryPair{}, errors.New("invalid capabilities Markdown")
+		}
 	}
 	if !rc8read.ValidCapabilities(caps) {
 		return discoveryPair{}, errors.New("invalid BDP capabilities")
@@ -188,7 +256,7 @@ func readDiscovery(ctx context.Context, conn *wire.Client, fields http.Header) (
 	if err = policy.CheckReply(rh); err != nil {
 		return discoveryPair{}, err
 	}
-	return discoveryPair{root: root, caps: caps, policy: policy}, nil
+	return discoveryPair{root: root, caps: caps, policy: policy, documents: docs}, nil
 }
 
 type metadataKey struct{}
@@ -210,7 +278,7 @@ func parseGlobalMetadata(cmd *cobra.Command) error {
 		return nil
 	}
 	switch commandRegistryPath(cmd) {
-	case "scope", "types", "operations":
+	case "scope", "types", "operations", "changes":
 		cmd.SetContext(context.WithValue(cmd.Context(), metadataKey{}, m))
 	default:
 		return HandleError("request metadata requires a supported BDP read")

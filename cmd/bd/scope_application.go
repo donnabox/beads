@@ -89,6 +89,7 @@ func savedApplicationHint() *httpclient.Target {
 // workspace that explicitly selected anonymous BDP. Recheck the selection
 // after Cobra has resolved global options and the working directory.
 func registerSavedApplication(argv []string) {
+	registerSavedChanges(argv)
 	if !slices.ContainsFunc(argv, func(a string) bool { return a == "show" || a == "list" || a == "create" || a == "update" }) {
 		return
 	}
@@ -192,4 +193,84 @@ func runSavedApplication(cmd *cobra.Command, args []string) error {
 		return &exitError{Code: code}
 	}
 	return nil
+}
+
+// Add the specialized read only for the current anonymous workspace. It
+// neither intercepts legacy bd bdp commands nor initializes native storage.
+func registerSavedChanges(argv []string) {
+	if !slices.Contains(argv, "changes") {
+		return
+	}
+	hint := savedApplicationHint()
+	if hint == nil {
+		return
+	}
+	initial, err := activeTarget(rootCmd)
+	if err != nil || !reflect.DeepEqual(initial, hint) {
+		return
+	}
+	cmd := &cobra.Command{
+		Use: "changes", Short: "Read the saved BDP change log as JSONL or follow with --output-format sse",
+		Long:    "Reads a finite JSONL window by default. Use --output-format sse for an open stream. Resume with --epoch and --after from the last applied event. A positive position requires the matching epoch. No automatic reconnect or checkpoint is performed.",
+		GroupID: "setup", Args: cobra.NoArgs, Annotations: map[string]string{skipStoreAnnotation: "1"},
+	}
+	for _, spec := range [][2]string{{"epoch", "Expected change log epoch"}, {"after", "Read after this ordinal (zero requires complete history)"}, {"limit", "Maximum number of events, greater than zero"}} {
+		cmd.Flags().String(spec[0], "", spec[1])
+		f := cmd.Flags().Lookup(spec[0])
+		f.Value = &singleOperand{Value: f.Value, key: spec[0], argv: argv}
+	}
+	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
+		selected, err := activeTarget(cmd)
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(initial, selected) {
+			return bdpLocalError("saved BDP workspace changed during command selection")
+		}
+		format, _ := cmd.Context().Value(indexFormatKey{}).(string)
+		if cmd.Root().PersistentFlags().Changed("output-format") && format == "" {
+			return HandleError("changes requires jsonl or sse")
+		}
+		values := map[string]string{}
+		for _, k := range []string{"epoch", "after", "limit"} {
+			f := cmd.Flags().Lookup(k)
+			if f.Changed && f.Value.String() == "" {
+				return HandleError("empty --%s", k)
+			}
+			values[k] = f.Value.String()
+		}
+		plan, err := rc8read.PlanChanges(values["epoch"], values["after"], values["limit"], format == "sse")
+		if err != nil {
+			return HandleError("invalid changes position or limit")
+		}
+		cmd.SetContext(context.WithValue(cmd.Context(), inventoryTargetKey{}, *selected))
+		conn, server, err := savedReader(cmd)
+		if err != nil {
+			return err
+		}
+		ctx := getRootContext()
+		pair, err := readDiscovery(ctx, conn.Client, nil)
+		if err != nil {
+			var p *wire.ProblemError
+			if errors.As(err, &p) && rc8read.ValidDiscoveryProblem(pair.problem, p.Status) {
+				return bdpReportProblem(os.Stdout, "raw", cmd.Name(), server, p.Status, pair.problem)
+			}
+			return bdpLocalError("reading BDP discovery: %v", err)
+		}
+		client, err := conn.Client.AnonymousBDPHTTP()
+		if err != nil {
+			return bdpLocalError("%v", err)
+		}
+		fields, _ := cmd.Context().Value(metadataKey{}).(rc8read.RequestMetadata)
+		cmd.SilenceUsage, cmd.SilenceErrors = true, true
+		code, err := plan.Read(ctx, client, conn.Client.BaseURL().JoinPath("/").String(), pair.caps, fields, os.Stdout)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: BDP changes: %v\n", err)
+		}
+		if code != 0 {
+			return &exitError{Code: code}
+		}
+		return nil
+	}
+	rootCmd.AddCommand(cmd)
 }

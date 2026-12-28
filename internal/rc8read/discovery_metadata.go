@@ -128,7 +128,9 @@ func DiscoveryPolicy(caps []byte) (DiscoveryFields, error) {
 			if v, ok := d["default"]; ok && (side == "replyMetadata" || !rule(v)) {
 				return p, errors.New("invalid service metadata default")
 			}
-			fields[key] = metadataField{name, d["required"] == true, rule}
+			// Required values with defaults are supplied by the service.
+			_, defaulted := d["default"]
+			fields[key] = metadataField{name, d["required"] == true && !defaulted, rule}
 		}
 		if side == "requestMetadata" {
 			p.request = fields

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // The dispatcher serializes updates to continuation state.
@@ -292,16 +293,22 @@ func (h *presentation) present(w http.ResponseWriter, path, op, media string, va
 			rows = items
 			next = str(obj(value)["next"])
 		}
+		// A continuation keeps its original collection kind. Only the
+		// selected window is authorized for this response.
+		collection := path
+		if token, ok := strings.CutPrefix(path, "-/pages/"); ok {
+			collection = h.next[token].path
+		}
 		switch {
+		case op == "" && (collection == "-/types" || collection == "-/operations"):
+			h.markdownIndex(&buf, collection, rows, next == "")
 		case op == "delete":
 			refs, _ := obj(value)["affected"].([]object)
 			for _, ref := range refs {
 				buf.WriteString("- " + h.markdownRef(ref) + "\n")
 			}
 		case op == "" && path == "-/capabilities":
-			for _, key := range slices.Sorted(maps.Keys(obj(value))) {
-				buf.WriteString("- " + key + ": " + string(encode(obj(value)[key])) + "\n")
-			}
+			capabilitySummary(&buf, obj(value))
 		default:
 			for _, row := range rows {
 				buf.WriteString("- " + h.markdownRef(obj(row["id"])) + "\n")
@@ -330,6 +337,59 @@ func (h *presentation) present(w http.ResponseWriter, path, op, media string, va
 	_, _ = w.Write(buf.Bytes())
 }
 
+// Keep the source descriptor intact in front matter. Treat member names
+// and summaries as literal text even when the source contains Markdown.
+func indexInline(text string, limit int) string {
+	var out strings.Builder
+	space := false
+	for _, r := range text {
+		if unicode.IsSpace(r) || !unicode.IsPrint(r) {
+			space = out.Len() > 0
+			continue
+		}
+		if limit == 0 {
+			out.WriteRune('…')
+			break
+		}
+		if space {
+			out.WriteByte(' ')
+			space = false
+		}
+		if strings.ContainsRune("\\`*_{}[]()<>#+!|~&:.@", r) {
+			out.WriteByte('\\')
+		}
+		out.WriteRune(r)
+		limit--
+	}
+	return out.String()
+}
+
+func (h *presentation) markdownIndex(buf *bytes.Buffer, path string, rows []object, final bool) {
+	title, fallback := "Types", "Installed type"
+	if path == "-/operations" {
+		title, fallback = "Operations", "Installed operation"
+	}
+	buf.WriteString("# " + title + "\n\n")
+	if len(rows) == 0 && final {
+		buf.WriteString("No " + strings.ToLower(title) + " are visible.\n")
+	}
+	for _, row := range rows {
+		body, id := obj(row["body"]), rowID(row)
+		label := indexInline(str(body["memberName"]), -1)
+		if label == "" {
+			label = indexInline(id, -1)
+		}
+		summary := indexInline(str(body["about"]), 160)
+		if summary == "" {
+			summary = fallback
+		}
+		// Link the current point at the installed ID, never a revision
+		// or a synthesized member address.
+		dest := h.base + strings.ReplaceAll(escapedID(id), "&", "%26")
+		buf.WriteString("- [" + label + "](" + dest + ") — " + summary + "\n")
+	}
+}
+
 func (h *presentation) markdownRef(ref object) string {
 	id := str(ref["id"])
 	dest := h.base + escapedID(id)
@@ -349,4 +409,43 @@ func escapedID(id string) string {
 		}
 	}
 	return strings.Join(segments, "/")
+}
+
+// The listener constructs these fields itself. Limits on intrinsic reads
+// describe only those reads, never the operations available through Call.
+func capabilitySummary(buf *bytes.Buffer, caps object) {
+	scope := obj(caps["scope"])
+	classes, _ := scope["storageClasses"].([]string)
+	buf.WriteString("# Capabilities\n\n")
+	buf.WriteString("- Storage: " + strings.Join(classes, ", ") + "\n")
+	buf.WriteString("- Revisions: " + str(scope["revisionModel"]) + "\n")
+	buf.WriteString("- IDs: " + str(scope["idModel"]) + "\n")
+	buf.WriteString("- Provenance: " + string(encode(scope["provenance"])) + "\n\n## Intrinsics\n\n")
+	offers := obj(caps["intrinsics"])
+	for _, name := range []string{"Show", "List", "Types", "Operations", "Revisions", "Changes", "Call", "Export", "Import"} {
+		offer, ok := offers[strings.ToLower(name)]
+		if !ok {
+			continue
+		}
+		var details []string
+		for _, field := range [][2]string{{"maxLimit", "limit up to "}, {"sse", "SSE: "}, {"tracing", "tracing: "}, {"history", "history: "}, {"continuation", "continuation: "}, {"atomic", "atomic: "}, {"maxBytes", "maximum bytes: "}} {
+			if value, ok := obj(offer)[field[0]]; ok {
+				details = append(details, field[1]+string(encode(value)))
+			}
+		}
+		buf.WriteString("- " + name)
+		if len(details) > 0 {
+			buf.WriteString(" (" + strings.Join(details, ", ") + ")")
+		}
+		buf.WriteByte('\n')
+	}
+	if pages := obj(caps["pages"]); pages != nil {
+		buf.WriteString("\n## Pages\n\n")
+		if n, ok := pages["maxPageSize"]; ok {
+			buf.WriteString("- Up to " + string(encode(n)) + " items per page\n")
+		}
+		if n, ok := pages["minLifetimeSeconds"]; ok {
+			buf.WriteString("- Links remain valid for at least " + string(encode(n)) + " seconds\n")
+		}
+	}
 }
