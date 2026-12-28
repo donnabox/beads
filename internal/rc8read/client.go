@@ -356,3 +356,39 @@ func statusExit(s int) int {
 	}
 	return 5
 }
+
+// CurrentVersion is the exact contract embedded for ordinary discovery.
+const CurrentVersion = wire811
+
+// CheckService validates the selected contract before reading capabilities.
+func CheckService(raw []byte) (string, error) {
+	if !bdpbead.UniqueJSON(raw) {
+		return "", invalidReply
+	}
+	doc := unpack(raw)
+	if str(doc["version"]) != wire811 || !conforms("ServiceDescriptor", doc) {
+		return "", invalidReply
+	}
+	if entries, ok := doc["supportedVersions"].([]any); ok {
+		seen := map[string]bool{}
+		for _, entry := range entries {
+			version := str(obj(entry)["version"])
+			if seen[version] {
+				return "", invalidReply
+			}
+			seen[version] = true
+		}
+		if !seen[wire811] {
+			return "", invalidReply
+		}
+	}
+	return str(doc["revision"]), nil
+}
+
+// ValidCapabilities requires the complete mandatory surface and a consistent
+// revision model without requiring optional history or Call support.
+func ValidCapabilities(raw []byte) bool {
+	var doc readCapabilities
+	return bdpbead.UniqueJSON(raw) && conforms("Capabilities", unpack(raw)) &&
+		json.Unmarshal(raw, &doc) == nil && doc.supports("types") && doc.supports("operations")
+}

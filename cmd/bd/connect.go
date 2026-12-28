@@ -15,6 +15,7 @@ import (
 	"github.com/steveyegge/beads/internal/httpclient"
 	"github.com/steveyegge/beads/internal/httpclient/wire"
 	"github.com/steveyegge/beads/internal/metrics"
+	"github.com/steveyegge/beads/internal/rc8read"
 )
 
 // Written fresh for OSS beads S6 (no bd-enterprise source copied): richer
@@ -70,25 +71,23 @@ fetched, or why bd cannot speak that version). A
 workspace with no sidecar is reported as not connected, with the local
 backend it selects.
 
---protocol picks the wire, and is recorded in the sidecar: v0 dials bd
-serve's own HTTP routes; bdp sends every operation as a BDP call to a BDP
-service. Without --protocol, bd detects it: it tries v0 first, and when the
-url is not a bd serve but answers BDP discovery, it connects over bdp and
-says it detected it. Over bdp the handshake is BDP discovery, which follows a
-307 to the same host (a canonical url redirecting to its version's url)
-and refuses a service whose BDP major.minor is not the 0.2 bd speaks (any
-0.2 patch, pre-release or build is accepted). Connect succeeds
-whenever discovery answers: a native BDP server that offers none of bd's v0
-operations is connected to with no project pin, reported as "v0 operations:
-not offered", and bd's issue commands refuse against it. Changing the
-protocol on the same url keeps the project pin. --bdp and --v0 are short for
+Without --protocol, bd tries v0 first. Only an explicit missing-route
+response from the native router permits automatic BDP discovery.
+Access failures, ambiguous 404s and transport errors stop the connection.
+Automatic discovery requires matching 0.2.3-rc.8.1.1 service and
+capabilities responses at the supplied URL. It cannot confirm a project
+pin or authorize an installed command.
+
+--protocol v0 selects native HTTP. --protocol bdp selects the legacy
+BDP handshake. Changing the protocol on the same URL keeps the project
+pin. --bdp and --v0 are short for
 --protocol bdp and --protocol v0.
 
 Examples:
   bd connect http://127.0.0.1:8080                         # loopback, no TLS needed
   bd connect https://bd.example.com --expect-project-id p1 # pin workspace identity
   bd connect https://bd.example.com --ca-file ./ca.pem     # trust only this CA
-  bd connect https://bdp.example.com                       # a BDP service: bdp is detected
+  bd connect https://bdp.example.com                       # verify the selected service
   bd connect http://127.0.0.1:12345 --protocol bdp          # speak BDP call to a bdp serve
   bd connect                                               # show what this workspace is connected to
   bd connect --clear                                       # forget the server, restoring the previous backend
@@ -325,7 +324,11 @@ Examples:
 		// operations (httpclient.BDPHandshake).
 		connectBDP := func() error {
 			target.Protocol = string(wire.ProtocolBDP)
-			hs, err = httpclient.BDPHandshake(ctx, target, dialOpts)
+			if report.detected {
+				hs, err = detectedBDP(ctx, target, dialOpts)
+			} else {
+				hs, err = httpclient.BDPHandshake(ctx, target, dialOpts)
+			}
 			if err != nil {
 				return HandleError("connecting to %s: %v", redactedURL, err)
 			}
@@ -344,14 +347,17 @@ Examples:
 			}
 		} else {
 			hs.Context, err = httpclient.Handshake(ctx, target, dialOpts)
-			if err != nil && !protocolGiven && connectAnswersBDP(ctx, target, dialOpts, err) {
-				// Not a bd serve, but a BDP service: connect over bdp.
+			if err != nil && !protocolGiven && missingContextRoute(err) {
+				// Only a confirmed missing route permits discovery.
 				report = connectProtocolReport{protocol: wire.ProtocolBDP, detected: true}
 				if err := connectBDP(); err != nil {
 					return err
 				}
 			} else if err != nil {
-				return HandleError("connecting to %s: %v%s", redactedURL, err, bdpServiceHint(ctx, target, dialOpts, err))
+				if protocolGiven {
+					return HandleError("connecting to %s: %v%s", redactedURL, err, bdpServiceHint(ctx, target, dialOpts, err))
+				}
+				return HandleError("connecting to %s: %v", redactedURL, err)
 			}
 		}
 		snapshot := hs.Context
@@ -588,16 +594,45 @@ func connectUnconfirmedPinMessage(url, project, pinnedBy string) string {
 		"Drop --expect-project-id and pass --force to connect with no pin", url, project)
 }
 
-// connectAnswersBDP reports whether a url whose v0 handshake failed with
-// err is a BDP service: the server answered (a Problem, not a dial failure)
-// and its BDP discovery document reads.
-func connectAnswersBDP(ctx context.Context, target httpclient.Target, opts httpclient.DialOptions, err error) bool {
-	var prob *wire.ProblemError
-	if !errors.As(err, &prob) {
-		return false
+// A resource miss can conceal a denied target. Only the native router's
+// explicit unmatched-route Problem permits automatic BDP negotiation.
+func missingContextRoute(err error) bool {
+	var p *wire.ProblemError
+	return errors.As(err, &p) && p.Op == wire.OpGetContext && p.Status == http.StatusNotFound &&
+		p.Code == "not_found" && p.Detail == "no such route on this server"
+}
+
+// detectedBDP checks the mounted contract before Attach. The current
+// capabilities document is not evidence of any installed asbuilt operation.
+func detectedBDP(ctx context.Context, target httpclient.Target, opts httpclient.DialOptions) (httpclient.HandshakeResult, error) {
+	var hs httpclient.HandshakeResult
+	conn, err := httpclient.Dial(target, opts)
+	if err != nil {
+		return hs, err
 	}
-	_, discErr := httpclient.DiscoverBDP(ctx, target, opts)
-	return discErr == nil
+	return checkDetected(ctx, conn.Client)
+}
+
+func checkDetected(ctx context.Context, conn *wire.Client) (httpclient.HandshakeResult, error) {
+	var hs httpclient.HandshakeResult
+	root, err := conn.DiscoveryJSON(ctx, rc8read.CurrentVersion, false)
+	if err != nil {
+		return hs, err
+	}
+	revision, err := rc8read.CheckService(root)
+	if err != nil {
+		return hs, err
+	}
+	caps, err := conn.DiscoveryJSON(ctx, rc8read.CurrentVersion, true)
+	if err != nil {
+		return hs, err
+	}
+	if !rc8read.ValidCapabilities(caps) {
+		return hs, errors.New("invalid BDP capabilities")
+	}
+	hs.BDPVersion, hs.BDPRevision = rc8read.CurrentVersion, revision
+	hs.V0NotOffered = true
+	return hs, nil
 }
 
 // bdpServiceHint is what a failed v0 handshake adds when the url answers as

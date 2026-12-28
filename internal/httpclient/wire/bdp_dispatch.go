@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mime"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -388,4 +389,36 @@ func (c *Client) CoreCapabilities(ctx context.Context) (map[string]json.RawMessa
 		return nil, fmt.Errorf("%s: decoding the capabilities from %s: %w", op, c.base.Redacted(), err)
 	}
 	return caps.Body.Core, nil
+}
+
+// DiscoveryJSON reads one fixed machine discovery route at the selected
+// mount. Do not follow redirects or retry a refused negotiation as a Call.
+func (c *Client) DiscoveryJSON(ctx context.Context, version string, capabilities bool) ([]byte, error) {
+	if c.protocol != ProtocolBDP || version == "" {
+		return nil, errors.New("BDP discovery requires a selected version")
+	}
+	path := "/"
+	if capabilities {
+		path = "-/capabilities"
+	}
+	r := Request{Op: "bdpDiscovery", Method: http.MethodGet, Path: path, Header: http.Header{
+		"Accept": {"application/json"}, "Bdp-Version": {version},
+	}}
+	u, err := c.resolve(path, nil)
+	if err != nil {
+		return nil, err
+	}
+	res, err := c.roundTrip(ctx, r, u, nil)
+	if err != nil {
+		return nil, c.relabel(err)
+	}
+	if res.status != http.StatusOK {
+		return nil, c.relabel(mapProblem(c.target(r), res.status, res.header, res.body, c.maxRetry))
+	}
+	media, params, err := mime.ParseMediaType(res.header.Get("Content-Type"))
+	versions := res.header.Values("BDP-Version")
+	if err != nil || media != "application/json" || params["bdp"] != "" || len(res.header.Values("Content-Type")) != 1 || len(versions) != 1 || versions[0] != version {
+		return nil, errors.New("BDP discovery requires JSON and the selected version")
+	}
+	return res.body, nil
 }
