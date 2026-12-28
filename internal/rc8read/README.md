@@ -306,3 +306,18 @@ reserved for the initial segmented upload, which this profile does not
 offer. Invalid or misplaced keys return a bare 400 Problem. An otherwise
 valid segmented upload or continuation returns 501 without allocating an
 upload position or writing to the journal.
+
+## Saved BDP deletion and retained history
+
+On an anonymous current connection, preview a single installed Core
+Delete with `bd delete ID --if-revision REV`. Only `--dry-run=false`
+commits the deletion. Pass the same current revision to guard that
+commit. A stale guard returns a 412 fault. Native force, batch and
+cascade options are not supported by this binding.
+
+Use `bd revisions ID --limit 1` for whole JSON history, oldest first.
+The limit is the window size. The client follows matching history links
+and validates the entire traversal before printing. Use `--after CURSOR`
+for a supplied history position. Delete and Revisions also accept
+`--target ID` instead of a positional ID. Use `bd show ID@REV` to read
+an individual historical state, including a pinned tombstone.

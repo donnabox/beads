@@ -4473,3 +4473,33 @@ func TestEmptyImportKeyAdmission(t *testing.T) {
 		}
 	}
 }
+
+func TestOrdinaryLifecycle(t *testing.T) {
+	for _, dry := range []string{"", "true", "false"} {
+		flags := map[string]string{"target": "demo", "if-revision": "r+1"}
+		if dry != "" {
+			flags["dry-run"] = dry
+		}
+		a, e := PlanApplication("delete", nil, flags)
+		if e != nil || a.args["dryRun"] != (dry != "false") || a.args["ifRevision"] != "r+1" || len(obj(a.args["target"])) != 1 || obj(a.args["target"])["id"] != "demo" {
+			t.Fatal(a, e)
+		}
+	}
+	for _, flags := range []map[string]string{{"dry-run": "0"}, {"dry-run": "False"}, {"target": "demo"}, {"force": "true"}, {"if-revision": ""}} {
+		if _, e := PlanApplication("delete", []string{"demo"}, flags); e == nil {
+			t.Fatal(flags)
+		}
+	}
+}
+
+func TestRevisionLinks(t *testing.T) {
+	next, ok := nextLink([]string{`<x>; rel=other; title="before, after", <?after=x>; rel="alternate next"`})
+	if !ok || next != "?after=x" {
+		t.Fatal(next, ok)
+	}
+	for _, value := range []string{`<>; rel=next`, `<x>; rel=next; anchor="/else"`, `<x>; rel=next,<y>; rel=next`, `<x>; rel=next; title="x`, `<x>; rel=next; rel=next`} {
+		if _, ok := nextLink([]string{value}); ok {
+			t.Errorf("accepted %s", value)
+		}
+	}
+}

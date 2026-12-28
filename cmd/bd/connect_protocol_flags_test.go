@@ -826,9 +826,14 @@ func TestSavedApplication(t *testing.T) {
 				case "":
 					_, _ = io.WriteString(w, `{"version":"0.2.3-rc.8.1.1"}`)
 				case "-/capabilities":
-					_, _ = io.WriteString(w, `{"scope":{"revisionModel":"versioned","idModel":"permanent","storageClasses":["durable"],"provenance":true},"intrinsics":{"show":{},"list":{},"types":{},"operations":{}}}`)
+					_, _ = io.WriteString(w, `{"scope":{"revisionModel":"versioned","idModel":"permanent","storageClasses":["durable"],"provenance":true},"intrinsics":{"show":{},"list":{},"types":{},"operations":{},"revisions":{}}}`)
 				case "-/operations", "-/types", "-/list?limit=2":
 					_, _ = io.WriteString(w, "[]")
+				case "a/b/-/revisions?limit=1":
+					w.Header().Set("Link", "<other>; rel=prev, <?limit=1&after=r%2B1>; rel=\"next\"")
+					_, _ = io.WriteString(w, `[{"type":"Bin","id":{"id":"a/b","rev":"p+1"},"body":{}}]`)
+				case "a/b/-/revisions?limit=1&after=r%2B1":
+					_, _ = io.WriteString(w, `[{"type":"Bin","id":{"id":"a/b","rev":"p2"},"retired":true,"body":null}]`)
 				case "a/b?revision=p%2B1":
 					_, _ = io.WriteString(w, `{"type":"Bin","id":{"id":"a/b","rev":"p+1"},"body":{}}`)
 				default:
@@ -877,6 +882,17 @@ func TestSavedApplication(t *testing.T) {
 				{"show demo --output-format=page", 1, 0},
 				{"list --output-format json --output-format json", 1, 0},
 				{"show", 1, 0},
+				{"delete demo", 3, 4},
+				{"delete --target demo --if-revision r --dry-run=false", 3, 4},
+				{"delete demo --dry-run=true --dry-run=false", 1, 0},
+				{"delete demo --dry-run=0", 1, 0},
+				{"delete demo --force", 1, 0},
+				{"delete demo@r", 1, 0},
+				{"delete demo --target demo", 1, 0},
+				{"delete demo --if-revision r --if-revision r", 1, 0},
+				{"revisions a/b --limit 1", 0, 6},
+				{"revisions a/b --limit 0", 1, 0},
+				{"revisions a/b@r", 1, 0},
 			} {
 				count.Store(0)
 				proc := exec.CommandContext(t.Context(), bd, strings.Fields(tc.argv)...)
