@@ -297,3 +297,12 @@ written frames remain on stdout. Persist the epoch and ordinal only after
 applying the associated transaction. A limit can split a transaction. If
 you lose a pending prefix, resume from the last applied boundary. A lost
 cursor requires a new baseline.
+
+## Import admission
+
+The service supports single-file current Import only with the installed
+catalog. Do not send a BDP-Import-Key for this operation. That header is
+reserved for the initial segmented upload, which this profile does not
+offer. Invalid or misplaced keys return a bare 400 Problem. An otherwise
+valid segmented upload or continuation returns 501 without allocating an
+upload position or writing to the journal.

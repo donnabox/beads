@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/url"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -42,13 +43,24 @@ func duplicate(first, last int) error {
 	return refusal{400, "invalid-parameter", fmt.Sprintf("duplicate resource positions %d and %d", first, last)}
 }
 
-func (b *batch) restore(q url.Values, data []byte) (any, error) {
+// Protocol 2732–42: the Import key belongs only to the first segmented
+// request. Check the entire field list before testing capability support.
+var importKeySyntax = regexp.MustCompile("^[A-Za-z0-9_-]{1,256}$")
+
+func validImportKey(q url.Values, keys []string) bool {
+	if q.Get("segmented") != "true" {
+		return len(keys) == 0
+	}
+	return len(keys) == 1 && importKeySyntax.MatchString(keys[0])
+}
+
+func importPolicy(q url.Values) (string, error) {
 	if !allowed(q, "dryRun conflict segmented") {
-		return nil, badInput
+		return "", badInput
 	}
 	for _, key := range []string{"dryRun", "segmented"} {
 		if q.Has(key) && q.Get(key) != "false" && q.Get(key) != "true" {
-			return nil, badInput
+			return "", badInput
 		}
 	}
 	policy := q.Get("conflict")
@@ -56,10 +68,18 @@ func (b *batch) restore(q url.Values, data []byte) (any, error) {
 		policy = "fail"
 	}
 	if policy != "fail" && policy != "skip" && policy != "replace" {
-		return nil, badInput
+		return "", badInput
 	}
 	if q.Get("segmented") == "true" {
-		return nil, unsupported
+		return "", unsupported
+	}
+	return policy, nil
+}
+
+func (b *batch) restore(q url.Values, data []byte) (any, error) {
+	policy, e := importPolicy(q)
+	if e != nil {
+		return nil, e
 	}
 	// Check the entire file framing before validating resource identities or
 	// staging writes. Repeated logical IDs are argument errors, not framing.

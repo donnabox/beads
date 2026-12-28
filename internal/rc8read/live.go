@@ -78,6 +78,22 @@ func (h *live) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		invalid(w)
 		return
 	}
+	// Match the raw scope fence and exactly one opaque segment. This
+	// profile recognizes the route but never accepts an upload position.
+	if token, continuation := strings.CutPrefix(path, "-/imports/"); continuation {
+		switch {
+		case token == "" || strings.Contains(token, "/"):
+			missing(w)
+		case r.Method != "POST":
+			w.Header().Set("Allow", "POST")
+			problem(w, 405, "method-not-allowed")
+		case len(r.Header.Values("BDP-Import-Key")) != 0:
+			invalid(w)
+		default:
+			problem(w, 501, "capability-not-supported")
+		}
+		return
+	}
 	if !knownAction(path) {
 		missing(w)
 		return
@@ -142,7 +158,19 @@ func (h *live) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		problem(w, 405, "method-not-allowed")
 		return
 	}
+	// Method and target refusals take precedence. Even a kernel without
+	// Import must reject misuse of the retry key before declining an upload.
+	keys := r.Header.Values("BDP-Import-Key")
+	if path != "-/import" && len(keys) > 0 {
+		invalid(w)
+		return
+	}
 	if h.emptyKernel && path == "-/import" {
+		q, err := scalarQuery(r.URL.RawQuery, false)
+		if err != nil || !validImportKey(q, keys) {
+			invalid(w)
+			return
+		}
 		problem(w, http.StatusNotImplemented, "capability-not-supported")
 		return
 	}
@@ -186,6 +214,18 @@ func (h *live) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		invalid(w)
 		return
+	}
+
+	if path == "-/import" {
+		if !validImportKey(q, keys) {
+			invalid(w)
+			return
+		}
+		if _, err := importPolicy(q); err != nil {
+			status, p := failure(err)
+			send(w, status, "application/problem+json", p)
+			return
+		}
 	}
 
 	h.mu.Lock()
