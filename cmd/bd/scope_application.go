@@ -88,6 +88,19 @@ func savedApplicationHint() *httpclient.Target {
 	return nil
 }
 
+// A workspace hint is available before parsing. Personal selection is
+// authoritative only after parsing. Keep the native handler and its argument
+// checks on this invocation so -R and qualified IDs can take precedence.
+type nativeApplicationKey struct{}
+
+func selectNamedApplication(cmd *cobra.Command, args []string) error {
+	restore, _ := cmd.Context().Value(nativeApplicationKey{}).(func([]string) error)
+	if restore == nil {
+		return nil
+	}
+	return restore(args)
+}
+
 // Register the Core operands on the ordinary Cobra command only in a
 // workspace that explicitly selected anonymous BDP. Recheck the selection
 // after Cobra has resolved global options and the working directory.
@@ -128,9 +141,39 @@ func registerSavedApplication(argv []string) {
 	if cmd.Annotations == nil {
 		cmd.Annotations = map[string]string{}
 	}
-	cmd.Annotations[skipStoreAnnotation] = "1"
-	cmd.Args = cobra.ArbitraryArgs
+	nativeRun, nativeArgs := cmd.RunE, cmd.Args
+	prev, hadSkip := cmd.Annotations[skipStoreAnnotation]
 	flags := cmd.Flags()
+	added := []string{}
+	for _, key := range []string{"authority", "target", "properties"} {
+		if flags.Lookup(key) == nil {
+			added = append(added, key)
+		}
+	}
+	cmd.Annotations[skipStoreAnnotation] = "1"
+	cmd.Args = func(c *cobra.Command, _ []string) error {
+		restore := func(args []string) error {
+			for _, key := range added {
+				if f := flags.Lookup(key); f != nil && f.Changed {
+					return HandleError("--%s requires the saved BDP connection", key)
+				}
+			}
+			if hadSkip {
+				c.Annotations[skipStoreAnnotation] = prev
+			} else {
+				delete(c.Annotations, skipStoreAnnotation)
+			}
+			flags.VisitAll(func(f *pflag.Flag) {
+				if v, ok := f.Value.(*singleOperand); ok {
+					f.Value = v.Value
+				}
+			})
+			c.RunE, c.Args = nativeRun, nativeArgs
+			return c.ValidateArgs(args)
+		}
+		c.SetContext(context.WithValue(c.Context(), nativeApplicationKey{}, restore))
+		return nil
+	}
 	if cmd.Name() == "export" || cmd.Name() == "import" {
 		cmd.Annotations["saved-bdp-transfer"] = "1"
 		cmd.Example = ""

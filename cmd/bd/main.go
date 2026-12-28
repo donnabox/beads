@@ -33,6 +33,7 @@ import (
 	"github.com/steveyegge/beads/internal/doltserver"
 	"github.com/steveyegge/beads/internal/hooks"
 	"github.com/steveyegge/beads/internal/httpclient"
+	"github.com/steveyegge/beads/internal/httpclient/credhelper"
 	"github.com/steveyegge/beads/internal/initprocs"
 	"github.com/steveyegge/beads/internal/metrics"
 	"github.com/steveyegge/beads/internal/migration"
@@ -1448,6 +1449,8 @@ var rootCmd = &cobra.Command{
 		// per-command context and losing Ctrl-C entirely.
 		setRootContext(setupGracefulShutdown())
 
+		// A credential helper's request names the bd that sent it.
+		credhelper.ClientVersion = Version
 		// This listener has a separately provisioned journal. Do not open a
 		// native workspace, follow a saved HTTP target or run migrations.
 		if cmd.Name() == serveCmdName && cmd.Parent() == cmd.Root() && serveProtocol == "bdp" {
@@ -1480,6 +1483,9 @@ var rootCmd = &cobra.Command{
 		debug.SetVerbose(verboseFlag)
 		debug.SetQuiet(quietFlag)
 
+		if cmd.Root().PersistentFlags().Changed("remote") && hasLocalSelector(cmd) {
+			return HandleErrorRespectJSON("choose one of -R, -C, --db, --database, --global or --scope")
+		}
 		if err := applyChangeDirSelection(); err != nil {
 			return err
 		}
@@ -1489,6 +1495,12 @@ var rootCmd = &cobra.Command{
 			return HandleError("%v", err)
 		}
 
+		if err := selectPersonalRemote(cmd, args); err != nil {
+			return err
+		}
+		if path := commandRegistryPath(cmd); strings.HasPrefix(path, "remote ") || selectedRemoteContext != nil || qualifiedReads != nil {
+			return nil
+		}
 		loadSelectionEnvironment()
 
 		// Apply viper configuration if flags weren't explicitly set
@@ -2985,10 +2997,22 @@ func setupGracefulShutdown() (context.Context, context.CancelFunc) {
 	go func() {
 		select {
 		case <-sigCh:
-			flushBatchCommitOnShutdown()
+			// Cancel first: a remote login waiting on the terminal or on
+			// the service stops at once (readLoginToken restores the
+			// terminal before it reports the cancellation), and a batch of
+			// remote rows starts no other destination. The flush below
+			// uses a context of its own.
 			cancel()
-			// On second signal, force exit
+			// A credential helper's process group dies with bd, before a
+			// slow batch flush could keep it running (spec Limits).
+			credhelper.KillAll()
+			flushBatchCommitOnShutdown()
+			// On second signal, force exit: kill a login helper still in
+			// its grace and restore the terminal it may have left with
+			// echo off, since os.Exit skips the deferred restore.
 			<-sigCh
+			credhelper.KillAll()
+			credhelper.RestoreTerminals()
 			os.Exit(1)
 		case <-ctx.Done():
 			signal.Stop(sigCh)
