@@ -3582,25 +3582,34 @@ func checkBoundKernel(t *testing.T, installed bool) {
 	if err != nil || len(files) != 0 {
 		t.Fatal(files, err)
 	}
-	var j *bdpbead.Journal
-	if installed {
-		b, e := activate(raw, digest)
-		if e != nil {
-			t.Fatal(e)
+	for _, bad := range []struct {
+		directory, catalog, digest string
+		port                       int
+	}{
+		{control, catalogPath, digest, port},
+		{dir, "catalog.json", digest, port},
+		{dir, catalogPath, "", port},
+		{dir, catalogPath, shaHex([]byte("different")), port},
+		{dir, catalogPath, digest, 0},
+	} {
+		if epoch, err := ProvisionBound(t.Context(), bad.directory, bad.port, bad.catalog, bad.digest); err == nil || epoch != "" {
+			t.Fatal("accepted invalid provisioning target")
 		}
-		j, err = bdpbead.CreateInstalledJournal(t.Context(), dir, port, digest, func(epoch string) []bdpbead.Entry {
-			return b.initialRows(epoch, "install", time.Now().UTC().Format(time.RFC3339Nano))
-		})
-	} else {
-		j, err = bdpbead.OpenBoundJournal(t.Context(), dir, port, true, digest)
 	}
+	files, err = os.ReadDir(dir)
+	if err != nil || len(files) != 0 {
+		t.Fatal("invalid input changed workspace", files, err)
+	}
+	epoch, err := ProvisionBound(t.Context(), dir, port, catalogPath, digest)
 	if err != nil {
 		t.Fatal(err)
 	}
-	j.Close()
+	if again, e := ProvisionBound(t.Context(), dir, port, catalogPath, digest); e == nil || again != "" {
+		t.Fatal("repeat provision accepted")
+	}
 	marker, err := os.ReadFile(".rc81-owner")
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || epoch == "" || string(marker) != epoch {
+		t.Fatal("wrong provisioned epoch", err)
 	}
 	refuse()
 	cfg["epoch"] = string(marker)

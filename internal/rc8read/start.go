@@ -114,29 +114,59 @@ func ServeBound(ctx context.Context, path, addr string, out io.Writer) error {
 		!filepath.IsAbs(dir) || epoch == "" || mount != "/" && mount != "/v-bdp/" {
 		return errors.New("invalid BDP service target")
 	}
-	cwd, err := filepath.Abs(".")
+	binding, err := operatorBinding(dir, catalog, digest)
 	if err != nil {
 		return err
+	}
+	return serveBound(ctx, dir, port, digest, epoch, binding, addr, mount, out)
+}
+
+// ProvisionBound creates one operator-approved journal outside the listener.
+// No request, remote service or existing workspace can provide the catalog.
+func ProvisionBound(ctx context.Context, dir string, port int, catalog, digest string) (string, error) {
+	if port < 1 || port > 65535 || os.Getenv("BEADS_DOLT_PASSWORD") != "" || os.Getenv("BEADS_DOLT_SERVER_SOCKET") != "" {
+		return "", errors.New("expected an explicit local anonymous Dolt port")
+	}
+	binding, err := operatorBinding(dir, catalog, digest)
+	if err != nil {
+		return "", err
+	}
+	var seed func(string) []bdpbead.Entry
+	if binding.bound() {
+		seed = func(epoch string) []bdpbead.Entry {
+			return binding.initialRows(epoch, rand.Text(), time.Now().UTC().Format(time.RFC3339Nano))
+		}
+	}
+	return bdpbead.ProvisionJournal(ctx, dir, port, digest, seed)
+}
+
+func operatorBinding(dir, catalog, digest string) (leafType, error) {
+	if !filepath.IsAbs(dir) || !filepath.IsAbs(catalog) {
+		return leafType{}, errors.New("expected absolute workspace and catalog paths")
+	}
+	cwd, err := filepath.Abs(".")
+	if err != nil {
+		return leafType{}, err
 	}
 	cwd, err = filepath.EvalSymlinks(cwd)
 	target, targetErr := filepath.EvalSymlinks(dir)
 	if err != nil || targetErr != nil || cwd != target {
-		return errors.New("BDP service requires its designated working directory")
+		return leafType{}, errors.New("BDP service requires its designated working directory")
 	}
-	raw, err = operatorFile(catalog)
+	raw, err := operatorFile(catalog)
 	if err != nil {
-		return errors.New("cannot read local BDP catalog")
+		return leafType{}, errors.New("cannot read local BDP catalog")
 	}
 	// An empty kernel has its own exact independently pinned catalog.
 	// Never infer absence from a missing file or a failed installation.
 	if bytes.Equal(raw, []byte("[]")) && digest == shaHex(raw) {
-		return serveBound(ctx, dir, port, digest, epoch, leafType{}, addr, mount, out)
+		return leafType{}, nil
 	}
 	binding, err := activate(raw, digest)
 	if err != nil {
-		return errors.New("unverified BDP installation")
+		return leafType{}, errors.New("unverified BDP installation")
 	}
-	return serveBound(ctx, dir, port, digest, epoch, binding, addr, mount, out)
+	return binding, nil
 }
 
 func serveBound(ctx context.Context, dir string, port int, digest, epoch string, binding leafType, addr, mount string, out io.Writer) error {
