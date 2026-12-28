@@ -187,13 +187,16 @@ func TestConnectAnonymousRoot(t *testing.T) {
 				cmd := exec.CommandContext(t.Context(), bd, args...)
 				cmd.Dir = home
 				cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "BEADS_HTTP_TOKEN=invalid"}
-				out, err := cmd.CombinedOutput()
+				var diagnostic strings.Builder
+				cmd.Stderr = &diagnostic
+				out, err := cmd.Output()
+				both := string(out) + diagnostic.String()
 				if (err == nil) != ok || requests.Load() != legs {
-					t.Fatalf("%v: %v after %d requests: %s", args, err, requests.Load(), out)
+					t.Fatalf("%v: %v after %d requests: %s", args, err, requests.Load(), both)
 				}
 				for _, claim := range []string{"v0_operations", "v0 operations", "bd call", "not-offered", "does not offer"} {
-					if strings.Contains(string(out), claim) {
-						t.Errorf("unverified assertion for %v: %s", args, out)
+					if strings.Contains(both, claim) {
+						t.Errorf("unverified assertion for %v: %s", args, both)
 					}
 				}
 				return string(out)
