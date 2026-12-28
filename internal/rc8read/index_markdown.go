@@ -35,19 +35,22 @@ func IndexFrontMatter(raw []byte) ([]byte, bool) {
 			if dec.Decode(&doc) != nil || len(doc.Content) != 1 || dec.Decode(&extra) != io.EOF {
 				return nil, false
 			}
-			// Restrict the syntax check to node starts. Quoted and block text
-			// may itself contain exclamation marks.
-			marks := make(map[[2]int]bool)
-			line, column := 1, 1
-			for _, r := range string(front) {
-				if r == '!' {
-					marks[[2]int{line, column}] = true
+			// yaml.v3 consumes a leading BOM and treats the YAML line
+			// breaks below as a single change of line. Match its coordinates
+			// without normalizing the actual data or any quoted scalar.
+			source := strings.TrimPrefix(string(front), "\uFEFF")
+			source = strings.ReplaceAll(source, "\r\n", "\n")
+			source = strings.Map(func(r rune) rune {
+				switch r {
+				case '\r', '\u0085', '\u2028', '\u2029':
+					return '\n'
 				}
-				if r == '\n' {
-					line++
-					column = 1
-				} else {
-					column++
+				return r
+			}, source)
+			marks := make(map[int][]rune)
+			for i, line := range strings.Split(source, "\n") {
+				if strings.Contains(line, "!") {
+					marks[i+1] = []rune(line)
 				}
 			}
 			value, ok := indexNode(doc.Content[0], marks, 0)
@@ -62,12 +65,12 @@ func IndexFrontMatter(raw []byte) ([]byte, bool) {
 	return nil, false
 }
 
-func indexNode(n *yaml.Node, marks map[[2]int]bool, depth int) (any, bool) {
+func indexNode(n *yaml.Node, marks map[int][]rune, depth int) (any, bool) {
 	if depth > 128 || n.Anchor != "" || n.Style&yaml.TaggedStyle != 0 {
 		return nil, false
 	}
 	// yaml.v3 discards the non-specific ! tag.
-	if marks[[2]int{n.Line, n.Column}] {
+	if line := marks[n.Line]; n.Column > 0 && n.Column <= len(line) && line[n.Column-1] == '!' {
 		return nil, false
 	}
 	switch n.Kind {
