@@ -393,14 +393,6 @@ func (c *Client) Do(ctx context.Context, r Request, out any) error {
 		}
 	}
 
-	// Only automatic connect observes a first-response route miss. A
-	// credential refresh after denial cannot establish route absence.
-	if r.Op == OpGetContext && r.Method == http.MethodGet && r.Path == PathContext && res.status == http.StatusNotFound {
-		if missing, ok := ctx.Value(contextRouteKey{}).(*bool); ok {
-			*missing = unmatchedContext(res)
-		}
-	}
-
 	// The rotation window, and the whole of it. The server re-reads its token
 	// file on a ~1s gate, so a client rolled mid-flight 401s once and succeeds
 	// on the retry; a second 401 is a credential this server does not accept.

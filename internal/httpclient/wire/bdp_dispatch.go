@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -221,13 +222,18 @@ func (c *Client) Discover(ctx context.Context) (*ServiceDescriptor, error) {
 	return sd, c.relabel(err)
 }
 
+func discoveryRequest(path string) Request {
+	var r Request
+	r.Op, r.Method, r.Path = "bdpDiscovery", http.MethodGet, path
+	return r
+}
+
 func (c *Client) discover(ctx context.Context) (*ServiceDescriptor, error) {
 	const op = "bdpDiscovery"
 	if c.protocol != ProtocolBDP {
 		return nil, fmt.Errorf("%s: the client speaks %s, not %s", op, c.Protocol(), ProtocolBDP)
 	}
-	var dr Request
-	dr.Op, dr.Method, dr.Path = op, http.MethodGet, "/"
+	dr := discoveryRequest("/")
 	dr.passRedirect = true
 	u, err := c.resolve(dr.Path, nil)
 	if err != nil {
@@ -402,42 +408,44 @@ func (c *Client) DiscoveryJSON(ctx context.Context, version string, capabilities
 	if capabilities {
 		path = "-/capabilities"
 	}
-	r := Request{Op: "bdpDiscovery", Method: http.MethodGet, Path: path, Header: http.Header{
+	r := discoveryRequest(path)
+	r.Header = http.Header{
 		"Accept": {"application/json"}, "Bdp-Version": {version},
-	}}
+	}
 	u, err := c.resolve(path, nil)
 	if err != nil {
 		return nil, err
 	}
-	res, err := c.roundTrip(ctx, r, u, nil)
+	req, err := c.newRequest(ctx, r, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	res, err := c.roundTripOnce(ctx, r, u, req, c.headerTimeout, time.Time{})
 	if err != nil {
 		return nil, c.relabel(err)
+	}
+	versions := res.header.Values("BDP-Version")
+	if !capabilities && res.status == http.StatusNotFound && len(versions) == 0 && unmatchedRoot(res) {
+		return nil, ErrNativeRouteMiss
 	}
 	if res.status != http.StatusOK {
 		return nil, c.relabel(mapProblem(c.target(r), res.status, res.header, res.body, c.maxRetry))
 	}
 	media, params, err := mime.ParseMediaType(res.header.Get("Content-Type"))
-	versions := res.header.Values("BDP-Version")
 	if err != nil || media != "application/json" || params["bdp"] != "" || len(res.header.Values("Content-Type")) != 1 || len(versions) != 1 || versions[0] != version {
 		return nil, errors.New("BDP discovery requires JSON and the selected version")
 	}
 	return res.body, nil
 }
 
-type contextRouteKey struct{}
-
-// ObserveContextRoute scopes an absence check to one synchronous automatic
-// connect handshake. Read the result only after the handshake returns.
-// Nothing is retained from the response except this decision.
-func ObserveContextRoute(ctx context.Context) (context.Context, func() bool) {
-	missing := false
-	return context.WithValue(ctx, contextRouteKey{}, &missing), func() bool { return missing }
-}
+// ErrNativeRouteMiss is returned only for an unversioned native router
+// response to the initial root request. A resource miss is ambiguous.
+var ErrNativeRouteMiss = errors.New("native router has no discovery route")
 
 // Match only the native unmatched-route response. The mapped Problem is
 // deliberately tolerant and sanitizes display text, so it cannot authorize
 // additional network requests. Keep this check independent of error mapping.
-func unmatchedContext(res *response) bool {
+func unmatchedRoot(res *response) bool {
 	if len(res.header.Values("Content-Type")) != 1 || !utf8.Valid(res.body) || !json.Valid(res.body) {
 		return false
 	}

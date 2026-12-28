@@ -1651,12 +1651,11 @@ bd connect
     | workspace with no sidecar is reported as not connected, with the local
     | backend it selects.
     |
-    | Without --protocol, bd tries v0 first. Only an explicit missing-route
-    | response from the native router permits automatic BDP discovery.
-    | Access failures, ambiguous 404s and transport errors stop the connection.
-    | Automatic discovery requires matching 0.2.3-rc.8.1.1 service and
-    | capabilities responses at the supplied URL. It cannot confirm a project
-    | pin or authorize an installed command.
+    | Without --protocol, bd checks the supplied root anonymously for BDP
+    | 0.2.3-rc.8.1.1. Only an explicit unmatched route from the native router
+    | permits the v0 handshake. Access failures, ambiguous misses and invalid
+    | responses stop the connection. Automatic BDP connections use no bearer
+    | credentials and cannot confirm a project pin.
     |
     | --protocol v0 selects native HTTP. --protocol bdp selects the legacy
     | BDP handshake. Changing the protocol on the same URL keeps the project

@@ -5,10 +5,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/spf13/cobra"
+	"github.com/steveyegge/beads/internal/httpclient"
 	"github.com/steveyegge/beads/internal/httpclient/wire"
 )
 
@@ -52,7 +57,7 @@ func TestConnectProtocolAliases(t *testing.T) {
 	connectProtocol, connectBDP, connectV0 = "", false, false
 }
 
-func TestMissingContextRoute(t *testing.T) {
+func TestMissingRootRoute(t *testing.T) {
 	const miss = `{"code":"not_found","title":"Not Found","status":404,"request_id":"a","detail":"no such route on this server"}`
 	const media = "application/problem+json"
 	for _, tc := range []struct {
@@ -74,7 +79,7 @@ func TestMissingContextRoute(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != wire.PathContext || r.Method != "GET" {
+				if r.URL.Path != "/" || r.Method != "GET" {
 					t.Error("unexpected request")
 				}
 				w.Header().Set("Content-Type", tc.content)
@@ -86,15 +91,13 @@ func TestMissingContextRoute(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			c, err := wire.New(u, nil, wire.Options{HTTPClient: srv.Client()})
+			c, err := wire.New(u, nil, wire.Options{Protocol: wire.ProtocolBDP, HTTPClient: srv.Client()})
 			if err != nil {
 				t.Fatal(err)
 			}
-			ctx, missing := wire.ObserveContextRoute(t.Context())
-			_, observed := c.GetContext(ctx)
-			_, ordinary := c.GetContext(t.Context())
-			if observed == nil || ordinary == nil || observed.Error() != ordinary.Error() || missing() != tc.want {
-				t.Fatalf("observed %v ordinary %v eligible %v", observed, ordinary, missing())
+			_, observed := c.DiscoveryJSON(t.Context(), "0.2.3-rc.8.1.1", false)
+			if observed == nil || (observed == wire.ErrNativeRouteMiss) != tc.want {
+				t.Fatalf("observed %v, want native miss %v", observed, tc.want)
 			}
 		})
 	}
@@ -103,23 +106,17 @@ func TestMissingContextRoute(t *testing.T) {
 func TestDetectedDiscovery(t *testing.T) {
 	const v = "0.2.3-rc.8.1.1"
 	const root = `{"version":"0.2.3-rc.8.1.1"}`
-	const caps = `{"scope":{"revisionModel":"unversioned","idModel":"reusable","storageClasses":["ephemeral"],"provenance":false},"intrinsics":{"show":{},"list":{},"types":{},"operations":{}}}`
 	for _, mount := range []string{"/", "/v-bdp/"} {
 		for _, tc := range []struct {
-			name, service, capabilities string
-			legs                        int
-			success                     bool
+			name, service string
+			success       bool
 		}{
-			{"current", root, caps, 2, true},
-			{"future", `{"version":"0.2.3-rc.9"}`, caps, 1, false},
-			{"duplicate", `{"version":"0.2.3-rc.8.1.1","version":"0.2.3-rc.8.1.1"}`, caps, 1, false},
-			{"omitted", `{"version":"0.2.3-rc.8.1.1","supportedVersions":[]}`, caps, 1, false},
-			{"missingHeader", root, caps, 1, false},
-			{"duplicateHeader", root, caps, 1, false},
-			{"denied", root, `{"status":403}`, 2, false},
-			{"badCaps", root, "{}", 2, false},
-			{"truncated", root, "{", 2, false},
-			{"wrongHeader", root, caps, 2, false},
+			{"current", root, true},
+			{"future", `{"version":"0.2.3-rc.9"}`, false},
+			{"duplicate", `{"version":"0.2.3-rc.8.1.1","version":"0.2.3-rc.8.1.1"}`, false},
+			{"omitted", `{"version":"0.2.3-rc.8.1.1","supportedVersions":[]}`, false},
+			{"legacy", `{"version":"0.2.3"}`, false},
+			{"missingHeader", root, false}, {"duplicateHeader", root, false}, {"denied", root, false}, {"wrongHeader", root, false},
 		} {
 			t.Run(tc.name+mount, func(t *testing.T) {
 				var paths []string
@@ -135,17 +132,13 @@ func TestDetectedDiscovery(t *testing.T) {
 					if tc.name == "duplicateHeader" {
 						w.Header().Add("BDP-Version", v)
 					}
-					if r.RequestURI == mount {
-						_, _ = io.WriteString(w, tc.service)
-						return
-					}
 					if tc.name == "wrongHeader" {
 						w.Header().Set("BDP-Version", "0.2.3")
 					}
 					if tc.name == "denied" {
 						w.WriteHeader(403)
 					}
-					_, _ = io.WriteString(w, tc.capabilities)
+					_, _ = io.WriteString(w, tc.service)
 				}))
 				u, err := url.Parse(srv.URL + mount)
 				if err != nil {
@@ -157,7 +150,7 @@ func TestDetectedDiscovery(t *testing.T) {
 				}
 				hs, err := checkDetected(t.Context(), c)
 				srv.Close()
-				if (err == nil) != tc.success || len(paths) != tc.legs || paths[0] != mount || tc.legs == 2 && paths[1] != mount+"-/capabilities" {
+				if (err == nil) != tc.success || len(paths) != 1 || paths[0] != mount {
 					t.Fatalf("requests %v, error %v", paths, err)
 				}
 				if tc.success && (hs.Context != nil || hs.BDPVersion != v || !hs.V0NotOffered) {
@@ -165,5 +158,65 @@ func TestDetectedDiscovery(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestConnectAnonymousRoot(t *testing.T) {
+	bd := buildBDForInitTests(t)
+	const version = "0.2.3-rc.8.1.1"
+	for _, mount := range []string{"/", "/v-bdp/", "/nested/bdp/"} {
+		t.Run(mount, func(t *testing.T) {
+			var requests atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				leg := requests.Add(1)
+				if r.Method != "GET" || r.RequestURI != mount || r.Header.Get("Authorization") != "" || r.Header.Get("BDP-Version") != version || r.Header.Get("Accept") != "application/json" || r.Header.Get("Bd-Wire-Revision") != "" {
+					t.Errorf("unexpected request %s %s", r.Method, r.RequestURI)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				if leg == 1 {
+					_, _ = io.WriteString(w, `{"version":"0.2.3"}`)
+					return
+				}
+				w.Header().Set("BDP-Version", version)
+				_, _ = io.WriteString(w, `{"version":"0.2.3-rc.8.1.1"}`)
+			}))
+			defer srv.Close()
+			home := t.TempDir()
+			run := func(ok bool, legs int32, args ...string) {
+				t.Helper()
+				cmd := exec.CommandContext(t.Context(), bd, args...)
+				cmd.Dir = home
+				cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "BEADS_HTTP_TOKEN=invalid"}
+				out, err := cmd.CombinedOutput()
+				if (err == nil) != ok || requests.Load() != legs {
+					t.Fatalf("%v: %v after %d requests: %s", args, err, requests.Load(), out)
+				}
+			}
+			target := srv.URL + mount
+			path := filepath.Join(home, ".beads", httpclient.TargetFileName)
+			run(false, 1, "connect", target)
+			if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Fatal("legacy response changed selection")
+			}
+			run(false, 2, "connect", target, "--expect-project-id", "required")
+			if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Fatal("pin was dropped")
+			}
+			run(true, 3, "connect", target)
+			saved, err := httpclient.LoadTarget(filepath.Dir(path))
+			if err != nil || !saved.AnonymousBDP || !saved.V0NotOffered || saved.Protocol != "bdp" {
+				t.Fatalf("invalid saved selection: %v", err)
+			}
+			raw, err := os.ReadFile(path)
+			if err != nil || !strings.Contains(string(raw), `"protocol": "bdp-anonymous"`) {
+				t.Fatal("missing downgrade guard")
+			}
+			run(true, 3, "connect")
+			run(false, 3, "bdp", "get", "example")
+			run(false, 3, "show", "example/id")
+			run(false, 3, "call", "core/show")
+			run(false, 3, "list")
+			run(true, 3, "connect", "--clear")
+		})
 	}
 }

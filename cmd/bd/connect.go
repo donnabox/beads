@@ -71,12 +71,11 @@ fetched, or why bd cannot speak that version). A
 workspace with no sidecar is reported as not connected, with the local
 backend it selects.
 
-Without --protocol, bd tries v0 first. Only an explicit missing-route
-response from the native router permits automatic BDP discovery.
-Access failures, ambiguous 404s and transport errors stop the connection.
-Automatic discovery requires matching 0.2.3-rc.8.1.1 service and
-capabilities responses at the supplied URL. It cannot confirm a project
-pin or authorize an installed command.
+Without --protocol, bd checks the supplied root anonymously for BDP
+0.2.3-rc.8.1.1. Only an explicit unmatched route from the native router
+permits the v0 handshake. Access failures, ambiguous misses and invalid
+responses stop the connection. Automatic BDP connections use no bearer
+credentials and cannot confirm a project pin.
 
 --protocol v0 selects native HTTP. --protocol bdp selects the legacy
 BDP handshake. Changing the protocol on the same URL keeps the project
@@ -301,8 +300,6 @@ Examples:
 			}
 		}
 
-		// Without --protocol, --bdp or --v0 the protocol is detected: v0
-		// first, then bdp when the url answers BDP discovery instead.
 		protocol := wire.ProtocolV0
 		if protocolGiven {
 			if protocol, err = wire.ParseProtocol(protocolChoice); err != nil {
@@ -319,18 +316,27 @@ Examples:
 			hs     httpclient.HandshakeResult
 			report = connectProtocolReport{protocol: protocol}
 		)
-		// Over bdp the handshake IS discovery: a BDP service whose discovery
-		// answers is connected to, whether or not it offers bd's v0
-		// operations (httpclient.BDPHandshake).
-		connectBDP := func() error {
-			target.Protocol = string(wire.ProtocolBDP)
-			if report.detected {
-				hs, err = detectedBDP(ctx, target, dialOpts)
-			} else {
-				hs, err = httpclient.BDPHandshake(ctx, target, dialOpts)
-			}
-			if err != nil {
+		if !protocolGiven {
+			hs, err = detectedBDP(ctx, target, dialOpts)
+			switch {
+			case errors.Is(err, wire.ErrNativeRouteMiss):
+			// Only this exact response permits the normal native handshake.
+			case err != nil:
 				return HandleError("connecting to %s: %v", redactedURL, err)
+			default:
+				protocol = wire.ProtocolBDP
+				target.Protocol = string(protocol)
+				target.AnonymousBDP = true
+				target.AllowInsecureCredential = false
+				report = connectProtocolReport{protocol: protocol, detected: true}
+			}
+		}
+		if protocol == wire.ProtocolBDP {
+			if protocolGiven {
+				hs, err = httpclient.BDPHandshake(ctx, target, dialOpts)
+				if err != nil {
+					return HandleError("connecting to %s: %v", redactedURL, err)
+				}
 			}
 			report.bdpVersion, report.bdpRevision, report.v0NotOffered = hs.BDPVersion, hs.BDPRevision, hs.V0NotOffered
 			if hs.Context == nil {
@@ -339,26 +345,9 @@ Examples:
 				}
 				target.V0NotOffered = true
 			}
-			return nil
-		}
-		if protocol == wire.ProtocolBDP {
-			if err := connectBDP(); err != nil {
-				return err
-			}
 		} else {
-			probeCtx := ctx
-			var missing func() bool
-			if !protocolGiven {
-				probeCtx, missing = wire.ObserveContextRoute(ctx)
-			}
-			hs.Context, err = httpclient.Handshake(probeCtx, target, dialOpts)
-			if err != nil && missing != nil && missing() {
-				// Only a confirmed missing route permits discovery.
-				report = connectProtocolReport{protocol: wire.ProtocolBDP, detected: true}
-				if err := connectBDP(); err != nil {
-					return err
-				}
-			} else if err != nil {
+			hs.Context, err = httpclient.Handshake(ctx, target, dialOpts)
+			if err != nil {
 				if protocolGiven {
 					return HandleError("connecting to %s: %v%s", redactedURL, err, bdpServiceHint(ctx, target, dialOpts, err))
 				}
@@ -511,7 +500,7 @@ func discoverBDP(ctx context.Context, target httpclient.Target, opts httpclient.
 		return connectProtocolReport{protocol: wire.Protocol(target.Protocol), bdpErr: err}
 	}
 	r := connectProtocolReport{protocol: p, v0NotOffered: target.V0NotOffered}
-	if p != wire.ProtocolBDP {
+	if p != wire.ProtocolBDP || target.AnonymousBDP {
 		return r
 	}
 	conn, err := httpclient.Dial(target, opts)
@@ -558,7 +547,7 @@ func (r connectProtocolReport) v0Operations() string {
 
 func (r connectProtocolReport) print() {
 	if r.detected {
-		fmt.Printf("  protocol:       %s (detected: the url answers BDP discovery, not bd serve's v0 routes)\n", r.protocol)
+		fmt.Printf("  protocol:       %s (detected at the supplied root)\n", r.protocol)
 	} else {
 		fmt.Printf("  protocol:       %s\n", r.protocol)
 	}
@@ -603,7 +592,9 @@ func connectUnconfirmedPinMessage(url, project, pinnedBy string) string {
 // capabilities document is not evidence of any installed asbuilt operation.
 func detectedBDP(ctx context.Context, target httpclient.Target, opts httpclient.DialOptions) (httpclient.HandshakeResult, error) {
 	var hs httpclient.HandshakeResult
-	conn, err := httpclient.Dial(target, opts)
+	target.Protocol = string(wire.ProtocolBDP)
+	target.ExpectProjectID = ""
+	conn, err := httpclient.DialWith(target, nil, opts)
 	if err != nil {
 		return hs, err
 	}
@@ -619,13 +610,6 @@ func checkDetected(ctx context.Context, conn *wire.Client) (httpclient.Handshake
 	revision, err := rc8read.CheckService(root)
 	if err != nil {
 		return hs, err
-	}
-	caps, err := conn.DiscoveryJSON(ctx, rc8read.CurrentVersion, true)
-	if err != nil {
-		return hs, err
-	}
-	if !rc8read.ValidCapabilities(caps) {
-		return hs, errors.New("invalid BDP capabilities")
 	}
 	hs.BDPVersion, hs.BDPRevision = rc8read.CurrentVersion, revision
 	hs.V0NotOffered = true
