@@ -4365,3 +4365,111 @@ func TestJournalDelivery(t *testing.T) {
 		})
 	}
 }
+
+func TestImportKeyAdmission(t *testing.T) {
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		h := exerciseHandler(nil, mount) // Any journal access is a test failure.
+		for _, query := range []string{"", "?segmented=false", "?segmented=true", "?segmented=true&segmented=true"} {
+			for _, tc := range []struct {
+				values []string
+				valid  bool
+			}{
+				{nil, false}, {[]string{""}, false}, {[]string{"a", "a"}, false}, {[]string{"bad.key"}, false},
+				{[]string{"a,b"}, false}, {[]string{strings.Repeat("a", 257)}, false},
+				{[]string{"aZ_0-"}, true}, {[]string{strings.Repeat("x", 256)}, true},
+			} {
+				if tc.values == nil && (query == "" || query == "?segmented=false") {
+					continue // Ordinary uploads reach the journal in TestJournalPlan.
+				}
+				r := httptest.NewRequest("POST", mount+"-/import"+query, strings.NewReader("{}\n"))
+				r.Host = "127.0.0.1:8080"
+				r.Header.Set("Content-Type", linesMedia)
+				for _, key := range tc.values {
+					r.Header.Add("BDP-Import-Key", key)
+				}
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, r)
+				want, code := 400, "invalid-parameter"
+				if query == "?segmented=true" && tc.valid {
+					want, code = 501, "capability-not-supported"
+				}
+				p := unpack(w.Body.Bytes())
+				if w.Code != want || p["code"] != code || p["outcome"] != nil || w.Header().Get("BDP-Call-Id") != "" || w.Header().Get("Content-Type") != "application/problem+json" {
+					t.Errorf("%s %s %v: %d %s", mount, query, tc.values, w.Code, w.Body.String())
+				}
+			}
+		}
+	}
+}
+
+func TestUnavailableImportPosition(t *testing.T) {
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		h := exerciseHandler(nil, mount)
+		for _, tc := range []struct {
+			method, path string
+			key          bool
+			status       int
+			code         string
+		}{
+			{"POST", "-/imports/x", false, 501, "capability-not-supported"},
+			{"POST", "-/imports/a%2Bb", true, 400, "invalid-parameter"},
+			{"GET", "-/imports/r+1", true, 405, "method-not-allowed"},
+			{"PUT", "-/imports/x", false, 405, "method-not-allowed"},
+			{"POST", "-/imports/", true, 404, "resource-not-found"},
+			{"POST", "-/imports/x/y", true, 404, "resource-not-found"},
+			{"POST", "a/-/imports/x", false, 404, "resource-not-found"},
+			{"POST", "imports/x", false, 405, "method-not-allowed"},
+		} {
+			r := httptest.NewRequest(tc.method, mount+tc.path, nil)
+			r.Host = "127.0.0.1:8080"
+			if tc.key {
+				r.Header.Set("BDP-Import-Key", "key")
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			p := unpack(w.Body.Bytes())
+			if w.Code != tc.status || p["code"] != tc.code || p["outcome"] != nil || w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("Content-Type") != "application/problem+json" || w.Header().Get("BDP-Call-Id") != "" {
+				t.Errorf("%s %s got %d %s", tc.method, r.URL, w.Code, w.Body.String())
+			}
+			if w.Code == 405 {
+				want := "POST"
+				if tc.path == "imports/x" {
+					want = "GET"
+				}
+				if w.Header().Get("Allow") != want {
+					t.Errorf("%s Allow %s", r.URL, w.Header().Get("Allow"))
+				}
+			}
+		}
+	}
+}
+
+func TestEmptyImportKeyAdmission(t *testing.T) {
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		h := exerciseHandler(nil, mount)
+		h.emptyKernel = true
+		for _, tc := range []struct {
+			method, path, key string
+			status            int
+		}{
+			{"POST", "-/import", "", 501},
+			{"POST", "-/import", "x", 400},
+			{"POST", "-/import?segmented=true", "", 400},
+			{"POST", "-/import?segmented=true", "x", 501},
+			{"GET", "-/types", "x", 400},
+			{"POST", "-/types", "x", 405},
+			{"GET", "-/import", "x", 405},
+		} {
+			r := httptest.NewRequest(tc.method, mount+tc.path, nil)
+			r.Host = "127.0.0.1:8080"
+			if tc.key != "" {
+				r.Header.Set("BDP-Import-Key", tc.key)
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != tc.status || unpack(w.Body.Bytes())["code"] != map[int]string{400: "invalid-parameter", 405: "method-not-allowed", 501: "capability-not-supported"}[tc.status] {
+				t.Errorf("%s %s key %q: %d %s", tc.method, r.URL, tc.key, w.Code, w.Body.String())
+			}
+		}
+	}
+}
