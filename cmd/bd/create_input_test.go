@@ -223,11 +223,15 @@ func newCreateFlagsCommand(t *testing.T, args ...string) *cobra.Command {
 			cmd.Flags().Int(f.Name, n, f.Usage)
 		case "string":
 			cmd.Flags().String(f.Name, f.DefValue, f.Usage)
-		case "stringSlice":
+		case "stringSlice", "stringArray":
 			if f.DefValue != "[]" {
 				t.Fatalf("--%s has a non-empty slice default %q, which this clone does not reproduce", f.Name, f.DefValue)
 			}
-			cmd.Flags().StringSlice(f.Name, nil, f.Usage)
+			if f.Value.Type() == "stringArray" {
+				cmd.Flags().StringArray(f.Name, nil, f.Usage)
+			} else {
+				cmd.Flags().StringSlice(f.Name, nil, f.Usage)
+			}
 		default:
 			t.Fatalf("--%s has unhandled flag type %q", f.Name, f.Value.Type())
 		}
@@ -270,5 +274,27 @@ func TestIsAmbiguousRepoTarget(t *testing.T) {
 				t.Errorf("isAmbiguousRepoTarget(%v, %q) = %v, want %v", tt.flagChanged, tt.repoOverride, got, tt.wantAmbiguous)
 			}
 		})
+	}
+}
+
+func TestCreateFlagsAfterLookup(t *testing.T) {
+	// Cobra merges persistent flags when the command has operands.
+	found, _, err := rootCmd.Find([]string{"create", "title"})
+	if err != nil || found != createCmd {
+		t.Fatalf("create lookup: %v", err)
+	}
+	before := map[string]bool{}
+	for _, name := range []string{"output-format", "request-metadata"} {
+		if f := found.Flags().Lookup(name); f == nil || f.Value.Type() != "stringArray" {
+			t.Fatalf("missing inherited --%s", name)
+		}
+		before[name] = found.Flags().Lookup(name).Changed
+	}
+	clone := newCreateFlagsCommand(t, "--output-format", "json", "--request-metadata", "{}", "--title", "title")
+	for _, name := range []string{"output-format", "request-metadata"} {
+		f := clone.Flags().Lookup(name)
+		if f == nil || f.Value.Type() != "stringArray" || !f.Changed || found.Flags().Lookup(name).Changed != before[name] {
+			t.Fatalf("inherited --%s was not isolated", name)
+		}
 	}
 }
