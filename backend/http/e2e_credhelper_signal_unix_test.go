@@ -25,7 +25,8 @@ func TestE2E_InterruptKillsTheCredentialHelper(t *testing.T) {
 		args    []string
 		signals int
 	}{
-		{"connect, one SIGINT", []string{"connect", "http://127.0.0.1:1"}, 1},
+		// Automatic anonymous discovery stops on a closed port before helper lookup.
+		{"connect, one SIGINT", []string{"connect", "--protocol", "v0", "http://127.0.0.1:1"}, 1},
 		{"auth status --check, two SIGINTs", []string{"auth", "status", "http://127.0.0.1:1", "--check"}, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

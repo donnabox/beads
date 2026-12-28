@@ -148,7 +148,7 @@ func TestHTTPWorkspaceClientCredentialsEndToEnd(t *testing.T) {
 		t.Fatalf("parse create: %v", err)
 	}
 	id := created.ID
-	out := run("list", "--json")
+	out = run("list", "--json")
 	if !strings.Contains(out, id) {
 		t.Errorf("bd list does not show %s:\n%s", id, out)
 	}
