@@ -6,12 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"github.com/steveyegge/beads/internal/beads"
+	"github.com/steveyegge/beads/internal/configfile"
+	"github.com/steveyegge/beads/internal/httpclient"
 	"github.com/steveyegge/beads/internal/httpclient/wire"
 	"github.com/steveyegge/beads/internal/rc8read"
 )
@@ -34,10 +38,64 @@ func (v *singleOperand) Set(s string) error {
 	return v.Value.Set(s)
 }
 
+// Avoid Cobra Find (which merges inherited flags) and diagnostic workspace
+// discovery on native invocations. Only a direct saved pair is a hint.
+// Normal discovery must still select that same target before registration.
+func savedApplicationHint() *httpclient.Target {
+	check := func(dir string) *httpclient.Target {
+		info, err := os.Lstat(httpclient.TargetPath(dir))
+		if err != nil || !info.Mode().IsRegular() {
+			return nil
+		}
+		cfg, err := configfile.LoadForDiscovery(dir)
+		if err != nil || cfg == nil || cfg.GetBackend() != httpclient.Backend {
+			return nil
+		}
+		target, err := httpclient.LoadTarget(dir)
+		if err != nil || !target.AnonymousBDP {
+			return nil
+		}
+		return &target
+	}
+	for _, key := range []string{"BEADS_DB", "BD_DB"} {
+		if db := os.Getenv(key); db != "" {
+			if filepath.Base(db) == ".beads" {
+				return check(db)
+			}
+			return check(filepath.Dir(db))
+		}
+	}
+	if dir := os.Getenv("BEADS_DIR"); dir != "" {
+		return check(dir)
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return nil
+	}
+	walk := beads.NewAncestorDirWalk(cwd, cwd)
+	for parent, ok := walk.Next(); ok; parent, ok = walk.Next() {
+		dir := filepath.Join(parent, ".beads")
+		if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+			return check(dir)
+		}
+		if _, err := os.Lstat(filepath.Join(parent, ".git")); !os.IsNotExist(err) {
+			break
+		}
+	}
+	return nil
+}
+
 // Register the Core operands on the ordinary Cobra command only in a
 // workspace that explicitly selected anonymous BDP. Recheck the selection
 // after Cobra has resolved global options and the working directory.
 func registerSavedApplication(argv []string) {
+	if !slices.ContainsFunc(argv, func(a string) bool { return a == "show" || a == "list" || a == "create" || a == "update" }) {
+		return
+	}
+	hint := savedApplicationHint()
+	if hint == nil {
+		return
+	}
 	cmd, _, err := rootCmd.Find(argv)
 	if err != nil || cmd == nil || cmd.Parent() != rootCmd {
 		return
@@ -48,7 +106,7 @@ func registerSavedApplication(argv []string) {
 		return
 	}
 	initial, err := activeTarget(cmd)
-	if err != nil || initial == nil || !initial.AnonymousBDP {
+	if err != nil || !reflect.DeepEqual(initial, hint) {
 		return
 	}
 	if cmd.Annotations == nil {
