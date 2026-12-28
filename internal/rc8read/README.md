@@ -1,3 +1,39 @@
+## Ordinary BDP listener
+
+`bd serve --protocol bdp` opens one previously provisioned local journal.
+Both supported installations serve the 0.2.3-rc.8.1.1 kernel.
+A catalog consisting of the two bytes `[]` binds an empty journal at
+position zero. It has empty inventories and offers neither Call nor Import.
+The other supported catalog installs Core and one closed record extension.
+A missing or invalid installation always stops startup. Clients should check capabilities for intrinsic
+routes and the Operations inventory for installed members. The server does
+not install asbuilt, translate native issue commands, or initialize a store.
+Default v0 and `--protocol both` retain their original services.
+
+In the provisioned directory set `BEADS_BDP_SERVICE` to the absolute path
+of a trusted, operator-owned JSON file outside the data directory. It has
+the following fields.
+
+| Field | Required value |
+| --- | --- |
+| directory | Absolute path of the dedicated working directory |
+| epoch | Exact string recorded at provisioning |
+| doltPort | Integer port of the dedicated anonymous loopback Dolt server |
+| catalog | Absolute path of the independently approved local installation JSON |
+| sha256 | Lowercase SHA-256 of those exact bytes |
+| mount | Optional `/v-bdp/` (default) or `/` |
+
+Keep the configuration, its parent directories and catalog under operator
+control. Obtain the digest and epoch independently of HTTP discovery.
+No credentials, host overrides, native .beads directory or shared database
+are supported. Every local process with access to the port can read and
+write the installed data. Use only isolated disposable data.
+
+Use the existing `--addr 127.0.0.1:0` default or a dedicated loopback
+port. Read the mounted URL from stdout. Stop with Ctrl-C before reopening
+the same journal. A missing marker or failed identity check stops startup.
+There is no automatic provisioning or repair.
+
 # Disposable indexed HTTP read rehearsal
 
 This package exercises the first read-only prerequisite in

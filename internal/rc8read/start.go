@@ -127,6 +127,11 @@ func ServeBound(ctx context.Context, path, addr string, out io.Writer) error {
 	if err != nil {
 		return errors.New("cannot read local BDP catalog")
 	}
+	// An empty kernel has its own exact independently pinned catalog.
+	// Never infer absence from a missing file or a failed installation.
+	if bytes.Equal(raw, []byte("[]")) && digest == shaHex(raw) {
+		return serveBound(ctx, dir, port, digest, epoch, leafType{}, addr, mount, out)
+	}
 	binding, err := activate(raw, digest)
 	if err != nil {
 		return errors.New("unverified BDP installation")
@@ -144,6 +149,12 @@ func serveBound(ctx context.Context, dir string, port int, digest, epoch string,
 		if epoch != "" && c.Epoch != epoch {
 			return nil, errors.New("unexpected BDP journal epoch")
 		}
+		if !binding.bound() {
+			if digest != shaHex([]byte("[]")) || epoch == "" || len(c.Heads) != 0 || c.Ordinal != 0 || len(c.History) != 0 {
+				return nil, errors.New("expected an empty kernel journal")
+			}
+			return nil, nil
+		}
 		return nil, binding.bindStored(c)
 	}); err != nil {
 		return err
@@ -154,7 +165,7 @@ func serveBound(ctx context.Context, dir string, port int, digest, epoch string,
 	}
 	defer func() { _ = ln.Close() }()
 	base := "http://" + ln.Addr().String() + mount
-	h := &live{journal: j, binding: binding, mount: mount, view: view{installed: binding.installed, presentation: presentation{base: base, next: map[string]window{}}}}
+	h := &live{journal: j, binding: binding, mount: mount, view: view{emptyKernel: !binding.bound(), installed: binding.installed, presentation: presentation{base: base, next: map[string]window{}}}}
 	if _, err = fmt.Fprintln(out, base); err != nil {
 		return err
 	}

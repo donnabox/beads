@@ -24,7 +24,8 @@ const wire811 = "0.2.3-rc.8.1.1"
 // immutable verified installation. The owner serializes continuation access.
 type view struct {
 	presentation
-	installed []object
+	installed   []object
+	emptyKernel bool
 }
 
 func (h *view) member(id string) object {
@@ -172,7 +173,13 @@ func (h *view) get(w http.ResponseWriter, path string, q url.Values, c bdpbead.C
 			return object{"version": wire811, "about": fmt.Sprintf("[Capabilities](%s-/capabilities)\n\n[Types](%s-/types)\n\n[Operations](%s-/operations)", h.base, h.base, h.base)}, nil
 		}
 		w.Header().Set("Link", "<"+h.base+">; rel=\"service\"")
-		return caps81(), nil
+		caps := caps81()
+		if h.emptyKernel {
+			offers := obj(caps["intrinsics"])
+			delete(offers, "call")
+			delete(offers, "import")
+		}
+		return caps, nil
 	case "-/list", "-/types", "-/operations":
 		return h.list(path, q, nil, c)
 	case "-/changes":
