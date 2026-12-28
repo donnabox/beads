@@ -4552,3 +4552,154 @@ func TestRevisionEscaping(t *testing.T) {
 		}
 	}
 }
+
+func TestOrdinaryTransfer(t *testing.T) {
+	const head = `{"kind":"export-begin","scope":"https://example.org/","cursor":"s","changeEpoch":"e","changeOrdinal":1}`
+	const item = `{"id":{"id":"a","rev":"1"},"type":"Note","body":{"precise":9007199254740993}}`
+	const tail = `{"kind":"export-end","count":1}`
+	const backup = head + "\r\n" + item + "\r\n" + tail + "\r\n"
+	const good = `{"imported":0,"created":0,"updated":0,"unchanged":0,"skipped":1,"conflicts":[{"ordinal":1,"id":{"id":"a"},"reason":"different"}]}`
+	for _, bad := range []string{"", backup[:len(backup)-1], head + "\n" + item + "\n", backup + "\n", strings.Replace(backup, "count\":1", "count\":0", 1), strings.Replace(backup, "9007199254740993", "1, \"precise\":2", 1), strings.Replace(backup, item, item+"\n"+item, 1), strings.Replace(backup, "\"cursor\"", "\"history\":true,\"cursor\"", 1)} {
+		op, e := PlanApplication("import", []string{"-"}, nil)
+		if e != nil || op.LoadBackup(strings.NewReader(bad)) == nil {
+			t.Errorf("accepted invalid file %q", bad)
+		}
+	}
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		for _, mode := range []string{"current", "truncated", "extra", "skip", "wrong-id", "bad-report", "lost", "size", "not-atomic", "no-import", "no-export"} {
+			t.Run(mount+mode, func(t *testing.T) {
+				var calls atomic.Int32
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("BDP-Version", wire811)
+					if r.Header.Get("BDP-Version") != wire811 || r.Header.Get("Authorization") != "" {
+						t.Error("incorrect request headers")
+					}
+					switch r.RequestURI {
+					case mount + "-/operations", mount + "-/types":
+						send(w, 200, jsonMedia, []object{})
+					case mount + "-/export?history=false":
+						calls.Add(1)
+						if r.Method != "GET" || r.Header.Get("Accept") != "application/jsonl" {
+							t.Error("unexpected export request")
+						}
+						w.Header().Set("Content-Type", "application/jsonl")
+						file := strings.Replace(backup, "https://example.org/", "http://"+r.Host+mount, 1)
+						if mode == "truncated" {
+							file = file[:len(file)-1]
+						}
+						if mode == "extra" {
+							file += tail + "\n"
+						}
+						_, _ = io.WriteString(w, file)
+					case mount + "-/import?conflict=skip&dryRun=true":
+						calls.Add(1)
+						data, e := io.ReadAll(r.Body)
+						if r.Method != "POST" || r.Header.Get("Accept") != jsonMedia || r.Header.Get("Content-Type") != "application/jsonl" || r.Header.Get("BDP-Import-Key") != "" || e != nil || string(data) != backup {
+							t.Error("changed backup or binding")
+						}
+						w.Header().Set("Content-Type", jsonMedia)
+						value := good
+						switch mode {
+						case "wrong-id":
+							value = strings.Replace(value, `"a"`, `"b"`, 1)
+						case "bad-report":
+							value = strings.Replace(value, `"imported":0`, `"imported":1`, 1)
+						case "lost":
+							w.Header().Set("Content-Length", "999")
+						}
+						_, _ = io.WriteString(w, value)
+					default:
+						t.Errorf("wrong path %s", r.RequestURI)
+					}
+				}))
+				defer server.Close()
+				caps := caps81()
+				intr := obj(caps["intrinsics"])
+				delete(intr, "call")
+				op, e := PlanApplication("import", nil, map[string]string{"file": "-", "conflict": "skip", "dry-run": "true"})
+				if e != nil || op.LoadBackup(strings.NewReader(backup)) != nil {
+					t.Fatal("valid file refused")
+				}
+				base := server.URL + mount
+				want, code, n := "", 5, int32(1)
+				switch mode {
+				case "current", "truncated", "extra", "no-export":
+					op, e = PlanApplication("export", nil, map[string]string{"history": "false"})
+					if e != nil {
+						t.Fatal(e)
+					}
+					if mode == "current" {
+						want, code = strings.Replace(backup, "https://example.org/", base, 1), 0
+					}
+					if mode == "no-export" {
+						delete(intr, "export")
+						code, n = 3, 0
+					}
+				case "skip":
+					want, code = good, 0
+				case "size":
+					obj(intr["import"])["maxBytes"] = len(backup) - 1
+					code, n = 3, 0
+				case "not-atomic":
+					obj(intr["import"])["atomic"] = false
+					code, n = 3, 0
+				case "no-import":
+					delete(intr, "import")
+					code, n = 3, 0
+				}
+				var out bytes.Buffer
+				got, err := op.Execute(t.Context(), server.Client(), base, encode(caps), &out)
+				if got != code || calls.Load() != n || out.String() != want {
+					t.Fatalf("exit %d, count %d, output %q error %v", got, calls.Load(), out.String(), err)
+				}
+			})
+		}
+	}
+}
+
+func TestTransferReport(t *testing.T) {
+	const backup = "{}\n{\"id\":{\"id\":\"x\"}}\n{\"id\":{\"id\":\"y\"}}\n{}\n"
+	cmd := wireCommand{payload: []byte(backup)}
+	for _, tc := range []struct {
+		query     string
+		tallies   string
+		positions string
+		ok        bool
+	}{
+		{"", "0,0,0,0,0", "2", true},
+		{"?dryRun=true", "0,0,0,0,0", "1", true},
+		{"?conflict=fail", "0,0,0,0,0", "1,2", false},
+		{"?conflict=fail", "1,0,0,1,0", "2", false},
+		{"?conflict=skip", "1,0,0,1,1", "2", true},
+		{"?conflict=skip", "1,0,0,1,1", "3", false},
+		{"?conflict=replace", "2,0,2,0,0", "2,1", true},
+		{"?conflict=replace", "2,0,2,0,0", "2,2", false},
+		{"?conflict=replace", "2,0,2,0,0", "1", false},
+		{"?conflict=skip", "0,0,0,0,0", "2", false},
+		{"", "2,2,0,0,0", "", true},
+		{"", "2,1,0,0,0", "", false},
+	} {
+		cmd.path = "-/import" + tc.query
+		report := object{}
+		for i, n := range strings.Split(tc.tallies, ",") {
+			report[[]string{"imported", "created", "updated", "unchanged", "skipped"}[i]] = json.Number(n)
+		}
+		conflicts := []any{}
+		if tc.positions != "" {
+			for _, pos := range strings.Split(tc.positions, ",") {
+				conflicts = append(conflicts, object{"ordinal": json.Number(pos), "reason": "different"})
+			}
+		}
+		report["conflicts"] = conflicts
+		if transferReport(cmd, report) != tc.ok {
+			t.Errorf("unexpected result for %+v", tc)
+		}
+		for _, k := range []string{"acceptedThrough", "identities", "revisions"} {
+			report[k] = json.Number("0")
+			if transferReport(cmd, report) {
+				t.Errorf("accepted %s", k)
+			}
+			delete(report, k)
+		}
+	}
+}

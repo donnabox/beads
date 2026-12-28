@@ -321,3 +321,34 @@ and validates the entire traversal before printing. Use `--after CURSOR`
 for a supplied history position. Delete and Revisions also accept
 `--target ID` instead of a positional ID. Use `bd show ID@REV` to read
 an individual historical state, including a pinned tombstone.
+
+## Current backups on a saved anonymous connection
+
+In the source workspace run `bd export --output-format jsonl > current.jsonl`.
+Use the file only after a successful exit. The client checks the source
+scope, cut, resource identities, closing count and complete response before
+writing the original JSONL. Omit `--history` or specify `--history=false`.
+
+In the destination workspace preview the file before committing it.
+
+```sh
+bd import --file current.jsonl --conflict=fail --dry-run=true
+bd import --file current.jsonl --conflict=fail --dry-run=false
+```
+
+Import **commits by default**. Supply exactly one path, either positional,
+by `--file` or by `--input`. Use `-` for stdin. The client checks the
+complete backup before sending its original bytes to the saved destination.
+It never connects to a URL from the file. The destination must advertise
+atomic Import. An empty kernel offers Export only.
+
+Check the JSON report even on exit zero. The default `fail` policy stops
+at the first conflict and rolls back the file. `skip` leaves conflicting
+records alone. `replace` requests updates or revivals subject to service
+policy. Conflict positions count resource records from one, excluding the
+opening record. A preview reserves nothing. Reconcile uncertain results
+at the destination before attempting another import.
+
+Only single-file current backups are supported. The local bounds are
+16 MiB for Export and 8 MiB for Import, also subject to advertised upload
+limits. There is no automatic retry or history, page or segment traversal.

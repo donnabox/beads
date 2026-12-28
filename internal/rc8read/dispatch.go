@@ -273,6 +273,8 @@ func exchangeWorkspace(ctx context.Context, c *http.Client, base string, out io.
 		if !conforms("Problem", fault) || str(fault["code"]) == "" || fault["status"] != json.Number(strconv.Itoa(res.StatusCode)) || mt != "application/problem+json" && mt != "application/json" || !bdpbead.UniqueJSON(body) {
 			return 5, unknown(invalidReply)
 		}
+	} else if (offer == "export" || offer == "import") && (res.StatusCode != 200 || params["bdp"] != "" || !finalLinks(res.Header.Values("Link")) || res.ProtoMajor == 1 && res.ContentLength < 0 && len(res.TransferEncoding) == 0) {
+		return 5, unknown(invalidReply)
 	} else if media == pageMedia && mt == jsonMedia && params["bdp"] == "page" {
 		page := unpack(body)
 		items, array := page["items"].([]any)
@@ -313,6 +315,9 @@ func exchangeWorkspace(ctx context.Context, c *http.Client, base string, out io.
 			}
 		}
 		if method == "POST" && call == "" && !conforms("ImportReport", unpack(body)) {
+			return 5, unknown(invalidReply)
+		}
+		if cmd.op == "import" && !transferReport(cmd, unpack(body)) {
 			return 5, unknown(invalidReply)
 		}
 		if call != "" {

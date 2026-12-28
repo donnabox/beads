@@ -149,6 +149,8 @@ func ordinaryBinding(ctx context.Context, c *http.Client, base, name string, cap
 // not access a workspace, consult a provider or make a request.
 type Application struct {
 	name, id, pin string
+	Input         string
+	upload        []byte
 	args          object
 }
 
@@ -157,7 +159,7 @@ func PlanApplication(name string, operands []string, flags map[string]string) (A
 	bad := func() (Application, error) {
 		return Application{}, errors.New("invalid or unsupported BDP " + name + " arguments")
 	}
-	allowed := map[string]string{"show": "target", "delete": "target if-revision dry-run", "revisions": "target after limit", "list": "limit", "create": "id authority type properties body", "update": "target if-revision properties"}
+	allowed := map[string]string{"export": "history", "import": "file input conflict dry-run", "show": "target", "delete": "target if-revision dry-run", "revisions": "target after limit", "list": "limit", "create": "id authority type properties body", "update": "target if-revision properties"}
 	if _, ok := allowed[name]; !ok {
 		return bad()
 	}
@@ -167,6 +169,37 @@ func PlanApplication(name string, operands []string, flags map[string]string) (A
 		}
 	}
 	switch name {
+	case "export":
+		if len(operands) != 0 || flags["history"] != "" && flags["history"] != "false" {
+			return bad()
+		}
+		if flags["history"] != "" {
+			a.args["history"] = false
+		}
+		return a, nil
+	case "import":
+		for _, k := range []string{"file", "input"} {
+			if source, ok := flags[k]; ok {
+				operands = append(operands, source)
+			}
+		}
+		if len(operands) != 1 || operands[0] == "" {
+			return bad()
+		}
+		a.Input = operands[0]
+		if dry, ok := flags["dry-run"]; ok {
+			if dry != "true" && dry != "false" {
+				return bad()
+			}
+			a.args["dryRun"] = dry
+		}
+		if conflict, ok := flags["conflict"]; ok {
+			if conflict != "fail" && conflict != "skip" && conflict != "replace" {
+				return bad()
+			}
+			a.args["conflict"] = conflict
+		}
+		return a, nil
 	case "show", "update", "delete", "revisions":
 		if t, ok := flags["target"]; ok {
 			if len(operands) != 0 {
@@ -287,6 +320,12 @@ func (a Application) Execute(ctx context.Context, c *http.Client, base string, r
 	}
 	cmd := wireCommand{media: jsonMedia, method: "GET"}
 	switch {
+	case a.name == "export" || a.name == "import":
+		transfer, exit, e := a.transfer(caps)
+		if e != nil {
+			return exit, e
+		}
+		cmd = transfer
 	case a.name == "revisions":
 		if caps.Intrinsics["revisions"] == nil || caps.Scope.RevisionModel != "versioned" {
 			return 3, errors.New("BDP revisions unavailable")
@@ -326,4 +365,122 @@ func (a Application) Execute(ctx context.Context, c *http.Client, base string, r
 		cmd.payload = encode(object{"arguments": a.args, "outputFormat": "json"})
 	}
 	return exchangeWorkspace(ctx, c, base, out, cmd, raw, caps, a.name)
+}
+
+// LoadBackup consumes a single bounded current file before any discovery or
+// dispatch. Keep the original bytes, including numeric spelling and CRLF.
+func (a *Application) LoadBackup(in io.Reader) error {
+	if a.name != "import" || a.upload != nil {
+		return invalidReply
+	}
+	data, err := io.ReadAll(io.LimitReader(in, (8<<20)+1))
+	if err != nil {
+		return err
+	}
+	if len(data) > 8<<20 || !currentBackup("", data, false, false) {
+		return errors.New("expected a complete current BDP JSONL backup up to 8 MiB")
+	}
+	a.upload = data
+	return nil
+}
+
+func (a Application) transfer(caps readCapabilities) (wireCommand, int, error) {
+	offer := caps.Intrinsics[a.name]
+	if offer == nil {
+		return wireCommand{}, 3, errors.New("BDP transfer unavailable")
+	}
+	if a.name == "export" {
+		path := "-/export"
+		if a.args["history"] != nil {
+			path += "?history=false"
+		}
+		return wireCommand{path: path, method: "GET", media: "application/jsonl", op: a.name}, 0, nil
+	}
+	if a.upload == nil {
+		return wireCommand{}, 5, errors.New("missing current backup")
+	}
+	if string(offer["atomic"]) != "true" {
+		return wireCommand{}, 3, errors.New("atomic BDP import unavailable")
+	}
+	for key, size := range map[string]int{"maxBytes": len(a.upload), "maxRecords": bytes.Count(a.upload, []byte("\n")) - 2} {
+		if b, ok := offer[key]; ok {
+			n, e := strconv.ParseUint(string(b), 10, 64)
+			if e != nil || n == 0 {
+				return wireCommand{}, 5, invalidReply
+			}
+			if uint64(size) > n {
+				return wireCommand{}, 3, errors.New("backup exceeds advertised single import limit")
+			}
+		}
+	}
+	path, sep := "-/import", "?"
+	for _, key := range []string{"conflict", "dryRun"} {
+		if v := str(a.args[key]); v != "" {
+			path += sep + key + "=" + v
+			sep = "&"
+		}
+	}
+	return wireCommand{path: path, method: "POST", media: jsonMedia, content: "application/jsonl", payload: a.upload, op: a.name}, 0, nil
+}
+
+// On a complete atomic current import each row has exactly one outcome.
+// Conflicts refer to input positions, not the order of the conflict list.
+func transferReport(cmd wireCommand, report object) bool {
+	lines := bytes.Split(cmd.payload, []byte("\n"))
+	if len(lines) < 3 {
+		return false
+	}
+	records := lines[1 : len(lines)-2]
+	counts := map[string]int{}
+	for _, k := range []string{"acceptedThrough", "identities", "revisions"} {
+		if _, has := report[k]; has {
+			return false
+		}
+	}
+	for _, k := range []string{"imported", "created", "updated", "unchanged", "skipped"} {
+		token, ok := report[k].(json.Number)
+		n, e := strconv.Atoi(string(token))
+		if !ok || e != nil || n < 0 || n > len(records) {
+			return false
+		}
+		counts[k] = n
+	}
+	if counts["imported"] != counts["created"]+counts["updated"]+counts["unchanged"] {
+		return false
+	}
+	conflicts, ok := report["conflicts"].([]any)
+	if !ok {
+		return false
+	}
+	seen := map[int]bool{}
+	for _, v := range conflicts {
+		c := obj(v)
+		o, _ := c["ordinal"].(json.Number)
+		n, e := strconv.Atoi(string(o))
+		if e != nil || n < 1 || n > len(records) || seen[n] {
+			return false
+		}
+		seen[n] = true
+		if _, has := c["id"]; has && rowID(c) != rowID(unpack(records[n-1])) {
+			return false
+		}
+	}
+	skip := strings.Contains(cmd.path, "conflict=skip")
+	replace := strings.Contains(cmd.path, "conflict=replace")
+	// A stopped atomic evaluation is still a completed report. Even
+	// earlier records have zero applied counts after rollback.
+	if !skip && !replace && len(conflicts) > 0 {
+		return len(conflicts) == 1 && counts["imported"] == 0 && counts["skipped"] == 0
+	}
+	if counts["imported"]+counts["skipped"] != len(records) {
+		return false
+	}
+	switch {
+	case skip:
+		return counts["updated"] == 0 && counts["skipped"] == len(conflicts)
+	case replace:
+		return counts["skipped"] == 0 && counts["updated"] == len(conflicts)
+	default:
+		return counts["updated"] == 0 && counts["skipped"] == 0 && len(conflicts) == 0
+	}
 }

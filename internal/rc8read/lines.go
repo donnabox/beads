@@ -105,6 +105,16 @@ func checkBackup(base string, res *http.Response, data []byte, changes, versione
 	if !finiteLines(res, data) || !finalLinks(res.Header.Values("Link")) || len(data) == 0 {
 		return false
 	}
+	return currentBackup(base, data, changes, versioned)
+}
+
+// A file supplied to Import names its own source. Never use that URI as a
+// connection target. On Export the source and cut must match discovery.
+func currentBackup(base string, data []byte, changes, versioned bool) bool {
+	supplied := base == ""
+	if len(data) == 0 || data[len(data)-1] != '\n' {
+		return false
+	}
 	lines := bytes.Split(data[:len(data)-1], []byte("\n"))
 	if len(lines) < 2 {
 		return false
@@ -117,6 +127,13 @@ func checkBackup(base string, res *http.Response, data []byte, changes, versione
 		}
 		switch i {
 		case 0:
+			if supplied {
+				base = str(row["scope"])
+				if base == "" {
+					return false
+				}
+				_, changes = row["changeEpoch"]
+			}
 			if row["kind"] != "export-begin" || row["scope"] != base || row["history"] == true || str(row["cursor"]) == "" || !validCut(row, changes) {
 				return false
 			}
@@ -126,6 +143,9 @@ func checkBackup(base string, res *http.Response, data []byte, changes, versione
 			}
 		default:
 			id := rowID(row)
+			if supplied {
+				_, versioned = obj(row["id"])["rev"]
+			}
 			if seen[id] || row["current"] == false || !wholeAt(base, id, "", row, false, versioned) {
 				return false
 			}
