@@ -186,6 +186,7 @@ release_cross_build(
         "//cmd/bd/protocol:protocol",
         "//cmd/bd/setup:setup",
         "//cmd/bd:bd",
+        "//examples/bdp-provision:bdp-provision",
         "//format:format",
         "//internal/ado:ado",
         "//internal/atomicfile:atomicfile",

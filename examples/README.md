@@ -11,6 +11,7 @@ This directory contains examples of how to integrate bd with AI agents and workf
 - **[claude-desktop-mcp/](claude-desktop-mcp/)** - MCP server for Claude Desktop integration
 
 ### Tools & Utilities
+- **[bdp-provision/](bdp-provision/)** - Provision a disposable loopback BDP journal before serving
 - **[monitor-webui/](monitor-webui/)** - Standalone web interface for real-time issue monitoring and visualization
 - **[git-hooks/](git-hooks/)** - Pre-configured git hooks for automatic Dolt sync
 <!-- REMOVED (bd-4c74): branch-merge example - collision resolution no longer needed with hash IDs -->
