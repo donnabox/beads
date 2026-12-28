@@ -3749,6 +3749,7 @@ func checkBoundKernel(t *testing.T, installed bool) {
 					}
 				}
 			}
+			checkKernelConditions(t, ctx, &client, base, installed)
 			if !installed {
 				req, e := http.NewRequestWithContext(ctx, http.MethodPost, base+"-/import", nil)
 				if e != nil {
@@ -3797,4 +3798,77 @@ func checkKernelVersions(t *testing.T, ctx context.Context, client *http.Client,
 			t.Fatal(url, tc, res.StatusCode, string(raw), res.Header)
 		}
 	}
+}
+
+func checkKernelConditions(t *testing.T, ctx context.Context, client *http.Client, base string, installed bool) {
+	t.Helper()
+	read := func(path, media, condition string, status int) []byte {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("BDP-Version", wire811)
+		req.Header.Set("Accept", media)
+		if condition != "" {
+			req.Header.Set("If-None-Match", condition)
+		}
+		res, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		t.Log(path, media, condition, res.Status)
+		if res.StatusCode != status || res.Header.Get("ETag") != "" || res.Header.Get("Last-Modified") != "" {
+			t.Error(path, condition, res.Status, res.Header)
+			return nil
+		}
+		if media == eventMedia && status == 200 {
+			if res.Header.Get("Content-Type") != eventMedia {
+				t.Error(res.Header)
+			}
+			return nil
+		}
+		data, err := io.ReadAll(res.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status == 400 && (res.Header.Get("Content-Type") != "application/problem+json" || unpack(data)["code"] != "invalid-parameter" || res.Header.Get("BDP-Change-Epoch") != "") {
+			t.Error(res.Header, string(data))
+		}
+		if status == 304 && (len(data) != 0 || res.Header.Get("BDP-Call-Id") != "" || res.Header.Get("BDP-Cause") != "" || res.Header.Get("Cache-Control") != "no-store" || res.Header.Get("Vary") != "Accept, BDP-Version") {
+			t.Error(res.Header, string(data))
+		}
+		return data
+	}
+	first, _, _ := bytes.Cut(read("-/export", linesMedia, "", 200), []byte{10})
+	begin := unpack(first)
+	pos := "0"
+	if installed {
+		pos = "6"
+	}
+	if begin["changeOrdinal"] != json.Number(pos) || str(begin["changeEpoch"]) == "" {
+		t.Fatal(begin)
+	}
+	path := "-/changes?epoch=" + str(begin["changeEpoch"]) + "&after=" + pos
+	for _, condition := range []string{"*", `"probe"`} {
+		read(path, eventMedia, condition, 400)
+		read(path+"&limit=1", eventMedia, condition, 400)
+	}
+	read(path, eventMedia, "", 200)
+	for _, condition := range []string{`"probe"`, "*"} {
+		want := 200
+		if condition == "*" {
+			want = 304
+		}
+		read(path, linesMedia, condition, want)
+		read("-/types", jsonMedia, condition, want)
+		if installed {
+			read("sys/packages/core", jsonMedia, condition, want)
+			read("sys/packages/core/show/-/call?target=sys%2Fpackages%2Fcore", jsonMedia, condition, want)
+		}
+	}
+	read("missing", jsonMedia, "*", 404)
+	read("-/types?unknown=1", jsonMedia, "*", 400)
+	read("-/types", "image/png", "*", 406)
 }

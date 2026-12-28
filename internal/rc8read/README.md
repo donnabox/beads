@@ -34,6 +34,11 @@ port. Read the mounted URL from stdout. Stop with Ctrl-C before reopening
 the same journal. A missing marker or failed identity check stops startup.
 There is no automatic provisioning or repair.
 
+The listener uses `no-store` and issues no entity tags. A successful
+finite GET with `If-None-Match: *` returns a bodyless 304 without new
+Call correlation headers. Conditional Changes SSE requests return 400
+before the stream opens, even when the caller supplies a limit.
+
 # Disposable indexed HTTP read rehearsal
 
 This package exercises the first read-only prerequisite in
