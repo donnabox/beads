@@ -234,3 +234,15 @@ those members, the client requires the addressed Operation to declare
 `atomic: true`. It refuses `safe: true` and malformed safety declarations.
 Omitted safety means unknown. These writes always use POST. An operator
 map that explicitly pins `safe: false` still requires that exact field.
+
+### Clearing an automatically detected BDP connection
+
+Run `bd connect --clear` in the connected workspace while no other process
+edits its settings. For a current anonymous target this restores only the
+previous backend value in `.beads/metadata.json` before removing
+`.beads/http_target.json`. A failed save leaves the target in place.
+If removal fails, the client attempts to restore the previous HTTP metadata
+only while the workspace, target and staged metadata still match.
+A partial-clear error means the two files require inspection before retry.
+Preserve any concurrent edits. These checks do not make two file replacements
+a single crash-safe transaction.
