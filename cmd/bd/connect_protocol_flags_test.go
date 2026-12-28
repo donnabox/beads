@@ -805,3 +805,80 @@ func TestIndexTerminal(t *testing.T) {
 		t.Fatal(s)
 	}
 }
+
+func TestSavedApplication(t *testing.T) {
+	bd := buildBDForInitTests(t)
+	const v = "0.2.3-rc.8.1.1"
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		t.Run(mount, func(t *testing.T) {
+			var count atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				count.Add(1)
+				if r.Method != "GET" || !strings.HasPrefix(r.URL.Path, mount) || r.Header.Get("Authorization") != "" || r.Header.Get("BDP-Version") != v || r.Header.Get("Accept") != "application/json" {
+					t.Errorf("unexpected request %s", r.URL)
+					return
+				}
+				w.Header().Set("BDP-Version", v)
+				w.Header().Set("Content-Type", "application/json")
+				switch strings.TrimPrefix(r.RequestURI, mount) {
+				case "":
+					_, _ = io.WriteString(w, `{"version":"0.2.3-rc.8.1.1"}`)
+				case "-/capabilities":
+					_, _ = io.WriteString(w, `{"scope":{"revisionModel":"versioned","idModel":"permanent","storageClasses":["durable"],"provenance":true},"intrinsics":{"show":{},"list":{},"types":{},"operations":{}}}`)
+				case "-/operations", "-/types", "-/list?limit=2":
+					_, _ = io.WriteString(w, "[]")
+				case "a/b?revision=p%2B1":
+					_, _ = io.WriteString(w, `{"type":"Bin","id":{"id":"a/b","rev":"p+1"},"body":{}}`)
+				default:
+					t.Errorf("unexpected path %s", r.RequestURI)
+				}
+			}))
+			defer srv.Close()
+			home := t.TempDir()
+			dir := filepath.Join(home, ".beads")
+			if err := os.Mkdir(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			meta := filepath.Join(dir, "metadata.json")
+			const data = `{"backend":"http"}`
+			if err := os.WriteFile(meta, []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			u, err := url.Parse(srv.URL + mount)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := httpclient.SaveTarget(dir, httpclient.Target{BaseURL: u, Protocol: "bdp", AnonymousBDP: true, V0NotOffered: true}); err != nil {
+				t.Fatal(err)
+			}
+			for _, tc := range []struct {
+				argv     string
+				status   int
+				requests int32
+			}{
+				{"--output-format json list --limit 2", 0, 5},
+				{"show a/b@p+1 --output-format=json", 0, 5},
+				{"create --id demo --type Bin --authority urn:example:bins --properties {}", 3, 4},
+				{"create --type Bin --body {}", 3, 4},
+				{"update demo --if-revision a --properties {}", 3, 4},
+				{"update demo --if-revision a --if-revision a --properties {}", 1, 0},
+				{"create --type Bin --body {} --properties {}", 1, 0},
+				{"update demo@p --properties {}", 1, 0},
+				{"list --closed", 1, 0},
+				{"show", 1, 0},
+			} {
+				count.Store(0)
+				proc := exec.CommandContext(t.Context(), bd, strings.Fields(tc.argv)...)
+				proc.Dir = home
+				proc.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "BEADS_HTTP_TOKEN=invalid", "BD_DISABLE_METRICS=1", "BD_DISABLE_EVENT_FLUSH=1"}
+				output, _ := proc.CombinedOutput()
+				if proc.ProcessState == nil || proc.ProcessState.ExitCode() != tc.status || count.Load() != tc.requests {
+					t.Errorf("%s got %v requests %d output %s", tc.argv, proc.ProcessState, count.Load(), output)
+				}
+				if b, err := os.ReadFile(meta); err != nil || string(b) != data {
+					t.Fatal("metadata changed")
+				}
+			}
+		})
+	}
+}

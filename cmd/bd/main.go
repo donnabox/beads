@@ -3194,6 +3194,7 @@ func main() {
 	// bd's own error printers (HandleError), since an error can repeat a value
 	// a cloned repository sets.
 	rootCmd.SetErr(remedy.TextWriter(os.Stderr))
+	registerSavedApplication(os.Args[1:])
 	executedCmd, err := rootCmd.ExecuteC()
 
 	// Let this command's fire-and-forget hooks finish, for the same

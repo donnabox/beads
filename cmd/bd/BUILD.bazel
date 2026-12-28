@@ -343,6 +343,7 @@ go_library(
         "schema_encoding_drift.go",
         "schema_skew.go",
         "scope.go",
+        "scope_application.go",
         "search.go",
         "send_metrics.go",
         "serve.go",
