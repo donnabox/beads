@@ -207,6 +207,12 @@ func (h *live) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	override := q.Get("bdp-format")
 	q.Del("bdp-format")
 	if path == "-/changes" && media == eventMedia {
+		// Even a bounded follow can wait for future events. Opening the
+		// stream does not establish that the observation will complete.
+		if len(r.Header.Values("If-None-Match")) != 0 {
+			invalid(w)
+			return
+		}
 		h.mu.Unlock()
 		locked = false
 		h.follow(w, r, q)
@@ -342,6 +348,15 @@ func (h *live) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if len(b.changes) > 0 && h.committed != nil {
 		close(h.committed)
 		h.committed = nil
+	}
+	// This no-store profile issues no entity tags. Only the wildcard
+	// matches, and only after the authorized finite GET has succeeded.
+	// Return before assigning any fresh Call correlation headers.
+	if r.Method == "GET" {
+		if values := r.Header.Values("If-None-Match"); len(values) == 1 && strings.Trim(values[0], " \t") == "*" {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
 	}
 	if page := obj(value); page != nil && (media == pageMedia || media == mdMedia && (q.Has("bdp-page-size") || strings.HasPrefix(path, "-/pages/"))) {
 		h.linkPage(page, media, override)
