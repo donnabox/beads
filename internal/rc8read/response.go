@@ -38,6 +38,44 @@ func wholeAt(base, id, pin string, row object, history, versioned bool) bool {
 	return body != nil
 }
 
+// Compare only the resource segments after decoding once. The mount and
+// intrinsic fence stay literal. Reject dot segments before ResolveReference
+// can remove them, and preserve the service's original successor spelling.
+func revisionSuccessor(base, id string, current *url.URL, next string) (*url.URL, bool) {
+	link, err := url.Parse(next)
+	if err != nil || link.User != nil || link.Opaque != "" || strings.Contains(next, "#") {
+		return nil, false
+	}
+	for _, part := range strings.Split(link.EscapedPath(), "/") {
+		decoded, e := url.PathUnescape(part)
+		if e != nil || decoded == "." || decoded == ".." || strings.Contains(decoded, "/") {
+			return nil, false
+		}
+	}
+	u := current.ResolveReference(link)
+	root, err := url.Parse(base)
+	if err != nil || u.Scheme != root.Scheme || u.Host != root.Host || u.User != nil {
+		return nil, false
+	}
+	tail, ok := strings.CutPrefix(u.EscapedPath(), root.EscapedPath())
+	if !ok {
+		return nil, false
+	}
+	path, ok := strings.CutSuffix(tail, "/-/revisions")
+	if !ok {
+		return nil, false
+	}
+	parts := strings.Split(path, "/")
+	for i, part := range parts {
+		value, e := url.PathUnescape(part)
+		if e != nil || !validSegment(value) {
+			return nil, false
+		}
+		parts[i] = value
+	}
+	return u, strings.Join(parts, "/") == id
+}
+
 // Buffer every window before emitting any output. Only follow an opaque
 // continuation of this exact intrinsic, never an alternate authority.
 func revisionWalk(ctx context.Context, c *http.Client, base string, first *url.URL, id string, h http.Header, body []byte) ([]byte, error) {
@@ -73,8 +111,8 @@ func revisionWalk(ctx context.Context, c *http.Client, base string, first *url.U
 		if next == "" {
 			return encode(all), nil
 		}
-		u, e := current.Parse(next)
-		if e != nil || u.User != nil || u.Scheme != first.Scheme || u.Host != first.Host || u.EscapedPath() != first.EscapedPath() || strings.Contains(next, "#") {
+		u, valid := revisionSuccessor(base, id, current, next)
+		if !valid {
 			return nil, invalidReply
 		}
 		q, e := scalarQuery(u.RawQuery, false)
