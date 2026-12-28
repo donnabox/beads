@@ -428,10 +428,22 @@ func (c *Client) DiscoveryJSON(ctx context.Context, version string, capabilities
 	if !capabilities && res.status == http.StatusNotFound && len(versions) == 0 && unmatchedRoot(res) {
 		return nil, ErrNativeRouteMiss
 	}
-	if res.status != http.StatusOK {
-		return nil, c.relabel(mapProblem(c.target(r), res.status, res.header, res.body, c.maxRetry))
-	}
 	media, params, err := mime.ParseMediaType(res.header.Get("Content-Type"))
+	if res.status != http.StatusOK {
+		var raw []byte
+		// A version refusal precedes selection and can lack the response
+		// header. Never accept a contradictory or repeated confirmation.
+		confirmed := len(versions) == 1 && versions[0] == version
+		if len(versions) == 0 && res.status == http.StatusNotAcceptable {
+			var problem map[string]json.RawMessage
+			var code string
+			confirmed = json.Unmarshal(res.body, &problem) == nil && json.Unmarshal(problem["code"], &code) == nil && code == "unsupported-version"
+		}
+		if err == nil && media == "application/problem+json" && len(res.header.Values("Content-Type")) == 1 && confirmed {
+			raw = res.body
+		}
+		return raw, c.relabel(mapProblem(c.target(r), res.status, res.header, res.body, c.maxRetry))
+	}
 	if err != nil || media != "application/json" || params["bdp"] != "" || len(res.header.Values("Content-Type")) != 1 || len(versions) != 1 || versions[0] != version {
 		return nil, errors.New("BDP discovery requires JSON and the selected version")
 	}

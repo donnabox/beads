@@ -7185,6 +7185,14 @@ bd schema
     |   bd schema | jq '.types.issue'        # the issue record schema
     |   bd schema | jq '.types.dependency'   # the dependency record schema
 
+bd scope
+  use: "scope"
+  short: "Read the saved BDP service descriptor and capabilities"
+  group: "setup"
+  hidden: false
+  runnable: true
+  annotations: {bd:skip_store="1"}
+
 bd search
   use: "search [query]"
   short: "Search issues by text query"

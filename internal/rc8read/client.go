@@ -392,3 +392,16 @@ func ValidCapabilities(raw []byte) bool {
 	return bdpbead.UniqueJSON(raw) && conforms("Capabilities", unpack(raw)) &&
 		json.Unmarshal(raw, &doc) == nil && doc.supports("types") && doc.supports("operations")
 }
+
+// ValidDiscoveryProblem checks a complete discovery refusal before rendering it.
+func ValidDiscoveryProblem(raw []byte, status int) bool {
+	if status < 400 || status > 599 || !bdpbead.UniqueJSON(raw) {
+		return false
+	}
+	doc := unpack(raw)
+	code := str(doc["code"])
+	if code == "unsupported-version" && (status != 406 || doc["retry"] != "never") {
+		return false
+	}
+	return code != "" && doc["status"] == json.Number(strconv.Itoa(status)) && doc["type"] == "tag:bdp.dev,2026:problem/"+code && conforms("Problem", doc)
+}

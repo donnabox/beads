@@ -1946,6 +1946,21 @@ commands:
   - command: bd schema
     class: local-only
     reason: 'prints the JSON Schema of bd''s output (annotated bd:skip_store); never opens the issue store'
+  - command: bd scope
+    cases:
+      - id: scope
+        class: refuses
+        note: 'scope requires a saved BDP target and refuses v0 locally'
+        args: [scope]
+        exit: 5
+        words: 'requires a saved BDP target'
+        embedded_exit: 5
+        bdp:
+          class: refuses
+          note: 'the legacy BDP project pin cannot be verified by current discovery'
+          exit: 5
+          words: 'cannot confirm the saved project pin'
+          embedded_exit: 5
   - command: bd search
     cases:
       - id: search

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/pem"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -261,5 +262,137 @@ func TestRehearsalEntrypointsExcluded(t *testing.T) {
 				t.Fatalf("expected ordinary flag rejection for %q, got %v: %s", flag, err, out)
 			}
 		})
+	}
+}
+
+func TestSavedScope(t *testing.T) {
+	bd := buildBDForInitTests(t)
+	const v = "0.2.3-rc.8.1.1"
+	const root = `{"version":"0.2.3-rc.8.1.1","revision":"live"}`
+	const caps = `{"scope":{"revisionModel":"unversioned","idModel":"reusable","storageClasses":["ephemeral"],"provenance":false},"intrinsics":{"show":{},"list":{},"types":{},"operations":{}}}`
+	const unsupported = `{"type":"tag:bdp.dev,2026:problem/unsupported-version","title":"Unavailable","status":406,"code":"unsupported-version","retry":"never"}`
+	const denial = `{"type":"tag:bdp.dev,2026:problem/forbidden","title":"Forbidden","status":403,"code":"forbidden","retry":"never"}`
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		for _, mode := range []string{"ok", "tls", "poison", "root-redirect", "caps-redirect", "denied", "mismatch", "none", "v0", "unsupported", "repeated", "conflicting", "bad-retry"} {
+			t.Run(mount+mode, func(t *testing.T) {
+				var n atomic.Int32
+				srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					leg := n.Add(1)
+					if r.Header.Get("Authorization") != "" || r.Method != "GET" || r.Header.Get("Accept") != "application/json" || r.Header.Get("BDP-Version") != v || r.Header.Get("Bd-Wire-Revision") != "" || leg == 1 && r.RequestURI != mount || leg == 2 && r.RequestURI != mount+"-/capabilities" {
+						t.Errorf("unexpected %s %s", r.Method, r.RequestURI)
+					}
+					if mode == "root-redirect" && leg == 1 || mode == "caps-redirect" && leg == 2 {
+						http.Redirect(w, r, "/trap", 307)
+						return
+					}
+					w.Header().Set("Content-Type", "application/json")
+					w.Header().Set("BDP-Version", v)
+					switch mode {
+					case "unsupported", "repeated", "conflicting", "bad-retry":
+						w.Header().Del("BDP-Version")
+						body := unsupported
+						switch mode {
+						case "repeated":
+							w.Header().Add("BDP-Version", v)
+							w.Header().Add("BDP-Version", v)
+						case "conflicting":
+							w.Header().Set("BDP-Version", "0.2.3")
+						case "bad-retry":
+							body = strings.Replace(body, "never", "after-state-change", 1)
+						}
+						w.Header().Set("Content-Type", "application/problem+json")
+						w.WriteHeader(406)
+						_, _ = io.WriteString(w, body)
+						return
+					}
+					if leg == 1 {
+						_, _ = io.WriteString(w, root)
+						return
+					}
+					switch mode {
+					case "denied":
+						w.Header().Set("Content-Type", "application/problem+json")
+						w.WriteHeader(403)
+						_, _ = io.WriteString(w, denial)
+						return
+					case "mismatch":
+						w.Header().Set("BDP-Version", "0.2.3")
+					}
+					_, _ = io.WriteString(w, caps)
+				}))
+				if mode == "tls" {
+					srv.StartTLS()
+				} else {
+					srv.Start()
+				}
+				defer srv.Close()
+				home := t.TempDir()
+				dir := filepath.Join(home, ".beads")
+				if err := os.Mkdir(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				u, err := url.Parse(srv.URL + mount)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "metadata.json"), []byte(`{"backend":"http"}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+				target := httpclient.Target{BaseURL: u, Protocol: "bdp", V0NotOffered: true, AnonymousBDP: true}
+				if mode == "tls" {
+					target.CAFile = filepath.Join(home, "ca.pem")
+					if err := os.WriteFile(target.CAFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if mode == "v0" {
+					target.AnonymousBDP = false
+					target.Protocol = ""
+					target.V0NotOffered = false
+				}
+				if mode != "none" {
+					if err := httpclient.SaveTarget(dir, target); err != nil {
+						t.Fatal(err)
+					}
+				}
+				read := func() string {
+					p, e := os.ReadFile(filepath.Join(dir, httpclient.TargetFileName))
+					if e != nil && !(mode == "none" && os.IsNotExist(e)) {
+						t.Fatal(e)
+					}
+					return string(p)
+				}
+				before := read()
+				cmd := exec.CommandContext(t.Context(), bd, "scope")
+				cmd.Dir = home
+				cmd.Env = []string{"HOME=" + home, "BEADS_DIR=" + dir, "PATH=" + os.Getenv("PATH")}
+				token := u.Host + "=synthetic"
+				if mode == "poison" {
+					token = "invalid"
+				}
+				cmd.Env = append(cmd.Env, "BEADS_HTTP_TOKEN="+token)
+				out, _ := cmd.Output()
+				want, legs, body := 5, int32(2), ""
+				switch mode {
+				case "unsupported":
+					want, legs, body = 4, 1, unsupported+"\n"
+				case "repeated", "conflicting", "bad-retry":
+					legs = 1
+				case "none", "v0":
+					legs = 0
+				case "root-redirect":
+					legs = 1
+				case "ok", "tls", "poison":
+					want = 0
+					body = `{"service":` + root + `,"capabilities":` + caps + "}\n"
+				case "denied":
+					want = 4
+					body = denial + "\n"
+				}
+				if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != want || string(out) != body || n.Load() != legs || before != read() {
+					t.Fatalf("scope state=%v got %q requests=%d", cmd.ProcessState, out, n.Load())
+				}
+			})
+		}
 	}
 }
