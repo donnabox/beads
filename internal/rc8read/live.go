@@ -142,6 +142,10 @@ func (h *live) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		problem(w, 405, "method-not-allowed")
 		return
 	}
+	if h.emptyKernel && path == "-/import" {
+		problem(w, http.StatusNotImplemented, "capability-not-supported")
+		return
+	}
 	var req object
 	var data []byte
 	if method == "POST" {

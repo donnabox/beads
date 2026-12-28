@@ -1,8 +1,11 @@
 ## Ordinary BDP listener
 
 `bd serve --protocol bdp` opens one previously provisioned local journal.
-This installation serves the 0.2.3-rc.8.1.1 kernel with installed Core and
-one closed record extension. Clients should check capabilities for intrinsic
+Both supported installations serve the 0.2.3-rc.8.1.1 kernel.
+A catalog consisting of the two bytes `[]` binds an empty journal at
+position zero. It has empty inventories and offers neither Call nor Import.
+The other supported catalog installs Core and one closed record extension.
+A missing or invalid installation always stops startup. Clients should check capabilities for intrinsic
 routes and the Operations inventory for installed members. The server does
 not install asbuilt, translate native issue commands, or initialize a store.
 Default v0 and `--protocol both` retain their original services.

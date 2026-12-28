@@ -3543,6 +3543,7 @@ func TestEmptyKernel(t *testing.T) {
 func checkBoundKernel(t *testing.T, installed bool) {
 	testutil.RequireDoltBinary(t)
 	port := testutil.StartDoltSQLServer(t, t.TempDir())
+	t.Logf("Dolt 127.0.0.1:%d", port)
 	control := t.TempDir()
 	catalogPath := filepath.Join(control, "catalog.json")
 	path := filepath.Join(control, "service.json")
@@ -3603,6 +3604,17 @@ func checkBoundKernel(t *testing.T, installed bool) {
 	}
 	refuse()
 	cfg["epoch"] = string(marker)
+	// A valid independently approved catalog for the opposite profile
+	// cannot be used to reinterpret this pre-existing journal.
+	other := encode([]object{})
+	if !installed {
+		other = encode(sampleCatalog())
+	}
+	write(catalogPath, other)
+	cfg["sha256"] = shaHex(other)
+	refuse()
+	write(catalogPath, raw)
+	cfg["sha256"] = digest
 	for k, v := range (object{"mount": nil, "catalog": "relative", "directory": control, "doltPort": "0", "sha256": strings.Repeat("a", 64), "unknown": true}) {
 		old, present := cfg[k]
 		cfg[k] = v
@@ -3669,6 +3681,7 @@ func checkBoundKernel(t *testing.T, installed bool) {
 				t.Fatal(e)
 			}
 			base := strings.TrimSpace(line)
+			t.Logf("listening %s", base)
 			u, e := url.Parse(base)
 			if e != nil || u.Path != mount || u.Hostname() != "127.0.0.1" {
 				t.Fatal(base, e)
@@ -3692,7 +3705,7 @@ func checkBoundKernel(t *testing.T, installed bool) {
 				}
 				data, e := io.ReadAll(res.Body)
 				_ = res.Body.Close()
-				if e != nil || res.StatusCode != 200 || res.Header.Get("BDP-Version") != wire811 || !json.Valid(data) || bytes.Contains(data, []byte("asbuilt")) {
+				if e != nil || res.StatusCode != 200 || res.Header.Get("Vary") != "Accept, BDP-Version" || res.Header.Get("BDP-Version") != wire811 || !json.Valid(data) || bytes.Contains(data, []byte("asbuilt")) {
 					t.Fatal(p, e, res.StatusCode)
 				}
 				if p == "-/capabilities" {
@@ -3737,7 +3750,8 @@ func checkBoundKernel(t *testing.T, installed bool) {
 					t.Fatal(e)
 				}
 				defer res.Body.Close()
-				if res.StatusCode != 501 {
+				raw, e := io.ReadAll(res.Body)
+				if e != nil || unpack(raw)["code"] != "capability-not-supported" || res.StatusCode != 501 {
 					t.Fatal(res.StatusCode)
 				}
 			}
