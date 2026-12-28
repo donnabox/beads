@@ -174,7 +174,7 @@ func TestConnectAnonymousRoot(t *testing.T) {
 					t.Errorf("unexpected request %s %s", r.Method, r.RequestURI)
 				}
 				w.Header().Set("Content-Type", "application/json")
-				if leg == 6 {
+				if leg >= 6 {
 					http.NotFound(w, r)
 					return
 				}
@@ -236,14 +236,16 @@ func TestConnectAnonymousRoot(t *testing.T) {
 			}
 			run(false, 5, "connect", target, "--expect-project-id", "required", "--json")
 			run(false, 5, "bdp", "get", "example")
-			run(false, 5, "show", "example/id")
-			run(false, 5, "call", "core/show")
-			run(false, 5, "list")
-			run(true, 5, "connect", "--clear")
+			// Ordinary Show and List can now probe the saved root anonymously.
+			// A generic miss must stop each before any other route.
+			run(false, 6, "show", "example/id")
+			run(false, 6, "call", "core/show")
+			run(false, 7, "list")
+			run(true, 7, "connect", "--clear")
 			// Clearing selects local Dolt. Start fresh so discovery is exercised.
 			home = t.TempDir()
 			path = filepath.Join(home, ".beads", httpclient.TargetFileName)
-			run(false, 6, "connect", target)
+			run(false, 8, "connect", target)
 			if _, err := os.Stat(path); !os.IsNotExist(err) {
 				t.Fatal("generic miss changed selection")
 			}
@@ -865,6 +867,15 @@ func TestSavedApplication(t *testing.T) {
 				{"create --type Bin --body {} --properties {}", 1, 0},
 				{"update demo@p --properties {}", 1, 0},
 				{"list --closed", 1, 0},
+				{"create --id=--demo --type Bin --properties {}", 3, 4},
+				{"create --id --demo --type Bin --properties {}", 1, 0},
+				{"update demo --if-revision --other --properties {}", 1, 0},
+				{"--request-metadata {\"a\":1} create --type Bin --properties {}", 1, 0},
+				{"create --type Bin --properties {} --request-metadata={\"a\":1}", 1, 0},
+				{"--output-format markdown update demo --properties {}", 1, 0},
+				{"update demo --properties {} --output-format=jsonl", 1, 0},
+				{"show demo --output-format=page", 1, 0},
+				{"list --output-format json --output-format json", 1, 0},
 				{"show", 1, 0},
 			} {
 				count.Store(0)

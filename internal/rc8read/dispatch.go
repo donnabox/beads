@@ -425,8 +425,15 @@ func validCallList(base string, req *http.Request, payload, raw []byte, rows []a
 		}
 	}
 	versioned := obj(unpack(raw)["scope"])["revisionModel"] == "versioned"
+	seen := map[string]bool{}
+	system := a["includeSystem"] == true || q.Get("includeSystem") == "true"
 	for _, x := range rows {
 		m := obj(x)
+		key := rowID(m)
+		if seen[key] || !system && strings.HasPrefix(key, "sys/") {
+			return false
+		}
+		seen[key] = true
 		id := obj(m["id"])
 		if rowID(m) == "" || str(m["type"]) == "" || id["scope"] != nil && id["scope"] != base || a["select"] == nil && !wholeAt(base, rowID(m), "", m, false, versioned) {
 			return false

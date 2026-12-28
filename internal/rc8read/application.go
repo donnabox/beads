@@ -66,6 +66,13 @@ func ordinaryClosure(name string, rows []object) (map[string]object, error) {
 	return points, nil
 }
 
+type proofProblem struct {
+	status int
+	raw    []byte
+}
+
+func (p *proofProblem) Error() string { return "installation proof refused" }
+
 // No proof read carries the caller's application metadata. Reject a partial
 // body and validate declared response fields on every successful proof.
 func proofRead(ctx context.Context, c *http.Client, address string, policy DiscoveryFields) ([]byte, http.Header, error) {
@@ -83,11 +90,20 @@ func proofRead(ctx context.Context, c *http.Client, address string, policy Disco
 	defer func() { _ = res.Body.Close() }()
 	h := res.Header
 	mt, p, e := mime.ParseMediaType(h.Get("Content-Type"))
-	if res.StatusCode != 200 || e != nil || mt != jsonMedia || p["bdp"] != "" || len(h.Values("Content-Type")) != 1 || len(h.Values("BDP-Version")) != 1 || h.Get("BDP-Version") != wire811 || policy.CheckReply(h) != nil || !finalLinks(h.Values("Link")) {
+	if e != nil || p["bdp"] != "" || len(h.Values("Content-Type")) != 1 || len(h.Values("BDP-Version")) != 1 || h.Get("BDP-Version") != wire811 {
 		return nil, nil, invalidReply
 	}
 	body, err := io.ReadAll(io.LimitReader(res.Body, (8<<20)+1))
 	if err != nil || len(body) > 8<<20 || !bdpbead.UniqueJSON(body) {
+		return nil, nil, invalidReply
+	}
+	if res.StatusCode != http.StatusOK {
+		if mt == "application/problem+json" && ValidDiscoveryProblem(body, res.StatusCode) {
+			return nil, nil, &proofProblem{res.StatusCode, body}
+		}
+		return nil, nil, invalidReply
+	}
+	if mt != jsonMedia || policy.CheckReply(h) != nil || !finalLinks(h.Values("Link")) {
 		return nil, nil, invalidReply
 	}
 	return body, h, nil
@@ -115,10 +131,15 @@ func ordinaryBinding(ctx context.Context, c *http.Client, base, name string, cap
 	if e != nil || points == nil {
 		return false, e
 	}
+	var proofErr error
 	if !verifyPoints(base, points, func(address string) ([]byte, error) {
 		raw, _, err := proofRead(ctx, c, address, policy)
+		proofErr = err
 		return raw, err
 	}) {
+		if proofErr != nil {
+			return false, proofErr
+		}
 		return false, errors.New("unverified installed Core points")
 	}
 	return true, nil
@@ -141,7 +162,7 @@ func PlanApplication(name string, operands []string, flags map[string]string) (A
 		return bad()
 	}
 	for key, value := range flags {
-		if value == "" || strings.HasPrefix(value, "--") || !strings.Contains(" "+allowed[name]+" ", " "+key+" ") {
+		if value == "" || !strings.Contains(" "+allowed[name]+" ", " "+key+" ") {
 			return bad()
 		}
 	}
@@ -226,6 +247,13 @@ func (a Application) Execute(ctx context.Context, c *http.Client, base string, r
 	}
 	installed, err := ordinaryBinding(ctx, c, base, a.name, raw, policy)
 	if err != nil {
+		var problem *proofProblem
+		if errors.As(err, &problem) {
+			if _, e := out.Write(problem.raw); e != nil {
+				return 5, e
+			}
+			return statusExit(problem.status), nil
+		}
 		return 5, err
 	}
 	cmd := wireCommand{media: jsonMedia, method: "GET"}

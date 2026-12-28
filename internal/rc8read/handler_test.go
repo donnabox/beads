@@ -3979,7 +3979,7 @@ func TestIndexFrontMatter(t *testing.T) {
 
 func TestOrdinaryBinding(t *testing.T) {
 	for _, mount := range []string{"/", "/v-bdp/"} {
-		for _, mode := range []string{"verified", "denied", "next", "wrong-kind", "changed-signature", "missing-invoke", "duplicate", "extra", "replaced-pin", "changed-time", "false-atomic", "no-offer", "wrong-target", "lost", "stale"} {
+		for _, mode := range []string{"verified", "denied", "refused", "point-denied", "next", "wrong-kind", "changed-signature", "missing-invoke", "duplicate", "extra", "replaced-pin", "changed-time", "false-atomic", "no-offer", "wrong-target", "lost", "stale"} {
 			t.Run(mount+mode, func(t *testing.T) {
 				points := map[string]object{}
 				var ops, types []object
@@ -4050,6 +4050,12 @@ func TestOrdinaryBinding(t *testing.T) {
 						return
 					}
 					proof.Add(1)
+					if mode == "refused" || mode == "point-denied" && path == "sys/packages/core" && r.URL.RawQuery != "" {
+						h.Set("Content-Type", "application/problem+json")
+						w.WriteHeader(403)
+						_, _ = io.WriteString(w, `{"type":"tag:bdp.dev,2026:problem/forbidden","title":"Forbidden","code":"forbidden","status":403,"retry":"never"}`)
+						return
+					}
 					switch path {
 					case "-/operations":
 						if mode == "denied" {
@@ -4097,6 +4103,8 @@ func TestOrdinaryBinding(t *testing.T) {
 				code, err := op.Execute(t.Context(), srv.Client(), srv.URL+mount, encode(caps), &out)
 				expected, count := 5, int32(0)
 				switch mode {
+				case "refused", "point-denied":
+					expected = 4
 				case "no-offer":
 					expected = 3
 				case "verified":
@@ -4130,5 +4138,28 @@ func TestOrdinaryOperands(t *testing.T) {
 	flags["body"] = "{}"
 	if _, e := PlanApplication("create", nil, flags); e == nil {
 		t.Error("conflicting operands")
+	}
+}
+
+func TestOrdinaryListBoundary(t *testing.T) {
+	for _, method := range []string{"GET", "POST"} {
+		req := httptest.NewRequest(method, "http://example.test/-/list", nil)
+		row := unpack([]byte(`{"id":{"id":"x","rev":"p"},"type":"Bin","body":{}}`))
+		system := member("sys/packages/core/list")
+		check := func(payload string, want bool, rows ...any) {
+			t.Helper()
+			if validCallList("http://example.test/", req, []byte(payload), encode(caps81()), rows, false, false) != want {
+				t.Errorf("%s inclusion %s length %d want %t", method, payload, len(rows), want)
+			}
+		}
+		check("", true, row)
+		check("", false, row, row)
+		check("", false, system)
+		if method == "GET" {
+			req.URL.RawQuery = "includeSystem=true"
+			check("", true, system)
+		} else {
+			check(`{"arguments":{"includeSystem":true}}`, true, system)
+		}
 	}
 }

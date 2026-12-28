@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -17,11 +19,16 @@ import (
 type singleOperand struct {
 	pflag.Value
 	used bool
+	key  string
+	argv []string
 }
 
 func (v *singleOperand) Set(s string) error {
 	if v.used {
 		return errors.New("duplicate BDP operand")
+	}
+	if strings.HasPrefix(s, "--") && !slices.Contains(v.argv, "--"+v.key+"="+s) {
+		return errors.New("missing BDP operand")
 	}
 	v.used = true
 	return v.Value.Set(s)
@@ -60,7 +67,7 @@ func registerSavedApplication(argv []string) {
 	}
 	for _, key := range []string{"authority", "properties", "body", "if-revision", "type", "id", "limit"} {
 		if f := flags.Lookup(key); f != nil {
-			f.Value = &singleOperand{Value: f.Value}
+			f.Value = &singleOperand{Value: f.Value, key: key, argv: argv}
 		}
 	}
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
