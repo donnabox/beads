@@ -2,15 +2,21 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
+	"strings"
+	"unicode"
 
 	"github.com/spf13/cobra"
 	"github.com/steveyegge/beads/internal/configfile"
 	"github.com/steveyegge/beads/internal/httpclient"
 	"github.com/steveyegge/beads/internal/httpclient/wire"
 	"github.com/steveyegge/beads/internal/rc8read"
+	"github.com/steveyegge/beads/internal/ui"
 )
 
 func init() {
@@ -27,6 +33,7 @@ func init() {
 }
 
 type inventoryTargetKey struct{}
+type indexFormatKey struct{}
 
 // activeTarget ignores detached sidecars. An unreadable active backend
 // cannot establish that a local command is safe to run.
@@ -91,12 +98,46 @@ func showSavedDiscovery(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
-	pair, err := readDiscovery(ctx, conn.Client)
+	pair, err := readDiscovery(ctx, conn.Client, nil)
+	var headers http.Header
+	if err == nil {
+		values, _ := ctx.Value(metadataKey{}).(rc8read.RequestMetadata)
+		headers, err = pair.policy.Headers(values)
+		if err != nil {
+			return HandleError("%v", err)
+		}
+		if len(headers) > 0 && cmd.Name() == "scope" {
+			bootstrap := pair.caps
+			pair, err = readDiscovery(ctx, conn.Client, headers)
+			if err == nil && !rc8read.SameMetadataPolicy(bootstrap, pair.caps) {
+				return bdpLocalError("service metadata changed during discovery")
+			}
+		}
+	}
 	if err == nil && cmd.Name() != "scope" {
-		body, links, indexErr := conn.Client.InventoryJSON(ctx, rc8read.CurrentVersion, cmd.Name())
+		format, _ := ctx.Value(indexFormatKey{}).(string)
+		if format == "" {
+			format = "json"
+		}
+		body, reply, indexErr := conn.Client.Inventory(ctx, rc8read.CurrentVersion, cmd.Name(), headers, format)
 		if indexErr == nil {
-			if !rc8read.ValidInventory(conn.Client.BaseURL().JoinPath("/").String(), cmd.Name(), pair.caps, body, links) {
+			data := body
+			if format == "markdown" {
+				var ok bool
+				data, ok = rc8read.IndexFrontMatter(body)
+				if !ok {
+					return bdpLocalError("invalid BDP Markdown front matter")
+				}
+			}
+			if pair.policy.CheckReply(reply) != nil || !rc8read.ValidInventoryFormat(conn.Client.BaseURL().JoinPath("/").String(), cmd.Name(), pair.caps, data, reply.Values("Link"), format == "jsonl") {
 				return bdpLocalError("invalid or incomplete BDP %s inventory", cmd.Name())
+			}
+			if format == "markdown" && ui.IsTerminal() {
+				return renderIndex(os.Stdout, data)
+			}
+			if format != "json" {
+				_, err = os.Stdout.Write(body)
+				return err
 			}
 			_, err = fmt.Fprintf(os.Stdout, "%s\n", body)
 			return err
@@ -117,10 +158,11 @@ func showSavedDiscovery(cmd *cobra.Command) error {
 
 type discoveryPair struct {
 	root, caps, problem []byte
+	policy              rc8read.DiscoveryFields
 }
 
-func readDiscovery(ctx context.Context, conn *wire.Client) (discoveryPair, error) {
-	root, err := conn.DiscoveryJSON(ctx, rc8read.CurrentVersion, false)
+func readDiscovery(ctx context.Context, conn *wire.Client, fields http.Header) (discoveryPair, error) {
+	root, rh, err := conn.DiscoveryFields(ctx, rc8read.CurrentVersion, false, fields)
 	if err != nil {
 		return discoveryPair{problem: root}, err
 	}
@@ -128,12 +170,105 @@ func readDiscovery(ctx context.Context, conn *wire.Client) (discoveryPair, error
 	if err != nil {
 		return discoveryPair{}, err
 	}
-	caps, err := conn.DiscoveryJSON(ctx, rc8read.CurrentVersion, true)
+	caps, ch, err := conn.DiscoveryFields(ctx, rc8read.CurrentVersion, true, fields)
 	if err != nil {
 		return discoveryPair{problem: caps}, err
 	}
 	if !rc8read.ValidCapabilities(caps) {
 		return discoveryPair{}, errors.New("invalid BDP capabilities")
 	}
-	return discoveryPair{root: root, caps: caps}, nil
+	policy, err := rc8read.DiscoveryPolicy(caps)
+	if err != nil {
+		return discoveryPair{}, err
+	}
+	// Capabilities must verify against its own declarations before the pending root.
+	if err = policy.CheckReply(ch); err != nil {
+		return discoveryPair{}, err
+	}
+	if err = policy.CheckReply(rh); err != nil {
+		return discoveryPair{}, err
+	}
+	return discoveryPair{root: root, caps: caps, policy: policy}, nil
+}
+
+type metadataKey struct{}
+
+func parseGlobalMetadata(cmd *cobra.Command) error {
+	flags := cmd.Root().PersistentFlags()
+	if !flags.Changed("request-metadata") {
+		return nil
+	}
+	values, err := flags.GetStringArray("request-metadata")
+	if err != nil || len(values) != 1 {
+		return HandleError("expected one --request-metadata object")
+	}
+	m, err := rc8read.ParseRequestMetadata(values[0])
+	if err != nil {
+		return HandleError("%v", err)
+	}
+	if len(m) == 0 {
+		return nil
+	}
+	switch commandRegistryPath(cmd) {
+	case "scope", "types", "operations":
+		cmd.SetContext(context.WithValue(cmd.Context(), metadataKey{}, m))
+	default:
+		return HandleError("request metadata requires a supported BDP read")
+	}
+	return nil
+}
+
+// Render only validated fields. Summary prose cannot add rows or links.
+func renderIndex(w io.Writer, data []byte) error {
+	var rows []json.RawMessage
+	if err := json.Unmarshal(data, &rows); err != nil {
+		return err
+	}
+	var out strings.Builder
+	if len(rows) == 0 {
+		out.WriteString("No results.\n")
+	}
+	for _, row := range rows {
+		var item map[string]json.RawMessage
+		if err := json.Unmarshal(row, &item); err != nil {
+			return err
+		}
+		var id map[string]json.RawMessage
+		if err := json.Unmarshal(item["id"], &id); err != nil {
+			return err
+		}
+		var name, kind string
+		if err := json.Unmarshal(id["id"], &name); err != nil {
+			return err
+		}
+		if err := json.Unmarshal(item["type"], &kind); err != nil {
+			return err
+		}
+		fmt.Fprintf(&out, "%q  %q  ", name, kind)
+		delete(item, "type")
+		delete(id, "id")
+		if len(id) == 0 {
+			delete(item, "id")
+		} else {
+			rest, err := json.Marshal(id)
+			if err != nil {
+				return err
+			}
+			item["id"] = rest
+		}
+		detail, err := json.Marshal(item)
+		if err != nil {
+			return err
+		}
+		for _, r := range string(detail) {
+			if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+				fmt.Fprintf(&out, "\\u%04x", r)
+			} else {
+				out.WriteRune(r)
+			}
+		}
+		out.WriteByte('\n')
+	}
+	_, err := io.WriteString(w, out.String())
+	return err
 }

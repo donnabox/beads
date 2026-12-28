@@ -3909,3 +3909,70 @@ func TestWholeInventory(t *testing.T) {
 		}
 	}
 }
+
+func TestDiscoveryFields(t *testing.T) {
+	const i = `{"kind":"scalar","of":"integer"}`
+	const nullable = `{"kind":"union","options":[{"kind":"literal","value":null},{"kind":"literal","value":"yes"},{"kind":"literal","value":"no"}]}`
+	const integer = `{"name":"budget","type":` + i + `,"default":1e0}`
+	const choice = `{"name":"choice","type":` + nullable + `}`
+	const receipt = `{"name":"sequence","type":` + i + `,"required":true}`
+	const valid = `{"requestMetadata":[` + integer + `,` + choice + `],"replyMetadata":[` + receipt + `]}`
+	p, err := DiscoveryPolicy([]byte(valid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []string{`{"budget":0.01}`, `{"budget":9007199254740993.1}`, `{"budget":"1"}`, `{"choice":false}`, `{"choice":"maybe"}`} {
+		values, err := ParseRequestMetadata(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = p.Headers(values); err == nil {
+			t.Errorf("accepted %s", raw)
+		}
+	}
+	for _, raw := range []string{"1.0", "1e0", "1.5e1", "9007199254740993"} {
+		values, err := ParseRequestMetadata(`{"budget":` + raw + `,"choice":null,"a":["𝄞",null]}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, err := p.Headers(values)
+		if err != nil || h.Get("BDP-Meta-budget") != raw || h.Get("BDP-Meta-choice") != "null" || h.Get("BDP-Request-Metadata") != `{"a":["\ud834\udd1e",null]}` {
+			t.Fatalf("%v %v", h, err)
+		}
+		h.Set("BDP-Meta-sequence", raw)
+		if err := p.CheckReply(h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, raw := range []string{
+		`{"requestMetadata":[` + integer + `,` + strings.Replace(integer, "budget", "Budget", 1) + `]}`,
+		`{"requestMetadata":[` + strings.Replace(integer, "1e0", "0.5", 1) + `]}`,
+		`{"requestMetadata":[` + strings.Replace(integer, "budget", "unsafe.name", 1) + `]}`,
+		`{"requestMetadata":[` + strings.Replace(integer, "budget", "outputMode", 1) + `]}`,
+		`{"replyMetadata":[` + integer + `]}`,
+	} {
+		if _, err := DiscoveryPolicy([]byte(raw)); err == nil {
+			t.Errorf("accepted %s", raw)
+		}
+	}
+	if !SameMetadataPolicy([]byte(valid), []byte(valid)) || SameMetadataPolicy([]byte(valid), []byte(strings.Replace(valid, "sequence", "changed", 1))) {
+		t.Fatal("policy comparison")
+	}
+}
+
+func TestIndexFrontMatter(t *testing.T) {
+	for _, tc := range []struct{ input, want string }{
+		{"[no,007,1.10,0x10,0o10,9007199254740993,2001-01-01,true,Null,{},[]]", `["no",7,1.10,16,8,9007199254740993,"2001-01-01",true,null,{},[]]`},
+		{"- a: .3e-4\n  b: +0001.\n  c: foo!\n  d: '!'\n  e: false", `[{"a":0.3e-4,"b":1,"c":"foo!","d":"!","e":false}]`},
+		{`[{"id":1,"id":2}]`, ""}, {`[{a: 1, "\u0061": 2}]`, ""},
+		{"- ok\r- ! 007", ""}, {"\uFEFF! [007]", ""}, {"- ok\u0085- ! 007", ""}, {"- ok\u2028- ! 007", ""}, {"- ok\u2029- ! 007", ""}, {"- ok\r\n- ! 007", ""},
+		{"[!!str 007]", ""}, {"[! 007]", ""}, {"[&a ok]", ""}, {"[&a ok,*a]", ""},
+		{"[{1: x}]", ""}, {"[{null: x}]", ""}, {"[.NaN]", ""}, {"[-.Inf]", ""},
+		{"[1]\n...\n[2]", ""}, {"[1,", ""},
+	} {
+		out, ok := IndexFrontMatter([]byte("---\n" + tc.input + "\n---\nprose\n---\n"))
+		if ok != (tc.want != "") || ok && string(out) != tc.want {
+			t.Errorf("%s got %q, %t", tc.input, out, ok)
+		}
+	}
+}

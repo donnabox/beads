@@ -1,6 +1,7 @@
 package rc8read
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -409,11 +410,26 @@ func ValidDiscoveryProblem(raw []byte, status int) bool {
 // ValidInventory checks an entire unpaged index before showing any rows.
 // A visible descriptor alone never establishes permission to invoke it.
 func ValidInventory(base, index string, caps, data []byte, links []string) bool {
-	if index != "types" && index != "operations" || !ValidCapabilities(caps) || !finalLinks(links) || !bdpbead.UniqueJSON(data) {
+	return ValidInventoryFormat(base, index, caps, data, links, false)
+}
+
+// ValidInventoryFormat validates every complete descriptor before output.
+// Never report a partial sequence as the complete inventory.
+func ValidInventoryFormat(base, index string, caps, data []byte, links []string, lines bool) bool {
+	if index != "types" && index != "operations" || !ValidCapabilities(caps) || !finalLinks(links) {
 		return false
 	}
 	var rows []json.RawMessage
-	if json.Unmarshal(data, &rows) != nil || rows == nil {
+	if lines {
+		for len(data) > 0 {
+			line, rest, ok := bytes.Cut(data, []byte{'\n'})
+			if !ok || !bdpbead.UniqueJSON(line) {
+				return false
+			}
+			rows = append(rows, line)
+			data = rest
+		}
+	} else if !bdpbead.UniqueJSON(data) || json.Unmarshal(data, &rows) != nil || rows == nil {
 		return false
 	}
 	versioned := obj(unpack(caps)["scope"])["revisionModel"] == "versioned"

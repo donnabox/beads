@@ -401,30 +401,52 @@ func (c *Client) CoreCapabilities(ctx context.Context) (map[string]json.RawMessa
 // DiscoveryJSON reads one fixed machine discovery route at the selected
 // mount. Do not follow redirects or retry a refused negotiation as a Call.
 func (c *Client) DiscoveryJSON(ctx context.Context, version string, capabilities bool) ([]byte, error) {
+	raw, _, err := c.DiscoveryFields(ctx, version, capabilities, nil)
+	return raw, err
+}
+
+// DiscoveryFields retains pending reply metadata for verification after bootstrap.
+func (c *Client) DiscoveryFields(ctx context.Context, version string, capabilities bool, fields http.Header) ([]byte, http.Header, error) {
 	path := "/"
 	if capabilities {
 		path = "-/capabilities"
 	}
-	raw, _, err := c.currentJSON(ctx, version, path)
-	return raw, err
+	return c.currentIndexOrDiscovery(ctx, version, path, fields, "application/json")
 }
 
-// InventoryJSON reads a single complete index. The caller must verify
+// Inventory reads a single complete index. The caller must verify
 // its rows and rule out continuations before consuming any result.
-func (c *Client) InventoryJSON(ctx context.Context, version, index string) ([]byte, []string, error) {
+func (c *Client) Inventory(ctx context.Context, version, index string, fields http.Header, format string) ([]byte, http.Header, error) {
 	if index != "operations" && index != "types" {
 		return nil, nil, errors.New("unknown BDP inventory")
 	}
-	return c.currentJSON(ctx, version, "-/"+index)
+	media := "application/json"
+	switch format {
+	case "json":
+	case "jsonl":
+		media = "application/jsonl"
+	case "markdown":
+		media = "text/markdown"
+	default:
+		return nil, nil, errors.New("invalid index format")
+	}
+	return c.currentIndexOrDiscovery(ctx, version, "-/"+index, fields, media)
 }
 
-func (c *Client) currentJSON(ctx context.Context, version, path string) ([]byte, []string, error) {
+func (c *Client) currentIndexOrDiscovery(ctx context.Context, version, path string, fields http.Header, accept string) ([]byte, http.Header, error) {
 	if c.protocol != ProtocolBDP || version == "" {
 		return nil, nil, errors.New("BDP discovery requires a selected version")
 	}
 	r := discoveryRequest(path)
 	r.Header = http.Header{
-		"Accept": {"application/json"}, "Bdp-Version": {version},
+		"Accept": {accept}, "Bdp-Version": {version},
+	}
+	for k, v := range fields {
+		key := strings.ToLower(k)
+		if len(v) != 1 || (!strings.HasPrefix(key, "bdp-meta-") && key != "bdp-request-metadata") {
+			return nil, nil, errors.New("invalid discovery metadata field")
+		}
+		r.Header.Set(k, v[0])
 	}
 	u, err := c.resolve(path, nil)
 	if err != nil {
@@ -458,10 +480,10 @@ func (c *Client) currentJSON(ctx context.Context, version, path string) ([]byte,
 		}
 		return raw, nil, c.relabel(mapProblem(c.target(r), res.status, res.header, res.body, c.maxRetry))
 	}
-	if err != nil || media != "application/json" || params["bdp"] != "" || len(res.header.Values("Content-Type")) != 1 || len(versions) != 1 || versions[0] != version {
-		return nil, nil, errors.New("BDP discovery requires JSON and the selected version")
+	if err != nil || media != accept || accept == "text/markdown" && params["charset"] != "" && !strings.EqualFold(params["charset"], "utf-8") || accept == "application/jsonl" && res.closeDelimited || params["bdp"] != "" || len(res.header.Values("Content-Type")) != 1 || len(versions) != 1 || versions[0] != version {
+		return nil, nil, errors.New("expected complete BDP response in the requested format and version")
 	}
-	return res.body, res.header.Values("Link"), nil
+	return res.body, res.header, nil
 }
 
 // ErrNativeRouteMiss is returned only for an unversioned native router

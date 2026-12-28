@@ -403,10 +403,11 @@ func TestSavedInventory(t *testing.T) {
 	const caps = `{"scope":{"revisionModel":"versioned","idModel":"permanent","storageClasses":["durable"],"provenance":true},"intrinsics":{"show":{},"list":{},"types":{},"operations":{}}}`
 	const typesBody = `[{"id":{"id":"model/B","rev":"one"},"type":"BeadType","body":{"memberName":"B","bodySchema":{"kind":"any"},"supertypes":[]}},{"id":{"id":"model/R","rev":"two"},"type":"RelationshipType","body":{"memberName":"R","bodySchema":{"kind":"any"},"supertypes":[]}}]`
 	const opsBody = `[{"id":{"id":"tools/find","rev":"three"},"type":"Operation","body":{"memberName":"find","signature":{}}}]`
+	const unacceptable = `{"type":"tag:bdp.dev,2026:problem/not-acceptable","title":"Not Acceptable","code":"not-acceptable","status":406,"retry":"never"}`
 	const forbidden = `{"type":"tag:bdp.dev,2026:problem/forbidden","title":"Forbidden","code":"forbidden","status":403,"retry":"never"}`
 	for _, mount := range []string{"/", "/v-bdp/"} {
 		for _, index := range []string{"types", "operations"} {
-			for _, mode := range []string{"whole", "empty", "denied", "malformed", "truncated", "wrong", "discovery", "redirect", "flags", "pin", "stray"} {
+			for _, mode := range []string{"whole", "empty", "denied", "malformed", "truncated", "wrong", "discovery", "redirect", "flags", "pin", "stray", "lines", "lines-empty", "lines-late", "lines-blank", "lines-duplicate", "lines-unfinished", "lines-media", "lines-next", "lines-close", "lines-chunked", "lines-406", "md", "md-empty", "md-media", "md-next", "md-cut", "md-wrong", "md-dup", "md-406"} {
 				if (mode == "flags" || mode == "stray") && index != "types" {
 					continue
 				}
@@ -415,11 +416,25 @@ func TestSavedInventory(t *testing.T) {
 					if index == "operations" {
 						body = opsBody
 					}
+					markdown := strings.HasPrefix(mode, "md")
+					front := "---\n" + body + "\n---\n# Example\n\nLiteral **summary**"
+					if mode == "md-empty" {
+						front = "---\n[]\n---\n"
+					}
+					lines := strings.HasPrefix(mode, "lines")
+					raw := " " + strings.ReplaceAll(body[1:len(body)-1], "},{", "}\n{") + " \n"
 					var requests atomic.Int32
 					srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 						n := requests.Add(1)
 						want := []string{mount, mount + "-/capabilities", mount + "-/" + index}
-						if n > 3 || r.RequestURI != want[n-1] || r.Method != "GET" || r.Header.Get("Authorization") != "" || r.Header.Get("Bd-Wire-Revision") != "" || r.Header.Get("BDP-Version") != v || r.Header.Get("Accept") != "application/json" {
+						accept := "application/json"
+						if n == 3 && markdown {
+							accept = "text/markdown"
+						}
+						if n == 3 && lines {
+							accept = "application/jsonl"
+						}
+						if n > 3 || r.RequestURI != want[n-1] || r.Method != "GET" || r.Header.Get("Authorization") != "" || r.Header.Get("Bd-Wire-Revision") != "" || r.Header.Get("BDP-Version") != v || r.Header.Get("Accept") != accept {
 							t.Errorf("unexpected %s %s", r.Method, r.RequestURI)
 							return
 						}
@@ -435,6 +450,65 @@ func TestSavedInventory(t *testing.T) {
 							} else {
 								_, _ = io.WriteString(w, caps)
 							}
+							return
+						}
+						if markdown {
+							w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+							data := front
+							switch mode {
+							case "md-406":
+								w.Header().Set("Content-Type", "application/problem+json")
+								w.WriteHeader(406)
+								data = unacceptable
+							case "md-media":
+								w.Header().Set("Content-Type", "application/json")
+							case "md-next":
+								w.Header().Set("Link", `</else>; rel="next"`)
+							case "md-cut":
+								data = "---\n" + body + "\n---"
+							case "md-wrong":
+								data = "---\n[null]\n---\n"
+							case "md-dup":
+								data = strings.Replace(front, `"type":`, `"type":"Operation","type":`, 1)
+							}
+							_, _ = io.WriteString(w, data)
+							return
+						}
+						if lines {
+							w.Header().Set("Content-Type", "application/jsonl")
+							switch mode {
+							case "lines-empty":
+								return
+							case "lines-late":
+								_, _ = io.WriteString(w, raw+"null\n")
+								return
+							case "lines-blank":
+								_, _ = io.WriteString(w, raw+"\n")
+								return
+							case "lines-duplicate":
+								_, _ = io.WriteString(w, raw+raw)
+								return
+							case "lines-unfinished":
+								_, _ = io.WriteString(w, strings.TrimSuffix(raw, "\n"))
+								return
+							case "lines-media":
+								w.Header().Set("Content-Type", "application/json")
+							case "lines-next":
+								w.Header().Set("Link", `</untrusted>; rel="next"`)
+							case "lines-close":
+								w.Header().Set("Transfer-Encoding", "identity")
+								w.Header().Set("Connection", "close")
+								w.WriteHeader(200)
+								_ = http.NewResponseController(w).Flush()
+							case "lines-chunked":
+								_ = http.NewResponseController(w).Flush()
+							case "lines-406":
+								w.Header().Set("Content-Type", "application/problem+json")
+								w.WriteHeader(406)
+								_, _ = io.WriteString(w, unacceptable)
+								return
+							}
+							_, _ = io.WriteString(w, raw)
 							return
 						}
 						switch mode {
@@ -489,8 +563,28 @@ func TestSavedInventory(t *testing.T) {
 						}
 					}
 					args := []string{index, "--json"}
+					if markdown {
+						args = []string{"--output-format", "markdown", index}
+						if index == "operations" {
+							args = []string{index, "--output-format=markdown"}
+						}
+					}
+					if lines {
+						args = []string{"--output-format", "jsonl", index}
+						if index == "operations" {
+							args = []string{index, "--output-format=jsonl"}
+						}
+					}
 					want, n, stdout := 5, int32(3), ""
 					switch mode {
+					case "md", "md-empty":
+						want, stdout = 0, front
+					case "lines", "lines-chunked":
+						want, stdout = 0, raw
+					case "lines-empty":
+						want = 0
+					case "lines-406", "md-406":
+						want, stdout = 4, unacceptable+"\n"
 					case "flags":
 						args = append(args, "--sections")
 						want, n = 1, 0
@@ -524,5 +618,190 @@ func TestSavedInventory(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+func TestGlobalOutputFormat(t *testing.T) {
+	bd := buildBDForInitTests(t)
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		t.Run(mount, func(t *testing.T) {
+			var count atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				n := count.Add(1)
+				path := mount
+				if n%2 == 0 {
+					path += "-/capabilities"
+				}
+				if r.Method != "GET" || r.RequestURI != path || r.Header.Get("Accept") != "application/json" || r.Header.Get("Authorization") != "" {
+					t.Errorf("unexpected: %s %s", r.Method, r.RequestURI)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("BDP-Version", "0.2.3-rc.8.1.1")
+				if n%2 == 1 {
+					_, _ = io.WriteString(w, `{"version":"0.2.3-rc.8.1.1"}`)
+					return
+				}
+				_, _ = io.WriteString(w, `{"scope":{"revisionModel":"versioned","idModel":"permanent","storageClasses":["durable"],"provenance":true},"intrinsics":{"show":{},"list":{},"types":{},"operations":{}}}`)
+			}))
+			defer srv.Close()
+			home := t.TempDir()
+			dir := filepath.Join(home, ".beads")
+			if err := os.Mkdir(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "metadata.json"), []byte(`{"backend":"http"}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			u, err := url.Parse(srv.URL + mount)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := httpclient.SaveTarget(dir, httpclient.Target{BaseURL: u, Protocol: "bdp", AnonymousBDP: true, V0NotOffered: true}); err != nil {
+				t.Fatal(err)
+			}
+			for _, tc := range []struct {
+				args       string
+				exit, gets int
+				contains   string
+			}{
+				{"--output-format json scope", 0, 2, `"capabilities":`},
+				{"connect --json=false --output-format=json", 0, 0, srv.URL},
+				{"scope --output-format=json", 0, 2, `"service":`},
+				{"--output-format json connect", 0, 0, srv.URL},
+				{"connect --output-format json", 0, 0, srv.URL},
+				{"--output-format json scope --output-format json", 1, 0, ""},
+				{"scope --output-format bogus", 1, 0, ""},
+				{"--output-mode json scope", 1, 0, ""},
+				{"scope --output-mode json", 1, 0, ""},
+				{"scope --output-format --json", 1, 0, ""},
+				{"scope --output-format=", 1, 0, ""},
+			} {
+				count.Store(0)
+				cmd := exec.CommandContext(t.Context(), bd, strings.Fields(tc.args)...)
+				cmd.Dir = home
+				cmd.Env = []string{"HOME=" + home, "BEADS_DIR=" + dir, "PATH=" + os.Getenv("PATH")}
+				var stderr strings.Builder
+				cmd.Stderr = &stderr
+				out, _ := cmd.Output()
+				if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != tc.exit || int(count.Load()) != tc.gets || !strings.Contains(string(out), tc.contains) || tc.exit == 0 && !strings.HasPrefix(string(out), "{") {
+					t.Errorf("%s: got %v %d requests %q %s", tc.args, cmd.ProcessState, count.Load(), out, stderr.String())
+				}
+			}
+		})
+	}
+}
+
+func TestDiscoveryMetadata(t *testing.T) {
+	bd := buildBDForInitTests(t)
+	const v = "0.2.3-rc.8.1.1"
+	const caps = `{"scope":{"revisionModel":"versioned","idModel":"permanent","storageClasses":["durable"],"provenance":true},"intrinsics":{"show":{},"list":{},"types":{},"operations":{}},"requestMetadata":[{"name":"Budget","type":{"kind":"scalar","of":"integer"},"default":1.0},{"name":"region","required":true,"type":{"kind":"scalar","of":"string"}}],"replyMetadata":[{"name":"ok","type":{"kind":"scalar","of":"bool"},"required":true}]}`
+	const mixed = `{"Budget":9007199254740993,"tags":[null,"π"],"budget":false}`
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		for _, tc := range []struct {
+			name, raw  string
+			exit, gets int
+		}{
+			{"scope", mixed, 0, 4}, {"types", mixed, 0, 3}, {"operations", mixed, 0, 3}, {"empty", "{}", 0, 2}, {"undeclared", mixed, 0, 3}, {"bad", "[]", 1, 0}, {"duplicate", `{"nested":{"a":1,"\u0061":2}}`, 1, 0}, {"reserved", `{"OutputMode":null}`, 1, 0}, {"fraction", `{"Budget":0.01}`, 1, 2}, {"missing-reply", mixed, 5, 2}, {"bad-reply", mixed, 5, 2}, {"late", mixed, 5, 3}, {"both-invalid", mixed, 5, 2},
+		} {
+			t.Run(mount+tc.name, func(t *testing.T) {
+				var count atomic.Int32
+				command := "types"
+				if tc.name == "scope" || tc.name == "empty" {
+					command = "scope"
+				} else if tc.name == "operations" {
+					command = "operations"
+				}
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					n := int(count.Add(1))
+					path := mount
+					if n == 2 || n == 4 {
+						path += "-/capabilities"
+					} else if n == 3 && command != "scope" {
+						path += "-/" + command
+					}
+					if r.RequestURI != path || r.Method != "GET" || r.Header.Get("Authorization") != "" || r.Header.Get("BDP-Version") != v {
+						t.Errorf("unexpected %s %s", r.Method, r.RequestURI)
+					}
+					budget, extra := "", ""
+					if n > 2 {
+						budget = "9007199254740993"
+						extra = `{"budget":false,"tags":[null,"\u03c0"]}`
+						if tc.name == "undeclared" {
+							budget = ""
+							extra = `{"Budget":9007199254740993,"budget":false,"tags":[null,"\u03c0"]}`
+						}
+					}
+					if r.Header.Get("BDP-Meta-Budget") != budget || r.Header.Get("BDP-Request-Metadata") != extra || r.Header.Get("BDP-Meta-region") != "" {
+						t.Errorf("bad metadata leg %d", n)
+					}
+					w.Header().Set("Content-Type", "application/json")
+					w.Header().Set("BDP-Version", v)
+					if !((tc.name == "missing-reply" || tc.name == "both-invalid") && n == 1) {
+						w.Header().Set("BDP-Meta-ok", "true")
+					}
+					if tc.name == "both-invalid" && n == 2 {
+						w.Header().Set("BDP-Meta-ok", "42")
+					}
+					if tc.name == "bad-reply" && n == 2 || tc.name == "late" && n == 3 {
+						w.Header().Add("BDP-Meta-ok", "true")
+					}
+					switch path {
+					case mount:
+						_, _ = io.WriteString(w, `{"version":"0.2.3-rc.8.1.1"}`)
+					case mount + "-/capabilities":
+						data := caps
+						if tc.name == "undeclared" {
+							data = strings.Split(caps, `,"requestMetadata"`)[0] + `,"replyMetadata":` + strings.Split(caps, `,"replyMetadata":`)[1]
+						}
+						_, _ = io.WriteString(w, data)
+					default:
+						_, _ = io.WriteString(w, "[]")
+					}
+				}))
+				defer srv.Close()
+				home := t.TempDir()
+				dir := filepath.Join(home, ".beads")
+				if err := os.Mkdir(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "metadata.json"), []byte(`{"backend":"http"}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+				u, err := url.Parse(srv.URL + mount)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := httpclient.SaveTarget(dir, httpclient.Target{BaseURL: u, Protocol: "bdp", AnonymousBDP: true, V0NotOffered: true}); err != nil {
+					t.Fatal(err)
+				}
+				args := []string{"--request-metadata", tc.raw, command}
+				if command == "operations" {
+					args = []string{command, "--request-metadata=" + tc.raw}
+				}
+				cmd := exec.CommandContext(t.Context(), bd, args...)
+				cmd.Dir = home
+				cmd.Env = []string{"HOME=" + home, "BEADS_DIR=" + dir, "PATH=" + os.Getenv("PATH")}
+				var stderr strings.Builder
+				cmd.Stderr = &stderr
+				out, _ := cmd.Output()
+				if tc.name == "both-invalid" && !strings.Contains(stderr.String(), "invalid reply metadata type") {
+					t.Errorf("expected capabilities error before root: %s", stderr.String())
+				}
+				if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != tc.exit || int(count.Load()) != tc.gets || (len(out) > 0) != (tc.exit == 0) {
+					t.Fatalf("got %v %d requests %s %s", cmd.ProcessState, count.Load(), out, stderr.String())
+				}
+			})
+		}
+	}
+}
+
+func TestIndexTerminal(t *testing.T) {
+	var out strings.Builder
+	if err := renderIndex(&out, []byte(`[{"id":{"id":"a","rev":"r"},"type":"Operation","body":{"a":"\u001b[2J`+"\u202e"+`","n":9007199254740993,"ok":false}}]`)); err != nil {
+		t.Fatal(err)
+	}
+	s := out.String()
+	if strings.ContainsAny(s, "\x1b\u202e") || !strings.Contains(s, `"a"  "Operation"`) || !strings.Contains(s, `"rev":"r"`) || !strings.Contains(s, "9007199254740993") || !strings.Contains(s, "false") {
+		t.Fatal(s)
 	}
 }
