@@ -43,6 +43,7 @@ go_library(
         "discovery_metadata.go",
         "dispatch.go",
         "handler.go",
+        "index_markdown.go",
         "installation.go",
         "lines.go",
         "live.go",

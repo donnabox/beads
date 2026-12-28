@@ -1,0 +1,152 @@
+package rc8read
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"math/big"
+	"regexp"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/steveyegge/beads/internal/bdpbead"
+	"gopkg.in/yaml.v3"
+)
+
+// IndexFrontMatter extracts the authorized structured value. The caller
+// validates the complete inventory and retains the original bytes for pipes.
+func IndexFrontMatter(raw []byte) ([]byte, bool) {
+	if !utf8.Valid(raw) || !bytes.HasPrefix(raw, []byte("---\n")) {
+		return nil, false
+	}
+	start := raw[4:]
+	for rest := start; len(rest) > 0; {
+		line, tail, ok := bytes.Cut(rest, []byte{'\n'})
+		if !ok {
+			break
+		}
+		if bytes.Equal(line, []byte("---")) {
+			front := start[:len(start)-len(rest)]
+			if json.Valid(front) {
+				return front, bdpbead.UniqueJSON(front)
+			}
+			dec := yaml.NewDecoder(bytes.NewReader(front))
+			var doc, extra yaml.Node
+			if dec.Decode(&doc) != nil || len(doc.Content) != 1 || dec.Decode(&extra) != io.EOF {
+				return nil, false
+			}
+			// Restrict the syntax check to node starts. Quoted and block text
+			// may itself contain exclamation marks.
+			marks := make(map[[2]int]bool)
+			line, column := 1, 1
+			for _, r := range string(front) {
+				if r == '!' {
+					marks[[2]int{line, column}] = true
+				}
+				if r == '\n' {
+					line++
+					column = 1
+				} else {
+					column++
+				}
+			}
+			value, ok := indexNode(doc.Content[0], marks, 0)
+			if !ok {
+				return nil, false
+			}
+			data, err := json.Marshal(value)
+			return data, err == nil
+		}
+		rest = tail
+	}
+	return nil, false
+}
+
+func indexNode(n *yaml.Node, marks map[[2]int]bool, depth int) (any, bool) {
+	if depth > 128 || n.Anchor != "" || n.Style&yaml.TaggedStyle != 0 {
+		return nil, false
+	}
+	// yaml.v3 discards the non-specific ! tag.
+	if marks[[2]int{n.Line, n.Column}] {
+		return nil, false
+	}
+	switch n.Kind {
+	case yaml.SequenceNode:
+		a := make([]any, len(n.Content))
+		for i, child := range n.Content {
+			v, ok := indexNode(child, marks, depth+1)
+			if !ok {
+				return nil, false
+			}
+			a[i] = v
+		}
+		return a, true
+	case yaml.MappingNode:
+		m := make(map[string]any, len(n.Content)/2)
+		for i := 0; i < len(n.Content); i += 2 {
+			key, ok := indexNode(n.Content[i], marks, depth+1)
+			k, text := key.(string)
+			if _, dup := m[k]; !ok || !text || dup {
+				return nil, false
+			}
+			v, ok := indexNode(n.Content[i+1], marks, depth+1)
+			if !ok {
+				return nil, false
+			}
+			m[k] = v
+		}
+		return m, true
+	case yaml.ScalarNode:
+		if n.Style != 0 {
+			return n.Value, true
+		}
+		return indexScalar(n.Value)
+	}
+	return nil, false
+}
+
+// Resolve plain tokens using YAML 1.2 Core rather than yaml.v3's inferred
+// timestamp, legacy octal or float types. Never round through float64.
+var indexDecimal = regexp.MustCompile(`^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$`)
+var indexBaseInteger = regexp.MustCompile(`^0(?:x[0-9a-fA-F]+|o[0-7]+)$`)
+
+func indexScalar(s string) (any, bool) {
+	switch s {
+	case "", "~", "null", "Null", "NULL":
+		return nil, true
+	case "true", "True", "TRUE":
+		return true, true
+	case "false", "False", "FALSE":
+		return false, true
+	case ".nan", ".NaN", ".NAN", ".inf", ".Inf", ".INF", "+.inf", "+.Inf", "+.INF", "-.inf", "-.Inf", "-.INF":
+		return nil, false
+	}
+	if indexBaseInteger.MatchString(s) {
+		i, ok := new(big.Int).SetString(s, 0)
+		if !ok {
+			return nil, false
+		}
+		return json.Number(i.String()), true
+	}
+	if !indexDecimal.MatchString(s) {
+		return s, true
+	}
+	sign := ""
+	if s[0] == '-' {
+		sign = "-"
+	}
+	s = strings.TrimLeft(s, "+-")
+	exp := ""
+	if i := strings.IndexAny(s, "eE"); i >= 0 {
+		s, exp = s[:i], s[i:]
+	}
+	whole, fraction, _ := strings.Cut(s, ".")
+	whole = strings.TrimLeft(whole, "0")
+	if whole == "" {
+		whole = "0"
+	}
+	if fraction != "" {
+		whole += "." + fraction
+	}
+	return json.Number(sign + whole + exp), true
+}

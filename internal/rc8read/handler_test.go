@@ -3959,3 +3959,19 @@ func TestDiscoveryFields(t *testing.T) {
 		t.Fatal("policy comparison")
 	}
 }
+
+func TestIndexFrontMatter(t *testing.T) {
+	for _, tc := range []struct{ input, want string }{
+		{"[no,007,1.10,0x10,0o10,9007199254740993,2001-01-01,true,Null,{},[]]", `["no",7,1.10,16,8,9007199254740993,"2001-01-01",true,null,{},[]]`},
+		{"- a: .3e-4\n  b: +0001.\n  c: foo!\n  d: '!'\n  e: false", `[{"a":0.3e-4,"b":1,"c":"foo!","d":"!","e":false}]`},
+		{`[{"id":1,"id":2}]`, ""}, {`[{a: 1, "\u0061": 2}]`, ""},
+		{"[!!str 007]", ""}, {"[! 007]", ""}, {"[&a ok]", ""}, {"[&a ok,*a]", ""},
+		{"[{1: x}]", ""}, {"[{null: x}]", ""}, {"[.NaN]", ""}, {"[-.Inf]", ""},
+		{"[1]\n...\n[2]", ""}, {"[1,", ""},
+	} {
+		out, ok := IndexFrontMatter([]byte("---\n" + tc.input + "\n---\nprose\n---\n"))
+		if ok != (tc.want != "") || ok && string(out) != tc.want {
+			t.Errorf("%s got %q, %t", tc.input, out, ok)
+		}
+	}
+}
