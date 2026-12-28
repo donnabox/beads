@@ -150,22 +150,31 @@ Examples:
 			// any other read failure just means there is nothing to
 			// restore, matching the "nothing was configured" case below.
 			priorTarget, loadErr := httpclient.LoadTarget(beadsDir)
-			removed, err := httpclient.RemoveTarget(beadsDir)
-			if err != nil {
-				return HandleError("clearing %s: %v", httpclient.TargetFileName, err)
-			}
-			restoredBackend := ""
-			if removed && loadErr == nil && priorTarget.PreviousBackend != "" {
-				if cfg, cfgErr := configfile.Load(beadsDir); cfgErr == nil && cfg != nil && cfg.GetBackend() == httpclient.Backend {
-					cfg.Backend = priorTarget.PreviousBackend
-					if saveErr := cfg.Save(beadsDir); saveErr == nil {
-						restoredBackend = priorTarget.PreviousBackend
+			removed, restoredBackend := false, ""
+			if loadErr == nil && priorTarget.AnonymousBDP {
+				if err := clearAnonymousCommand(beadsDir, priorTarget, httpclient.RemoveTarget); err != nil {
+					return err
+				}
+				removed, restoredBackend = true, priorTarget.PreviousBackend
+			} else {
+				var err error
+				removed, err = httpclient.RemoveTarget(beadsDir)
+				if err != nil {
+					return HandleError("clearing %s: %v", httpclient.TargetFileName, err)
+				}
+
+				if removed && loadErr == nil && priorTarget.PreviousBackend != "" {
+					if cfg, cfgErr := configfile.Load(beadsDir); cfgErr == nil && cfg != nil && cfg.GetBackend() == httpclient.Backend {
+						cfg.Backend = priorTarget.PreviousBackend
+						if saveErr := cfg.Save(beadsDir); saveErr == nil {
+							restoredBackend = priorTarget.PreviousBackend
+						}
+						// A save failure is not fatal to --clear: the sidecar is
+						// already gone (or never existed), which is the part
+						// that actually detaches the workspace from the
+						// server; metadata.json just keeps saying "http" and
+						// the manual fallback message below still applies.
 					}
-					// A save failure is not fatal to --clear: the sidecar is
-					// already gone (or never existed), which is the part
-					// that actually detaches the workspace from the
-					// server; metadata.json just keeps saying "http" and
-					// the manual fallback message below still applies.
 				}
 			}
 			if jsonOutput {
