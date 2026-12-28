@@ -36,15 +36,23 @@ func finiteLines(res *http.Response, data []byte) bool {
 // A final file may carry other links. Split link values only after the
 // angle-bracketed destination and outside quoted parameter values.
 func finalLinks(fields []string) bool {
+	next, ok := nextLink(fields)
+	return ok && next == ""
+}
+
+// A history cursor is usable only in the original link context.
+func nextLink(fields []string) (string, bool) {
+	next := ""
 	for _, field := range fields {
 		for {
 			raw, ok := strings.CutPrefix(strings.TrimSpace(field), "<")
-			_, tail, end := strings.Cut(raw, ">")
+			address, tail, end := strings.Cut(raw, ">")
 			if !ok || !end {
-				return false
+				return "", false
 			}
 			quoted, escape := false, false
 			stop := len(tail)
+			relSeen := false
 			for i, c := range tail {
 				if escape {
 					escape = false
@@ -57,6 +65,16 @@ func finalLinks(fields []string) bool {
 				if c == '"' {
 					quoted = !quoted
 				}
+				if c == ';' && !quoted {
+					key, _, _ := strings.Cut(tail[i+1:], "=")
+					key = strings.ToLower(strings.TrimSpace(key))
+					if strings.HasPrefix(key, "rel*") || key == "rel" && relSeen {
+						return "", false
+					}
+					if key == "rel" {
+						relSeen = true
+					}
+				}
 				if c == ',' && !quoted {
 					stop = i
 					break
@@ -64,11 +82,14 @@ func finalLinks(fields []string) bool {
 			}
 			_, params, err := mime.ParseMediaType("link" + tail[:stop])
 			if err != nil || quoted {
-				return false
+				return "", false
 			}
 			for _, rel := range strings.Fields(params["rel"]) {
 				if strings.EqualFold(rel, "next") {
-					return false
+					if _, anchor := params["anchor"]; anchor || next != "" || address == "" {
+						return "", false
+					}
+					next = address
 				}
 			}
 			if stop == len(tail) {
@@ -77,7 +98,7 @@ func finalLinks(fields []string) bool {
 			field = tail[stop+1:]
 		}
 	}
-	return true
+	return next, true
 }
 
 func checkBackup(base string, res *http.Response, data []byte, changes, versioned bool) bool {

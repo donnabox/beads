@@ -28,6 +28,9 @@ type singleOperand struct {
 }
 
 func (v *singleOperand) Set(s string) error {
+	if v.key == "dry-run" && s != "true" && s != "false" {
+		return errors.New("expected true or false")
+	}
 	if v.used {
 		return errors.New("duplicate BDP operand")
 	}
@@ -90,19 +93,31 @@ func savedApplicationHint() *httpclient.Target {
 // after Cobra has resolved global options and the working directory.
 func registerSavedApplication(argv []string) {
 	registerSavedChanges(argv)
-	if !slices.ContainsFunc(argv, func(a string) bool { return a == "show" || a == "list" || a == "create" || a == "update" }) {
+	if !slices.ContainsFunc(argv, func(a string) bool {
+		return a == "show" || a == "list" || a == "create" || a == "update" || a == "delete" || a == "revisions"
+	}) {
 		return
 	}
 	hint := savedApplicationHint()
 	if hint == nil {
 		return
 	}
+	if slices.Contains(argv, "revisions") {
+		current, e := activeTarget(rootCmd)
+		if e != nil || !reflect.DeepEqual(current, hint) {
+			return
+		}
+		history := &cobra.Command{Use: "revisions <id>", Short: "Read retained BDP revisions oldest first, including retired states", GroupID: "setup"}
+		history.Flags().String("limit", "", "Positive history window size")
+		history.Flags().String("after", "", "Resume from an opaque history cursor")
+		rootCmd.AddCommand(history)
+	}
 	cmd, _, err := rootCmd.Find(argv)
 	if err != nil || cmd == nil || cmd.Parent() != rootCmd {
 		return
 	}
 	switch cmd.Name() {
-	case "show", "list", "create", "update":
+	case "show", "list", "create", "update", "delete", "revisions":
 	default:
 		return
 	}
@@ -116,6 +131,22 @@ func registerSavedApplication(argv []string) {
 	cmd.Annotations[skipStoreAnnotation] = "1"
 	cmd.Args = cobra.ArbitraryArgs
 	flags := cmd.Flags()
+	if cmd.Name() == "delete" {
+		cmd.Use = "delete <id>"
+		cmd.Short = "Preview BDP deletion, or commit with --dry-run=false"
+		cmd.Long = "Delete exactly one current BDP target. Preview is the default. Use --if-revision to guard either the preview or the commit."
+		cmd.Example = ""
+		flags.Lookup("dry-run").Usage = "Preview only unless explicitly set to false"
+		flags.Lookup("if-revision").Usage = "Require this exact current revision"
+		for _, key := range []string{"cascade", "force", "from-file"} {
+			flags.Lookup(key).Hidden = true
+		}
+	}
+	if cmd.Name() == "delete" || cmd.Name() == "revisions" || cmd.Name() == "update" || cmd.Name() == "show" {
+		if flags.Lookup("target") == nil {
+			flags.String("target", "", "BDP resource ID instead of a positional target")
+		}
+	}
 	if cmd.Name() == "create" {
 		flags.String("authority", "", "Exact authority URI of the declared BDP type")
 		flags.Lookup("body").Hidden = false
@@ -124,8 +155,8 @@ func registerSavedApplication(argv []string) {
 	if cmd.Name() == "create" || cmd.Name() == "update" {
 		flags.String("properties", "", "Initialize or merge a BDP body from a JSON object")
 	}
-	for _, key := range []string{"authority", "properties", "body", "if-revision", "type", "id", "limit"} {
-		if f := flags.Lookup(key); f != nil {
+	for _, key := range []string{"authority", "properties", "body", "if-revision", "type", "id", "limit", "target", "after", "dry-run"} {
+		if f := flags.Lookup(key); f != nil && (key != "dry-run" || cmd.Name() == "delete") {
 			f.Value = &singleOperand{Value: f.Value, key: key, argv: argv}
 		}
 	}
@@ -157,7 +188,7 @@ func runSavedApplication(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return HandleError("%v", err)
 	}
-	if name == "create" || name == "update" {
+	if name == "create" || name == "update" || name == "delete" {
 		if err := bdpReadonlyRefusal(name); err != nil {
 			return err
 		}

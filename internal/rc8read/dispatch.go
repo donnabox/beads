@@ -304,6 +304,9 @@ func exchangeWorkspace(ctx context.Context, c *http.Client, base string, out io.
 			}
 		}
 		if offer == "revisions" {
+			if params["bdp"] != "" || res.StatusCode != http.StatusOK {
+				return 5, invalidReply
+			}
 			body, e = revisionWalk(ctx, c, base, req.URL, args[0], res.Header, body)
 			if e != nil {
 				return 5, unknown(e)
@@ -352,7 +355,9 @@ func exchangeWorkspace(ctx context.Context, c *http.Client, base string, out io.
 			case "delete":
 				a := obj(unpack(payload)["arguments"])
 				dry := a["dryRun"] == true
-				if v["dryRun"] != dry {
+				// Both verified ordinary installations explicitly decline ifAffected.
+				_, token := v["affectedToken"]
+				if v["dryRun"] != dry || token && cmd.op == "" {
 					return 5, unknown(invalidReply)
 				}
 				seen := map[string]bool{}

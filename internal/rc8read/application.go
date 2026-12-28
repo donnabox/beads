@@ -157,7 +157,7 @@ func PlanApplication(name string, operands []string, flags map[string]string) (A
 	bad := func() (Application, error) {
 		return Application{}, errors.New("invalid or unsupported BDP " + name + " arguments")
 	}
-	allowed := map[string]string{"show": "", "list": "limit", "create": "id authority type properties body", "update": "if-revision properties"}
+	allowed := map[string]string{"show": "target", "delete": "target if-revision dry-run", "revisions": "target after limit", "list": "limit", "create": "id authority type properties body", "update": "target if-revision properties"}
 	if _, ok := allowed[name]; !ok {
 		return bad()
 	}
@@ -167,17 +167,46 @@ func PlanApplication(name string, operands []string, flags map[string]string) (A
 		}
 	}
 	switch name {
-	case "show", "update":
+	case "show", "update", "delete", "revisions":
+		if t, ok := flags["target"]; ok {
+			if len(operands) != 0 {
+				return bad()
+			}
+			operands = []string{t}
+		}
 		if len(operands) != 1 || strings.HasPrefix(operands[0], "--") {
 			return bad()
 		}
 		id, pin, pinned := strings.Cut(operands[0], "@")
-		if _, _, e := target("", []string{"show", id}); e != nil || pinned && (pin == "" || name == "update") {
+		if _, _, e := target("", []string{"show", id}); e != nil || pinned && (pin == "" || name != "show") {
 			return bad()
 		}
 		a.id, a.pin = id, pin
 		if name == "show" {
 			return a, nil
+		}
+		if name == "revisions" {
+			if limit, ok := flags["limit"]; ok {
+				n, e := strconv.ParseUint(limit, 10, 32)
+				if e != nil || n == 0 {
+					return bad()
+				}
+				a.args["limit"] = strconv.FormatUint(n, 10)
+			}
+			if after, ok := flags["after"]; ok {
+				a.args["after"] = after
+			}
+			return a, nil
+		}
+		if name == "delete" {
+			switch flags["dry-run"] {
+			case "", "true":
+				a.args["dryRun"] = true
+			case "false":
+				a.args["dryRun"] = false
+			default:
+				return bad()
+			}
 		}
 		a.args["target"] = object{"id": id}
 		if rev, has := flags["if-revision"]; has {
@@ -258,6 +287,23 @@ func (a Application) Execute(ctx context.Context, c *http.Client, base string, r
 	}
 	cmd := wireCommand{media: jsonMedia, method: "GET"}
 	switch {
+	case a.name == "revisions":
+		if caps.Intrinsics["revisions"] == nil || caps.Scope.RevisionModel != "versioned" {
+			return 3, errors.New("BDP revisions unavailable")
+		}
+		p, _, e := target(base, []string{"show", a.id})
+		if e != nil {
+			return 1, e
+		}
+		cmd.path = p + "/-/revisions"
+		sep := "?"
+		for _, key := range []string{"limit", "after"} {
+			if v := str(a.args[key]); v != "" {
+				cmd.path += sep + key + "=" + intrinsicScalar(v)
+				sep = "&"
+			}
+		}
+		cmd.args = []string{a.id}
 	case a.name == "show":
 		cmd.path, _, err = target(base, []string{"show", a.id})
 		if err != nil {

@@ -7,6 +7,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -37,17 +38,61 @@ func wholeAt(base, id, pin string, row object, history, versioned bool) bool {
 	return body != nil
 }
 
+// Compare only the resource segments after decoding once. The mount and
+// intrinsic fence stay literal. Reject dot segments before ResolveReference
+// can remove them, and preserve the service's original successor spelling.
+func revisionSuccessor(base, id string, current *url.URL, next string) (*url.URL, bool) {
+	link, err := url.Parse(next)
+	if err != nil || link.User != nil || link.Opaque != "" || strings.Contains(next, "#") {
+		return nil, false
+	}
+	for _, part := range strings.Split(link.EscapedPath(), "/") {
+		decoded, e := url.PathUnescape(part)
+		if e != nil || decoded == "." || decoded == ".." || strings.Contains(decoded, "/") {
+			return nil, false
+		}
+	}
+	u := current.ResolveReference(link)
+	root, err := url.Parse(base)
+	if err != nil || u.Scheme != root.Scheme || u.Host != root.Host || u.User != nil {
+		return nil, false
+	}
+	tail, ok := strings.CutPrefix(u.EscapedPath(), root.EscapedPath())
+	if !ok {
+		return nil, false
+	}
+	path, ok := strings.CutSuffix(tail, "/-/revisions")
+	if !ok {
+		return nil, false
+	}
+	parts := strings.Split(path, "/")
+	for i, part := range parts {
+		value, e := url.PathUnescape(part)
+		if e != nil || !validSegment(value) {
+			return nil, false
+		}
+		parts[i] = value
+	}
+	return u, strings.Join(parts, "/") == id
+}
+
 // Buffer every window before emitting any output. Only follow an opaque
 // continuation of this exact intrinsic, never an alternate authority.
 func revisionWalk(ctx context.Context, c *http.Client, base string, first *url.URL, id string, h http.Header, body []byte) ([]byte, error) {
 	var all []json.RawMessage
+	current := first
+	limit := first.Query().Get("limit")
+	maxRows, err := strconv.ParseUint(limit, 10, 32)
+	if limit != "" && (err != nil || maxRows == 0) {
+		return nil, invalidReply
+	}
 	seen := map[string]bool{}
-	windows := map[string]bool{}
+	windows := map[string]bool{first.Query().Get("after"): true}
 	total := 0
 	for {
 		total += len(body)
 		var rows []json.RawMessage
-		if total > 16<<20 || !bdpbead.UniqueJSON(body) || json.Unmarshal(body, &rows) != nil || len(rows) == 0 {
+		if total > 16<<20 || !bdpbead.UniqueJSON(body) || json.Unmarshal(body, &rows) != nil || len(rows) == 0 || maxRows > 0 && uint64(len(rows)) > maxRows {
 			return nil, invalidReply
 		}
 		for _, row := range rows {
@@ -59,22 +104,23 @@ func revisionWalk(ctx context.Context, c *http.Client, base string, first *url.U
 			seen[rev] = true
 		}
 		all = append(all, rows...)
-		if len(h.Values("Link")) == 0 {
+		next, ok := nextLink(h.Values("Link"))
+		if !ok {
+			return nil, invalidReply
+		}
+		if next == "" {
 			return encode(all), nil
 		}
-		raw, ok := strings.CutSuffix(h.Get("Link"), `>; rel="next"`)
-		if !ok || len(h.Values("Link")) != 1 || !strings.HasPrefix(raw, "<") {
+		u, valid := revisionSuccessor(base, id, current, next)
+		if !valid {
 			return nil, invalidReply
 		}
-		u, e := first.Parse(raw[1:])
-		if e != nil || u.User != nil || u.Scheme != first.Scheme || u.Host != first.Host || u.EscapedPath() != first.EscapedPath() || u.Fragment != "" {
+		q, e := scalarQuery(u.RawQuery, false)
+		if e != nil || !allowed(q, "limit after") || q.Has("limit") != (limit != "") || q.Get("limit") != limit || q.Get("after") == "" || windows[q.Get("after")] {
 			return nil, invalidReply
 		}
-		q, e := url.ParseQuery(u.RawQuery)
-		if e != nil || len(q) != 1 || len(q["after"]) != 1 || q.Get("after") == "" || windows[u.RawQuery] {
-			return nil, invalidReply
-		}
-		windows[u.RawQuery] = true
+		windows[q.Get("after")] = true
+		current = u
 		req, e := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 		if e != nil {
 			return nil, e
@@ -89,8 +135,8 @@ func revisionWalk(ctx context.Context, c *http.Client, base string, first *url.U
 		body, e = io.ReadAll(io.LimitReader(res.Body, (16<<20)+1))
 		_ = res.Body.Close()
 		h = res.Header
-		mt, _, err := mime.ParseMediaType(h.Get("Content-Type"))
-		if e != nil || err != nil || mt != "application/json" || res.StatusCode != 200 || len(h.Values("Content-Type")) != 1 || len(h.Values("BDP-Version")) != 1 || h.Get("BDP-Version") != wire811 {
+		mt, params, err := mime.ParseMediaType(h.Get("Content-Type"))
+		if e != nil || err != nil || mt != "application/json" || params["bdp"] != "" || res.StatusCode != 200 || len(h.Values("Content-Type")) != 1 || len(h.Values("BDP-Version")) != 1 || h.Get("BDP-Version") != wire811 {
 			return nil, invalidReply
 		}
 	}

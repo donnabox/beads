@@ -4473,3 +4473,82 @@ func TestEmptyImportKeyAdmission(t *testing.T) {
 		}
 	}
 }
+
+func TestOrdinaryLifecycle(t *testing.T) {
+	for _, dry := range []string{"", "true", "false"} {
+		flags := map[string]string{"target": "demo", "if-revision": "r+1"}
+		if dry != "" {
+			flags["dry-run"] = dry
+		}
+		a, e := PlanApplication("delete", nil, flags)
+		if e != nil || a.args["dryRun"] != (dry != "false") || a.args["ifRevision"] != "r+1" || len(obj(a.args["target"])) != 1 || obj(a.args["target"])["id"] != "demo" {
+			t.Fatal(a, e)
+		}
+	}
+	for _, flags := range []map[string]string{{"dry-run": "0"}, {"dry-run": "False"}, {"target": "demo"}, {"force": "true"}, {"if-revision": ""}} {
+		if _, e := PlanApplication("delete", []string{"demo"}, flags); e == nil {
+			t.Fatal(flags)
+		}
+	}
+}
+
+func TestRevisionLinks(t *testing.T) {
+	next, ok := nextLink([]string{`<x>; rel=other; title="before, after", <?after=x>; rel="alternate next"`})
+	if !ok || next != "?after=x" {
+		t.Fatal(next, ok)
+	}
+	for _, value := range []string{`<>; rel=next`, `<x>; rel=next; anchor="/else"`, `<x>; rel=next,<y>; rel=next`, `<x>; rel=next; title="x`, `<x>; rel=next; rel=next`} {
+		if _, ok := nextLink([]string{value}); ok {
+			t.Errorf("accepted %s", value)
+		}
+	}
+}
+
+func TestRevisionBounds(t *testing.T) {
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { t.Errorf("followed invalid link %s", r.URL) }))
+		defer server.Close()
+		first, err := url.Parse(server.URL + mount + "a/-/revisions?limit=1&after=p%2B1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, href := range []string{"?after=z", "?limit=2&after=z", "?limit=1", "?limit=1&after=", "?limit=1&after=p+1", "?limit=1&after=z&after=b", "?limit=1&after=z#f", "/b/-/revisions?limit=1&after=z"} {
+			h := http.Header{"Link": {"<" + href + ">; rel=next"}}
+			data, err := revisionWalk(t.Context(), server.Client(), server.URL+mount, first, "a", h, []byte(`[{"id":{"id":"a","rev":"r1"},"type":"Bin","body":{}}]`))
+			if err == nil || len(data) != 0 {
+				t.Errorf("followed or exposed invalid %s", href)
+			}
+		}
+	}
+}
+
+func TestRevisionEscaping(t *testing.T) {
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		for _, segment := range []string{"a+b", "a%2Bb", "a%2bb", "%61+b", "other/../a+b", "%2e%2e/a+b", "a%2Fb", "a%252Bb"} {
+			t.Run(mount+segment, func(t *testing.T) {
+				valid := segment == "a+b" || segment == "a%2Bb" || segment == "a%2bb" || segment == "%61+b"
+				calls := atomic.Int32{}
+				path := mount + segment + "/-/revisions?after=token&limit=1"
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					calls.Add(1)
+					if r.RequestURI != path {
+						t.Errorf("rewritten %s", r.RequestURI)
+					}
+					w.Header().Set("BDP-Version", wire811)
+					send(w, 200, jsonMedia, []object{{"id": object{"id": "a+b", "rev": "r2"}, "type": "Bin", "body": nil, "retired": true}})
+				}))
+				defer srv.Close()
+				base := srv.URL + mount
+				first, err := url.Parse(base + "a+b/-/revisions?limit=1")
+				if err != nil {
+					t.Fatal(err)
+				}
+				h := http.Header{"Link": {"<" + srv.URL + path + ">; rel=\"next\""}}
+				data, err := revisionWalk(t.Context(), srv.Client(), base, first, "a+b", h, []byte(`[{"id":{"id":"a+b","rev":"r1"},"type":"Bin","body":{}}]`))
+				if valid != (err == nil && len(data) > 0) || valid != (calls.Load() == 1) || !valid && (len(data) != 0 || calls.Load() != 0) {
+					t.Fatal(err, calls.Load(), string(data))
+				}
+			})
+		}
+	}
+}
