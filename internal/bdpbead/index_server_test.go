@@ -384,3 +384,69 @@ func TestInstallationTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestProvisionOnce(t *testing.T) {
+	testutil.RequireDoltBinary(t)
+	ctx := t.Context()
+	port := testutil.StartDoltSQLServer(t, t.TempDir())
+	digest := fmt.Sprintf("%064x", 10)
+	dir := t.TempDir()
+	type result struct {
+		epoch string
+		err   error
+	}
+	gate := make(chan struct{})
+	done := make(chan result, 2)
+	for range 2 {
+		go func() {
+			<-gate
+			epoch, err := ProvisionJournal(ctx, dir, port, digest, nil)
+			done <- result{epoch, err}
+		}()
+	}
+	close(gate)
+	first, second := <-done, <-done
+	if first.err != nil {
+		first, second = second, first
+	}
+	if first.err != nil || !epochName.MatchString(first.epoch) || second.err == nil || second.epoch != "" {
+		t.Fatalf("expected one exclusive provision: %v %v", first, second)
+	}
+	refuse := func(path string) {
+		t.Helper()
+		if epoch, err := ProvisionJournal(ctx, path, port, digest, nil); epoch != "" || err == nil {
+			t.Fatalf("adopted directory: %q %v", epoch, err)
+		}
+	}
+	refuse(dir)
+	j, err := OpenBoundJournal(ctx, dir, port, false, digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j.epoch != first.epoch {
+		j.Close()
+		t.Fatal("epoch changed")
+	}
+	j.Close()
+	if err = os.Remove(filepath.Join(dir, ".rc81-owner")); err != nil {
+		t.Fatal(err)
+	}
+	refuse(dir)
+	if j, err = OpenBoundJournal(ctx, dir, port, false, digest); err == nil {
+		j.Close()
+		t.Fatal("missing marker accepted")
+	}
+	native := t.TempDir()
+	if err = os.Mkdir(filepath.Join(native, ".beads"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	refuse(native)
+	failed := t.TempDir()
+	if epoch, err := ProvisionJournal(ctx, failed, port, digest, func(string) []Entry { return nil }); err == nil || epoch != "" {
+		t.Fatalf("returned failed epoch: %q %v", epoch, err)
+	}
+	if _, err = os.Lstat(filepath.Join(failed, ".rc81-owner")); !os.IsNotExist(err) {
+		t.Fatal("failed provision published marker")
+	}
+	refuse(failed)
+}
