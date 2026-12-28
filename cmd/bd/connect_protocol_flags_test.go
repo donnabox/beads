@@ -526,3 +526,72 @@ func TestSavedInventory(t *testing.T) {
 		}
 	}
 }
+
+func TestGlobalOutputFormat(t *testing.T) {
+	bd := buildBDForInitTests(t)
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		t.Run(mount, func(t *testing.T) {
+			var count atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				n := count.Add(1)
+				path := mount
+				if n%2 == 0 {
+					path += "-/capabilities"
+				}
+				if r.Method != "GET" || r.RequestURI != path || r.Header.Get("Accept") != "application/json" || r.Header.Get("Authorization") != "" {
+					t.Errorf("unexpected: %s %s", r.Method, r.RequestURI)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("BDP-Version", "0.2.3-rc.8.1.1")
+				if n%2 == 1 {
+					_, _ = io.WriteString(w, `{"version":"0.2.3-rc.8.1.1"}`)
+					return
+				}
+				_, _ = io.WriteString(w, `{"scope":{"revisionModel":"versioned","idModel":"permanent","storageClasses":["durable"],"provenance":true},"intrinsics":{"show":{},"list":{},"types":{},"operations":{}}}`)
+			}))
+			defer srv.Close()
+			home := t.TempDir()
+			dir := filepath.Join(home, ".beads")
+			if err := os.Mkdir(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "metadata.json"), []byte(`{"backend":"http"}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			u, err := url.Parse(srv.URL + mount)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := httpclient.SaveTarget(dir, httpclient.Target{BaseURL: u, Protocol: "bdp", AnonymousBDP: true, V0NotOffered: true}); err != nil {
+				t.Fatal(err)
+			}
+			for _, tc := range []struct {
+				args       string
+				exit, gets int
+				contains   string
+			}{
+				{"--output-format json scope", 0, 2, `"capabilities":`},
+				{"scope --output-format=json", 0, 2, `"service":`},
+				{"--output-format json connect", 0, 0, srv.URL},
+				{"connect --output-format json", 0, 0, srv.URL},
+				{"--output-format json scope --output-format json", 1, 0, ""},
+				{"scope --output-format bogus", 1, 0, ""},
+				{"--output-mode json scope", 1, 0, ""},
+				{"scope --output-mode json", 1, 0, ""},
+				{"scope --output-format --json", 1, 0, ""},
+				{"scope --output-format=", 1, 0, ""},
+			} {
+				count.Store(0)
+				cmd := exec.CommandContext(t.Context(), bd, strings.Fields(tc.args)...)
+				cmd.Dir = home
+				cmd.Env = []string{"HOME=" + home, "BEADS_DIR=" + dir, "PATH=" + os.Getenv("PATH")}
+				var stderr strings.Builder
+				cmd.Stderr = &stderr
+				out, _ := cmd.Output()
+				if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != tc.exit || int(count.Load()) != tc.gets || !strings.Contains(string(out), tc.contains) || tc.exit == 0 && !strings.HasPrefix(string(out), "{") {
+					t.Errorf("%s: got %v %d requests %q %s", tc.args, cmd.ProcessState, count.Load(), out, stderr.String())
+				}
+			}
+		})
+	}
+}

@@ -1244,6 +1244,7 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&databaseFlag, "database", "", "Run against a different server database for this invocation, without changing the project's configured database (proxied-server mode only). Refused when it holds another beads project; a database with no beads project identity is allowed; set BEADS_SKIP_IDENTITY_CHECK=1 to override. Team-server workspaces always check identity")
 	rootCmd.PersistentFlags().StringVar(&actor, "actor", "", "Actor name for audit trail (default: $BEADS_ACTOR, git user.name, $USER)")
 	rootCmd.PersistentFlags().BoolVar(&jsonOutput, "json", false, "Output in JSON format")
+	rootCmd.PersistentFlags().StringArray("output-format", nil, "Select response `format` (json)")
 	rootCmd.PersistentFlags().String("format", "", "Output format (json). Alias for --json")
 	_ = rootCmd.PersistentFlags().MarkHidden("format") // Hidden alias for CLI ergonomics
 	rootCmd.PersistentFlags().BoolVar(&sandboxMode, "sandbox", false, "Sandbox mode: disables Dolt auto-push")
@@ -1384,6 +1385,18 @@ var rootCmd = &cobra.Command{
 		_ = cmd.Help() // Help() always returns nil for cobra commands
 	},
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) (retErr error) {
+		// Cobra merges persistent flags from either side of the command
+		// path. Preserve every occurrence until duplicate checks are done.
+		flags := cmd.Root().PersistentFlags()
+		if flags.Changed("output-format") {
+			values, err := flags.GetStringArray("output-format")
+			if err != nil || len(values) != 1 || values[0] != "json" {
+				return HandleError("expected --output-format json exactly once")
+			}
+			if err := flags.Set("json", "true"); err != nil {
+				return err
+			}
+		}
 		if err := clearWorktreeGitRoutingEnv(cmd); err != nil {
 			return err
 		}
