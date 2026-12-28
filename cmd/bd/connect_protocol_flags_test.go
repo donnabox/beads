@@ -858,6 +858,19 @@ func TestSavedApplication(t *testing.T) {
 			if err := httpclient.SaveTarget(dir, httpclient.Target{BaseURL: u, Protocol: "bdp", AnonymousBDP: true, V0NotOffered: true}); err != nil {
 				t.Fatal(err)
 			}
+			for _, kind := range []string{"intrinsic", "ephemeral", "urn"} {
+				source, class := "https://example.org"+mount, kind
+				if kind == "urn" {
+					source, class = "urn:example:x", "durable"
+				}
+				raw := `{"kind":"export-begin","scope":"` + source + `","cursor":"s"}
+{"id":{"id":"a","rev":"1"},"type":"Note","storageClass":"` + class + `","body":{}}
+{"kind":"export-end","count":1}
+`
+				if err := os.WriteFile(filepath.Join(home, kind+".jsonl"), []byte(raw), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			for _, tc := range []struct {
 				argv     string
 				status   int
@@ -893,9 +906,32 @@ func TestSavedApplication(t *testing.T) {
 				{"revisions a/b --limit 1", 0, 6},
 				{"revisions a/b --limit 0", 1, 0},
 				{"revisions a/b@r", 1, 0},
+				{"export", 3, 4},
+				{"--output-format jsonl export --history=false", 3, 4},
+				{"export --history=true", 1, 0},
+				{"export --all", 1, 0},
+				{"export --output-format json", 1, 0},
+				{"export --request-metadata={\"x\":true}", 1, 0},
+				{"import - --dry-run=true", 3, 4},
+				{"import --file intrinsic.jsonl", 5, 0},
+				{"import --file ephemeral.jsonl", 5, 0},
+				{"import --file urn.jsonl", 5, 0},
+				{"import --file - --conflict=replace", 3, 4},
+				{"import --input - --conflict skip --dry-run=false", 3, 4},
+				{"import --file missing.jsonl", 5, 0},
+				{"import - --file other", 1, 0},
+				{"import --file - --input -", 1, 0},
+				{"import - --dry-run=0", 1, 0},
+				{"import - --conflict skip --conflict skip", 1, 0},
+				{"import - --conflict skip --output-format jsonl", 1, 0},
+				{"import - --allow-stale", 1, 0},
+				{"import", 1, 0},
 			} {
 				count.Store(0)
 				proc := exec.CommandContext(t.Context(), bd, strings.Fields(tc.argv)...)
+				proc.Stdin = strings.NewReader(`{"kind":"export-begin","scope":"https://example.org/","cursor":"cursor","history":false}
+{"kind":"export-end","count":0}
+`)
 				proc.Dir = home
 				proc.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "BEADS_HTTP_TOKEN=invalid", "BD_DISABLE_METRICS=1", "BD_DISABLE_EVENT_FLUSH=1"}
 				output, _ := proc.CombinedOutput()

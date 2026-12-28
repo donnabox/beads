@@ -28,7 +28,7 @@ type singleOperand struct {
 }
 
 func (v *singleOperand) Set(s string) error {
-	if v.key == "dry-run" && s != "true" && s != "false" {
+	if (v.key == "dry-run" || v.key == "history") && s != "true" && s != "false" {
 		return errors.New("expected true or false")
 	}
 	if v.used {
@@ -94,7 +94,7 @@ func savedApplicationHint() *httpclient.Target {
 func registerSavedApplication(argv []string) {
 	registerSavedChanges(argv)
 	if !slices.ContainsFunc(argv, func(a string) bool {
-		return a == "show" || a == "list" || a == "create" || a == "update" || a == "delete" || a == "revisions"
+		return a == "export" || a == "import" || a == "show" || a == "list" || a == "create" || a == "update" || a == "delete" || a == "revisions"
 	}) {
 		return
 	}
@@ -117,7 +117,7 @@ func registerSavedApplication(argv []string) {
 		return
 	}
 	switch cmd.Name() {
-	case "show", "list", "create", "update", "delete", "revisions":
+	case "export", "import", "show", "list", "create", "update", "delete", "revisions":
 	default:
 		return
 	}
@@ -131,6 +131,25 @@ func registerSavedApplication(argv []string) {
 	cmd.Annotations[skipStoreAnnotation] = "1"
 	cmd.Args = cobra.ArbitraryArgs
 	flags := cmd.Flags()
+	if cmd.Name() == "export" || cmd.Name() == "import" {
+		cmd.Annotations["saved-bdp-transfer"] = "1"
+		cmd.Example = ""
+		cmd.SilenceErrors = true
+		cmd.SilenceUsage = true
+		cmd.LocalNonPersistentFlags().VisitAll(func(f *pflag.Flag) { f.Hidden = f.Name != "input" && f.Name != "dry-run" })
+		if cmd.Name() == "export" {
+			cmd.Use = "export"
+			cmd.Short = "Export a current BDP backup to stdout"
+			cmd.Long = "Write one validated whole current JSONL file to stdout. History export is unavailable."
+			flags.Bool("history", false, "Only --history=false is supported")
+		} else {
+			cmd.Use = "import <file|->"
+			cmd.Short = "Import one complete current BDP JSONL backup"
+			cmd.Long = "Read one current backup from a path or - for stdin. Import commits by default. Use --dry-run=true for a preview. Do not repeat an interrupted import without reconciling the destination."
+			flags.String("file", "", "Backup file path or - for stdin")
+			flags.String("conflict", "", "Conflict policy: fail (default), skip, or replace")
+		}
+	}
 	if cmd.Name() == "delete" {
 		cmd.Use = "delete <id>"
 		cmd.Short = "Preview BDP deletion, or commit with --dry-run=false"
@@ -155,8 +174,15 @@ func registerSavedApplication(argv []string) {
 	if cmd.Name() == "create" || cmd.Name() == "update" {
 		flags.String("properties", "", "Initialize or merge a BDP body from a JSON object")
 	}
-	for _, key := range []string{"authority", "properties", "body", "if-revision", "type", "id", "limit", "target", "after", "dry-run"} {
-		if f := flags.Lookup(key); f != nil && (key != "dry-run" || cmd.Name() == "delete") {
+	keys := []string{"authority", "properties", "body", "if-revision", "type", "id", "limit", "target", "after", "dry-run"}
+	if cmd.Name() == "import" {
+		keys = []string{"file", "input", "conflict", "dry-run"}
+	}
+	if cmd.Name() == "export" {
+		keys = []string{"history"}
+	}
+	for _, key := range keys {
+		if f := flags.Lookup(key); f != nil && (key != "dry-run" || cmd.Name() == "delete" || cmd.Name() == "import") {
 			f.Value = &singleOperand{Value: f.Value, key: key, argv: argv}
 		}
 	}
@@ -188,9 +214,28 @@ func runSavedApplication(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return HandleError("%v", err)
 	}
-	if name == "create" || name == "update" || name == "delete" {
+	if name == "export" {
+		format, _ := cmd.Context().Value(indexFormatKey{}).(string)
+		if cmd.Root().PersistentFlags().Changed("output-format") && format != "jsonl" || cmd.Root().PersistentFlags().Changed("json") && jsonOutput {
+			return HandleError("BDP export requires JSONL")
+		}
+	}
+	if name == "import" || name == "create" || name == "update" || name == "delete" {
 		if err := bdpReadonlyRefusal(name); err != nil {
 			return err
+		}
+	}
+	if name == "import" {
+		in := os.Stdin
+		if op.Input != "-" {
+			in, err = os.Open(op.Input) // #nosec G304 -- explicit local backup supplied by the operator.
+			if err != nil {
+				return bdpLocalError("opening BDP backup: %v", err)
+			}
+			defer func() { _ = in.Close() }()
+		}
+		if err = op.LoadBackup(in); err != nil {
+			return bdpLocalError("reading BDP backup: %v", err)
 		}
 	}
 	conn, server, err := savedReader(cmd)

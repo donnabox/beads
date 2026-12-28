@@ -1402,7 +1402,8 @@ var rootCmd = &cobra.Command{
 			case "jsonl", "markdown", "sse":
 				path := commandRegistryPath(cmd)
 				index := path == "types" || path == "operations"
-				if !(index && values[0] != "sse" || path == "scope" && values[0] == "markdown" || path == "changes" && values[0] != "markdown") {
+				backup := path == "export" && cmd.Annotations["saved-bdp-transfer"] == "1" && values[0] == "jsonl"
+				if !(backup || index && values[0] != "sse" || path == "scope" && values[0] == "markdown" || path == "changes" && values[0] != "markdown") {
 					return HandleError("unsupported --output-format for %s", path)
 				}
 				if enabled, _ := flags.GetBool("json"); enabled && flags.Changed("json") {
