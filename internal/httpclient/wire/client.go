@@ -491,9 +491,11 @@ func (c *Client) resolve(path string, query url.Values) (*url.URL, error) {
 }
 
 type response struct {
-	status int
-	header http.Header
-	body   []byte
+	// HTTP/1 EOF alone cannot prove a complete BDP sequence.
+	closeDelimited bool
+	status         int
+	header         http.Header
+	body           []byte
 }
 
 // roundTrip issues r, retrying an idempotent request once on another
@@ -683,7 +685,11 @@ func (c *Client) roundTripOnce(ctx context.Context, r Request, u *url.URL, stamp
 	if int64(len(raw)) > c.maxBytes {
 		return nil, &ResponseTooLargeError{Op: r.Op, ServerURL: c.base.Redacted(), Limit: c.maxBytes}
 	}
-	return &response{status: resp.StatusCode, header: resp.Header, body: raw}, nil
+	res := &response{status: resp.StatusCode, header: resp.Header, body: raw}
+	if c.protocol == ProtocolBDP && resp.ProtoMajor == 1 && resp.ContentLength < 0 && len(resp.TransferEncoding) == 0 {
+		res.closeDelimited = true
+	}
+	return res, nil
 }
 
 // stampRequest applies the headers every request on this surface shares: the

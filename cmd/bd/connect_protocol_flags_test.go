@@ -403,10 +403,11 @@ func TestSavedInventory(t *testing.T) {
 	const caps = `{"scope":{"revisionModel":"versioned","idModel":"permanent","storageClasses":["durable"],"provenance":true},"intrinsics":{"show":{},"list":{},"types":{},"operations":{}}}`
 	const typesBody = `[{"id":{"id":"model/B","rev":"one"},"type":"BeadType","body":{"memberName":"B","bodySchema":{"kind":"any"},"supertypes":[]}},{"id":{"id":"model/R","rev":"two"},"type":"RelationshipType","body":{"memberName":"R","bodySchema":{"kind":"any"},"supertypes":[]}}]`
 	const opsBody = `[{"id":{"id":"tools/find","rev":"three"},"type":"Operation","body":{"memberName":"find","signature":{}}}]`
+	const unacceptable = `{"type":"tag:bdp.dev,2026:problem/not-acceptable","title":"Not Acceptable","code":"not-acceptable","status":406,"retry":"never"}`
 	const forbidden = `{"type":"tag:bdp.dev,2026:problem/forbidden","title":"Forbidden","code":"forbidden","status":403,"retry":"never"}`
 	for _, mount := range []string{"/", "/v-bdp/"} {
 		for _, index := range []string{"types", "operations"} {
-			for _, mode := range []string{"whole", "empty", "denied", "malformed", "truncated", "wrong", "discovery", "redirect", "flags", "pin", "stray"} {
+			for _, mode := range []string{"whole", "empty", "denied", "malformed", "truncated", "wrong", "discovery", "redirect", "flags", "pin", "stray", "lines", "lines-empty", "lines-late", "lines-blank", "lines-duplicate", "lines-unfinished", "lines-media", "lines-next", "lines-close", "lines-chunked", "lines-406"} {
 				if (mode == "flags" || mode == "stray") && index != "types" {
 					continue
 				}
@@ -415,11 +416,17 @@ func TestSavedInventory(t *testing.T) {
 					if index == "operations" {
 						body = opsBody
 					}
+					lines := strings.HasPrefix(mode, "lines")
+					raw := " " + strings.ReplaceAll(body[1:len(body)-1], "},{", "}\n{") + " \n"
 					var requests atomic.Int32
 					srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 						n := requests.Add(1)
 						want := []string{mount, mount + "-/capabilities", mount + "-/" + index}
-						if n > 3 || r.RequestURI != want[n-1] || r.Method != "GET" || r.Header.Get("Authorization") != "" || r.Header.Get("Bd-Wire-Revision") != "" || r.Header.Get("BDP-Version") != v || r.Header.Get("Accept") != "application/json" {
+						accept := "application/json"
+						if n == 3 && lines {
+							accept = "application/jsonl"
+						}
+						if n > 3 || r.RequestURI != want[n-1] || r.Method != "GET" || r.Header.Get("Authorization") != "" || r.Header.Get("Bd-Wire-Revision") != "" || r.Header.Get("BDP-Version") != v || r.Header.Get("Accept") != accept {
 							t.Errorf("unexpected %s %s", r.Method, r.RequestURI)
 							return
 						}
@@ -435,6 +442,43 @@ func TestSavedInventory(t *testing.T) {
 							} else {
 								_, _ = io.WriteString(w, caps)
 							}
+							return
+						}
+						if lines {
+							w.Header().Set("Content-Type", "application/jsonl")
+							switch mode {
+							case "lines-empty":
+								return
+							case "lines-late":
+								_, _ = io.WriteString(w, raw+"null\n")
+								return
+							case "lines-blank":
+								_, _ = io.WriteString(w, raw+"\n")
+								return
+							case "lines-duplicate":
+								_, _ = io.WriteString(w, raw+raw)
+								return
+							case "lines-unfinished":
+								_, _ = io.WriteString(w, strings.TrimSuffix(raw, "\n"))
+								return
+							case "lines-media":
+								w.Header().Set("Content-Type", "application/json")
+							case "lines-next":
+								w.Header().Set("Link", `</untrusted>; rel="next"`)
+							case "lines-close":
+								w.Header().Set("Transfer-Encoding", "identity")
+								w.Header().Set("Connection", "close")
+								w.WriteHeader(200)
+								_ = http.NewResponseController(w).Flush()
+							case "lines-chunked":
+								_ = http.NewResponseController(w).Flush()
+							case "lines-406":
+								w.Header().Set("Content-Type", "application/problem+json")
+								w.WriteHeader(406)
+								_, _ = io.WriteString(w, unacceptable)
+								return
+							}
+							_, _ = io.WriteString(w, raw)
 							return
 						}
 						switch mode {
@@ -489,8 +533,20 @@ func TestSavedInventory(t *testing.T) {
 						}
 					}
 					args := []string{index, "--json"}
+					if lines {
+						args = []string{"--output-format", "jsonl", index}
+						if index == "operations" {
+							args = []string{index, "--output-format=jsonl"}
+						}
+					}
 					want, n, stdout := 5, int32(3), ""
 					switch mode {
+					case "lines", "lines-chunked":
+						want, stdout = 0, raw
+					case "lines-empty":
+						want = 0
+					case "lines-406":
+						want, stdout = 4, unacceptable+"\n"
 					case "flags":
 						args = append(args, "--sections")
 						want, n = 1, 0

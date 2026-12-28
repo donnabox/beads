@@ -411,25 +411,29 @@ func (c *Client) DiscoveryFields(ctx context.Context, version string, capabiliti
 	if capabilities {
 		path = "-/capabilities"
 	}
-	return c.currentJSON(ctx, version, path, fields)
+	return c.currentIndexOrDiscovery(ctx, version, path, fields, "application/json")
 }
 
-// InventoryJSON reads a single complete index. The caller must verify
+// Inventory reads a single complete index. The caller must verify
 // its rows and rule out continuations before consuming any result.
-func (c *Client) InventoryJSON(ctx context.Context, version, index string, fields http.Header) ([]byte, http.Header, error) {
+func (c *Client) Inventory(ctx context.Context, version, index string, fields http.Header, lines bool) ([]byte, http.Header, error) {
 	if index != "operations" && index != "types" {
 		return nil, nil, errors.New("unknown BDP inventory")
 	}
-	return c.currentJSON(ctx, version, "-/"+index, fields)
+	media := "application/json"
+	if lines {
+		media = "application/jsonl"
+	}
+	return c.currentIndexOrDiscovery(ctx, version, "-/"+index, fields, media)
 }
 
-func (c *Client) currentJSON(ctx context.Context, version, path string, fields http.Header) ([]byte, http.Header, error) {
+func (c *Client) currentIndexOrDiscovery(ctx context.Context, version, path string, fields http.Header, accept string) ([]byte, http.Header, error) {
 	if c.protocol != ProtocolBDP || version == "" {
 		return nil, nil, errors.New("BDP discovery requires a selected version")
 	}
 	r := discoveryRequest(path)
 	r.Header = http.Header{
-		"Accept": {"application/json"}, "Bdp-Version": {version},
+		"Accept": {accept}, "Bdp-Version": {version},
 	}
 	for k, v := range fields {
 		key := strings.ToLower(k)
@@ -470,8 +474,8 @@ func (c *Client) currentJSON(ctx context.Context, version, path string, fields h
 		}
 		return raw, nil, c.relabel(mapProblem(c.target(r), res.status, res.header, res.body, c.maxRetry))
 	}
-	if err != nil || media != "application/json" || params["bdp"] != "" || len(res.header.Values("Content-Type")) != 1 || len(versions) != 1 || versions[0] != version {
-		return nil, nil, errors.New("BDP discovery requires JSON and the selected version")
+	if err != nil || media != accept || accept == "application/jsonl" && res.closeDelimited || params["bdp"] != "" || len(res.header.Values("Content-Type")) != 1 || len(versions) != 1 || versions[0] != version {
+		return nil, nil, errors.New("expected complete BDP response in the requested format and version")
 	}
 	return res.body, res.header, nil
 }

@@ -28,6 +28,7 @@ func init() {
 }
 
 type inventoryTargetKey struct{}
+type indexLinesKey struct{}
 
 // activeTarget ignores detached sidecars. An unreadable active backend
 // cannot establish that a local command is safe to run.
@@ -109,10 +110,15 @@ func showSavedDiscovery(cmd *cobra.Command) error {
 		}
 	}
 	if err == nil && cmd.Name() != "scope" {
-		body, reply, indexErr := conn.Client.InventoryJSON(ctx, rc8read.CurrentVersion, cmd.Name(), headers)
+		lines, _ := ctx.Value(indexLinesKey{}).(bool)
+		body, reply, indexErr := conn.Client.Inventory(ctx, rc8read.CurrentVersion, cmd.Name(), headers, lines)
 		if indexErr == nil {
-			if pair.policy.CheckReply(reply) != nil || !rc8read.ValidInventory(conn.Client.BaseURL().JoinPath("/").String(), cmd.Name(), pair.caps, body, reply.Values("Link")) {
+			if pair.policy.CheckReply(reply) != nil || !rc8read.ValidInventoryFormat(conn.Client.BaseURL().JoinPath("/").String(), cmd.Name(), pair.caps, body, reply.Values("Link"), lines) {
 				return bdpLocalError("invalid or incomplete BDP %s inventory", cmd.Name())
+			}
+			if lines {
+				_, err = os.Stdout.Write(body)
+				return err
 			}
 			_, err = fmt.Fprintf(os.Stdout, "%s\n", body)
 			return err

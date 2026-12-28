@@ -1245,7 +1245,7 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&actor, "actor", "", "Actor name for audit trail (default: $BEADS_ACTOR, git user.name, $USER)")
 	rootCmd.PersistentFlags().BoolVar(&jsonOutput, "json", false, "Output in JSON format")
 	rootCmd.PersistentFlags().StringArray("request-metadata", nil, "Supply BDP request metadata as a `JSON` object")
-	rootCmd.PersistentFlags().StringArray("output-format", nil, "Select response `format` (json)")
+	rootCmd.PersistentFlags().StringArray("output-format", nil, "Select response `format` (json, jsonl for BDP indexes)")
 	rootCmd.PersistentFlags().String("format", "", "Output format (json). Alias for --json")
 	_ = rootCmd.PersistentFlags().MarkHidden("format") // Hidden alias for CLI ergonomics
 	rootCmd.PersistentFlags().BoolVar(&sandboxMode, "sandbox", false, "Sandbox mode: disables Dolt auto-push")
@@ -1391,11 +1391,24 @@ var rootCmd = &cobra.Command{
 		flags := cmd.Root().PersistentFlags()
 		if flags.Changed("output-format") {
 			values, err := flags.GetStringArray("output-format")
-			if err != nil || len(values) != 1 || values[0] != "json" {
-				return HandleError("expected --output-format json exactly once")
+			if err != nil || len(values) != 1 {
+				return HandleError("expected one --output-format")
 			}
-			if err := flags.Set("json", "true"); err != nil {
-				return err
+			switch values[0] {
+			case "json":
+				if err := flags.Set("json", "true"); err != nil {
+					return err
+				}
+			case "jsonl":
+				if commandRegistryPath(cmd) != "types" && commandRegistryPath(cmd) != "operations" {
+					return HandleError("jsonl requires a BDP index")
+				}
+				if enabled, _ := flags.GetBool("json"); enabled && flags.Changed("json") {
+					return HandleError("cannot combine --json and --output-format jsonl")
+				}
+				cmd.SetContext(context.WithValue(cmd.Context(), indexLinesKey{}, true))
+			default:
+				return HandleError("unsupported --output-format")
 			}
 		}
 		if err := parseGlobalMetadata(cmd); err != nil {
@@ -1677,6 +1690,9 @@ var rootCmd = &cobra.Command{
 			current, err := selectSavedTypes(cmd)
 			if err != nil {
 				return err
+			}
+			if !current && cmd.Context().Value(indexLinesKey{}) != nil {
+				return HandleError("jsonl requires a saved BDP target")
 			}
 			if !current && cmd.Context().Value(metadataKey{}) != nil {
 				return HandleError("request metadata requires a saved BDP target")
