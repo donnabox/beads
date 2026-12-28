@@ -4163,3 +4163,43 @@ func TestOrdinaryListBoundary(t *testing.T) {
 		}
 	}
 }
+
+func TestCapabilitiesPresentation(t *testing.T) {
+	for _, base := range []string{"http://localhost/", "http://localhost/v-bdp/"} {
+		for _, installed := range []bool{false, true} {
+			caps := caps81()
+			offers := obj(caps["intrinsics"])
+			if !installed {
+				delete(offers, "call")
+				delete(offers, "import")
+			}
+			h := presentation{base: base}
+			w := httptest.NewRecorder()
+			h.present(w, "-/capabilities", "", mdMedia, caps)
+			front, prose, ok := strings.Cut(w.Body.String(), "\n---\n")
+			expected, _ := json.MarshalIndent(caps, "", "  ")
+			if !ok || front != "---\n"+string(expected) {
+				t.Fatal("changed front matter")
+			}
+			for _, part := range []string{"# Capabilities", "durable", "versioned", "permanent", "Provenance: true", "- Show\n", "- List (limit up to 1000)", "- Changes (SSE: true)", "- Export (history: false, continuation: false)", "- Revisions\n", "- Types\n", "- Operations\n", "100 items", "300 seconds"} {
+				if !strings.Contains(prose, part) {
+					t.Errorf("%s: missing %q in %s", base, part, prose)
+				}
+			}
+			if installed != strings.Contains(prose, "- Call\n") || installed != strings.Contains(prose, "- Import (history: false, atomic: true)") || strings.Contains(prose, "{") {
+				t.Errorf("offers: %q", prose)
+			}
+		}
+	}
+	caps := caps81()
+	obj(caps["scope"])["provenance"] = false
+	delete(obj(obj(caps["intrinsics"])["list"]), "maxLimit")
+	delete(caps, "pages")
+	obj(caps["intrinsics"])["changes"] = object{"sse": false}
+	w := httptest.NewRecorder()
+	new(presentation).present(w, "-/capabilities", "", mdMedia, caps)
+	_, prose, _ := strings.Cut(w.Body.String(), "\n---\n")
+	if strings.Contains(prose, "up to") || strings.Contains(prose, "Pages") || !strings.Contains(prose, "Provenance: false") || !strings.Contains(prose, "SSE: false") {
+		t.Fatal(prose)
+	}
+}

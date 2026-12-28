@@ -299,9 +299,7 @@ func (h *presentation) present(w http.ResponseWriter, path, op, media string, va
 				buf.WriteString("- " + h.markdownRef(ref) + "\n")
 			}
 		case op == "" && path == "-/capabilities":
-			for _, key := range slices.Sorted(maps.Keys(obj(value))) {
-				buf.WriteString("- " + key + ": " + string(encode(obj(value)[key])) + "\n")
-			}
+			capabilitySummary(&buf, obj(value))
 		default:
 			for _, row := range rows {
 				buf.WriteString("- " + h.markdownRef(obj(row["id"])) + "\n")
@@ -349,4 +347,43 @@ func escapedID(id string) string {
 		}
 	}
 	return strings.Join(segments, "/")
+}
+
+// The listener constructs these fields itself. Limits on intrinsic reads
+// describe only those reads, never the operations available through Call.
+func capabilitySummary(buf *bytes.Buffer, caps object) {
+	scope := obj(caps["scope"])
+	classes, _ := scope["storageClasses"].([]string)
+	buf.WriteString("# Capabilities\n\n")
+	buf.WriteString("- Storage: " + strings.Join(classes, ", ") + "\n")
+	buf.WriteString("- Revisions: " + str(scope["revisionModel"]) + "\n")
+	buf.WriteString("- IDs: " + str(scope["idModel"]) + "\n")
+	buf.WriteString("- Provenance: " + string(encode(scope["provenance"])) + "\n\n## Intrinsics\n\n")
+	offers := obj(caps["intrinsics"])
+	for _, name := range []string{"Show", "List", "Types", "Operations", "Revisions", "Changes", "Call", "Export", "Import"} {
+		offer, ok := offers[strings.ToLower(name)]
+		if !ok {
+			continue
+		}
+		var details []string
+		for _, field := range [][2]string{{"maxLimit", "limit up to "}, {"sse", "SSE: "}, {"tracing", "tracing: "}, {"history", "history: "}, {"continuation", "continuation: "}, {"atomic", "atomic: "}, {"maxBytes", "maximum bytes: "}} {
+			if value, ok := obj(offer)[field[0]]; ok {
+				details = append(details, field[1]+string(encode(value)))
+			}
+		}
+		buf.WriteString("- " + name)
+		if len(details) > 0 {
+			buf.WriteString(" (" + strings.Join(details, ", ") + ")")
+		}
+		buf.WriteByte('\n')
+	}
+	if pages := obj(caps["pages"]); pages != nil {
+		buf.WriteString("\n## Pages\n\n")
+		if n, ok := pages["maxPageSize"]; ok {
+			buf.WriteString("- Up to " + string(encode(n)) + " items per page\n")
+		}
+		if n, ok := pages["minLifetimeSeconds"]; ok {
+			buf.WriteString("- Links remain valid for at least " + string(encode(n)) + " seconds\n")
+		}
+	}
 }

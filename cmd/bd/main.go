@@ -1245,7 +1245,7 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&actor, "actor", "", "Actor name for audit trail (default: $BEADS_ACTOR, git user.name, $USER)")
 	rootCmd.PersistentFlags().BoolVar(&jsonOutput, "json", false, "Output in JSON format")
 	rootCmd.PersistentFlags().StringArray("request-metadata", nil, "Supply BDP request metadata as a `JSON` object")
-	rootCmd.PersistentFlags().StringArray("output-format", nil, "Select response `format` (json, jsonl or markdown for BDP indexes)")
+	rootCmd.PersistentFlags().StringArray("output-format", nil, "Select response `format` (json, markdown for BDP scope or indexes, jsonl for BDP indexes)")
 	rootCmd.PersistentFlags().String("format", "", "Output format (json). Alias for --json")
 	_ = rootCmd.PersistentFlags().MarkHidden("format") // Hidden alias for CLI ergonomics
 	rootCmd.PersistentFlags().BoolVar(&sandboxMode, "sandbox", false, "Sandbox mode: disables Dolt auto-push")
@@ -1400,7 +1400,7 @@ var rootCmd = &cobra.Command{
 					return err
 				}
 			case "jsonl", "markdown":
-				if commandRegistryPath(cmd) != "types" && commandRegistryPath(cmd) != "operations" {
+				if commandRegistryPath(cmd) != "types" && commandRegistryPath(cmd) != "operations" && !(values[0] == "markdown" && commandRegistryPath(cmd) == "scope") {
 					return HandleError("%s requires a BDP index", values[0])
 				}
 				if enabled, _ := flags.GetBool("json"); enabled && flags.Changed("json") {
