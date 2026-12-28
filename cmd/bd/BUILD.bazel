@@ -341,6 +341,7 @@ go_library(
         "schema.go",
         "schema_encoding_drift.go",
         "schema_skew.go",
+        "scope.go",
         "search.go",
         "send_metrics.go",
         "serve.go",

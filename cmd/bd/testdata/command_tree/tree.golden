@@ -6167,6 +6167,14 @@ bd onboard
     | For agents or environments that do not auto-inject hook output, use
     | 'bd init --agents-profile=full' to embed the complete command reference.
 
+bd operations
+  use: "operations"
+  short: "Read the saved BDP operation inventory"
+  group: "setup"
+  hidden: false
+  runnable: true
+  annotations: {bd:skip_store="1"}
+
 bd orphans
   use: "orphans"
   short: "Identify orphaned issues (referenced in commits but still open)"
@@ -7184,6 +7192,14 @@ bd schema
     |
     |   bd schema | jq '.types.issue'        # the issue record schema
     |   bd schema | jq '.types.dependency'   # the dependency record schema
+
+bd scope
+  use: "scope"
+  short: "Read the saved BDP service descriptor and capabilities"
+  group: "setup"
+  hidden: false
+  runnable: true
+  annotations: {bd:skip_store="1"}
 
 bd search
   use: "search [query]"
