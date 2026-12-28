@@ -173,6 +173,10 @@ func TestConnectAnonymousRoot(t *testing.T) {
 					t.Errorf("unexpected request %s %s", r.Method, r.RequestURI)
 				}
 				w.Header().Set("Content-Type", "application/json")
+				if leg == 6 {
+					http.NotFound(w, r)
+					return
+				}
 				if leg == 1 {
 					_, _ = io.WriteString(w, `{"version":"0.2.3"}`)
 					return
@@ -235,6 +239,10 @@ func TestConnectAnonymousRoot(t *testing.T) {
 			run(false, 5, "call", "core/show")
 			run(false, 5, "list")
 			run(true, 5, "connect", "--clear")
+			run(false, 6, "connect", target)
+			if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Fatal("generic miss changed selection")
+			}
 		})
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -111,6 +112,11 @@ func TestWorkspaceMetadataReadersLeaveHistoricalSQLiteWorkspaceUnchanged(t *test
 // there: the workspace keeps exactly the layout that appeared, with no
 // .gitignore, sidecar or metadata.json of connect's.
 func TestConnectRefusesAHistoricalSQLiteWorkspaceAppearingDuringItsHandshake(t *testing.T) {
+	checkLateWorkspace(t, false)
+	t.Run("current", func(t *testing.T) { checkLateWorkspace(t, true) })
+}
+
+func checkLateWorkspace(t *testing.T, current bool) {
 	bd := buildBDUnderTest(t)
 	const handshake = `{"api_version":"v0","backend":"dolt","bd_version":"9.9.9",` +
 		`"beads_dir":"/srv/.beads","capabilities":["issues.get"],"database":"beads",` +
@@ -143,8 +149,20 @@ func TestConnectRefusesAHistoricalSQLiteWorkspaceAppearingDuringItsHandshake(t *
 				}
 				want := legacyworkspace.TreeDigest(t, appearedDir)
 				appeared := make(chan error, 1)
+				var requests atomic.Int32
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					if r.URL.Path != "/v0/beads/context" {
+					step := requests.Add(1)
+					switch {
+					case step == 1 && r.Method == "GET" && r.RequestURI == "/" && r.Header.Get("BDP-Version") == "0.2.3-rc.8.1.1":
+						if !current {
+							w.Header().Set("Content-Type", "application/problem+json")
+							w.WriteHeader(http.StatusNotFound)
+							_, _ = w.Write([]byte(`{"code":"not_found","title":"Not Found","status":404,"request_id":"race","detail":"no such route on this server"}`))
+							return
+						}
+					case !current && step == 2 && r.Method == "GET" && r.RequestURI == "/v0/beads/context":
+					default:
+						t.Errorf("unexpected request %d: %s %s", step, r.Method, r.RequestURI)
 						http.NotFound(w, r)
 						return
 					}
@@ -153,6 +171,11 @@ func TestConnectRefusesAHistoricalSQLiteWorkspaceAppearingDuringItsHandshake(t *
 					default:
 					}
 					w.Header().Set("Content-Type", "application/json")
+					if current {
+						w.Header().Set("BDP-Version", "0.2.3-rc.8.1.1")
+						_, _ = w.Write([]byte(`{"version":"0.2.3-rc.8.1.1"}`))
+						return
+					}
 					_, _ = w.Write([]byte(handshake))
 				}))
 				t.Cleanup(server.Close)
