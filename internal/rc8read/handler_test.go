@@ -3388,3 +3388,116 @@ func TestExternalInstallationEvidence(t *testing.T) {
 		}
 	}
 }
+
+func TestAttestedWriteEffects(t *testing.T) {
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		for _, op := range []struct{ verb, flags, args string }{
+			{"create", "--type Bin --confirm", `{"type":"Bin"}`},
+			{"update", "x --body {\"kind\":\"replace\",\"value\":{}} --confirm", `{"target":{"id":"x"},"body":{"kind":"replace","value":{}}}`},
+			{"delete", "x --dry-run=false --confirm", `{"target":{"id":"x"},"dryRun":false}`},
+		} {
+			for _, mode := range []string{"good", "unknown", "missing", "false", "string", "safe", "null", "unsafe-string", "removed-false", "other-write"} {
+				if (mode == "removed-false" || mode == "other-write") && op.verb != "create" {
+					continue
+				}
+				for _, invoke := range []bool{false, true} {
+					t.Run(fmt.Sprintf("%s%s/%s/invoke-%t", mount, op.verb, mode, invoke), func(t *testing.T) {
+						rows := descriptors()
+						id := "sys/packages/core/" + op.verb
+						var ops, types []object
+						points := map[string]object{}
+						for _, r := range rows {
+							if rowID(r) == id {
+								b := obj(r["body"])
+								switch mode {
+								case "missing":
+									delete(b, "atomic")
+								case "false":
+									b["atomic"] = false
+								case "string":
+									b["atomic"] = "true"
+								case "safe":
+									b["safe"] = true
+								case "null":
+									b["safe"] = nil
+								case "unknown":
+									delete(b, "safe")
+								case "unsafe-string":
+									b["safe"] = "false"
+								}
+							}
+							if mode == "other-write" && rowID(r) == "sys/packages/core/update" {
+								delete(obj(r["body"]), "atomic")
+							}
+							switch r["type"] {
+							case "Operation":
+								ops = append(ops, r)
+							case "BeadType":
+								types = append(types, r)
+							default:
+								const at = "2026-01-01T00:00:00Z"
+								r["createdAt"] = at
+								r["provenance"] = object{"inception": "create", "committedAt": at, "principals": []any{}, "creation": object{"principals": []any{}, "committedAt": at}}
+							}
+							points[rowID(r)] = r
+						}
+						var calls atomic.Int32
+						srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+							w.Header().Set("BDP-Version", wire811)
+							path := strings.TrimPrefix(r.URL.Path, mount)
+							if strings.HasSuffix(path, "/-/call") {
+								calls.Add(1)
+								if r.Method != "POST" || path != id+"/-/call" {
+									t.Error(r.Method, path)
+								}
+								send(w, 412, jsonMedia, object{"cause": "c", "callId": "i", "outcome": unpack([]byte(`{"kind":"fault","problem":{"code":"revision-mismatch","status":412,"title":"conflict","type":"urn:test:problem","retry":"after-state-change"}}`))})
+								return
+							}
+							if r.Method != "GET" {
+								t.Error("unexpected method", r.Method)
+							}
+							switch path {
+							case "":
+								send(w, 200, jsonMedia, object{"version": wire811})
+							case "-/capabilities":
+								send(w, 200, jsonMedia, caps81())
+							case "-/types":
+								send(w, 200, jsonMedia, types)
+							case "-/operations":
+								send(w, 200, jsonMedia, ops)
+							default:
+								send(w, 200, jsonMedia, points[path])
+							}
+						}))
+						defer srv.Close()
+						base := srv.URL + mount
+						data := encode(object{"scope": base, "manifest": manifest81, "installation": rows})
+						if mode == "removed-false" {
+							delete(obj(points[id]["body"]), "safe")
+						}
+						file := filepath.Join(t.TempDir(), "map")
+						if e := os.WriteFile(file, data, 0600); e != nil {
+							t.Fatal(e)
+						}
+						args := []string{"--scope", base, "--core-map", file, "--core-map-sha256", shaHex(data), "core"}
+						if invoke {
+							args = append(args, "invoke", id, "--confirm")
+						} else {
+							args = append(args, op.verb)
+							args = append(args, strings.Fields(op.flags)...)
+						}
+						var out strings.Builder
+						code, e := RunWorkspace(t.Context(), args, strings.NewReader(`{"arguments":`+op.args+`}`), &out)
+						if mode == "good" || mode == "unknown" || mode == "other-write" {
+							if code != 4 || calls.Load() != 1 || !strings.Contains(out.String(), "revision-mismatch") {
+								t.Fatal(code, e, calls.Load(), out.String())
+							}
+						} else if code != 5 || calls.Load() != 0 || out.Len() != 0 {
+							t.Fatal(code, e, calls.Load(), out.String())
+						}
+					})
+				}
+			}
+		}
+	}
+}

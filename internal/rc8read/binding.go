@@ -91,6 +91,15 @@ func resolveCore(ctx context.Context, c *http.Client, base, name string, binding
 		return "", 5, invalidReply
 	}
 	expected := obj(want["body"])
+	// Core write-atomic applies to the addressed member, including Invoke.
+	// Unknown safety permits no GET. Exact equality below still distinguishes
+	// omission from an explicitly attested false.
+	switch name {
+	case "create", "update", "delete":
+		if safe, present := expected["safe"]; expected["atomic"] != true || present && safe != false {
+			return "", 5, invalidReply
+		}
+	}
 	var ids []string
 	seen := map[string]bool{}
 	for _, r := range rows {

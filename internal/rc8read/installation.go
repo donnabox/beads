@@ -76,6 +76,15 @@ func installation(base string, doc object) (*coreBinding, error) {
 			return nil, invalidReply
 		}
 	}
+	// Decode the embedded catalog once for this validation. Keep the
+	// first match as member does. No decoded row escapes this call.
+	localByID := map[string]object{}
+	for _, row := range descriptors() {
+		id := rowID(row)
+		if _, exists := localByID[id]; !exists {
+			localByID[id] = row
+		}
+	}
 	used := map[string]bool{}
 	sourceCount := 0
 	for n, p := range packages {
@@ -87,7 +96,7 @@ func installation(base string, doc object) (*coreBinding, error) {
 		}
 		used[rowID(def)] = true
 		used[rowID(p)] = true
-		local := obj(member("sys/packages/" + n)["body"])
+		local := obj(localByID["sys/packages/"+n]["body"])
 		if body["version"] != local["version"] {
 			return nil, invalidReply
 		}
@@ -101,7 +110,7 @@ func installation(base string, doc object) (*coreBinding, error) {
 		members := obj(body["members"])
 		kinds := map[string]string{}
 		for name, ref := range obj(local["members"]) {
-			kinds[name] = str(member(rowIDRef(ref))["type"])
+			kinds[name] = str(localByID[rowIDRef(ref)]["type"])
 		}
 		if n == "model" && members["Relationship"] != nil {
 			kinds["Relationship"] = "RelationshipType"
@@ -130,7 +139,7 @@ func installation(base string, doc object) (*coreBinding, error) {
 			}
 			used[id] = true
 			if r["type"] == "Operation" {
-				if !compatibleParams(b, obj(member("sys/packages/core/" + name)["body"])) {
+				if !compatibleParams(b, obj(localByID["sys/packages/core/"+name]["body"])) {
 					return nil, invalidReply
 				}
 				results[name] = r
