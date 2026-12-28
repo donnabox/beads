@@ -1644,8 +1644,9 @@ bd connect
     | DIFFERENT url starts that grant over; it is never carried forward to a
     | server it was not given for.
     |
-    | With no url, bd connect changes nothing and reports what this workspace is
-    | connected to: the url, the protocol, and for bdp the BDP version and spec
+    | With no url, an automatic BDP connection displays its saved URL locally.
+    | For other connections, bd connect changes nothing and reports the target
+    | URL, protocol, and for legacy BDP the version and spec
     | revision the service's discovery document names (or why it could not be
     | fetched, or why bd cannot speak that version). A
     | workspace with no sidecar is reported as not connected, with the local

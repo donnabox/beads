@@ -182,7 +182,7 @@ func TestConnectAnonymousRoot(t *testing.T) {
 			}))
 			defer srv.Close()
 			home := t.TempDir()
-			run := func(ok bool, legs int32, args ...string) {
+			run := func(ok bool, legs int32, args ...string) string {
 				t.Helper()
 				cmd := exec.CommandContext(t.Context(), bd, args...)
 				cmd.Dir = home
@@ -191,6 +191,12 @@ func TestConnectAnonymousRoot(t *testing.T) {
 				if (err == nil) != ok || requests.Load() != legs {
 					t.Fatalf("%v: %v after %d requests: %s", args, err, requests.Load(), out)
 				}
+				for _, claim := range []string{"v0_operations", "v0 operations", "bd call", "not-offered", "does not offer"} {
+					if strings.Contains(string(out), claim) {
+						t.Errorf("unverified assertion for %v: %s", args, out)
+					}
+				}
+				return string(out)
 			}
 			target := srv.URL + mount
 			path := filepath.Join(home, ".beads", httpclient.TargetFileName)
@@ -211,12 +217,21 @@ func TestConnectAnonymousRoot(t *testing.T) {
 			if err != nil || !strings.Contains(string(raw), `"protocol": "bdp-anonymous"`) {
 				t.Fatal("missing downgrade guard")
 			}
-			run(true, 3, "connect")
-			run(false, 3, "bdp", "get", "example")
-			run(false, 3, "show", "example/id")
-			run(false, 3, "call", "core/show")
-			run(false, 3, "list")
-			run(true, 3, "connect", "--clear")
+			if got := strings.TrimSpace(run(true, 3, "connect")); got != target {
+				t.Errorf("local status %q, want %q", got, target)
+			}
+			if got := run(true, 3, "connect", "--json"); strings.Contains(got, "bdp_version") || !strings.Contains(got, target) {
+				t.Errorf("local JSON %s", got)
+			}
+			if got := run(true, 4, "connect", target, "--json"); !strings.Contains(got, version) {
+				t.Errorf("missing selected version %s", got)
+			}
+			run(false, 5, "connect", target, "--expect-project-id", "required", "--json")
+			run(false, 5, "bdp", "get", "example")
+			run(false, 5, "show", "example/id")
+			run(false, 5, "call", "core/show")
+			run(false, 5, "list")
+			run(true, 5, "connect", "--clear")
 		})
 	}
 }

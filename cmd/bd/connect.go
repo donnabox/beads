@@ -64,8 +64,9 @@ or setting BEADS_HTTP_ALLOW_INSECURE=1 yourself. A later connect to a
 DIFFERENT url starts that grant over; it is never carried forward to a
 server it was not given for.
 
-With no url, bd connect changes nothing and reports what this workspace is
-connected to: the url, the protocol, and for bdp the BDP version and spec
+With no url, an automatic BDP connection displays its saved URL locally.
+For other connections, bd connect changes nothing and reports the target
+URL, protocol, and for legacy BDP the version and spec
 revision the service's discovery document names (or why it could not be
 fetched, or why bd cannot speak that version). A
 workspace with no sidecar is reported as not connected, with the local
@@ -341,6 +342,13 @@ Examples:
 			report.bdpVersion, report.bdpRevision, report.v0NotOffered = hs.BDPVersion, hs.BDPRevision, hs.V0NotOffered
 			if hs.Context == nil {
 				if target.ExpectProjectID != "" {
+					if report.detected {
+						source := "--expect-project-id"
+						if pinnedBy != "" {
+							source = "the saved connection to " + pinnedBy
+						}
+						return HandleError("BDP discovery at %s cannot confirm project %q required by %s. The workspace connection is unchanged", redactedURL, target.ExpectProjectID, source)
+					}
 					return HandleError("%s", connectUnconfirmedPinMessage(redactedURL, target.ExpectProjectID, pinnedBy))
 				}
 				target.V0NotOffered = true
@@ -533,7 +541,9 @@ func (r connectProtocolReport) addJSON(out map[string]any) {
 	if r.bdpErr != nil {
 		out["bdp_version_error"] = r.bdpErr.Error()
 	}
-	out["v0_operations"] = r.v0Operations()
+	if !r.detected {
+		out["v0_operations"] = r.v0Operations()
+	}
 }
 
 // v0Operations is whether a bdp service offers bd's v0 operations, as the
@@ -564,6 +574,9 @@ func (r connectProtocolReport) print() {
 	}
 	if r.bdpRevision != "" {
 		fmt.Printf("  bdp revision:   %s\n", r.bdpRevision)
+	}
+	if r.detected {
+		return
 	}
 	if r.v0NotOffered {
 		fmt.Printf("  v0 operations:  not offered (bd's issue commands cannot run here; use `bd call <operation>`)\n")
@@ -659,6 +672,13 @@ func reportConnectTarget(beadsDir string, protocolGiven bool) error {
 	}
 	if err != nil {
 		return HandleError("reading %s: %v", httpclient.TargetFileName, err)
+	}
+	if target.AnonymousBDP {
+		if jsonOutput {
+			return outputJSON(map[string]any{"connected": true, "beads_dir": beadsDir, "url": target.String(), "protocol": target.Protocol, "ca_file": target.CAFile})
+		}
+		fmt.Println(target.String())
+		return nil
 	}
 	report := discoverBDP(context.Background(), target, httpclient.DialOptions{
 		UserAgent: "bd/" + Version + " " + httpclient.WireUserAgentSuffix,
