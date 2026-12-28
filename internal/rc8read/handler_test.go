@@ -2,6 +2,7 @@ package rc8read
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -3527,5 +3528,122 @@ func TestAttestedWriteEffects(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestBoundKernel(t *testing.T) {
+	testutil.RequireDoltBinary(t)
+	port := testutil.StartDoltSQLServer(t, t.TempDir())
+	control := t.TempDir()
+	catalogPath := filepath.Join(control, "catalog.json")
+	path := filepath.Join(control, "service.json")
+	write := func(path string, data []byte) {
+		t.Helper()
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(t.TempDir())
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := encode(sampleCatalog())
+	digest := shaHex(raw)
+	write(catalogPath, raw)
+	cfg := object{"directory": dir, "epoch": "missing", "catalog": catalogPath, "sha256": digest, "doltPort": port}
+	addr := "127.0.0.1:0"
+	refuse := func() {
+		t.Helper()
+		write(path, encode(cfg))
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		var out strings.Builder
+		if err := ServeBound(ctx, path, addr, &out); err == nil || out.Len() != 0 {
+			t.Fatal("started despite mismatch", cfg, out.String())
+		}
+	}
+	refuse()
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != 0 {
+		t.Fatal(files, err)
+	}
+	b, err := activate(raw, digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, err := bdpbead.CreateInstalledJournal(t.Context(), dir, port, digest, func(epoch string) []bdpbead.Entry {
+		return b.initialRows(epoch, "install", time.Now().UTC().Format(time.RFC3339Nano))
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j.Close()
+	marker, err := os.ReadFile(".rc81-owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	refuse()
+	cfg["epoch"] = string(marker)
+	for k, v := range (object{"mount": nil, "catalog": "relative", "directory": control, "doltPort": "0", "sha256": strings.Repeat("a", 64), "unknown": true}) {
+		old, present := cfg[k]
+		cfg[k] = v
+		refuse()
+		if present {
+			cfg[k] = old
+		} else {
+			delete(cfg, k)
+		}
+	}
+	for _, mount := range []string{"/v-bdp/", "/"} {
+		t.Run(mount, func(t *testing.T) {
+			if mount == "/" {
+				cfg["mount"] = mount
+			}
+			write(path, encode(cfg))
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			r, w := io.Pipe()
+			done := make(chan error, 1)
+			go func() { e := ServeBound(ctx, path, addr, w); _ = w.CloseWithError(e); done <- e }()
+			defer func() {
+				cancel()
+				if e := <-done; e != nil {
+					t.Error(e)
+				}
+			}()
+			line, e := bufio.NewReader(r).ReadString('\n')
+			if e != nil {
+				t.Fatal(e)
+			}
+			base := strings.TrimSpace(line)
+			u, e := url.Parse(base)
+			if e != nil || u.Path != mount || u.Hostname() != "127.0.0.1" {
+				t.Fatal(base, e)
+			}
+			client := http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+			for _, p := range []string{"", "-/capabilities", "-/operations", "-/types", "-/list", "sys/packages/core"} {
+				req, e := http.NewRequestWithContext(ctx, http.MethodGet, base+p, nil)
+				if e != nil {
+					t.Fatal(e)
+				}
+				req.Header.Set("Accept", "application/json")
+				req.Header.Set("BDP-Version", wire811)
+				res, e := client.Do(req)
+				if e != nil {
+					t.Fatal(e)
+				}
+				data, e := io.ReadAll(res.Body)
+				_ = res.Body.Close()
+				if e != nil || res.StatusCode != 200 || res.Header.Get("BDP-Version") != wire811 || !json.Valid(data) || bytes.Contains(data, []byte("asbuilt")) {
+					t.Fatal(p, e, res.StatusCode)
+				}
+				if p == "-/operations" {
+					var ops []object
+					if json.Unmarshal(data, &ops) != nil || len(ops) != 12 {
+						t.Fatal("Core inventory", len(ops))
+					}
+				}
+			}
+		})
 	}
 }
