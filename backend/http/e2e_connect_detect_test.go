@@ -13,8 +13,8 @@ import (
 )
 
 // TestE2E_ConnectDetectsTheProtocol: with no --protocol, bd connect speaks
-// v0 to a bd serve's own routes and detects bdp at a url that answers BDP
-// discovery instead, records it in the sidecar, and says it detected it.
+// v0 only after a native route miss. The unversioned legacy mount needs
+// explicit selection and must still confirm the native project.
 // An explicit --protocol v0 at the BDP url still refuses, with the hint.
 func TestE2E_ConnectDetectsTheProtocol(t *testing.T) {
 	skipUnlessEmbeddedDolt(t)
@@ -43,9 +43,13 @@ func TestE2E_ConnectDetectsTheProtocol(t *testing.T) {
 	}
 
 	mount, res, sidecar := connect("http://" + addr + httpapi.BDPMountPath)
-	if res.code != 0 || mount["protocol"] != "bdp" || mount["protocol_detected"] != true || mount["v0_operations"] != "offered" ||
+	if res.code == 0 || sidecar != "" {
+		t.Errorf("legacy mount automatically selected: exit %d, sidecar %s", res.code, sidecar)
+	}
+	mount, res, sidecar = connect("http://"+addr+httpapi.BDPMountPath, "--protocol", "bdp")
+	if res.code != 0 || mount["protocol"] != "bdp" || mount["protocol_detected"] != nil || mount["v0_operations"] != "offered" ||
 		!strings.Contains(sidecar, `"protocol": "bdp"`) || mount["project_id"] != e2eProjectID {
-		t.Errorf("/v-bdp: exit %d, out %v, sidecar %s; want bdp, detected, offered, pinned to %s\nstderr %s", res.code, mount, sidecar, e2eProjectID, res.stderr)
+		t.Errorf("/v-bdp: exit %d, out %v, sidecar %s; want explicit bdp, offered, pinned to %s\nstderr %s", res.code, mount, sidecar, e2eProjectID, res.stderr)
 	}
 
 	_, res, _ = connect("http://"+addr+httpapi.BDPMountPath, "--protocol", "v0")

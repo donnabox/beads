@@ -55,6 +55,9 @@ func OpenWith(ctx context.Context, beadsDir string, opts backends.OpenOptions, b
 	if err != nil {
 		return nil, err
 	}
+	if target.AnonymousBDP {
+		return nil, errAnonymousTarget
+	}
 	creds, err := ResolveCredential(opts, target.BaseURL, require)
 	if err != nil {
 		return nil, err

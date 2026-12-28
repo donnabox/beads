@@ -193,6 +193,9 @@ func open(ctx context.Context, beadsDir string) (storage.DoltStorage, error) {
 	if err != nil {
 		return nil, err
 	}
+	if target.AnonymousBDP {
+		return nil, errAnonymousTarget
+	}
 	if dialer == nil {
 		return nil, fmt.Errorf("%w: cannot dial %s", ErrNoTransport, target)
 	}

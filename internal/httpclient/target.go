@@ -73,6 +73,9 @@ type Target struct {
 	// the sidecar is v0, so every sidecar written before the flag keeps
 	// working.
 	Protocol string
+	// AnonymousBDP distinguishes automatically selected roots from legacy
+	// connections. This restriction follows a Target through all dials.
+	AnonymousBDP bool
 	// V0NotOffered records that `bd connect --protocol bdp` found a BDP
 	// service offering none of bd's v0 operations (a native BDP server). The
 	// workspace is connected to it all the same; every v0-backed command is
@@ -104,6 +107,12 @@ func withoutUserinfo(u *url.URL) *url.URL {
 	stripped.User = nil
 	return &stripped
 }
+
+// Older clients reject unknown protocol names but ignore additional fields.
+// This disk-only discriminator must never become a --protocol choice.
+const anonymousProtocol = "bdp-anonymous"
+
+var errAnonymousTarget = errors.New("anonymous BDP connection cannot use a credential provider or native backend")
 
 // targetFile is the on-disk sidecar. `api` is recorded so a future path major
 // can be detected without a handshake; D6 still gates on the server's own
@@ -171,11 +180,19 @@ func LoadTarget(beadsDir string) (Target, error) {
 	if err := checkCAFileAbsolute(f.CAFile); err != nil {
 		return Target{}, err
 	}
+	anonymous := f.Protocol == anonymousProtocol
+	if anonymous {
+		if f.ExpectProjectID != "" || !f.V0NotOffered || f.AllowPlaintext {
+			return Target{}, errAnonymousTarget
+		}
+		f.Protocol = string(wire.ProtocolBDP)
+	}
 	if _, err := wire.ParseProtocol(f.Protocol); err != nil {
 		return Target{}, fmt.Errorf("%s: %w", TargetFileName, err)
 	}
 	return Target{
 		Protocol:                f.Protocol,
+		AnonymousBDP:            anonymous,
 		V0NotOffered:            f.V0NotOffered,
 		BaseURL:                 u,
 		ExpectProjectID:         f.ExpectProjectID,
@@ -239,6 +256,12 @@ func SaveTarget(beadsDir string, t Target) error {
 	case p == wire.ProtocolBDP:
 		f.Protocol = string(p)
 		f.V0NotOffered = t.V0NotOffered
+	}
+	if t.AnonymousBDP {
+		if f.Protocol != string(wire.ProtocolBDP) || f.ExpectProjectID != "" || !f.V0NotOffered || f.AllowPlaintext {
+			return errAnonymousTarget
+		}
+		f.Protocol = anonymousProtocol
 	}
 	if t.BaseURL != nil {
 		f.URL = t.BaseURL.String()

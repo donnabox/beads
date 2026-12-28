@@ -173,6 +173,9 @@ func (c *Conn) ServerContext(ctx context.Context) (*apigen.ContextResponse, erro
 // Dial builds the transport for one resolved target: the default credential
 // ladder plus a wire client bound to it.
 func Dial(target Target, opts DialOptions) (*Conn, error) {
+	if target.AnonymousBDP {
+		return nil, errAnonymousTarget
+	}
 	return DialWith(target, NewBearerProvider(target.BaseURL), opts)
 }
 
@@ -203,6 +206,9 @@ func Dial(target Target, opts DialOptions) (*Conn, error) {
 // not a CA is configured — the RTT cost of an under-pooled host is the same
 // either way.
 func DialWith(target Target, creds CredentialProvider, opts DialOptions) (*Conn, error) {
+	if target.AnonymousBDP && (creds != nil || target.Protocol != string(wire.ProtocolBDP) || target.ExpectProjectID != "" || !target.V0NotOffered) {
+		return nil, errAnonymousTarget
+	}
 	var resolved resolvedCA
 	if opts.caOverride != nil {
 		resolved = *opts.caOverride
