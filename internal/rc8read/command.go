@@ -13,6 +13,7 @@ import (
 )
 
 type wireCommand struct {
+	follow                                                  *followOptions
 	op, mapping, digest, path, media, method, content, call string
 	args                                                    []string
 	payload                                                 []byte
@@ -44,6 +45,9 @@ func planWorkspace(base, op, format string, args []string, safe bool, in io.Read
 		}
 		path = p + "/-/revisions"
 	case "core-changes", "changes":
+		if format == "sse" || len(args) > 0 && args[0] == "--follow" {
+			return planFollow(op, format, args)
+		}
 		path = "-/changes"
 		media = "application/jsonl"
 		if len(args) == 4 && args[0] == "--epoch" && args[2] == "--after" {

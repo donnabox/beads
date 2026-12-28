@@ -38,7 +38,7 @@ func RunWorkspace(ctx context.Context, args []string, in io.Reader, out io.Write
 			} else {
 				format = strings.TrimPrefix(a, "--output-format=")
 			}
-			if format != "json" && format != "jsonl" {
+			if format != "json" && format != "jsonl" && format != "sse" {
 				return 1, usage81
 			}
 		} else if a == "--output-mode" || strings.HasPrefix(a, "--output-mode=") {
@@ -86,7 +86,7 @@ func runRemote(ctx context.Context, base string, args []string, in io.Reader, ou
 		args = args[1:]
 	}
 	file := op == "changes" || op == "core-changes" || op == "core-export" || op == "export"
-	if format != "" && file != (format == "jsonl") {
+	if format == "sse" && op != "changes" && op != "core-changes" || format != "" && file != (format == "jsonl" || format == "sse") {
 		return 1, usage81
 	}
 	safe := len(args) > 0 && args[0] == "--get" && (op == "core-list" || op == "core-show")
@@ -196,6 +196,15 @@ func dispatchWorkspace(ctx context.Context, base string, out io.Writer, cmd wire
 			path = p + path
 		}
 	}
+	if cmd.follow != nil {
+		if string(caps.Intrinsics["changes"]["sse"]) != "true" {
+			return 3, errors.New("SSE follow unavailable")
+		}
+		// Follow can idle indefinitely. Retain a deadline for response headers.
+		c.Timeout = 0
+		c.Transport = &http.Transport{DisableKeepAlives: true, ResponseHeaderTimeout: 20 * time.Second}
+		defer c.CloseIdleConnections()
+	}
 	cmd.path, cmd.call = path, call
 	return exchangeWorkspace(ctx, c, base, out, cmd, raw, caps, offer)
 }
@@ -208,6 +217,9 @@ func exchangeWorkspace(ctx context.Context, c *http.Client, base string, out io.
 	}
 	req.Header.Set("BDP-Version", wire811)
 	req.Header.Set("Accept", media)
+	if cmd.follow != nil && cmd.follow.resume != "" {
+		req.Header.Set("Last-Event-ID", cmd.follow.resume)
+	}
 	if method == "POST" {
 		req.Header.Set("Content-Type", content)
 	}
@@ -223,12 +235,21 @@ func exchangeWorkspace(ctx context.Context, c *http.Client, base string, out io.
 		return 5, unknown(e)
 	}
 	defer func() { _ = res.Body.Close() }()
-	body, e := io.ReadAll(io.LimitReader(res.Body, (16<<20)+1))
-	if e != nil || len(body) > 16<<20 {
-		return 5, unknown(invalidReply)
-	}
 	mt, params, e := mime.ParseMediaType(res.Header.Get("Content-Type"))
 	if e != nil || len(res.Header.Values("Content-Type")) != 1 || len(res.Header.Values("BDP-Version")) != 1 || res.Header.Get("BDP-Version") != wire811 {
+		return 5, unknown(invalidReply)
+	}
+	if cmd.follow != nil && res.StatusCode == http.StatusOK {
+		if mt != eventMedia || params["charset"] != "" && !strings.EqualFold(params["charset"], "utf-8") {
+			return 5, invalidReply
+		}
+		if err := cmd.follow.consume(base, res, out, caps.Scope.RevisionModel == "versioned"); err != nil {
+			return 5, err
+		}
+		return 0, nil
+	}
+	body, e := io.ReadAll(io.LimitReader(res.Body, (16<<20)+1))
+	if e != nil || len(body) > 16<<20 {
 		return 5, unknown(invalidReply)
 	}
 	// A whole GET Call returns the Outcome directly, including on fault.
