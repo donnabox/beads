@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/steveyegge/beads/internal/bdpbead"
 	"github.com/steveyegge/beads/internal/configfile"
+	"github.com/steveyegge/beads/internal/httpapi"
 )
 
 var usage81 = errors.New("expected --scope URL COMMAND, init PORT --confirm or serve PORT MOUNT --confirm for a dedicated anonymous loopback workspace")
@@ -80,24 +82,81 @@ func startWorkspace(ctx context.Context, args []string, out io.Writer) (int, err
 		j.Close()
 		return 0, nil
 	}
-	j, err := bdpbead.OpenBoundJournal(ctx, ".", port, false, digest)
-	if err != nil {
+	if err := serveBound(ctx, ".", port, digest, "", binding, net.JoinHostPort(configfile.DefaultDoltServerHost, "0"), args[2], out); err != nil {
 		return 5, err
+	}
+	return 0, nil
+}
+
+// ServeBound opens an operator-provisioned installation only. The configuration
+// is independent of the journal and never supplied by a remote client.
+func ServeBound(ctx context.Context, path, addr string, out io.Writer) error {
+	if _, err := httpapi.ValidateBindAddr(addr, false); err != nil {
+		return err
+	}
+	if !filepath.IsAbs(path) {
+		return errors.New("expected an absolute BEADS_BDP_SERVICE configuration path")
+	}
+	raw, err := operatorFile(path)
+	cfg := unpack(raw)
+	if err != nil || !bdpbead.UniqueJSON(raw) || !hasOnly(cfg, "directory epoch doltPort catalog sha256 mount") {
+		return errors.New("invalid BDP service configuration")
+	}
+	mount := "/v-bdp/"
+	if m, ok := cfg["mount"]; ok {
+		mount = str(m)
+	}
+	dir := str(cfg["directory"])
+	port, err := strconv.Atoi(fmt.Sprint(cfg["doltPort"]))
+	_, numeric := cfg["doltPort"].(json.Number)
+	epoch, catalog, digest := str(cfg["epoch"]), str(cfg["catalog"]), str(cfg["sha256"])
+	if err != nil || !numeric || port < 1 || port > 65535 || !filepath.IsAbs(catalog) ||
+		!filepath.IsAbs(dir) || epoch == "" || mount != "/" && mount != "/v-bdp/" {
+		return errors.New("invalid BDP service target")
+	}
+	cwd, err := filepath.Abs(".")
+	if err != nil {
+		return err
+	}
+	cwd, err = filepath.EvalSymlinks(cwd)
+	target, targetErr := filepath.EvalSymlinks(dir)
+	if err != nil || targetErr != nil || cwd != target {
+		return errors.New("BDP service requires its designated working directory")
+	}
+	raw, err = operatorFile(catalog)
+	if err != nil {
+		return errors.New("cannot read local BDP catalog")
+	}
+	binding, err := activate(raw, digest)
+	if err != nil {
+		return errors.New("unverified BDP installation")
+	}
+	return serveBound(ctx, dir, port, digest, epoch, binding, addr, mount, out)
+}
+
+func serveBound(ctx context.Context, dir string, port int, digest, epoch string, binding leafType, addr, mount string, out io.Writer) error {
+	j, err := bdpbead.OpenBoundJournal(ctx, dir, port, false, digest)
+	if err != nil {
+		return err
 	}
 	defer j.Close()
-	if err = j.Apply(ctx, true, func(c bdpbead.Cut) ([]bdpbead.Entry, error) { return nil, binding.bindStored(c) }); err != nil {
-		return 5, err
+	if err = j.Apply(ctx, true, func(c bdpbead.Cut) ([]bdpbead.Entry, error) {
+		if epoch != "" && c.Epoch != epoch {
+			return nil, errors.New("unexpected BDP journal epoch")
+		}
+		return nil, binding.bindStored(c)
+	}); err != nil {
+		return err
 	}
-	ln, err := net.Listen("tcp4", net.JoinHostPort(configfile.DefaultDoltServerHost, "0"))
+	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		return 5, err
+		return err
 	}
 	defer func() { _ = ln.Close() }()
-	mount := args[2]
 	base := "http://" + ln.Addr().String() + mount
 	h := &live{journal: j, binding: binding, mount: mount, view: view{installed: binding.installed, presentation: presentation{base: base, next: map[string]window{}}}}
 	if _, err = fmt.Fprintln(out, base); err != nil {
-		return 5, err
+		return err
 	}
 	// Terminate followers and drain outstanding handlers before releasing
 	// the exclusive session, including on a listener error.
@@ -108,12 +167,12 @@ func startWorkspace(ctx context.Context, args []string, out io.Writer) (int, err
 	stop()
 	cancel()
 	if e := srv.Shutdown(context.Background()); e != nil {
-		return 5, e
+		return e
 	}
 	if ctx.Err() == nil || !errors.Is(err, net.ErrClosed) {
-		return 5, err
+		return err
 	}
-	return 0, nil
+	return nil
 }
 
 func protected(r object) bool {
