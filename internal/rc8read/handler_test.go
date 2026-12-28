@@ -3976,3 +3976,159 @@ func TestIndexFrontMatter(t *testing.T) {
 		}
 	}
 }
+
+func TestOrdinaryBinding(t *testing.T) {
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		for _, mode := range []string{"verified", "denied", "next", "wrong-kind", "changed-signature", "missing-invoke", "duplicate", "extra", "replaced-pin", "changed-time", "false-atomic", "no-offer", "wrong-target", "lost", "stale"} {
+			t.Run(mount+mode, func(t *testing.T) {
+				points := map[string]object{}
+				var ops, types []object
+				for _, r := range descriptors() {
+					id := rowID(r)
+					points[id] = r
+					if id == "sys/packages/core/update" {
+						switch mode {
+						case "changed-signature":
+							obj(r["body"])["signature"] = object{}
+						case "false-atomic":
+							obj(r["body"])["atomic"] = false
+						case "duplicate":
+							ops = append(ops, r)
+						case "extra":
+							extra := unpack(encode(r))
+							obj(extra["id"])["id"] = "extra"
+							ops = append(ops, extra)
+						}
+					}
+					if id == "sys/packages/core/invoke" && mode == "missing-invoke" {
+						continue
+					}
+					switch r["type"] {
+					case "Operation":
+						ops = append(ops, r)
+					case "BeadType":
+						types = append(types, r)
+					default:
+						at := "2026-01-01T00:00:00Z"
+						if mode == "changed-time" && id == "sys/packages/core" {
+							at = "2026-01-01T00:01:00Z"
+						}
+						r["createdAt"] = at
+						r["provenance"] = object{"inception": "create", "committedAt": at, "principals": []any{}, "creation": object{"principals": []any{}, "committedAt": at}}
+					}
+				}
+				var calls, proof atomic.Int32
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					h := w.Header()
+					h.Set("Content-Type", jsonMedia)
+					h.Set("BDP-Version", wire811)
+					if !strings.HasPrefix(r.URL.Path, mount) || r.Header.Get("BDP-Version") != wire811 || r.Header.Get("Accept") != jsonMedia || r.Header.Get("Authorization") != "" {
+						t.Errorf("bad request %s", r.URL)
+						return
+					}
+					path := strings.TrimPrefix(r.URL.Path, mount)
+					if r.Method == "POST" {
+						calls.Add(1)
+						body, err := io.ReadAll(r.Body)
+						if err != nil || path != "sys/packages/core/update/-/call" || proof.Load() != 54 || string(body) != `{"arguments":{"body":{"kind":"merge","value":{"n":9007199254740993}},"ifRevision":"p","target":{"id":"x"}},"outputFormat":"json"}` {
+							t.Errorf("invalid dispatch %s %d %s", path, proof.Load(), body)
+						}
+						if mode == "lost" {
+							_, _ = io.WriteString(w, "{")
+							return
+						}
+						if mode == "stale" {
+							w.WriteHeader(412)
+							_, _ = io.WriteString(w, `{"callId":"i","cause":"i","outcome":{"kind":"fault","problem":{"type":"tag:bdp.dev,2026:problem/revision-mismatch","title":"stale","code":"revision-mismatch","status":412,"retry":"after-state-change"}}}`)
+							return
+						}
+						id := "x"
+						if mode == "wrong-target" {
+							id = "other"
+						}
+						_, _ = fmt.Fprintf(w, `{"callId":"i","cause":"i","outcome":{"kind":"success","value":{"id":{"id":%q,"rev":"new"},"type":"Bin","body":{"n":9007199254740993}}}}`, id)
+						return
+					}
+					proof.Add(1)
+					switch path {
+					case "-/operations":
+						if mode == "denied" {
+							w.WriteHeader(403)
+							return
+						}
+						if mode == "next" {
+							h.Set("Link", `</other>; rel="next"`)
+						}
+						_, _ = w.Write(encode(ops))
+					case "-/types":
+						if mode == "wrong-kind" {
+							_, _ = w.Write(encode(ops))
+							return
+						}
+						_, _ = w.Write(encode(types))
+					default:
+						point := points[path]
+						if point == nil {
+							t.Errorf("unexpected GET %s", path)
+							return
+						}
+						if r.URL.RawQuery != "" {
+							if r.URL.Query().Get("revision") != obj(point["id"])["rev"] {
+								t.Error("wrong pin")
+							}
+							if mode == "replaced-pin" {
+								_, _ = w.Write(encode(object{}))
+								return
+							}
+						}
+						_, _ = w.Write(encode(point))
+					}
+				}))
+				defer srv.Close()
+				caps := caps81()
+				if mode == "no-offer" {
+					delete(obj(caps["intrinsics"]), "call")
+				}
+				op, err := PlanApplication("update", []string{"x"}, map[string]string{"properties": `{"n":9007199254740993}`, "if-revision": "p"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				var out bytes.Buffer
+				code, err := op.Execute(t.Context(), srv.Client(), srv.URL+mount, encode(caps), &out)
+				expected, count := 5, int32(0)
+				switch mode {
+				case "no-offer":
+					expected = 3
+				case "verified":
+					expected, count = 0, 1
+				case "wrong-target", "lost":
+					count = 1
+				case "stale":
+					expected, count = 4, 1
+				}
+				if code != expected || calls.Load() != count || ((expected == 4 || expected == 0) != (out.Len() > 0)) {
+					t.Fatalf("exit %d calls %d output %q err %v", code, calls.Load(), out.String(), err)
+				}
+			})
+		}
+	}
+}
+
+func TestOrdinaryOperands(t *testing.T) {
+	flags := map[string]string{"type": "Bin", "id": "a", "authority": "urn:example:bins", "properties": `{"name":"test","nested":[false,0,null]}`}
+	a, e := PlanApplication("create", nil, flags)
+	if e != nil || string(encode(a.args)) != `{"authority":"urn:example:bins","body":{"name":"test","nested":[false,0,null]},"requestedId":{"kind":"exact","value":"a"},"type":"Bin"}` {
+		t.Fatal(a, e)
+	}
+	for _, bad := range []string{"", "null", "[]", `{"a":0,"\u0061":1}`, `{} {}`} {
+		flags["properties"] = bad
+		if _, e := PlanApplication("create", nil, flags); e == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+	flags["properties"] = "{}"
+	flags["body"] = "{}"
+	if _, e := PlanApplication("create", nil, flags); e == nil {
+		t.Error("conflicting operands")
+	}
+}

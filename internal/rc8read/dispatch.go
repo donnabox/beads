@@ -286,6 +286,23 @@ func exchangeWorkspace(ctx context.Context, c *http.Client, base string, out io.
 		if !json.Valid(body) || !bdpbead.UniqueJSON(body) {
 			return 5, unknown(invalidReply)
 		}
+		if call == "" && (offer == "show" || offer == "list") {
+			if !finalLinks(res.Header.Values("Link")) || params["bdp"] != "" {
+				return 5, invalidReply
+			}
+			if offer == "show" {
+				if len(args) != 2 || !wholeAt(base, args[0], args[1], unpack(body), false, versioned) {
+					return 5, invalidReply
+				}
+			} else {
+				var rows []any
+				d := json.NewDecoder(bytes.NewReader(body))
+				d.UseNumber()
+				if d.Decode(&rows) != nil || rows == nil || !validCallList(base, req, nil, raw, rows, false, false) {
+					return 5, invalidReply
+				}
+			}
+		}
 		if offer == "revisions" {
 			body, e = revisionWalk(ctx, c, base, req.URL, args[0], res.Header, body)
 			if e != nil {

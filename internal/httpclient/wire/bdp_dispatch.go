@@ -531,3 +531,12 @@ func unmatchedRoot(res *response) bool {
 	return len(fields) == 5 && fields["status"] == json.Number("404") && fields["code"] == "not_found" &&
 		fields["title"] == "Not Found" && fields["detail"] == "no such route on this server" && strings.TrimSpace(id) != ""
 }
+
+// AnonymousBDPHTTP returns an isolated client using the selected CA and
+// redirect policy. Callers must construct paths relative to BaseURL.
+func (c *Client) AnonymousBDPHTTP() (*http.Client, error) {
+	if c.protocol != ProtocolBDP || c.creds != nil || c.expectID != "" || c.hc.Jar != nil {
+		return nil, errors.New("expected an anonymous BDP connection")
+	}
+	return &http.Client{Transport: c.hc.Transport, Timeout: c.hc.Timeout, CheckRedirect: c.hc.CheckRedirect}, nil
+}

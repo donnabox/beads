@@ -246,3 +246,38 @@ only while the workspace, target and staged metadata still match.
 A partial-clear error means the two files require inspection before retry.
 Preserve any concurrent edits. These checks do not make two file replacements
 a single crash-safe transaction.
+
+### Ordinary saved applications
+
+In a fresh disposable client directory use `bd connect URL` with the exact
+mounted service URL. Automatic current BDP selection enables whole JSON
+reads and the following Core writes in that workspace. Never use a
+credential or a project pin for this anonymous profile. Use synthetic data
+only. Select an installed type and its exact URI from independent operator
+documentation.
+
+```sh
+bd --output-format json list
+bd --output-format json create --type "$TYPE" --authority "$AUTHORITY" --id demo --properties '{"title":"first"}'
+bd --output-format json show demo
+rev=$(bd --output-format json show demo | jq -er .id.rev)
+bd --output-format json update demo --if-revision "$rev" --properties '{"title":"second"}'
+bd --output-format json show "demo@$rev"
+```
+
+Create requests the exact ID. Update merges the object and sends the
+revision guard once. A stale guard is a fault with status 412 and exit 4.
+Installed List and writes return the correlated Reply. Show reads a
+resource directly. Never retry a write after an unknown settlement.
+
+The resolver checks the complete visible JSON indexes and current and
+pinned points against the embedded Model and Core templates. It accepts
+two reviewed representations of the same 22 members. The alternate
+fingerprint is SHA-256 over Go encoding/json serialization of the ID-keyed
+map of the independently rendered inline descriptors, sorted by object
+key at every level. Both require the same four protected package records
+with local anonymous installation evidence. This grants no trust to an
+extension, caller identity or provider flag. Incomplete or inconsistent
+proof stops dispatch. Without a visible member, only an available direct
+read is eligible. This slice does not handle paged inventories, provider
+declarations, arbitrary placements or domain-specific options.
