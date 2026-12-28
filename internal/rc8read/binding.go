@@ -198,6 +198,16 @@ func verifyInstallation(ctx context.Context, c *http.Client, base string, points
 	if !installedTypesMatch(ctx, c, base, points) {
 		return false
 	}
+	return verifyPoints(base, points, func(address string) ([]byte, error) {
+		raw, code, err := getWire(ctx, wire811, c, address, false)
+		if code != 0 {
+			return nil, invalidReply
+		}
+		return raw, err
+	})
+}
+
+func verifyPoints(base string, points map[string]object, readPoint func(string) ([]byte, error)) bool {
 	var installedAt string
 	for _, r := range points {
 		p, _, err := target(base, []string{"show", rowID(r)})
@@ -210,8 +220,8 @@ func verifyInstallation(ctx context.Context, c *http.Client, base string, points
 		}
 		var current object
 		for _, suffix := range suffixes {
-			raw, code, e := getWire(ctx, wire811, c, base+p+suffix, false)
-			if code != 0 || e != nil || !bdpbead.UniqueJSON(raw) {
+			raw, e := readPoint(base + p + suffix)
+			if e != nil || !bdpbead.UniqueJSON(raw) {
 				return false
 			}
 			actual := unpack(raw)

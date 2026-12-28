@@ -286,6 +286,23 @@ func exchangeWorkspace(ctx context.Context, c *http.Client, base string, out io.
 		if !json.Valid(body) || !bdpbead.UniqueJSON(body) {
 			return 5, unknown(invalidReply)
 		}
+		if call == "" && (offer == "show" || offer == "list") {
+			if !finalLinks(res.Header.Values("Link")) || params["bdp"] != "" {
+				return 5, invalidReply
+			}
+			if offer == "show" {
+				if len(args) != 2 || !wholeAt(base, args[0], args[1], unpack(body), false, versioned) {
+					return 5, invalidReply
+				}
+			} else {
+				var rows []any
+				d := json.NewDecoder(bytes.NewReader(body))
+				d.UseNumber()
+				if d.Decode(&rows) != nil || rows == nil || !validCallList(base, req, nil, raw, rows, false, false) {
+					return 5, invalidReply
+				}
+			}
+		}
 		if offer == "revisions" {
 			body, e = revisionWalk(ctx, c, base, req.URL, args[0], res.Header, body)
 			if e != nil {
@@ -408,8 +425,15 @@ func validCallList(base string, req *http.Request, payload, raw []byte, rows []a
 		}
 	}
 	versioned := obj(unpack(raw)["scope"])["revisionModel"] == "versioned"
+	seen := map[string]bool{}
+	system := a["includeSystem"] == true || q.Get("includeSystem") == "true"
 	for _, x := range rows {
 		m := obj(x)
+		key := rowID(m)
+		if seen[key] || !system && strings.HasPrefix(key, "sys/") {
+			return false
+		}
+		seen[key] = true
 		id := obj(m["id"])
 		if rowID(m) == "" || str(m["type"]) == "" || id["scope"] != nil && id["scope"] != base || a["select"] == nil && !wholeAt(base, rowID(m), "", m, false, versioned) {
 			return false
