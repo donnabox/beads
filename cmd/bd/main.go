@@ -1244,6 +1244,7 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&databaseFlag, "database", "", "Run against a different server database for this invocation, without changing the project's configured database (proxied-server mode only). Refused when it holds another beads project; a database with no beads project identity is allowed; set BEADS_SKIP_IDENTITY_CHECK=1 to override. Team-server workspaces always check identity")
 	rootCmd.PersistentFlags().StringVar(&actor, "actor", "", "Actor name for audit trail (default: $BEADS_ACTOR, git user.name, $USER)")
 	rootCmd.PersistentFlags().BoolVar(&jsonOutput, "json", false, "Output in JSON format")
+	rootCmd.PersistentFlags().StringArray("request-metadata", nil, "Supply BDP request metadata as a `JSON` object")
 	rootCmd.PersistentFlags().StringArray("output-format", nil, "Select response `format` (json)")
 	rootCmd.PersistentFlags().String("format", "", "Output format (json). Alias for --json")
 	_ = rootCmd.PersistentFlags().MarkHidden("format") // Hidden alias for CLI ergonomics
@@ -1396,6 +1397,9 @@ var rootCmd = &cobra.Command{
 			if err := flags.Set("json", "true"); err != nil {
 				return err
 			}
+		}
+		if err := parseGlobalMetadata(cmd); err != nil {
+			return err
 		}
 		if err := clearWorktreeGitRoutingEnv(cmd); err != nil {
 			return err
@@ -1673,6 +1677,9 @@ var rootCmd = &cobra.Command{
 			current, err := selectSavedTypes(cmd)
 			if err != nil {
 				return err
+			}
+			if !current && cmd.Context().Value(metadataKey{}) != nil {
+				return HandleError("request metadata requires a saved BDP target")
 			}
 			if current {
 				skipsStoreInit = true

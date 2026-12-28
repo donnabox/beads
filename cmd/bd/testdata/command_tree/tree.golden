@@ -24,6 +24,7 @@ bd
   persistent-flag --output-format type=stringArray default="[]" usage="Select response `format` (json)"
   persistent-flag --quiet -q type=bool default="false" usage="Suppress non-essential output (errors only)"
   persistent-flag --readonly type=bool default="false" usage="Read-only mode: block write operations (for worker sandboxes)"
+  persistent-flag --request-metadata type=stringArray default="[]" usage="Supply BDP request metadata as a `JSON` object"
   persistent-flag --sandbox type=bool default="false" usage="Sandbox mode: disables Dolt auto-push"
   persistent-flag --verbose -v type=bool default="false" usage="Enable verbose/debug output"
   flag --version -V type=bool default="false" usage="Print version information"

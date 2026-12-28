@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 
 	"github.com/spf13/cobra"
@@ -91,11 +92,26 @@ func showSavedDiscovery(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
-	pair, err := readDiscovery(ctx, conn.Client)
+	pair, err := readDiscovery(ctx, conn.Client, nil)
+	var headers http.Header
+	if err == nil {
+		values, _ := ctx.Value(metadataKey{}).(rc8read.RequestMetadata)
+		headers, err = pair.policy.Headers(values)
+		if err != nil {
+			return HandleError("%v", err)
+		}
+		if len(headers) > 0 && cmd.Name() == "scope" {
+			bootstrap := pair.caps
+			pair, err = readDiscovery(ctx, conn.Client, headers)
+			if err == nil && !rc8read.SameMetadataPolicy(bootstrap, pair.caps) {
+				return bdpLocalError("service metadata changed during discovery")
+			}
+		}
+	}
 	if err == nil && cmd.Name() != "scope" {
-		body, links, indexErr := conn.Client.InventoryJSON(ctx, rc8read.CurrentVersion, cmd.Name())
+		body, reply, indexErr := conn.Client.InventoryJSON(ctx, rc8read.CurrentVersion, cmd.Name(), headers)
 		if indexErr == nil {
-			if !rc8read.ValidInventory(conn.Client.BaseURL().JoinPath("/").String(), cmd.Name(), pair.caps, body, links) {
+			if pair.policy.CheckReply(reply) != nil || !rc8read.ValidInventory(conn.Client.BaseURL().JoinPath("/").String(), cmd.Name(), pair.caps, body, reply.Values("Link")) {
 				return bdpLocalError("invalid or incomplete BDP %s inventory", cmd.Name())
 			}
 			_, err = fmt.Fprintf(os.Stdout, "%s\n", body)
@@ -117,10 +133,11 @@ func showSavedDiscovery(cmd *cobra.Command) error {
 
 type discoveryPair struct {
 	root, caps, problem []byte
+	policy              rc8read.DiscoveryFields
 }
 
-func readDiscovery(ctx context.Context, conn *wire.Client) (discoveryPair, error) {
-	root, err := conn.DiscoveryJSON(ctx, rc8read.CurrentVersion, false)
+func readDiscovery(ctx context.Context, conn *wire.Client, fields http.Header) (discoveryPair, error) {
+	root, rh, err := conn.DiscoveryFields(ctx, rc8read.CurrentVersion, false, fields)
 	if err != nil {
 		return discoveryPair{problem: root}, err
 	}
@@ -128,12 +145,49 @@ func readDiscovery(ctx context.Context, conn *wire.Client) (discoveryPair, error
 	if err != nil {
 		return discoveryPair{}, err
 	}
-	caps, err := conn.DiscoveryJSON(ctx, rc8read.CurrentVersion, true)
+	caps, ch, err := conn.DiscoveryFields(ctx, rc8read.CurrentVersion, true, fields)
 	if err != nil {
 		return discoveryPair{problem: caps}, err
 	}
 	if !rc8read.ValidCapabilities(caps) {
 		return discoveryPair{}, errors.New("invalid BDP capabilities")
 	}
-	return discoveryPair{root: root, caps: caps}, nil
+	policy, err := rc8read.DiscoveryPolicy(caps)
+	if err != nil {
+		return discoveryPair{}, err
+	}
+	if err = policy.CheckReply(rh); err != nil {
+		return discoveryPair{}, err
+	}
+	if err = policy.CheckReply(ch); err != nil {
+		return discoveryPair{}, err
+	}
+	return discoveryPair{root: root, caps: caps, policy: policy}, nil
+}
+
+type metadataKey struct{}
+
+func parseGlobalMetadata(cmd *cobra.Command) error {
+	flags := cmd.Root().PersistentFlags()
+	if !flags.Changed("request-metadata") {
+		return nil
+	}
+	values, err := flags.GetStringArray("request-metadata")
+	if err != nil || len(values) != 1 {
+		return HandleError("expected one --request-metadata object")
+	}
+	m, err := rc8read.ParseRequestMetadata(values[0])
+	if err != nil {
+		return HandleError("%v", err)
+	}
+	if len(m) == 0 {
+		return nil
+	}
+	switch commandRegistryPath(cmd) {
+	case "scope", "types", "operations":
+		cmd.SetContext(context.WithValue(cmd.Context(), metadataKey{}, m))
+	default:
+		return HandleError("request metadata requires a supported BDP read")
+	}
+	return nil
 }

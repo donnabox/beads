@@ -3909,3 +3909,53 @@ func TestWholeInventory(t *testing.T) {
 		}
 	}
 }
+
+func TestDiscoveryFields(t *testing.T) {
+	const i = `{"kind":"scalar","of":"integer"}`
+	const nullable = `{"kind":"union","options":[{"kind":"literal","value":null},{"kind":"literal","value":"yes"},{"kind":"literal","value":"no"}]}`
+	const integer = `{"name":"budget","type":` + i + `,"default":1e0}`
+	const choice = `{"name":"choice","type":` + nullable + `}`
+	const receipt = `{"name":"sequence","type":` + i + `,"required":true}`
+	const valid = `{"requestMetadata":[` + integer + `,` + choice + `],"replyMetadata":[` + receipt + `]}`
+	p, err := DiscoveryPolicy([]byte(valid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []string{`{"budget":0.01}`, `{"budget":9007199254740993.1}`, `{"budget":"1"}`, `{"choice":false}`, `{"choice":"maybe"}`} {
+		values, err := ParseRequestMetadata(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = p.Headers(values); err == nil {
+			t.Errorf("accepted %s", raw)
+		}
+	}
+	for _, raw := range []string{"1.0", "1e0", "1.5e1", "9007199254740993"} {
+		values, err := ParseRequestMetadata(`{"budget":` + raw + `,"choice":null,"a":["𝄞",null]}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, err := p.Headers(values)
+		if err != nil || h.Get("BDP-Meta-budget") != raw || h.Get("BDP-Meta-choice") != "null" || h.Get("BDP-Request-Metadata") != `{"a":["\ud834\udd1e",null]}` {
+			t.Fatalf("%v %v", h, err)
+		}
+		h.Set("BDP-Meta-sequence", raw)
+		if err := p.CheckReply(h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, raw := range []string{
+		`{"requestMetadata":[` + integer + `,` + strings.Replace(integer, "budget", "Budget", 1) + `]}`,
+		`{"requestMetadata":[` + strings.Replace(integer, "1e0", "0.5", 1) + `]}`,
+		`{"requestMetadata":[` + strings.Replace(integer, "budget", "unsafe.name", 1) + `]}`,
+		`{"requestMetadata":[` + strings.Replace(integer, "budget", "outputMode", 1) + `]}`,
+		`{"replyMetadata":[` + integer + `]}`,
+	} {
+		if _, err := DiscoveryPolicy([]byte(raw)); err == nil {
+			t.Errorf("accepted %s", raw)
+		}
+	}
+	if !SameMetadataPolicy([]byte(valid), []byte(valid)) || SameMetadataPolicy([]byte(valid), []byte(strings.Replace(valid, "sequence", "changed", 1))) {
+		t.Fatal("policy comparison")
+	}
+}

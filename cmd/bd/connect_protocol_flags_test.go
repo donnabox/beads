@@ -595,3 +595,101 @@ func TestGlobalOutputFormat(t *testing.T) {
 		})
 	}
 }
+
+func TestDiscoveryMetadata(t *testing.T) {
+	bd := buildBDForInitTests(t)
+	const v = "0.2.3-rc.8.1.1"
+	const caps = `{"scope":{"revisionModel":"versioned","idModel":"permanent","storageClasses":["durable"],"provenance":true},"intrinsics":{"show":{},"list":{},"types":{},"operations":{}},"requestMetadata":[{"name":"Budget","type":{"kind":"scalar","of":"integer"},"default":1.0},{"name":"region","required":true,"type":{"kind":"scalar","of":"string"}}],"replyMetadata":[{"name":"ok","type":{"kind":"scalar","of":"bool"},"required":true}]}`
+	const mixed = `{"Budget":9007199254740993,"tags":[null,"π"],"budget":false}`
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		for _, tc := range []struct {
+			name, raw  string
+			exit, gets int
+		}{
+			{"scope", mixed, 0, 4}, {"types", mixed, 0, 3}, {"operations", mixed, 0, 3}, {"empty", "{}", 0, 2}, {"undeclared", mixed, 0, 3}, {"bad", "[]", 1, 0}, {"duplicate", `{"nested":{"a":1,"\u0061":2}}`, 1, 0}, {"reserved", `{"OutputMode":null}`, 1, 0}, {"fraction", `{"Budget":0.01}`, 1, 2}, {"missing-reply", mixed, 5, 2}, {"bad-reply", mixed, 5, 2}, {"late", mixed, 5, 3},
+		} {
+			t.Run(mount+tc.name, func(t *testing.T) {
+				var count atomic.Int32
+				command := "types"
+				if tc.name == "scope" || tc.name == "empty" {
+					command = "scope"
+				} else if tc.name == "operations" {
+					command = "operations"
+				}
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					n := int(count.Add(1))
+					path := mount
+					if n == 2 || n == 4 {
+						path += "-/capabilities"
+					} else if n == 3 && command != "scope" {
+						path += "-/" + command
+					}
+					if r.RequestURI != path || r.Method != "GET" || r.Header.Get("Authorization") != "" || r.Header.Get("BDP-Version") != v {
+						t.Errorf("unexpected %s %s", r.Method, r.RequestURI)
+					}
+					budget, extra := "", ""
+					if n > 2 {
+						budget = "9007199254740993"
+						extra = `{"budget":false,"tags":[null,"\u03c0"]}`
+						if tc.name == "undeclared" {
+							budget = ""
+							extra = `{"Budget":9007199254740993,"budget":false,"tags":[null,"\u03c0"]}`
+						}
+					}
+					if r.Header.Get("BDP-Meta-Budget") != budget || r.Header.Get("BDP-Request-Metadata") != extra || r.Header.Get("BDP-Meta-region") != "" {
+						t.Errorf("bad metadata leg %d", n)
+					}
+					w.Header().Set("Content-Type", "application/json")
+					w.Header().Set("BDP-Version", v)
+					if !(tc.name == "missing-reply" && n == 1) {
+						w.Header().Set("BDP-Meta-ok", "true")
+					}
+					if tc.name == "bad-reply" && n == 2 || tc.name == "late" && n == 3 {
+						w.Header().Add("BDP-Meta-ok", "true")
+					}
+					switch path {
+					case mount:
+						_, _ = io.WriteString(w, `{"version":"0.2.3-rc.8.1.1"}`)
+					case mount + "-/capabilities":
+						data := caps
+						if tc.name == "undeclared" {
+							data = strings.Split(caps, `,"requestMetadata"`)[0] + `,"replyMetadata":` + strings.Split(caps, `,"replyMetadata":`)[1]
+						}
+						_, _ = io.WriteString(w, data)
+					default:
+						_, _ = io.WriteString(w, "[]")
+					}
+				}))
+				defer srv.Close()
+				home := t.TempDir()
+				dir := filepath.Join(home, ".beads")
+				if err := os.Mkdir(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "metadata.json"), []byte(`{"backend":"http"}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+				u, err := url.Parse(srv.URL + mount)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := httpclient.SaveTarget(dir, httpclient.Target{BaseURL: u, Protocol: "bdp", AnonymousBDP: true, V0NotOffered: true}); err != nil {
+					t.Fatal(err)
+				}
+				args := []string{"--request-metadata", tc.raw, command}
+				if command == "operations" {
+					args = []string{command, "--request-metadata=" + tc.raw}
+				}
+				cmd := exec.CommandContext(t.Context(), bd, args...)
+				cmd.Dir = home
+				cmd.Env = []string{"HOME=" + home, "BEADS_DIR=" + dir, "PATH=" + os.Getenv("PATH")}
+				var stderr strings.Builder
+				cmd.Stderr = &stderr
+				out, _ := cmd.Output()
+				if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != tc.exit || int(count.Load()) != tc.gets || (len(out) > 0) != (tc.exit == 0) {
+					t.Fatalf("got %v %d requests %s %s", cmd.ProcessState, count.Load(), out, stderr.String())
+				}
+			})
+		}
+	}
+}
