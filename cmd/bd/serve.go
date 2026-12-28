@@ -13,6 +13,7 @@ import (
 	"github.com/steveyegge/beads/internal/configfile"
 	"github.com/steveyegge/beads/internal/eventsjournal"
 	"github.com/steveyegge/beads/internal/httpapi"
+	"github.com/steveyegge/beads/internal/rc8read"
 	"github.com/steveyegge/beads/internal/storage"
 	"github.com/steveyegge/beads/internal/storage/backends"
 	"github.com/steveyegge/beads/internal/storage/contextinfo"
@@ -181,7 +182,7 @@ func registerServeFlags(cmd *cobra.Command) {
 	cmd.Flags().DurationVar(&serveLargeApplyCeiling, "large-apply-ceiling", httpapi.DefaultLargeApplyCeiling,
 		"Whole-run budget for a POST issues:batchApply request over 100 items (a ceiling, not a target; requests at or under 100 items are unaffected). Must be positive. The orchestrator's stop grace must be at least this long plus 5s, or an external SIGKILL can cut off an in-flight large apply a graceful drain would otherwise have waited out; see engdocs/SERVE_RUNBOOK.md")
 	cmd.Flags().StringVar(&serveProtocol, "protocol", string(httpapi.ServeProtocolV0),
-		"Wire protocol to serve: v0, bdp or both. [EXPERIMENTAL] bdp serves BDP 0.2.3 at "+httpapi.BDPMountPath+" (engdocs/design/bdp.md); both serves it beside /v0")
+		"Wire protocol to serve: v0, bdp (local RC 0.2.3-rc.8.1.1 from BEADS_BDP_SERVICE) or both (legacy BDP 0.2.3 at /v-bdp alongside /v0)")
 }
 
 // serveOptions is the part of a server's configuration that depends on NEITHER
@@ -268,6 +269,17 @@ func resolveServeConfig() (serveOptions, error) {
 }
 
 func runServe() error {
+	if serveProtocol == string(httpapi.ServeProtocolBDP) {
+		// Refuse an unsupported policy before even reading a token file.
+		if serveAllowNonLoopback || serveInsecureNoAuth || serveAuthTokenFile != "" || len(serveAllowedHosts) > 0 || os.Getenv(serveTokenFileEnv) != "" {
+			return HandleError("BDP serving requires anonymous loopback without auth or host overrides")
+		}
+		for _, key := range []string{"BEADS_DIR", "BD_DB", "BEADS_DB", "BEADS_HTTP_TOKEN", "BEADS_HTTP_TOKEN_COMMAND", "BEADS_HTTP_URL", "BEADS_SERVER_URL", "BEADS_HTTP_CA_FILE", "BEADS_HTTP_ALLOW_INSECURE", "BEADS_DOLT_PASSWORD", "BEADS_DOLT_SERVER_HOST", "BEADS_DOLT_SERVER_PORT", "BEADS_DOLT_SERVER_DATABASE", "BEADS_DOLT_SERVER_USER", "BEADS_DOLT_SERVER_SOCKET", "BEADS_DOLT_SHARED_SERVER"} {
+			if os.Getenv(key) != "" {
+				return HandleError("BDP serving refuses %s", key)
+			}
+		}
+	}
 	// Flag validation first: it depends on nothing about the workspace, so the
 	// refusal for a bad --addr or an unservable auth posture is the same in
 	// every mode, and it lands before anything opens a database.
@@ -277,6 +289,12 @@ func runServe() error {
 	}
 	if readonlyMode {
 		return HandleError("%v", errServeReadonly())
+	}
+	if opts.Protocol == httpapi.ServeProtocolBDP {
+		if err := rc8read.ServeBound(rootCtx, os.Getenv("BEADS_BDP_SERVICE"), opts.Addr, os.Stdout); err != nil {
+			return HandleError("bd serve: %v", err)
+		}
+		return nil
 	}
 
 	cwd, err := os.Getwd()

@@ -1415,6 +1415,18 @@ var rootCmd = &cobra.Command{
 		// per-command context and losing Ctrl-C entirely.
 		setRootContext(setupGracefulShutdown())
 
+		// This listener has a separately provisioned journal. Do not open a
+		// native workspace, follow a saved HTTP target or run migrations.
+		if cmd.Name() == serveCmdName && cmd.Parent() == cmd.Root() && serveProtocol == "bdp" {
+			if !cmd.Root().PersistentFlags().Changed("readonly") {
+				readonlyMode = config.GetBool("readonly")
+			}
+			if cmd.Root().PersistentFlags().Changed("db") || changeDir != "" || cmd.Flags().Changed("large-apply-ceiling") {
+				return HandleError("BDP requires the designated directory without native store overrides")
+			}
+			return nil
+		}
+
 		// Initialize OTel. Telemetry is opt-in — initTelemetry is a noop
 		// unless BD_OTEL_ENABLED=true or a legacy BD_OTEL_* selector is set.
 		// Must run before any DB access so SQL spans nest under the command

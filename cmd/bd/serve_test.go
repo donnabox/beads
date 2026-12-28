@@ -7,6 +7,7 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -838,5 +839,37 @@ func TestServeHelpDescribesTheAuthPosture(t *testing.T) {
 	}
 	if usage := serveCmd.Flags().Lookup("allow-non-loopback").Usage; strings.Contains(usage, "no authentication") {
 		t.Errorf("--allow-non-loopback still advertises that the server has no authentication: %q", usage)
+	}
+}
+
+func TestServeBoundRefusal(t *testing.T) {
+	binary := buildBDForInitTests(t)
+	for _, tc := range []struct{ env, flag, want string }{
+		{"", "", "BEADS_BDP_SERVICE"},
+		{"BEADS_SERVE_TOKEN_FILE=missing", "", "anonymous loopback"},
+		{"BEADS_DOLT_SERVER_HOST=remote", "", "BEADS_DOLT_SERVER_HOST"},
+		{"BEADS_HTTP_TOKEN_COMMAND=never", "", "BEADS_HTTP_TOKEN_COMMAND"},
+		{"BEADS_SERVER_URL=http://localhost", "", "BEADS_SERVER_URL"},
+		{"", "--auth-token-file=missing", "anonymous loopback"},
+		{"", "--addr=0.0.0.0:0", "loopback"},
+		{"", "--readonly", "readonly"},
+		{"", "--db=other", "designated directory"},
+	} {
+		args := []string{"serve", "--protocol", "bdp"}
+		if tc.flag != "" {
+			args = append(args, tc.flag)
+		}
+		cmd := exec.CommandContext(t.Context(), binary, args...)
+		cmd.Dir = t.TempDir()
+		cmd.Env = []string{"HOME=" + cmd.Dir}
+		if tc.env != "" {
+			cmd.Env = append(cmd.Env, tc.env)
+		}
+		if out, e := cmd.CombinedOutput(); e == nil || !strings.Contains(string(out), tc.want) {
+			t.Errorf("%+v: %v %s", tc, e, out)
+		}
+		if files, e := os.ReadDir(cmd.Dir); e != nil || len(files) != 0 {
+			t.Errorf("unexpected files %v %v", files, e)
+		}
 	}
 }

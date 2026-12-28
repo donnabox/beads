@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -3532,6 +3533,14 @@ func TestAttestedWriteEffects(t *testing.T) {
 }
 
 func TestBoundKernel(t *testing.T) {
+	checkBoundKernel(t, true)
+}
+
+func TestEmptyKernel(t *testing.T) {
+	checkBoundKernel(t, false)
+}
+
+func checkBoundKernel(t *testing.T, installed bool) {
 	testutil.RequireDoltBinary(t)
 	port := testutil.StartDoltSQLServer(t, t.TempDir())
 	control := t.TempDir()
@@ -3548,7 +3557,11 @@ func TestBoundKernel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw := encode(sampleCatalog())
+	rows := []object{}
+	if installed {
+		rows = sampleCatalog()
+	}
+	raw := encode(rows)
 	digest := shaHex(raw)
 	write(catalogPath, raw)
 	cfg := object{"directory": dir, "epoch": "missing", "catalog": catalogPath, "sha256": digest, "doltPort": port}
@@ -3568,13 +3581,18 @@ func TestBoundKernel(t *testing.T) {
 	if err != nil || len(files) != 0 {
 		t.Fatal(files, err)
 	}
-	b, err := activate(raw, digest)
-	if err != nil {
-		t.Fatal(err)
+	var j *bdpbead.Journal
+	if installed {
+		b, e := activate(raw, digest)
+		if e != nil {
+			t.Fatal(e)
+		}
+		j, err = bdpbead.CreateInstalledJournal(t.Context(), dir, port, digest, func(epoch string) []bdpbead.Entry {
+			return b.initialRows(epoch, "install", time.Now().UTC().Format(time.RFC3339Nano))
+		})
+	} else {
+		j, err = bdpbead.OpenBoundJournal(t.Context(), dir, port, true, digest)
 	}
-	j, err := bdpbead.CreateInstalledJournal(t.Context(), dir, port, digest, func(epoch string) []bdpbead.Entry {
-		return b.initialRows(epoch, "install", time.Now().UTC().Format(time.RFC3339Nano))
-	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3604,7 +3622,42 @@ func TestBoundKernel(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 			r, w := io.Pipe()
 			done := make(chan error, 1)
-			go func() { e := ServeBound(ctx, path, addr, w); _ = w.CloseWithError(e); done <- e }()
+			binary := os.Getenv("BEADS_TEST_BD_BINARY")
+			if binary != "" {
+				f, e := os.Open(binary)
+				if e != nil {
+					t.Fatal(e)
+				}
+				h := sha256.New()
+				_, e = io.Copy(h, f)
+				_ = f.Close()
+				if e != nil {
+					t.Fatal(e)
+				}
+				t.Logf("child %x argv=%q mount=%q", h.Sum(nil), []string{binary, "serve", "--protocol", "bdp", "--addr", addr}, mount)
+			} else {
+				t.Log("in-process library only")
+			}
+			go func() {
+				var e error
+				if binary != "" {
+					cmd := exec.CommandContext(ctx, binary, "serve", "--protocol", "bdp", "--addr", addr)
+					cmd.Dir = dir
+					cmd.Env = []string{"HOME=" + control, "BEADS_BDP_SERVICE=" + path}
+					cmd.Stdout = w
+					cmd.Stderr = os.Stderr
+					cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+					cmd.WaitDelay = 5 * time.Second
+					e = cmd.Run()
+					if errors.Is(e, context.Canceled) && cmd.ProcessState != nil && cmd.ProcessState.Success() {
+						e = nil
+					}
+				} else {
+					e = ServeBound(ctx, path, addr, w)
+				}
+				_ = w.CloseWithError(e)
+				done <- e
+			}()
 			defer func() {
 				cancel()
 				if e := <-done; e != nil {
@@ -3621,7 +3674,12 @@ func TestBoundKernel(t *testing.T) {
 				t.Fatal(base, e)
 			}
 			client := http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
-			for _, p := range []string{"", "-/capabilities", "-/operations", "-/types", "-/list", "sys/packages/core"} {
+			paths := []string{"", "-/capabilities", "-/operations", "-/types", "-/list"}
+			if installed {
+				paths = append(paths, "sys/packages/core")
+			}
+			for _, p := range paths {
+				checkKernelVersions(t, ctx, &client, base+p)
 				req, e := http.NewRequestWithContext(ctx, http.MethodGet, base+p, nil)
 				if e != nil {
 					t.Fatal(e)
@@ -3637,13 +3695,83 @@ func TestBoundKernel(t *testing.T) {
 				if e != nil || res.StatusCode != 200 || res.Header.Get("BDP-Version") != wire811 || !json.Valid(data) || bytes.Contains(data, []byte("asbuilt")) {
 					t.Fatal(p, e, res.StatusCode)
 				}
-				if p == "-/operations" {
-					var ops []object
-					if json.Unmarshal(data, &ops) != nil || len(ops) != 12 {
-						t.Fatal("Core inventory", len(ops))
+				if p == "-/capabilities" {
+					caps := obj(unpack(data)["intrinsics"])
+					for _, key := range []string{"call", "import"} {
+						if _, ok := caps[key]; ok != installed {
+							t.Fatal(key, installed)
+						}
+					}
+				}
+				if p == "-/operations" || p == "-/types" || p == "-/list" {
+					want := map[string]string{}
+					for _, r := range rows {
+						if p == "-/operations" && r["type"] == "Operation" || p == "-/types" && r["type"] == "BeadType" && obj(r["body"])["definition"] != nil {
+							want[rowID(r)] = string(encode(r))
+						}
+					}
+					var got []json.RawMessage
+					if json.Unmarshal(data, &got) != nil || got == nil || len(got) != len(want) {
+						t.Fatalf("%s count %d want %d", p, len(got), len(want))
+					}
+					for _, entry := range got {
+						row := unpack(entry)
+						id := rowID(row)
+						if want[id] != string(encode(row)) {
+							t.Fatal(p, id)
+						}
+						delete(want, id)
+					}
+					if len(want) != 0 {
+						t.Fatal(p, "missing inventory")
 					}
 				}
 			}
+			if !installed {
+				req, e := http.NewRequestWithContext(ctx, http.MethodPost, base+"-/import", nil)
+				if e != nil {
+					t.Fatal(e)
+				}
+				res, e := client.Do(req)
+				if e != nil {
+					t.Fatal(e)
+				}
+				defer res.Body.Close()
+				if res.StatusCode != 501 {
+					t.Fatal(res.StatusCode)
+				}
+			}
 		})
+	}
+}
+
+func checkKernelVersions(t *testing.T, ctx context.Context, client *http.Client, url string) {
+	t.Helper()
+	for _, tc := range []struct {
+		vals   []string
+		status int
+		code   string
+	}{
+		{[]string{"0.2.3"}, 406, "unsupported-version"},
+		{[]string{""}, 400, "invalid-parameter"},
+		{[]string{wire811, wire811}, 400, "invalid-parameter"},
+	} {
+		req, e := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if e != nil {
+			t.Fatal(e)
+		}
+		for _, v := range tc.vals {
+			req.Header.Add("BDP-Version", v)
+		}
+		res, e := client.Do(req)
+		if e != nil {
+			t.Fatal(e)
+		}
+		raw, e := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		b := unpack(raw)
+		if e != nil || res.StatusCode != tc.status || fmt.Sprint(b["status"]) != strconv.Itoa(tc.status) || b["code"] != tc.code || b["retry"] != "never" || res.Header.Get("Vary") != "Accept, BDP-Version" || res.Header.Get("Content-Type") != "application/problem+json" {
+			t.Fatal(url, tc, res.StatusCode, string(raw), res.Header)
+		}
 	}
 }
