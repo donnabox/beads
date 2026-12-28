@@ -5,51 +5,59 @@
 # longest-first onto these shards; every other test runs in the
 # binary's own round-robin shards. Measured seconds per pinned shard
 # (each test's maximum over 30 runs' test.xml):
-# 243 237 235 230 231 224 242 222 223 242
-# Unpinned tests: 31, 1s in total.
+# 197 195 193 192 182 200 199 197 197 197
+# Unpinned tests: 33, 2s in total.
 # Only tests backend/http/*_test.go defines; other measured names were dropped.
 # rr <TestName>: an unpinned test these runs measured; it runs in the
 # round-robin shards like any test not listed. A test listed neither
 # way was added since (scripts/pinned_shards_sources_test.go).
 #
 # <pinned shard> <TestName>
-1 TestE2E_ClaimOfAbsentIDIsGCNotFound
-1 TestE2E_ConnectFrontDoorMatrixPart1
+1 TestE2E_BlockedFlagsOverHTTP
+1 TestE2E_ConnectClearRestoresThePreviousBackend
+1 TestE2E_MoleculesOverHTTP
 1 TestE2E_ShowMissingIDIsNotFoundInOneLookup
-2 TestE2E_ConnectClearRestoresThePreviousBackend
-2 TestE2E_ConnectFrontDoorMatrixPart4
-2 TestE2E_ListTextRenderingsReadOnlyTheListedIssuesEdges
+2 TestE2E_BDOverHTTP
+2 TestE2E_ConnectDetectsTheProtocol
+2 TestE2E_CredentialHelperBatchInterrupt
+2 TestE2E_ReconnectRefusesADifferentProjectUnlessForced
+3 TestE2E_ClaimOfAbsentIDIsGCNotFound
 3 TestE2E_ConnectFrontDoorMatrixPart2
-3 TestE2E_ForceConnectWritesSucceedDespiteDifferingLocalProjectID
-3 TestE2E_ShowFetchesTheIssueOnce
-4 TestE2E_CloseRereadsItsOwnWrite
+3 TestE2E_SearchOverHTTP
+3 TestE2E_ShowJSONCountsMatchEmbedded
 4 TestE2E_ConnectFrontDoorMatrixPart3
-4 TestE2E_ExportOverHTTP
-5 TestE2E_BlockedFlagsOverHTTP
-5 TestE2E_PromoteOverHTTP
-5 TestE2E_ReconnectRefusesADifferentProjectUnlessForced
-6 TestE2E_AdvertisedExternalPolicyIsPassedThrough
-6 TestE2E_BlockedOverHTTP
-6 TestE2E_DefaultDepTreeOverHTTP
-6 TestE2E_MoleculeCloseAgainstAnOlderServer
-7 TestE2E_GatesOverHTTP
-7 TestE2E_PerCommandRequestBudget
-7 TestE2E_PingOverHTTP
-7 TestE2E_RecomputeBlockedOverHTTP
-7 TestE2E_ShowJSONCountsMatchEmbedded
+4 TestE2E_DefaultDepTreeOverHTTP
+4 TestE2E_LocalAndConnectedReposStayApart
+4 TestE2E_SwitchingBackToDoltLeavesOriginalIdentityIntact
+5 TestE2E_ConnectFrontDoorMatrixPart1
+5 TestE2E_CredentialHelperAuthenticatesBDList
+5 TestE2E_ForceConnectWritesSucceedDespiteDifferingLocalProjectID
+5 TestE2E_ListTextRenderingsReadOnlyTheListedIssuesEdges
+6 TestE2E_CloseAndReopenUnderClaudeSession
+6 TestE2E_HeartbeatOverHTTP
+6 TestE2E_PerCommandRequestBudget
+6 TestE2E_PingOverHTTP
+6 TestE2E_ShowCurrentOverHTTP
+7 TestE2E_ConnectAllowPlaintextCoversOnlyConnect
+7 TestE2E_ConnectFrontDoorMatrixPart4
+7 TestE2E_CredentialHelperNewLogin
+7 TestE2E_ListScopeFiltersOverHTTP
+7 TestE2E_ShowFetchesTheIssueOnce
+8 TestE2E_BlockedOverHTTP
+8 TestE2E_CloseRereadsItsOwnWrite
+8 TestE2E_ExternalDependencyBlockingStillEnforced
 8 TestE2E_LinkOverHTTP
-8 TestE2E_ListFilterParityOverHTTP
-8 TestE2E_MoleculesOverHTTP
-8 TestE2E_SearchOverHTTP
-9 TestE2E_BDOverHTTP
-9 TestE2E_BlockedFlagsRawAgainstAPolicyServer
-9 TestE2E_CloseAndReopenUnderClaudeSession
-9 TestE2E_ShowCurrentOverHTTP
-10 TestE2E_ExternalDependencyBlockingStillEnforced
-10 TestE2E_HeartbeatOverHTTP
-10 TestE2E_ListScopeFiltersOverHTTP
+8 TestE2E_SidecarCAFileInsideWorkspaceRecovers
+9 TestE2E_CredentialHelperNamedAccounts
+9 TestE2E_ExportOverHTTP
+9 TestE2E_GatesOverHTTP
+9 TestE2E_MoleculeCloseAgainstAnOlderServer
+9 TestE2E_RecomputeBlockedOverHTTP
+10 TestE2E_AdvertisedExternalPolicyIsPassedThrough
+10 TestE2E_BlockedFlagsRawAgainstAPolicyServer
+10 TestE2E_ListFilterParityOverHTTP
 10 TestE2E_ListWithGCFiltersMatchesEmbedded
-10 TestE2E_SwitchingBackToDoltLeavesOriginalIdentityIntact
+10 TestE2E_PromoteOverHTTP
 rr TestABearerProviderIsBuildableFromThePublicSurface
 rr TestAttachConnectAndSaveTargetRefuseAHistoricalSQLiteWorkspace
 rr TestAttachGitignoresBothPerUserFiles
@@ -62,6 +70,8 @@ rr TestConnectFrontDoorClassifiesEveryCommand
 rr TestE2E_ConnectRedactsCredentialsEverywhereItPrintsTheURL
 rr TestE2E_ConnectRefusesPlainHTTPToNonLoopback
 rr TestE2E_ConnectRefusesSwitchingBackendWithoutForce
+rr TestE2E_InterruptKillsTheCredentialHelper
+rr TestE2E_SidecarCannotWeakenTransportSecurity
 rr TestExplicitCredentialIgnoresTheEnvPlaintextGrant
 rr TestExplicitCredentialOverridesTheAmbientToken
 rr TestExplicitCredentialSurvivesBrokenAmbientEnv

@@ -26,6 +26,10 @@ func TestConnectProtocolAliases(t *testing.T) {
 		bad   bool
 	}{
 		{nil, "", false, false},
+		{[]string{"--protocol", "auto"}, "auto", true, false},
+		{[]string{"--protocol", "auto", "--bdp"}, "", true, true},
+		{[]string{"--v0", "--protocol", "auto"}, "", true, true},
+		{[]string{"--protocol="}, "", true, true},
 		{[]string{"--bdp"}, "bdp", true, false},
 		{[]string{"--v0"}, "v0", true, false},
 		{[]string{"--protocol", "bdp"}, "bdp", true, false},
@@ -275,7 +279,7 @@ func TestSavedScope(t *testing.T) {
 	const unsupported = `{"type":"tag:bdp.dev,2026:problem/unsupported-version","title":"Unavailable","status":406,"code":"unsupported-version","retry":"never"}`
 	const denial = `{"type":"tag:bdp.dev,2026:problem/forbidden","title":"Forbidden","status":403,"code":"forbidden","retry":"never"}`
 	for _, mount := range []string{"/", "/v-bdp/"} {
-		for _, mode := range []string{"ok", "tls", "poison", "root-redirect", "caps-redirect", "denied", "mismatch", "none", "v0", "unsupported", "repeated", "conflicting", "bad-retry"} {
+		for _, mode := range []string{"ok", "tls", "workspace-ca", "poison", "root-redirect", "caps-redirect", "denied", "mismatch", "none", "v0", "unsupported", "repeated", "conflicting", "bad-retry"} {
 			t.Run(mount+mode, func(t *testing.T) {
 				var n atomic.Int32
 				srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -322,7 +326,7 @@ func TestSavedScope(t *testing.T) {
 					}
 					_, _ = io.WriteString(w, caps)
 				}))
-				if mode == "tls" {
+				if mode == "tls" || mode == "workspace-ca" {
 					srv.StartTLS()
 				} else {
 					srv.Start()
@@ -341,8 +345,12 @@ func TestSavedScope(t *testing.T) {
 					t.Fatal(err)
 				}
 				target := httpclient.Target{BaseURL: u, Protocol: "bdp", V0NotOffered: true, AnonymousBDP: true}
-				if mode == "tls" {
-					target.CAFile = filepath.Join(home, "ca.pem")
+				if mode == "tls" || mode == "workspace-ca" {
+					certDir := t.TempDir()
+					if mode == "workspace-ca" {
+						certDir = home
+					}
+					target.CAFile = filepath.Join(certDir, "ca.pem")
 					if err := os.WriteFile(target.CAFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0600); err != nil {
 						t.Fatal(err)
 					}
@@ -380,7 +388,7 @@ func TestSavedScope(t *testing.T) {
 					want, legs, body = 4, 1, unsupported+"\n"
 				case "repeated", "conflicting", "bad-retry":
 					legs = 1
-				case "none", "v0":
+				case "none", "v0", "workspace-ca":
 					legs = 0
 				case "root-redirect":
 					legs = 1
