@@ -31,6 +31,8 @@ import (
 	"github.com/steveyegge/beads/internal/storage/dolt"
 	"github.com/steveyegge/beads/internal/testutil"
 	"github.com/steveyegge/beads/internal/types"
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/extension"
 )
 
 // Only the test binary accepts the historical subprocess protocols.
@@ -4201,5 +4203,87 @@ func TestCapabilitiesPresentation(t *testing.T) {
 	_, prose, _ := strings.Cut(w.Body.String(), "\n---\n")
 	if strings.Contains(prose, "up to") || strings.Contains(prose, "Pages") || !strings.Contains(prose, "Provenance: false") || !strings.Contains(prose, "SSE: false") {
 		t.Fatal(prose)
+	}
+}
+
+func TestIndexMarkdown(t *testing.T) {
+	for _, base := range []string{"http://localhost/", "http://localhost/v-bdp/"} {
+		for _, index := range []struct{ path, title, fallback string }{
+			{"-/types", "Types", "Installed type"},
+			{"-/operations", "Operations", "Installed operation"},
+		} {
+			t.Run(base+index.path, func(t *testing.T) {
+				h := presentation{base: base, next: map[string]window{}}
+				first := object{"id": object{"id": "alpha/x%20", "rev": "r 1"}, "body": object{"memberName": "Shared", "about": "Visible [bad](https://bad)\n# false heading"}}
+				second := object{"id": object{"id": "beta/name", "rev": "r+1"}, "body": object{"memberName": "Shared"}}
+				rows := []object{first, second}
+				render := func(path string, value any) string {
+					t.Helper()
+					w := httptest.NewRecorder()
+					h.present(w, path, "", mdMedia, value)
+					parts := strings.SplitN(w.Body.String(), "\n---\n", 2)
+					if len(parts) != 2 || !json.Valid([]byte(strings.TrimPrefix(parts[0], "---\n"))) || !strings.HasPrefix(parts[1], "# "+index.title+"\n") {
+						t.Fatalf("expected structured index and heading: %s", w.Body)
+					}
+					return parts[1]
+				}
+				if got := render(index.path, []object{}); !strings.Contains(got, "No "+strings.ToLower(index.title)+" are visible.") {
+					t.Error(got)
+				}
+				// A projected descriptor at a reserved ID is not a second
+				// visible installation when storage already owns that identity.
+				hidden := object{"id": object{"id": "sys/hidden"}, "type": "Operation", "body": object{"memberName": "secret", "definition": object{}}}
+				if index.path == "-/types" {
+					hidden["type"] = "BeadType"
+				}
+				v := view{presentation: h, installed: []object{hidden}}
+				filtered, err := v.list(index.path, nil, nil, bdpbead.Cut{Heads: map[string]bdpbead.Entry{"sys/hidden": {}}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := render(index.path, filtered); strings.Contains(got, "secret") || strings.Contains(got, "sys/hidden") || !strings.Contains(got, "are visible.") {
+					t.Error(got)
+				}
+				hostile := object{"id": object{"id": "x/a b&c?d#e"}, "body": object{"memberName": "x](evil)\n# title", "about": "<a href='evil'>bad</a>\n![](/image)"}}
+				quoted := render(index.path, []object{hostile})
+				want := "# " + index.title + "\n\n" + `- [x\]\(evil\) \# title](` + base + `x/a%20b%26c%3Fd%23e) — \<a href='evil'\>bad\</a\> \!\[\]\(/image\)` + "\n"
+				if quoted != want {
+					t.Errorf("unsafe rendering: got %q, want %q", quoted, want)
+				}
+				auto := object{"id": object{"id": "alpha/contact"}, "body": object{"memberName": "Contact", "about": "Visit www.example.org or mail owner@example.org"}}
+				var rendered bytes.Buffer
+				md := goldmark.New(goldmark.WithExtensions(extension.GFM))
+				if err := md.Convert([]byte(render(index.path, []object{auto})), &rendered); err != nil {
+					t.Fatal(err)
+				}
+				html := rendered.String()
+				if strings.Count(html, "<a ") != 1 || !strings.Contains(html, `href="`+base+`alpha/contact"`) || !strings.Contains(html, "Visit www.example.org or mail owner@example.org") {
+					t.Errorf("unexpected automatic link or lost visible text: %s", html)
+				}
+				got := render(index.path, rows)
+				for _, s := range []string{"[Shared](" + base + "alpha/x%2520)", "[Shared](" + base + "beta/name)", "Visible ", index.fallback} {
+					if strings.Count(got, s) != 1 {
+						t.Errorf("missing or duplicate %q in %s", s, got)
+					}
+				}
+				if strings.Count(got, "](") != 2 || strings.Contains(got, "\n# false") || strings.Contains(got, "?revision=") {
+					t.Error(got)
+				}
+				page := h.page(index.path, rows, 1, "")
+				h.linkPage(page, mdMedia, "markdown")
+				next := str(page["next"])
+				suffix := strings.SplitN(strings.TrimPrefix(next, base), "?", 2)[0]
+				if firstPage := render(index.path, page); !strings.Contains(firstPage, "[Next page]("+next+")") || strings.Contains(firstPage, "beta/name") {
+					t.Error(firstPage)
+				}
+				if last := render(suffix, object{"items": []object{second}}); !strings.Contains(last, "[Shared]("+base+"beta/name)") || strings.Contains(last, "Next page") {
+					t.Error(last)
+				}
+				fallback := render(index.path, []object{{"id": object{"id": "fallback/id"}, "body": object{}}})
+				if !strings.Contains(fallback, "[fallback/id]("+base+"fallback/id)") {
+					t.Error(fallback)
+				}
+			})
+		}
 	}
 }

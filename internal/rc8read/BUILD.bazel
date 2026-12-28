@@ -11,6 +11,8 @@ go_test(
         "//internal/storage/dolt",
         "//internal/testutil",
         "//internal/types",
+        "@com_github_yuin_goldmark//:goldmark",
+        "@com_github_yuin_goldmark//extension",
     ],
 )
 

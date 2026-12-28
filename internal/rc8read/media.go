@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // The dispatcher serializes updates to continuation state.
@@ -292,7 +293,15 @@ func (h *presentation) present(w http.ResponseWriter, path, op, media string, va
 			rows = items
 			next = str(obj(value)["next"])
 		}
+		// A continuation keeps its original collection kind. Only the
+		// selected window is authorized for this response.
+		collection := path
+		if token, ok := strings.CutPrefix(path, "-/pages/"); ok {
+			collection = h.next[token].path
+		}
 		switch {
+		case op == "" && (collection == "-/types" || collection == "-/operations"):
+			h.markdownIndex(&buf, collection, rows, next == "")
 		case op == "delete":
 			refs, _ := obj(value)["affected"].([]object)
 			for _, ref := range refs {
@@ -326,6 +335,59 @@ func (h *presentation) present(w http.ResponseWriter, path, op, media string, va
 	w.Header().Set("Content-Type", media)
 	w.Header().Set("Content-Length", strconv.Itoa(buf.Len()))
 	_, _ = w.Write(buf.Bytes())
+}
+
+// Keep the source descriptor intact in front matter. Treat member names
+// and summaries as literal text even when the source contains Markdown.
+func indexInline(text string, limit int) string {
+	var out strings.Builder
+	space := false
+	for _, r := range text {
+		if unicode.IsSpace(r) || !unicode.IsPrint(r) {
+			space = out.Len() > 0
+			continue
+		}
+		if limit == 0 {
+			out.WriteRune('…')
+			break
+		}
+		if space {
+			out.WriteByte(' ')
+			space = false
+		}
+		if strings.ContainsRune("\\`*_{}[]()<>#+!|~&:.@", r) {
+			out.WriteByte('\\')
+		}
+		out.WriteRune(r)
+		limit--
+	}
+	return out.String()
+}
+
+func (h *presentation) markdownIndex(buf *bytes.Buffer, path string, rows []object, final bool) {
+	title, fallback := "Types", "Installed type"
+	if path == "-/operations" {
+		title, fallback = "Operations", "Installed operation"
+	}
+	buf.WriteString("# " + title + "\n\n")
+	if len(rows) == 0 && final {
+		buf.WriteString("No " + strings.ToLower(title) + " are visible.\n")
+	}
+	for _, row := range rows {
+		body, id := obj(row["body"]), rowID(row)
+		label := indexInline(str(body["memberName"]), -1)
+		if label == "" {
+			label = indexInline(id, -1)
+		}
+		summary := indexInline(str(body["about"]), 160)
+		if summary == "" {
+			summary = fallback
+		}
+		// Link the current point at the installed ID, never a revision
+		// or a synthesized member address.
+		dest := h.base + strings.ReplaceAll(escapedID(id), "&", "%26")
+		buf.WriteString("- [" + label + "](" + dest + ") — " + summary + "\n")
+	}
 }
 
 func (h *presentation) markdownRef(ref object) string {
