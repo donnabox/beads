@@ -239,6 +239,9 @@ func TestConnectAnonymousRoot(t *testing.T) {
 			run(false, 5, "call", "core/show")
 			run(false, 5, "list")
 			run(true, 5, "connect", "--clear")
+			// Clearing selects local Dolt. Start fresh so discovery is exercised.
+			home = t.TempDir()
+			path = filepath.Join(home, ".beads", httpclient.TargetFileName)
 			run(false, 6, "connect", target)
 			if _, err := os.Stat(path); !os.IsNotExist(err) {
 				t.Fatal("generic miss changed selection")
