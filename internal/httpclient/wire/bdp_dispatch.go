@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // The BDP dispatcher (v0 bridge piece C4): with Options.Protocol set to
@@ -421,4 +422,56 @@ func (c *Client) DiscoveryJSON(ctx context.Context, version string, capabilities
 		return nil, errors.New("BDP discovery requires JSON and the selected version")
 	}
 	return res.body, nil
+}
+
+type contextRouteKey struct{}
+
+// ObserveContextRoute scopes an absence check to one synchronous automatic
+// connect handshake. Read the result only after the handshake returns.
+// Nothing is retained from the response except this decision.
+func ObserveContextRoute(ctx context.Context) (context.Context, func() bool) {
+	missing := false
+	return context.WithValue(ctx, contextRouteKey{}, &missing), func() bool { return missing }
+}
+
+// Match only the native unmatched-route response. The mapped Problem is
+// deliberately tolerant and sanitizes display text, so it cannot authorize
+// additional network requests. Keep this check independent of error mapping.
+func unmatchedContext(res *response) bool {
+	if len(res.header.Values("Content-Type")) != 1 || !utf8.Valid(res.body) || !json.Valid(res.body) {
+		return false
+	}
+	mt, params, err := mime.ParseMediaType(res.header.Get("Content-Type"))
+	if err != nil || mt != "application/problem+json" || len(params) > 0 && (len(params) != 1 || !strings.EqualFold(params["charset"], "utf-8")) {
+		return false
+	}
+	d := json.NewDecoder(bytes.NewReader(res.body))
+	d.UseNumber()
+	if start, err := d.Token(); err != nil || start != json.Delim('{') {
+		return false
+	}
+	fields := map[string]any{}
+	for d.More() {
+		name, e := d.Token()
+		key, ok := name.(string)
+		if e != nil || !ok {
+			return false
+		}
+		if _, dup := fields[key]; dup {
+			return false
+		}
+		value, e := d.Token()
+		if e != nil {
+			return false
+		}
+		switch value.(type) {
+		case string, json.Number:
+			fields[key] = value
+		default:
+			return false
+		}
+	}
+	id, _ := fields["request_id"].(string)
+	return len(fields) == 5 && fields["status"] == json.Number("404") && fields["code"] == "not_found" &&
+		fields["title"] == "Not Found" && fields["detail"] == "no such route on this server" && strings.TrimSpace(id) != ""
 }

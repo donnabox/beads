@@ -346,8 +346,13 @@ Examples:
 				return err
 			}
 		} else {
-			hs.Context, err = httpclient.Handshake(ctx, target, dialOpts)
-			if err != nil && !protocolGiven && missingContextRoute(err) {
+			probeCtx := ctx
+			var missing func() bool
+			if !protocolGiven {
+				probeCtx, missing = wire.ObserveContextRoute(ctx)
+			}
+			hs.Context, err = httpclient.Handshake(probeCtx, target, dialOpts)
+			if err != nil && missing != nil && missing() {
 				// Only a confirmed missing route permits discovery.
 				report = connectProtocolReport{protocol: wire.ProtocolBDP, detected: true}
 				if err := connectBDP(); err != nil {
@@ -592,14 +597,6 @@ func connectUnconfirmedPinMessage(url, project, pinnedBy string) string {
 	}
 	return fmt.Sprintf("the BDP service at %s does not offer bd's v0 operations, so it cannot confirm project %q (--expect-project-id). "+
 		"Drop --expect-project-id and pass --force to connect with no pin", url, project)
-}
-
-// A resource miss can conceal a denied target. Only the native router's
-// explicit unmatched-route Problem permits automatic BDP negotiation.
-func missingContextRoute(err error) bool {
-	var p *wire.ProblemError
-	return errors.As(err, &p) && p.Op == wire.OpGetContext && p.Status == http.StatusNotFound &&
-		p.Code == "not_found" && p.Detail == "no such route on this server"
 }
 
 // detectedBDP checks the mounted contract before Attach. The current

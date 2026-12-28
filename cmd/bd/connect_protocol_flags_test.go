@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -52,24 +53,50 @@ func TestConnectProtocolAliases(t *testing.T) {
 }
 
 func TestMissingContextRoute(t *testing.T) {
+	const miss = `{"code":"not_found","title":"Not Found","status":404,"request_id":"a","detail":"no such route on this server"}`
+	const media = "application/problem+json"
 	for _, tc := range []struct {
-		op           string
-		status       int
-		code, detail string
-		want         bool
+		name, raw, content string
+		status             int
+		want               bool
 	}{
-		{"getContext", 404, "not_found", "no such route on this server", true},
-		{"getContext", 404, "resource-not-found", "no such route on this server", false},
-		{"getContext", 404, "not_found", "unknown project", false},
-		{"getContext", 404, "", "", false},
-		{"getContext", 403, "not_found", "no such route on this server", false},
-		{"getContext", 401, "not_found", "no such route on this server", false},
-		{"getContext", 500, "not_found", "no such route on this server", false},
-		{"getIssue", 404, "not_found", "no such route on this server", false},
+		{"native", miss, media + "; charset=utf-8", 404, true},
+		{"generic", "{}", media, 404, false},
+		{"duplicate", `{"code":"resource-not-found",` + miss[1:], media, 404, false},
+		{"alias", `{"Code":"resource-not-found",` + miss[1:], media, 404, false},
+		{"escaped", strings.Replace(miss, "such", `such\t`, 1), media, 404, false},
+		{"media", miss, "application/json", 404, false},
+		{"trailing", miss + "{}", media, 404, false},
+		{"status", strings.Replace(miss, "404", "403", 1), media, 404, false},
+		{"forbidden", miss, media, 403, false},
+		{"denied", miss, media, 401, false},
+		{"error", miss, media, 500, false},
 	} {
-		if missingContextRoute(&wire.ProblemError{Op: tc.op, Status: tc.status, Code: tc.code, Detail: tc.detail}) != tc.want {
-			t.Errorf("wrong eligibility: %+v", tc)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != wire.PathContext || r.Method != "GET" {
+					t.Error("unexpected request")
+				}
+				w.Header().Set("Content-Type", tc.content)
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.raw)
+			}))
+			defer srv.Close()
+			u, err := url.Parse(srv.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, err := wire.New(u, nil, wire.Options{HTTPClient: srv.Client()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, missing := wire.ObserveContextRoute(t.Context())
+			_, observed := c.GetContext(ctx)
+			_, ordinary := c.GetContext(t.Context())
+			if observed == nil || ordinary == nil || observed.Error() != ordinary.Error() || missing() != tc.want {
+				t.Fatalf("observed %v ordinary %v eligible %v", observed, ordinary, missing())
+			}
+		})
 	}
 }
 
