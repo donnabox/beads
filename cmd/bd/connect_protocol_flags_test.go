@@ -407,7 +407,7 @@ func TestSavedInventory(t *testing.T) {
 	const forbidden = `{"type":"tag:bdp.dev,2026:problem/forbidden","title":"Forbidden","code":"forbidden","status":403,"retry":"never"}`
 	for _, mount := range []string{"/", "/v-bdp/"} {
 		for _, index := range []string{"types", "operations"} {
-			for _, mode := range []string{"whole", "empty", "denied", "malformed", "truncated", "wrong", "discovery", "redirect", "flags", "pin", "stray", "lines", "lines-empty", "lines-late", "lines-blank", "lines-duplicate", "lines-unfinished", "lines-media", "lines-next", "lines-close", "lines-chunked", "lines-406"} {
+			for _, mode := range []string{"whole", "empty", "denied", "malformed", "truncated", "wrong", "discovery", "redirect", "flags", "pin", "stray", "lines", "lines-empty", "lines-late", "lines-blank", "lines-duplicate", "lines-unfinished", "lines-media", "lines-next", "lines-close", "lines-chunked", "lines-406", "md", "md-empty", "md-media", "md-next", "md-cut", "md-wrong", "md-dup", "md-406"} {
 				if (mode == "flags" || mode == "stray") && index != "types" {
 					continue
 				}
@@ -416,6 +416,11 @@ func TestSavedInventory(t *testing.T) {
 					if index == "operations" {
 						body = opsBody
 					}
+					markdown := strings.HasPrefix(mode, "md")
+					front := "---\n" + body + "\n---\n# Example\n\nLiteral **summary**"
+					if mode == "md-empty" {
+						front = "---\n[]\n---\n"
+					}
 					lines := strings.HasPrefix(mode, "lines")
 					raw := " " + strings.ReplaceAll(body[1:len(body)-1], "},{", "}\n{") + " \n"
 					var requests atomic.Int32
@@ -423,6 +428,9 @@ func TestSavedInventory(t *testing.T) {
 						n := requests.Add(1)
 						want := []string{mount, mount + "-/capabilities", mount + "-/" + index}
 						accept := "application/json"
+						if n == 3 && markdown {
+							accept = "text/markdown"
+						}
 						if n == 3 && lines {
 							accept = "application/jsonl"
 						}
@@ -442,6 +450,28 @@ func TestSavedInventory(t *testing.T) {
 							} else {
 								_, _ = io.WriteString(w, caps)
 							}
+							return
+						}
+						if markdown {
+							w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+							data := front
+							switch mode {
+							case "md-406":
+								w.Header().Set("Content-Type", "application/problem+json")
+								w.WriteHeader(406)
+								data = unacceptable
+							case "md-media":
+								w.Header().Set("Content-Type", "application/json")
+							case "md-next":
+								w.Header().Set("Link", `</else>; rel="next"`)
+							case "md-cut":
+								data = "---\n" + body + "\n---"
+							case "md-wrong":
+								data = "---\n[null]\n---\n"
+							case "md-dup":
+								data = strings.Replace(front, `"type":`, `"type":"Operation","type":`, 1)
+							}
+							_, _ = io.WriteString(w, data)
 							return
 						}
 						if lines {
@@ -533,6 +563,12 @@ func TestSavedInventory(t *testing.T) {
 						}
 					}
 					args := []string{index, "--json"}
+					if markdown {
+						args = []string{"--output-format", "markdown", index}
+						if index == "operations" {
+							args = []string{index, "--output-format=markdown"}
+						}
+					}
 					if lines {
 						args = []string{"--output-format", "jsonl", index}
 						if index == "operations" {
@@ -541,11 +577,13 @@ func TestSavedInventory(t *testing.T) {
 					}
 					want, n, stdout := 5, int32(3), ""
 					switch mode {
+					case "md", "md-empty":
+						want, stdout = 0, front
 					case "lines", "lines-chunked":
 						want, stdout = 0, raw
 					case "lines-empty":
 						want = 0
-					case "lines-406":
+					case "lines-406", "md-406":
 						want, stdout = 4, unacceptable+"\n"
 					case "flags":
 						args = append(args, "--sections")
@@ -754,5 +792,16 @@ func TestDiscoveryMetadata(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestIndexTerminal(t *testing.T) {
+	var out strings.Builder
+	if err := renderIndex(&out, []byte(`[{"id":{"id":"a","rev":"r"},"type":"Operation","body":{"a":"\u001b[2J`+"\u202e"+`","n":9007199254740993,"ok":false}}]`)); err != nil {
+		t.Fatal(err)
+	}
+	s := out.String()
+	if strings.ContainsAny(s, "\x1b\u202e") || !strings.Contains(s, `"a"  "Operation"`) || !strings.Contains(s, `"rev":"r"`) || !strings.Contains(s, "9007199254740993") || !strings.Contains(s, "false") {
+		t.Fatal(s)
 	}
 }

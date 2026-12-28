@@ -1245,7 +1245,7 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&actor, "actor", "", "Actor name for audit trail (default: $BEADS_ACTOR, git user.name, $USER)")
 	rootCmd.PersistentFlags().BoolVar(&jsonOutput, "json", false, "Output in JSON format")
 	rootCmd.PersistentFlags().StringArray("request-metadata", nil, "Supply BDP request metadata as a `JSON` object")
-	rootCmd.PersistentFlags().StringArray("output-format", nil, "Select response `format` (json, jsonl for BDP indexes)")
+	rootCmd.PersistentFlags().StringArray("output-format", nil, "Select response `format` (json, jsonl or markdown for BDP indexes)")
 	rootCmd.PersistentFlags().String("format", "", "Output format (json). Alias for --json")
 	_ = rootCmd.PersistentFlags().MarkHidden("format") // Hidden alias for CLI ergonomics
 	rootCmd.PersistentFlags().BoolVar(&sandboxMode, "sandbox", false, "Sandbox mode: disables Dolt auto-push")
@@ -1399,14 +1399,14 @@ var rootCmd = &cobra.Command{
 				if err := flags.Set("json", "true"); err != nil {
 					return err
 				}
-			case "jsonl":
+			case "jsonl", "markdown":
 				if commandRegistryPath(cmd) != "types" && commandRegistryPath(cmd) != "operations" {
-					return HandleError("jsonl requires a BDP index")
+					return HandleError("%s requires a BDP index", values[0])
 				}
 				if enabled, _ := flags.GetBool("json"); enabled && flags.Changed("json") {
-					return HandleError("cannot combine --json and --output-format jsonl")
+					return HandleError("cannot combine --json and --output-format %s", values[0])
 				}
-				cmd.SetContext(context.WithValue(cmd.Context(), indexLinesKey{}, true))
+				cmd.SetContext(context.WithValue(cmd.Context(), indexFormatKey{}, values[0]))
 			default:
 				return HandleError("unsupported --output-format")
 			}
@@ -1691,8 +1691,8 @@ var rootCmd = &cobra.Command{
 			if err != nil {
 				return err
 			}
-			if !current && cmd.Context().Value(indexLinesKey{}) != nil {
-				return HandleError("jsonl requires a saved BDP target")
+			if !current && cmd.Context().Value(indexFormatKey{}) != nil {
+				return HandleError("this format requires a saved BDP target")
 			}
 			if !current && cmd.Context().Value(metadataKey{}) != nil {
 				return HandleError("request metadata requires a saved BDP target")

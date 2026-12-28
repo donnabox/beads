@@ -416,13 +416,19 @@ func (c *Client) DiscoveryFields(ctx context.Context, version string, capabiliti
 
 // Inventory reads a single complete index. The caller must verify
 // its rows and rule out continuations before consuming any result.
-func (c *Client) Inventory(ctx context.Context, version, index string, fields http.Header, lines bool) ([]byte, http.Header, error) {
+func (c *Client) Inventory(ctx context.Context, version, index string, fields http.Header, format string) ([]byte, http.Header, error) {
 	if index != "operations" && index != "types" {
 		return nil, nil, errors.New("unknown BDP inventory")
 	}
 	media := "application/json"
-	if lines {
+	switch format {
+	case "json":
+	case "jsonl":
 		media = "application/jsonl"
+	case "markdown":
+		media = "text/markdown"
+	default:
+		return nil, nil, errors.New("invalid index format")
 	}
 	return c.currentIndexOrDiscovery(ctx, version, "-/"+index, fields, media)
 }
@@ -474,7 +480,7 @@ func (c *Client) currentIndexOrDiscovery(ctx context.Context, version, path stri
 		}
 		return raw, nil, c.relabel(mapProblem(c.target(r), res.status, res.header, res.body, c.maxRetry))
 	}
-	if err != nil || media != accept || accept == "application/jsonl" && res.closeDelimited || params["bdp"] != "" || len(res.header.Values("Content-Type")) != 1 || len(versions) != 1 || versions[0] != version {
+	if err != nil || media != accept || accept == "text/markdown" && params["charset"] != "" && !strings.EqualFold(params["charset"], "utf-8") || accept == "application/jsonl" && res.closeDelimited || params["bdp"] != "" || len(res.header.Values("Content-Type")) != 1 || len(versions) != 1 || versions[0] != version {
 		return nil, nil, errors.New("expected complete BDP response in the requested format and version")
 	}
 	return res.body, res.header, nil
