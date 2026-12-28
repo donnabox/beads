@@ -571,6 +571,7 @@ func TestGlobalOutputFormat(t *testing.T) {
 				contains   string
 			}{
 				{"--output-format json scope", 0, 2, `"capabilities":`},
+				{"connect --json=false --output-format=json", 0, 0, srv.URL},
 				{"scope --output-format=json", 0, 2, `"service":`},
 				{"--output-format json connect", 0, 0, srv.URL},
 				{"connect --output-format json", 0, 0, srv.URL},
@@ -606,7 +607,7 @@ func TestDiscoveryMetadata(t *testing.T) {
 			name, raw  string
 			exit, gets int
 		}{
-			{"scope", mixed, 0, 4}, {"types", mixed, 0, 3}, {"operations", mixed, 0, 3}, {"empty", "{}", 0, 2}, {"undeclared", mixed, 0, 3}, {"bad", "[]", 1, 0}, {"duplicate", `{"nested":{"a":1,"\u0061":2}}`, 1, 0}, {"reserved", `{"OutputMode":null}`, 1, 0}, {"fraction", `{"Budget":0.01}`, 1, 2}, {"missing-reply", mixed, 5, 2}, {"bad-reply", mixed, 5, 2}, {"late", mixed, 5, 3},
+			{"scope", mixed, 0, 4}, {"types", mixed, 0, 3}, {"operations", mixed, 0, 3}, {"empty", "{}", 0, 2}, {"undeclared", mixed, 0, 3}, {"bad", "[]", 1, 0}, {"duplicate", `{"nested":{"a":1,"\u0061":2}}`, 1, 0}, {"reserved", `{"OutputMode":null}`, 1, 0}, {"fraction", `{"Budget":0.01}`, 1, 2}, {"missing-reply", mixed, 5, 2}, {"bad-reply", mixed, 5, 2}, {"late", mixed, 5, 3}, {"both-invalid", mixed, 5, 2},
 		} {
 			t.Run(mount+tc.name, func(t *testing.T) {
 				var count atomic.Int32
@@ -641,8 +642,11 @@ func TestDiscoveryMetadata(t *testing.T) {
 					}
 					w.Header().Set("Content-Type", "application/json")
 					w.Header().Set("BDP-Version", v)
-					if !(tc.name == "missing-reply" && n == 1) {
+					if !((tc.name == "missing-reply" || tc.name == "both-invalid") && n == 1) {
 						w.Header().Set("BDP-Meta-ok", "true")
+					}
+					if tc.name == "both-invalid" && n == 2 {
+						w.Header().Set("BDP-Meta-ok", "42")
 					}
 					if tc.name == "bad-reply" && n == 2 || tc.name == "late" && n == 3 {
 						w.Header().Add("BDP-Meta-ok", "true")
@@ -686,6 +690,9 @@ func TestDiscoveryMetadata(t *testing.T) {
 				var stderr strings.Builder
 				cmd.Stderr = &stderr
 				out, _ := cmd.Output()
+				if tc.name == "both-invalid" && !strings.Contains(stderr.String(), "invalid reply metadata type") {
+					t.Errorf("expected capabilities error before root: %s", stderr.String())
+				}
 				if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != tc.exit || int(count.Load()) != tc.gets || (len(out) > 0) != (tc.exit == 0) {
 					t.Fatalf("got %v %d requests %s %s", cmd.ProcessState, count.Load(), out, stderr.String())
 				}

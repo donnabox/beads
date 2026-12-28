@@ -156,10 +156,11 @@ func readDiscovery(ctx context.Context, conn *wire.Client, fields http.Header) (
 	if err != nil {
 		return discoveryPair{}, err
 	}
-	if err = policy.CheckReply(rh); err != nil {
+	// Capabilities must verify against its own declarations before the pending root.
+	if err = policy.CheckReply(ch); err != nil {
 		return discoveryPair{}, err
 	}
-	if err = policy.CheckReply(ch); err != nil {
+	if err = policy.CheckReply(rh); err != nil {
 		return discoveryPair{}, err
 	}
 	return discoveryPair{root: root, caps: caps, policy: policy}, nil
