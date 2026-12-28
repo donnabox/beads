@@ -278,7 +278,7 @@ func parseGlobalMetadata(cmd *cobra.Command) error {
 		return nil
 	}
 	switch commandRegistryPath(cmd) {
-	case "scope", "types", "operations":
+	case "scope", "types", "operations", "changes":
 		cmd.SetContext(context.WithValue(cmd.Context(), metadataKey{}, m))
 	default:
 		return HandleError("request metadata requires a supported BDP read")

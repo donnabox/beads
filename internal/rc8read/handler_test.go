@@ -4287,3 +4287,81 @@ func TestIndexMarkdown(t *testing.T) {
 		}
 	}
 }
+
+func TestJournalDelivery(t *testing.T) {
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		t.Run(mount, func(t *testing.T) {
+			frame := func(n string) string {
+				return "id: e:" + n + "\ndata: " + `{"epoch":"e","ordinal":` + n + `,"transaction":"tx","lastInTransaction":true,"at":"2026-01-02T03:04:05Z","kind":"created","subject":{"id":"a","rev":"r"},"representation":{"id":{"id":"a","rev":"r"},"type":"Note","body":9007199254740993}}` + "\n\n"
+			}
+			first, last := frame("8"), frame("11")
+			for _, tc := range []struct {
+				name, body string
+				code       int
+				want       string
+			}{
+				{"gap", first + last, 0, first + last},
+				{"comment", ":keep\n" + first + last, 0, ":keep\n" + first + last},
+				{"hidden", ":keep\rdata: {}\r\r:tail\n" + first + last, 5, ""},
+				{"crlf", strings.ReplaceAll(first+last, "\n", "\r\n"), 0, strings.ReplaceAll(first+last, "\n", "\r\n")},
+				{"missing", "", 1, ""},
+				{"default", first + last, 0, first + last},
+				{"reply", first + last, 5, ""}, {"duplicate", first + first, 5, first}, {"cut", first + strings.TrimSuffix(last, "\n"), 5, first}, {"early", first, 5, first}, {"wrongEpoch", first + strings.Replace(last, `"epoch":"e"`, `"epoch":"x"`, 1), 5, first}, {"wrongID", strings.Replace(first, "e:8", "e:9", 1), 5, ""}, {"old", frame("4"), 5, ""}, {"scope", strings.Replace(first, `"id":"a"`, `"scope":"http://other/","id":"a"`, 1), 5, ""}, {"denied", "", 3, ""}, {"expired", "", 4, ""},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					var calls atomic.Int32
+					srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						w.Header().Set("BDP-Version", wire811)
+						if r.Method != "GET" {
+							t.Error(r.Method)
+						}
+						if r.URL.Path != mount+"-/changes" {
+							t.Error(r.URL)
+							return
+						}
+						calls.Add(1)
+						if r.Header.Get("Accept") != eventMedia || r.Header.Get("Last-Event-ID") != "" || r.URL.RawQuery != "epoch=e&after=4&limit=2" {
+							t.Error(r.Header, r.URL)
+						}
+						if tc.name == "expired" {
+							send(w, 410, "application/problem+json", object{"code": "cursor-expired", "status": 410, "title": "expired", "type": "tag:bdp.dev,2026:problem/cursor-expired", "retry": "after-state-change"})
+							return
+						}
+						w.Header().Set("Content-Type", eventMedia)
+						w.Header().Set("BDP-Change-Epoch", "e")
+						_, _ = io.WriteString(w, tc.body)
+					}))
+					defer srv.Close()
+					var out strings.Builder
+					caps := caps81()
+					switch tc.name {
+					case "denied":
+						obj(obj(caps["intrinsics"])["changes"])["sse"] = false
+					case "default", "missing", "reply":
+						field := object{"name": "region", "type": object{"kind": "scalar", "of": "string"}, "required": true}
+						if tc.name == "default" {
+							field["default"] = "north"
+						}
+						if tc.name == "reply" {
+							caps["replyMetadata"] = []object{field}
+						} else {
+							caps["requestMetadata"] = []object{field}
+						}
+					}
+					plan, err := PlanChanges("e", "4", "2", true)
+					if err != nil {
+						t.Fatal(err)
+					}
+					code, err := plan.Read(t.Context(), srv.Client(), srv.URL+mount, encode(caps), nil, &out)
+					wantCalls := int32(1)
+					if tc.name == "denied" || tc.name == "missing" {
+						wantCalls = 0
+					}
+					if code != tc.code || calls.Load() != wantCalls || tc.name != "expired" && out.String() != tc.want {
+						t.Fatal(tc.name, code, err, calls.Load(), out.String())
+					}
+				})
+			}
+		})
+	}
+}

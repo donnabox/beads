@@ -1399,9 +1399,11 @@ var rootCmd = &cobra.Command{
 				if err := flags.Set("json", "true"); err != nil {
 					return err
 				}
-			case "jsonl", "markdown":
-				if commandRegistryPath(cmd) != "types" && commandRegistryPath(cmd) != "operations" && !(values[0] == "markdown" && commandRegistryPath(cmd) == "scope") {
-					return HandleError("%s requires a BDP index", values[0])
+			case "jsonl", "markdown", "sse":
+				path := commandRegistryPath(cmd)
+				index := path == "types" || path == "operations"
+				if !(index && values[0] != "sse" || path == "scope" && values[0] == "markdown" || path == "changes" && values[0] != "markdown") {
+					return HandleError("unsupported --output-format for %s", path)
 				}
 				if enabled, _ := flags.GetBool("json"); enabled && flags.Changed("json") {
 					return HandleError("cannot combine --json and --output-format %s", values[0])

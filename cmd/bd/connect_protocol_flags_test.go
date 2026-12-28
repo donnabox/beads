@@ -1013,3 +1013,77 @@ func TestScopeTerminalControls(t *testing.T) {
 		t.Fatal(text.String())
 	}
 }
+
+func TestSavedChanges(t *testing.T) {
+	bd := buildBDForInitTests(t)
+	const event = `{"epoch":"e","ordinal":8,"transaction":"tx","lastInTransaction":false,"at":"2026-01-02T03:04:05Z","kind":"created","subject":{"id":"a","rev":"r"},"representation":{"id":{"id":"a","rev":"r"},"type":"Note","body":9007199254740993}}`
+	const live = "id: e:8\ndata: " + event + "\n\n"
+	for _, mount := range []string{"/", "/v-bdp/"} {
+		for _, tc := range []struct {
+			argv, query, accept, body, want string
+			code, gets                      int
+		}{
+			{"changes", "", "application/jsonl", event + "\n", event + "\n", 0, 3},
+			{"--output-format jsonl changes --after 0", "after=0", "application/jsonl", "", "", 0, 3},
+			{"changes --limit 1 --after 3 --epoch e --output-format sse", "epoch=e&after=3&limit=1", "text/event-stream", live, live, 0, 3},
+			{"changes --limit 1 --output-format=sse", "limit=1", "text/event-stream", ":keep\rdata: {}\r\r:tail\n" + live, "", 5, 3},
+			{"changes --output-format=sse", "", "text/event-stream", live + "id: e:9\n", live, 5, 3},
+			{"changes --after 8 --epoch e", "epoch=e&after=8", "application/jsonl", event + "\n", "", 5, 3},
+			{"changes --epoch other", "epoch=other", "application/jsonl", "", "", 5, 3},
+			{"changes --limit 1", "limit=1", "application/jsonl", event + "\n" + strings.Replace(event, ":8,", ":9,", 1) + "\n", "", 5, 3},
+			{"changes --after 1", "", "", "", "", 1, 0},
+			{"changes --limit 0", "", "", "", "", 1, 0},
+			{"changes --epoch e --epoch e", "", "", "", "", 1, 0},
+			{"changes --output-format=json", "", "", "", "", 1, 0},
+		} {
+			t.Run(mount+tc.argv, func(t *testing.T) {
+				var count atomic.Int32
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					n := int(count.Add(1))
+					want, accept, body := mount, "application/json", `{"version":"0.2.3-rc.8.1.1"}`
+					if n == 2 {
+						want += "-/capabilities"
+						body = `{"scope":{"revisionModel":"versioned","idModel":"permanent","storageClasses":["durable"],"provenance":true},"intrinsics":{"changes":{"sse":true},"show":{},"list":{},"types":{},"operations":{}}}`
+					}
+					if n == 3 {
+						want += "-/changes"
+						if tc.query != "" {
+							want += "?" + tc.query
+						}
+						accept, body = tc.accept, tc.body
+						w.Header().Set("BDP-Change-Epoch", "e")
+					}
+					if r.RequestURI != want || r.Header.Get("Accept") != accept || r.Method != "GET" || r.Header.Get("Authorization") != "" || r.Header.Get("BDP-Version") != "0.2.3-rc.8.1.1" {
+						t.Errorf("unexpected request %s", r.RequestURI)
+					}
+					w.Header().Set("BDP-Version", "0.2.3-rc.8.1.1")
+					w.Header().Set("Content-Type", accept)
+					_, _ = io.WriteString(w, body)
+				}))
+				defer srv.Close()
+				home := t.TempDir()
+				dir := filepath.Join(home, ".beads")
+				if err := os.Mkdir(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "metadata.json"), []byte(`{"backend":"http"}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+				u, err := url.Parse(srv.URL + mount)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := httpclient.SaveTarget(dir, httpclient.Target{BaseURL: u, Protocol: "bdp", AnonymousBDP: true, V0NotOffered: true}); err != nil {
+					t.Fatal(err)
+				}
+				proc := exec.Command(bd, strings.Fields(tc.argv)...)
+				proc.Dir = home
+				proc.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "BEADS_HTTP_TOKEN=invalid", "BD_DISABLE_METRICS=1", "BD_DISABLE_EVENT_FLUSH=1"}
+				out, _ := proc.Output()
+				if proc.ProcessState == nil || proc.ProcessState.ExitCode() != tc.code || int(count.Load()) != tc.gets || string(out) != tc.want {
+					t.Errorf("exit %v requests %d output %q", proc.ProcessState, count.Load(), out)
+				}
+			})
+		}
+	}
+}
