@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -28,7 +29,7 @@ type singleOperand struct {
 }
 
 func (v *singleOperand) Set(s string) error {
-	if (v.key == "dry-run" || v.key == "history") && s != "true" && s != "false" {
+	if (v.key == "dry-run" || v.key == "cascade" || v.key == "history" || v.key == "data-only") && s != "true" && s != "false" {
 		return errors.New("expected true or false")
 	}
 	if v.used {
@@ -107,7 +108,7 @@ func selectNamedApplication(cmd *cobra.Command, args []string) error {
 func registerSavedApplication(argv []string) {
 	registerSavedChanges(argv)
 	if !slices.ContainsFunc(argv, func(a string) bool {
-		return a == "export" || a == "import" || a == "show" || a == "list" || a == "create" || a == "update" || a == "delete" || a == "revisions"
+		return a == "core" || a == "export" || a == "import" || a == "show" || a == "list" || a == "create" || a == "update" || a == "delete" || a == "revisions"
 	}) {
 		return
 	}
@@ -124,6 +125,63 @@ func registerSavedApplication(argv []string) {
 		history.Flags().String("limit", "", "Positive history window size")
 		history.Flags().String("after", "", "Resume from an opaque history cursor")
 		rootCmd.AddCommand(history)
+	}
+	if slices.Contains(argv, "core") {
+		for _, a := range argv {
+			if strings.HasPrefix(a, "-R") || a == "--remote" || strings.HasPrefix(a, "--remote=") {
+				return
+			}
+		}
+		// Resolve only an explicit saved command tree, never a flag value.
+		args := argv
+		for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+			switch {
+			case args[0] == "--output-format" && len(args) > 1:
+				args = args[2:]
+			case args[0] == "--json" || strings.HasPrefix(args[0], "--output-format="):
+				args = args[1:]
+			default:
+				return
+			}
+		}
+		if len(args) > 0 && args[0] == "core" {
+			current, e := activeTarget(rootCmd)
+			if e != nil || !reflect.DeepEqual(current, hint) {
+				return
+			}
+			branch := &cobra.Command{Use: "core", Short: "Installed Core operations", GroupID: "setup"}
+			rootCmd.AddCommand(branch)
+			for _, verb := range []string{"show", "list", "create", "update", "delete"} {
+				leaf := &cobra.Command{Use: verb, Annotations: map[string]string{skipStoreAnnotation: "1", "installed-core": "1"}}
+				branch.AddCommand(leaf)
+				fs := leaf.Flags()
+				singles := map[string]string{"show": "target", "list": "limit type", "create": "type id id-prefix body authority properties metadata", "update": "target if-revision properties replace-properties metadata", "delete": "target if-revision if-affected"}
+				for _, k := range strings.Fields(singles[verb]) {
+					fs.String(k, "", k)
+					f := fs.Lookup(k)
+					f.Value = &singleOperand{Value: f.Value, key: k, argv: argv}
+				}
+				if verb == "delete" {
+					fs.Bool("dry-run", true, "Preview")
+					fs.Bool("cascade", false, "Consent to cascade")
+				}
+				if verb == "list" {
+					fs.StringArray("where", nil, "Match rows")
+				}
+				addProjectionFlags(leaf)
+				guardSingularEdits(fs, argv)
+				listOperands(leaf, argv)
+				leaf.RunE = func(c *cobra.Command, operands []string) error {
+					selected, e := activeTarget(c)
+					if e != nil || !reflect.DeepEqual(selected, hint) {
+						return bdpLocalError("saved BDP workspace changed")
+					}
+					c.SetContext(context.WithValue(c.Context(), inventoryTargetKey{}, *selected))
+					return runSavedApplication(c, operands)
+				}
+			}
+			return
+		}
 	}
 	cmd, _, err := rootCmd.Find(argv)
 	if err != nil || cmd == nil || cmd.Parent() != rootCmd {
@@ -145,7 +203,7 @@ func registerSavedApplication(argv []string) {
 	prev, hadSkip := cmd.Annotations[skipStoreAnnotation]
 	flags := cmd.Flags()
 	added := []string{}
-	for _, key := range []string{"authority", "target", "properties"} {
+	for _, key := range []string{"authority", "target", "properties", "where", "data-only", "if-affected", "id-prefix", "history", "conflict", "file"} {
 		if flags.Lookup(key) == nil {
 			added = append(added, key)
 		}
@@ -183,7 +241,8 @@ func registerSavedApplication(argv []string) {
 		if cmd.Name() == "export" {
 			cmd.Use = "export"
 			cmd.Short = "Export a current BDP backup to stdout"
-			cmd.Long = "Write one validated whole current JSONL file to stdout. History export is unavailable."
+			cmd.Long = "Write a whole current JSONL backup by default. --data-only requests a partial transfer requiring matching installed packages. This client refuses partial and history exports without substituting a whole backup."
+			flags.Bool("data-only", false, "Request partial transfer (requires an export offer and client support)")
 			flags.Bool("history", false, "Only --history=false is supported")
 		} else {
 			cmd.Use = "import <file|->"
@@ -196,7 +255,8 @@ func registerSavedApplication(argv []string) {
 	if cmd.Name() == "delete" {
 		cmd.Use = "delete <id>"
 		cmd.Short = "Preview BDP deletion, or commit with --dry-run=false"
-		cmd.Long = "Delete exactly one current BDP target. Preview is the default. Use --if-revision to guard either the preview or the commit."
+		cmd.Long = "Preview one target by default. Stay on the same scope and pass --dry-run=false with the reviewed --if-revision to commit. If preview returns an affected token, use --if-affected with that token on commit. The membership may change. Preview again after a stale guard."
+		flags.String("if-affected", "", "Require the exact preview token for membership protection")
 		cmd.Example = ""
 		flags.Lookup("dry-run").Usage = "Preview only unless explicitly set to false"
 		flags.Lookup("if-revision").Usage = "Require this exact current revision"
@@ -209,26 +269,73 @@ func registerSavedApplication(argv []string) {
 			flags.String("target", "", "BDP resource ID instead of a positional target")
 		}
 	}
+	// Cobra prints native defaults even though the BDP plan takes only
+	// explicitly supplied operands. Change presentation only during help.
+	if cmd.Name() == "list" || cmd.Name() == "create" {
+		flag, displayed := flags.Lookup("limit"), "0"
+		if cmd.Name() == "create" {
+			flag, displayed = flags.Lookup("type"), ""
+		}
+		help := cmd.HelpFunc()
+		cmd.SetHelpFunc(func(c *cobra.Command, args []string) {
+			prior := flag.DefValue
+			defer func() { flag.DefValue = prior }()
+			flag.DefValue = displayed
+			help(c, args)
+		})
+	}
+	if cmd.Name() == "show" || cmd.Name() == "list" {
+		if cmd.Name() == "show" {
+			cmd.Short = "Read a whole BDP resource"
+			cmd.Use = "show <id[@revision]>"
+		}
+		cmd.Example = ""
+		cmd.Long = "Read whole resources by default. Matching chooses rows. Use --include, --omit and --expand when supported. Where supported, authorized expansion runs before inclusion and then omission. Both id and type remain. A selector can repeat options such as --expand owner --expand author --include /body/title --include /body/count --omit /body/count --omit /body/private."
+		cmd.LocalNonPersistentFlags().VisitAll(func(f *pflag.Flag) { f.Hidden = (cmd.Name() != "list" || f.Name != "limit") && f.Name != "target" })
+		if cmd.Name() == "list" {
+			cmd.Use = "list"
+			cmd.Short = "List whole BDP resources with optional matching conditions"
+			cmd.Long += " Inspect List limits with bd operations. Combine comparisons with lowercase 'and' or repeat --where. All tests must match. Use a declared type for unambiguous property flags. An empty conditions array disables predicates. Intrinsic List supports direct scalar body equality only."
+			cmd.Example = "  bd list --where 'count = 43'\n  bd list --where 'count >= 43 and active = true' --where 'metadata.team = \"export\"'"
+			flags.StringArray("where", nil, "Match rows using PATH OP JSON (repeatable)")
+			flags.Lookup("limit").Usage = "Maximum matching rows (omit or use zero for all)"
+		}
+	}
 	if cmd.Name() == "create" {
+		cmd.Use = "create --type TYPE"
+		cmd.Short = "Create a typed BDP resource"
+		cmd.Long = "Use --id for an exact ID or --id-prefix for a literal prefix, including a trailing slash. Omit both to delegate allocation."
+		cmd.Example = ""
+		cmd.LocalNonPersistentFlags().VisitAll(func(f *pflag.Flag) { f.Hidden = f.Name != "type" && f.Name != "id" && f.Name != "body" })
+		flags.Lookup("id").Usage = "Exact requested resource ID"
+		flags.Lookup("type").Usage = "Declared BDP type"
+		flags.String("id-prefix", "", "Literal prefix for a service-allocated ID")
 		flags.String("authority", "", "Exact authority URI of the declared BDP type")
 		flags.Lookup("body").Hidden = false
 		flags.Lookup("body").Usage = "Initial BDP body as a JSON object"
 	}
+	if cmd.Name() == "update" {
+		flags.String("replace-properties", "", "Replace the whole body with a JSON object")
+	}
 	if cmd.Name() == "create" || cmd.Name() == "update" {
 		flags.String("properties", "", "Initialize or merge a BDP body from a JSON object")
 	}
-	keys := []string{"authority", "properties", "body", "if-revision", "type", "id", "limit", "target", "after", "dry-run"}
+	added = append(added, addProjectionFlags(cmd)...)
+	guardSingularEdits(flags, argv)
+
+	keys := []string{"replace-properties", "id-prefix", "if-affected", "authority", "properties", "body", "if-revision", "type", "id", "limit", "target", "after"}
 	if cmd.Name() == "import" {
 		keys = []string{"file", "input", "conflict", "dry-run"}
 	}
 	if cmd.Name() == "export" {
-		keys = []string{"history"}
+		keys = []string{"history", "data-only"}
 	}
 	for _, key := range keys {
 		if f := flags.Lookup(key); f != nil && (key != "dry-run" || cmd.Name() == "delete" || cmd.Name() == "import") {
 			f.Value = &singleOperand{Value: f.Value, key: key, argv: argv}
 		}
 	}
+	added = append(added, listOperands(cmd, argv)...)
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		selected, err := activeTarget(cmd)
 		if err != nil {
@@ -250,10 +357,25 @@ func runSavedApplication(cmd *cobra.Command, args []string) error {
 	flags := map[string]string{}
 	cmd.LocalNonPersistentFlags().VisitAll(func(f *pflag.Flag) {
 		if f.Changed {
+			if _, ordered := f.Value.(*orderedFilter); ordered {
+				return
+			}
 			flags[f.Name] = f.Value.String()
+			if values, ok := f.Value.(pflag.SliceValue); ok && f.Name != "where" {
+				encoded, _ := json.Marshal(values.GetSlice())
+				flags[f.Name] = string(encoded)
+			}
 		}
 	})
 	op, err := rc8read.PlanApplication(name, args, flags)
+	if name == "list" {
+		if ordered, ok := cmd.Flags().Lookup("where").Value.(*orderedFilter); ok {
+			if err := op.SetFilters(*ordered.order); err != nil {
+				return HandleError("expected --where PATH OP JSON")
+			}
+		}
+	}
+	op.Explicit = cmd.Annotations["installed-core"] == "1"
 	if err != nil {
 		return HandleError("%v", err)
 	}
@@ -392,4 +514,106 @@ func registerSavedChanges(argv []string) {
 		return nil
 	}
 	rootCmd.AddCommand(cmd)
+}
+
+func guardSingularEdits(fs *pflag.FlagSet, argv []string) {
+	for _, k := range []string{"dry-run", "cascade", "patch-properties", "patch-metadata", "replace-metadata"} {
+		if f := fs.Lookup(k); f != nil {
+			f.Value = &singleOperand{Value: f.Value, key: k, argv: argv}
+		}
+	}
+}
+
+func addProjectionFlags(c *cobra.Command) []string {
+	fs := c.Flags()
+	var added []string
+	add := func(k, kind string) {
+		if fs.Lookup(k) != nil {
+			return
+		}
+		added = append(added, k)
+		switch kind {
+		case "many":
+			fs.StringArray(k, nil, k)
+		case "bool":
+			fs.Bool(k, false, k)
+		default:
+			fs.String(k, "", k)
+		}
+	}
+	switch c.Name() {
+	case "create", "update":
+		add("set-property", "many")
+		add("set-metadata", "many")
+		if c.Name() == "update" {
+			add("unset-property", "many")
+			add("unset-metadata", "many")
+			for _, k := range []string{"patch-properties", "patch-metadata", "replace-metadata"} {
+				add(k, "")
+			}
+		}
+	case "list", "show":
+		for _, k := range []string{"include", "omit", "expand"} {
+			add(k, "many")
+		}
+		if c.Name() == "list" {
+			add("include-system", "bool")
+			add("authority", "")
+			add("exact-type", "")
+		}
+	}
+	return added
+}
+
+// Preserve flag order across --where, type selection and generated predicates.
+// Candidate names are accepted only after checking live type declarations.
+type orderedFilter struct {
+	key   string
+	order *[]rc8read.FilterOperand
+}
+
+func (v *orderedFilter) Type() string   { return "string" }
+func (v *orderedFilter) String() string { return "" }
+func (v *orderedFilter) Set(raw string) error {
+	if raw == "" {
+		return errors.New("empty condition")
+	}
+	*v.order = append(*v.order, rc8read.FilterOperand{Name: v.key, Value: raw})
+	return nil
+}
+func listOperands(cmd *cobra.Command, argv []string) []string {
+	if cmd.Name() != "list" {
+		return nil
+	}
+	for _, s := range argv {
+		if s == "--remote" || strings.HasPrefix(s, "--remote=") || strings.HasPrefix(s, "-R") {
+			return nil
+		}
+	}
+	fs := cmd.Flags()
+	var order []rc8read.FilterOperand
+	for _, key := range []string{"where", "type", "exact-type", "authority"} {
+		f := fs.Lookup(key)
+		if f == nil {
+			continue
+		}
+		f.Value = &orderedFilter{key, &order}
+		f.Hidden = false
+	}
+	var added []string
+	for _, s := range argv {
+		if !strings.HasPrefix(s, "--") {
+			continue
+		}
+		key, _, _ := strings.Cut(s[2:], "=")
+		if key == "" || key == "help" || fs.Lookup(key) != nil || rootCmd.PersistentFlags().Lookup(key) != nil {
+			continue
+		}
+		if strings.Trim(key, "abcdefghijklmnopqrstuvwxyz0123456789-") != "" {
+			continue
+		}
+		fs.Var(&orderedFilter{key, &order}, key, "Declared property filter")
+		added = append(added, key)
+	}
+	return added
 }

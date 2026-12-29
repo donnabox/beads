@@ -738,7 +738,7 @@ func TestReadLiveBody(t *testing.T) {
 }
 
 func TestWorkspaceContract(t *testing.T) {
-	if got := fmt.Sprintf("%x", sha256.Sum256(stamped)); got != "877db98d0c479c57cc361d9543b5279addbbab53dd524b7712fe2072b961f414" {
+	if got := fmt.Sprintf("%x", sha256.Sum256(stamped)); got != "ceab8b05f9196367d285ecc0ad9eb9166c671f825d3856671d7af2c12aa3be45" {
 		t.Fatal("unexpected contract digest", got)
 	}
 	unpack := func(data []byte) any {
@@ -1263,7 +1263,14 @@ func TestWorkspaceMedia(t *testing.T) {
 		}{
 			{"", "", "*/*", "", mdMedia, 200},
 			{"-/list", "", "*/*", "", mdMedia, 200},
-			{"a", "", "*/*", "", jsonMedia, 200},
+			{"a", "", "", "", mdMedia, 200},
+			{"a", "", "*/*", "", mdMedia, 200},
+			{"a", "", "application/json, text/markdown", "", mdMedia, 200},
+			{"a", "", "text/html, */*;q=0.8", "rev=p", mdMedia, 200},
+			{"a", "", "text/markdown;q=0, */*", "", jsonMedia, 200},
+			{"a", "", "application/json;q=0, text/markdown;q=0", "", "", 406},
+			{"a", "", "*/*", "bdp-format=json", jsonMedia, 200},
+			{"op", "show", "*/*", "", jsonMedia, 200},
 			{"a", "", "application/json;q=0, */*;q=1", "", mdMedia, 200},
 			{"a", "", "application/json;q=0, application/json;q=1", "", jsonMedia, 200},
 			{"-/list", "", pageMedia + ", application/json", "", pageMedia, 200},
@@ -1611,7 +1618,7 @@ func TestProposedValueFault(t *testing.T) {
 				r.URL.Scheme = ""
 				r.URL.Host = ""
 				r.Header.Set("Accept", jsonMedia)
-				r.Header.Set("BDP-Version", wire811)
+				r.Header.Set("BDP-Version", wire812)
 				r.Header.Set("Content-Type", jsonMedia)
 				w := httptest.NewRecorder()
 				h.ServeHTTP(w, r)
@@ -2091,7 +2098,7 @@ func TestWorkspaceReads(t *testing.T) {
 		for _, mode := range []string{"missing-types", "missing-operations", "missing-storage", "over", "size", "ceiling", "exhausted", "zero", "resume", "scope", "valid", "foreign", "duplicate", "late", "empty", "empty-next", "501", "502", "legacy"} {
 			t.Run(mount+mode, func(t *testing.T) {
 				var seen atomic.Int32
-				wire := wire811
+				wire := wire812
 				if mode == "legacy" {
 					wire = Version
 				}
@@ -2282,10 +2289,10 @@ func TestVerifiedCoreAddress(t *testing.T) {
 				var count atomic.Int32
 				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					count.Add(1)
-					if r.Method != "GET" || r.Header.Get("BDP-Version") != wire811 || !strings.HasPrefix(r.URL.Path, mount) {
+					if r.Method != "GET" || r.Header.Get("BDP-Version") != wire812 || !strings.HasPrefix(r.URL.Path, mount) {
 						t.Error(r.Method, r.URL)
 					}
-					w.Header().Set("BDP-Version", wire811)
+					w.Header().Set("BDP-Version", wire812)
 					id := strings.TrimPrefix(r.URL.Path, mount)
 					switch id {
 					case "-/operations":
@@ -2401,10 +2408,10 @@ func TestReadWindows(t *testing.T) {
 			t.Run(mount+mode, func(t *testing.T) {
 				calls := atomic.Int32{}
 				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					if calls.Add(1) > 1 || r.Method != "GET" || r.RequestURI != mount+"a/-/revisions?after=k%2B1" || r.Header.Get("BDP-Version") != wire811 {
+					if calls.Add(1) > 1 || r.Method != "GET" || r.RequestURI != mount+"a/-/revisions?after=k%2B1" || r.Header.Get("BDP-Version") != wire812 {
 						t.Error(r.RequestURI)
 					}
-					w.Header().Set("BDP-Version", wire811)
+					w.Header().Set("BDP-Version", wire812)
 					row := object{"id": object{"id": "a", "rev": "r2"}, "type": "Note", "body": nil, "retired": true}
 					switch mode {
 					case "duplicate":
@@ -2419,7 +2426,7 @@ func TestReadWindows(t *testing.T) {
 					case "repeat":
 						w.Header().Set("Link", `<?after=k%2B1>; rel="next"`)
 					case "version":
-						w.Header().Add("BDP-Version", wire811)
+						w.Header().Add("BDP-Version", wire812)
 					case "no-pin":
 						delete(obj(row["id"]), "rev")
 					case "no-body":
@@ -2458,11 +2465,11 @@ func TestReadShowPins(t *testing.T) {
 			t.Run(mount+mode, func(t *testing.T) {
 				var n atomic.Int32
 				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					w.Header().Set("BDP-Version", wire811)
+					w.Header().Set("BDP-Version", wire812)
 					n.Add(1)
 					switch r.URL.Path {
 					case mount:
-						send(w, 200, jsonMedia, object{"version": wire811})
+						send(w, 200, jsonMedia, object{"version": wire812})
 					case mount + "-/capabilities":
 						caps := caps81()
 						if strings.HasPrefix(mode, "reusable") {
@@ -2636,7 +2643,7 @@ func TestWorkspaceRefusal(t *testing.T) {
 			var count atomic.Int32
 			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				count.Add(1)
-				w.Header().Set("BDP-Version", wire811)
+				w.Header().Set("BDP-Version", wire812)
 				problem(w, status, "test")
 			}))
 			defer s.Close()
@@ -2678,10 +2685,10 @@ func TestWorkspaceSettlement(t *testing.T) {
 		} {
 			var calls atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("BDP-Version", wire811)
+				w.Header().Set("BDP-Version", wire812)
 				switch r.URL.Path {
 				case mount:
-					send(w, 200, "application/json", object{"version": wire811})
+					send(w, 200, "application/json", object{"version": wire812})
 				case mount + "-/capabilities":
 					send(w, 200, "application/json", caps81())
 				case mount + "-/operations":
@@ -2729,13 +2736,13 @@ func TestDirectDispatch(t *testing.T) {
 		} {
 			var calls atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Header.Get("BDP-Version") != wire811 {
+				if r.Header.Get("BDP-Version") != wire812 {
 					t.Error("version")
 				}
-				w.Header().Set("BDP-Version", wire811)
+				w.Header().Set("BDP-Version", wire812)
 				switch r.URL.Path {
 				case mount:
-					send(w, 200, jsonMedia, object{"version": wire811})
+					send(w, 200, jsonMedia, object{"version": wire812})
 				case mount + "-/capabilities":
 					send(w, 200, jsonMedia, caps81())
 				case mount + "-/operations":
@@ -2796,10 +2803,10 @@ func TestGetSettlementAndScope(t *testing.T) {
 					if r.Method != "GET" {
 						t.Error(r.Method)
 					}
-					w.Header().Set("BDP-Version", wire811)
+					w.Header().Set("BDP-Version", wire812)
 					switch r.URL.Path {
 					case mount:
-						send(w, 200, jsonMedia, object{"version": wire811, "about": "é"})
+						send(w, 200, jsonMedia, object{"version": wire812, "about": "é"})
 					case mount + "-/capabilities":
 						send(w, 200, jsonMedia, caps81())
 					case mount + "-/operations":
@@ -2874,10 +2881,10 @@ func TestWorkspaceExchange(t *testing.T) {
 				var calls, all atomic.Int32
 				s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					all.Add(1)
-					w.Header().Set("BDP-Version", wire811)
+					w.Header().Set("BDP-Version", wire812)
 					switch r.URL.Path {
 					case mount:
-						send(w, 200, jsonMedia, object{"version": wire811})
+						send(w, 200, jsonMedia, object{"version": wire812})
 					case mount + "-/capabilities":
 						send(w, 200, jsonMedia, caps81())
 					case mount + "-/operations":
@@ -2968,11 +2975,11 @@ func TestWorkspaceReceipt(t *testing.T) {
 				}
 				calls := atomic.Int32{}
 				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					w.Header().Set("BDP-Version", wire811)
+					w.Header().Set("BDP-Version", wire812)
 					path := "sys/packages/core/" + op
 					switch r.URL.Path {
 					case mount:
-						send(w, 200, jsonMedia, object{"version": wire811})
+						send(w, 200, jsonMedia, object{"version": wire812})
 					case mount + "-/capabilities":
 						caps := caps81()
 						if strings.HasSuffix(mode, "reusable") {
@@ -3099,10 +3106,10 @@ func TestIntrinsicListRevisions(t *testing.T) {
 						var calls atomic.Int32
 						srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 							calls.Add(1)
-							w.Header().Set("BDP-Version", wire811)
+							w.Header().Set("BDP-Version", wire812)
 							switch r.URL.Path {
 							case mount:
-								send(w, 200, jsonMedia, object{"version": wire811})
+								send(w, 200, jsonMedia, object{"version": wire812})
 							case mount + "-/capabilities":
 								send(w, 200, jsonMedia, caps)
 							case mount + "-/list", mount + "-/pages/x":
@@ -3124,7 +3131,7 @@ func TestIntrinsicListRevisions(t *testing.T) {
 							args = append(args, srv.URL+mount+"-/pages/x")
 						}
 						var out strings.Builder
-						code, err := runWire(t.Context(), wire811, args, &out)
+						code, err := runWire(t.Context(), wire812, args, &out)
 						srv.Close()
 						if calls.Load() != 3 || code != want || want == 5 && (err == nil || out.Len() != 0) || want == 0 && (err != nil || !strings.Contains(out.String(), "9007199254740993")) {
 							t.Errorf("%s: code=%d want=%d calls=%d err=%v stdout=%q", mode, code, want, calls.Load(), err, out.String())
@@ -3242,7 +3249,7 @@ func TestProtectedTransfer(t *testing.T) {
 	}
 }
 
-// Restore the public f9dc15d2 file headers stripped by render_catalog.py.
+// Restore the public d69a6d4e file headers stripped by render_catalog.py.
 // The authority allocation and the member index stay in the scope map.
 func sourceDocuments(t *testing.T, rows []object) {
 	t.Helper()
@@ -3354,7 +3361,7 @@ func TestExternalInstallationEvidence(t *testing.T) {
 				var calls atomic.Int32
 				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 					calls.Add(1)
-					w.Header().Set("BDP-Version", wire811)
+					w.Header().Set("BDP-Version", wire812)
 					id := strings.TrimPrefix(req.URL.Path, mount)
 					if req.Method != "GET" || strings.HasSuffix(id, "/-/call") {
 						t.Error("unexpected dispatch", req.URL)
@@ -3475,7 +3482,7 @@ func TestAttestedWriteEffects(t *testing.T) {
 						}
 						var calls atomic.Int32
 						srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-							w.Header().Set("BDP-Version", wire811)
+							w.Header().Set("BDP-Version", wire812)
 							path := strings.TrimPrefix(r.URL.Path, mount)
 							if strings.HasSuffix(path, "/-/call") {
 								calls.Add(1)
@@ -3490,7 +3497,7 @@ func TestAttestedWriteEffects(t *testing.T) {
 							}
 							switch path {
 							case "":
-								send(w, 200, jsonMedia, object{"version": wire811})
+								send(w, 200, jsonMedia, object{"version": wire812})
 							case "-/capabilities":
 								send(w, 200, jsonMedia, caps81())
 							case "-/types":
@@ -3709,14 +3716,14 @@ func checkBoundKernel(t *testing.T, installed bool) {
 					t.Fatal(e)
 				}
 				req.Header.Set("Accept", "application/json")
-				req.Header.Set("BDP-Version", wire811)
+				req.Header.Set("BDP-Version", wire812)
 				res, e := client.Do(req)
 				if e != nil {
 					t.Fatal(e)
 				}
 				data, e := io.ReadAll(res.Body)
 				_ = res.Body.Close()
-				if e != nil || res.StatusCode != 200 || res.Header.Get("Vary") != "Accept, BDP-Version" || res.Header.Get("BDP-Version") != wire811 || !json.Valid(data) || bytes.Contains(data, []byte("asbuilt")) {
+				if e != nil || res.StatusCode != 200 || res.Header.Get("Vary") != "Accept, BDP-Version" || res.Header.Get("BDP-Version") != wire812 || !json.Valid(data) || bytes.Contains(data, []byte("asbuilt")) {
 					t.Fatal(p, e, res.StatusCode)
 				}
 				if p == "-/capabilities" {
@@ -3780,7 +3787,7 @@ func checkKernelVersions(t *testing.T, ctx context.Context, client *http.Client,
 	}{
 		{[]string{"0.2.3"}, 406, "unsupported-version"},
 		{[]string{""}, 400, "invalid-parameter"},
-		{[]string{wire811, wire811}, 400, "invalid-parameter"},
+		{[]string{wire812, wire812}, 400, "invalid-parameter"},
 	} {
 		req, e := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		if e != nil {
@@ -3810,7 +3817,7 @@ func checkKernelConditions(t *testing.T, ctx context.Context, client *http.Clien
 		if err != nil {
 			t.Fatal(err)
 		}
-		req.Header.Set("BDP-Version", wire811)
+		req.Header.Set("BDP-Version", wire812)
 		req.Header.Set("Accept", media)
 		if condition != "" {
 			req.Header.Set("If-None-Match", condition)
@@ -3901,6 +3908,16 @@ func TestWholeInventory(t *testing.T) {
 		check("operations", encode([]object{op}), true)
 		check("operations", encode([]object{op, bead}), false)
 		check("operations", encode([]object{op, op}), false)
+		sibling := member("sys/packages/core/list")
+		conflicts := map[string]bool{}
+		if !validateInventory(base, "operations", caps, encode([]object{op, sibling, op}), nil, false, conflicts) || len(conflicts) != 1 || !conflicts[rowID(op)] {
+			t.Fatal("failed to isolate conflicting ID")
+		}
+		malformed := unpack(encode(op))
+		malformed["body"] = nil
+		if validateInventory(base, "operations", caps, encode([]object{op, sibling, malformed}), nil, false, map[string]bool{}) {
+			t.Fatal("accepted malformed repeat")
+		}
 		check("operations", []byte(`[{"id":null,`+string(encode(op))[1:]+"]"), false)
 		for _, change := range []object{{"body": nil}, {"body": object{}}, {"storageClass": "durable", "id": object{"id": "nopin"}}, {"id": object{"id": "wrong", "scope": "http://other/"}}, {"id": object{"id": "empty", "rev": ""}}, {"id": object{"id": "a/-/b"}}, {"retired": true}, {"transaction": object{}}, {"current": true}} {
 			bad := member("sys/packages/core/list")
@@ -4023,8 +4040,8 @@ func TestOrdinaryBinding(t *testing.T) {
 				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					h := w.Header()
 					h.Set("Content-Type", jsonMedia)
-					h.Set("BDP-Version", wire811)
-					if !strings.HasPrefix(r.URL.Path, mount) || r.Header.Get("BDP-Version") != wire811 || r.Header.Get("Accept") != jsonMedia || r.Header.Get("Authorization") != "" {
+					h.Set("BDP-Version", wire812)
+					if !strings.HasPrefix(r.URL.Path, mount) || r.Header.Get("BDP-Version") != wire812 || r.Header.Get("Accept") != jsonMedia || r.Header.Get("Authorization") != "" {
 						t.Errorf("bad request %s", r.URL)
 						return
 					}
@@ -4311,7 +4328,7 @@ func TestJournalDelivery(t *testing.T) {
 				t.Run(tc.name, func(t *testing.T) {
 					var calls atomic.Int32
 					srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-						w.Header().Set("BDP-Version", wire811)
+						w.Header().Set("BDP-Version", wire812)
 						if r.Method != "GET" {
 							t.Error(r.Method)
 						}
@@ -4534,7 +4551,7 @@ func TestRevisionEscaping(t *testing.T) {
 					if r.RequestURI != path {
 						t.Errorf("rewritten %s", r.RequestURI)
 					}
-					w.Header().Set("BDP-Version", wire811)
+					w.Header().Set("BDP-Version", wire812)
 					send(w, 200, jsonMedia, []object{{"id": object{"id": "a+b", "rev": "r2"}, "type": "Bin", "body": nil, "retired": true}})
 				}))
 				defer srv.Close()
@@ -4580,7 +4597,7 @@ func TestOrdinaryTransfer(t *testing.T) {
 				}
 			}
 		}
-		for _, mode := range []string{"current", "durable", "intrinsic", "ephemeral", "truncated", "extra", "skip", "wrong-id", "bad-report", "lost", "size", "not-atomic", "no-import", "no-export"} {
+		for _, mode := range []string{"current", "partial", "declined", "explicit-false", "durable", "intrinsic", "ephemeral", "truncated", "extra", "skip", "wrong-id", "bad-report", "lost", "size", "not-atomic", "no-import", "no-export"} {
 			t.Run(mount+mode, func(t *testing.T) {
 				fileBytes := backup
 				switch mode {
@@ -4589,14 +4606,17 @@ func TestOrdinaryTransfer(t *testing.T) {
 				}
 				var calls atomic.Int32
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					w.Header().Set("BDP-Version", wire811)
-					if r.Header.Get("BDP-Version") != wire811 || r.Header.Get("Authorization") != "" {
+					w.Header().Set("BDP-Version", wire812)
+					if r.Header.Get("BDP-Version") != wire812 || r.Header.Get("Authorization") != "" {
 						t.Error("incorrect request headers")
 					}
 					switch r.RequestURI {
 					case mount + "-/operations", mount + "-/types":
 						send(w, 200, jsonMedia, []object{})
-					case mount + "-/export?history=false":
+					case mount + "-/export?history=false", mount + "-/export?history=false&dataOnly=false":
+						if (mode == "explicit-false") != r.URL.Query().Has("dataOnly") {
+							t.Error("dataOnly presence mismatch")
+						}
 						calls.Add(1)
 						if r.Method != "GET" || r.Header.Get("Accept") != "application/jsonl" {
 							t.Error("unexpected export request")
@@ -4642,12 +4662,21 @@ func TestOrdinaryTransfer(t *testing.T) {
 				base := server.URL + mount
 				want, code, n := "", 5, int32(1)
 				switch mode {
-				case "current", "durable", "intrinsic", "ephemeral", "truncated", "extra", "no-export":
-					op, e = PlanApplication("export", nil, map[string]string{"history": "false"})
+				case "current", "partial", "declined", "explicit-false", "durable", "intrinsic", "ephemeral", "truncated", "extra", "no-export":
+					options := map[string]string{"history": "false"}
+					switch mode {
+					case "partial", "declined":
+						options["data-only"] = "true"
+						obj(intr["export"])["dataOnly"] = mode == "partial"
+						code, n = 3, 0
+					case "explicit-false":
+						options["data-only"] = "false"
+					}
+					op, e = PlanApplication("export", nil, options)
 					if e != nil {
 						t.Fatal(e)
 					}
-					if mode == "current" || mode == "durable" {
+					if mode == "current" || mode == "durable" || mode == "explicit-false" {
 						want, code = strings.Replace(fileBytes, "https://example.org/", base, 1), 0
 					}
 					if mode == "no-export" {
@@ -4720,5 +4749,341 @@ func TestTransferReport(t *testing.T) {
 			}
 			delete(report, k)
 		}
+	}
+}
+
+func TestCurrentOperands(t *testing.T) {
+	h := view{base: "https://example.org/"}
+	for query, want := range map[string]error{"dataOnly=false": nil, "history=false&dataOnly=false": nil, "dataOnly=true": unsupported, "dataOnly=false&dataOnly=true": badInput, "dataOnly=": badInput, "dataOnly=1": badInput, "dataOnly=true&history=true": badInput} {
+		q, err := url.ParseQuery(query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, e := h.get(httptest.NewRecorder(), "-/export", q, bdpbead.Cut{})
+		if e != want || (result == nil) != (want != nil) {
+			t.Errorf("export %s: got %v, expected %v", query, e, want)
+		}
+	}
+
+	plan, err := PlanApplication("list", nil, nil, `title = "A and B" and metadata.team = "export"`, `body["Case.Key"] in [false, null, 9007199254740993]`, `["type"] = 1.50`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `[{"field":["body","title"],"kind":"compare","op":"eq","value":"A and B"},{"field":["metadata","team"],"kind":"compare","op":"eq","value":"export"},{"field":["body","Case.Key"],"kind":"compare","op":"in","value":[false,null,9007199254740993]},{"field":["body","type"],"kind":"compare","op":"eq","value":1.50}]`
+	if got := string(encode(plan.args["where"])); got != want {
+		t.Fatalf("where = %s", got)
+	}
+	for _, bad := range []string{"", "count", "count =", "count = NaN", "count = x", "count = 1 trailing", "count = 1 or active = true", "count in null", "count = 1 and", "not (count = 4)", "x.y..z = 4", `body["x".name = 1`, `tags = {"x":true,"x":false}`, `count = 1and active = true`} {
+		if _, err := PlanApplication("list", nil, nil, bad); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+	terms, err := parseWhere([]string{`key = "a+b c" and count = 43`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, e := intrinsicComparisons(terms); e != nil || got != "body.key=%22a%2Bb%20c%22&body.count=43" {
+		t.Fatalf("intrinsic query %s, %v", got, e)
+	}
+	for _, v := range []string{"metadata.x = true", "count > 43", "key = 1 and key = 2", "key = []", "key = {}", "body.key.n = 1"} {
+		x, e := parseWhere([]string{v})
+		if e != nil {
+			t.Fatal(e)
+		}
+		if _, err := intrinsicComparisons(x); err == nil {
+			t.Errorf("intrinsic lost %s", v)
+		}
+	}
+	for _, kinds := range [][]any{nil, {}, {"not"}, {"compare"}} {
+		enabled := len(kinds) == 1 && kinds[0] == "compare"
+		if allowsComparisons(object{"limits": object{"conditions": kinds}}) != enabled {
+			t.Errorf("wrong admission %v", kinds)
+		}
+	}
+	for _, prefix := range []string{"notes", "notes/"} {
+		op, e := PlanApplication("create", nil, map[string]string{"type": "Note", "id-prefix": prefix})
+		if e != nil || string(encode(op.args["requestedId"])) != `{"kind":"prefix","value":"`+prefix+`"}` {
+			t.Errorf("prefix lost %s: %v", prefix, e)
+		}
+	}
+}
+
+func TestReflectedPlacement(t *testing.T) {
+	paths := placements(defaultPlacement("tools", "outer/inner/doWork"))
+	if len(paths) != 1 || strings.Join(paths[0], " ") != "tools outer inner do-work" {
+		t.Fatal(paths)
+	}
+	for _, bad := range []any{nil, []any{object{"words": []any{"made-up"}}}, []any{object{"words": []any{"a/b"}, "outside": false}}} {
+		if len(placements(bad)) != 0 {
+			t.Fatal(bad)
+		}
+	}
+	sig := object{"parameters": []any{object{"name": "firstField", "about": "A reference", "type": object{"kind": "ref"}}}}
+	if params, ok := parameters(sig, false); !ok || len(params) != 1 || params[0].rule("untyped") || !params[0].rule(object{"id": "note"}) {
+		t.Fatal("reference must bind as an object")
+	}
+	op := Reflected{Parameters: helpParameters(sig)}
+	if len(op.Parameters) != 1 || op.Parameters[0].Flags[0] != "first-field" || op.Parameters[0].About != "A reference" {
+		t.Fatal("lost help")
+	}
+	if code, err := op.Invoke(context.Background(), nil, io.Discard); code != 1 || err == nil {
+		t.Fatal("unsupported dispatch")
+	}
+}
+
+func TestSurveyProjection(t *testing.T) {
+	const doc = `---
+package: survey
+version: 1.0.0
+authority: urn:example:survey:1
+imports:
+  model:
+    authority: urn:bdp:rc7:5999b9c0cebb08d29e7e9b880f86b759bc4b0afd0c618e287f5fbe02abd33c39:model
+    version: 0.2.3
+operations:
+  notes/audit/asOf:
+    parameters:
+      sampleName:
+        type: string
+        $metadata:
+          description: Sample to measure.
+    success:
+      type: string
+    safe: false
+    idempotent: true
+    about: Measure a sample.
+    $metadata:
+      extern.cli:
+        longHelp: Return the sample name unchanged without storing it. For example, bdp survey notes audit as-of --sample-name quartz returns quartz.
+---
+# Survey
+
+Return the supplied sample name unchanged.
+`
+	leaf := encode(sampleCatalog())
+	cfg := object{"installation": string(leaf), "survey": doc}
+	raw := encode(cfg)
+	if _, err := activate(raw, shaHex(raw)); err == nil {
+		t.Fatal("ordinary installation accepted envelope")
+	}
+	t1, err := activateOperator(raw, shaHex(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := view{installed: t1.installed}
+	row := v.member("actions/measure-sample")
+	paths := placements(obj(row["metadata"])["bdp.cli.paths"])
+	if len(paths) != 1 || strings.Join(paths[0], " ") != "survey notes audit as-of" || len(t1.initialRows("e", "t", "2026-01-01T00:00:00Z")) != 8 {
+		t.Fatal(row)
+	}
+	if _, err := activateOperator(raw, shaHex(leaf)); err == nil {
+		t.Fatal("wrong digest")
+	}
+	cfg["survey"] = doc + " "
+	raw = encode(cfg)
+	if _, err := activateOperator(raw, shaHex(raw)); err == nil {
+		t.Fatal("unapproved document")
+	}
+}
+
+func TestAutoPlacement(t *testing.T) {
+	if dashed("readURL2Now") != "read-url2-now" {
+		t.Fatal("acronym spelling")
+	}
+	const base = "https://service.example/v-bdp/"
+	const member = "notes/audit/asOf"
+	def := object{"id": "docs/one", "rev": "v1"}
+	ref := object{"id": "opaque/42"}
+	body := object{"name": "renamed", "definition": def, "version": "1.0.0", "imports": object{}, "members": object{member: ref}, "packageAuthority": "urn:example:survey:1"}
+	p := object{"id": object{"id": "bindings/one"}, "type": "Package", "storageClass": "intrinsic", "authority": "urn:example:model", "body": body}
+	op := object{"id": object{"id": "opaque/42"}, "authority": p["authority"], "body": object{"definition": def, "memberName": member, "packageAuthority": body["packageAuthority"]}}
+	check := func(hints object, expected string) {
+		t.Helper()
+		var got []string
+		for _, path := range inferredPaths(base, []object{p}, op, hints) {
+			got = append(got, strings.Join(path, " "))
+		}
+		if strings.Join(got, ",") != expected {
+			t.Fatalf("got %q want %q", got, expected)
+		}
+	}
+	check(nil, "renamed notes audit as-of")
+	if inferredPaths(base, []object{p, p}, op, nil) != nil {
+		t.Fatal("duplicate binding")
+	}
+	for _, bad := range []object{{"id": "opaque/42", "scope": "https://elsewhere.example/"}, {"id": "opaque/43"}, {"id": "opaque/42", "rev": "wrong"}} {
+		obj(body["members"])[member] = bad
+		check(nil, "")
+	}
+	obj(body["members"])[member] = ref
+	body["definition"] = object{"id": "docs/one", "rev": "v2"}
+	check(nil, "")
+	body["definition"] = def
+	m := object{"mount": "/field/work"}
+	p["metadata"] = object{"extern.cli": m}
+	hints := object{"name": "get size", "aliases": []any{"x/y", "/global"}}
+	check(hints, "field work get size,field work x y,global")
+	m["mount"] = "/"
+	check(hints, "get size,x y,global")
+	m["mount"] = "relative"
+	check(hints, "")
+}
+
+func TestReflectedModes(t *testing.T) {
+	const base = "https://example.org/"
+	def := object{"id": "docs/one", "rev": "v1"}
+	refs := object{"read": object{"id": "opaque/one"}, "batch": object{"id": "opaque/two"}}
+	body := object{"name": "local", "definition": def, "version": "1.0.0", "imports": object{}, "members": refs, "packageAuthority": "urn:example:survey:1"}
+	p := object{"id": object{"id": "bindings/one"}, "type": "Package", "storageClass": "intrinsic", "authority": "urn:example:model", "body": body}
+	makeOp := func(member string) Reflected {
+		return Reflected{row: object{"id": refs[member], "authority": p["authority"], "body": object{"definition": def, "memberName": member, "packageAuthority": body["packageAuthority"]}}}
+	}
+	host, mode := makeOp("read"), makeOp("batch")
+	mode.address = "opaque/two"
+	spec := object{"of": "local/read", "flag": "all"}
+	mode.row["metadata"] = object{"extern.cli": object{"modeOf": spec}}
+	check := func(n int, modes ...Reflected) {
+		t.Helper()
+		got := attachedModes(base, []object{p}, host, modes)
+		if len(got) != n || n == 1 && rowID(got["all"].row) != "opaque/two" {
+			t.Fatalf("wrong modes %v", got)
+		}
+	}
+	check(1, mode)
+	check(0, mode, mode)
+	failed := mode
+	failed.address = ""
+	check(0, failed, mode)
+	check(0, mode, failed)
+	refs["local/read"] = object{"id": "other"}
+	check(0, mode)
+	host = makeOp("local/read")
+	check(0, mode)
+	host = makeOp("read")
+	delete(refs, "local/read")
+	spec["of"] = "other/read"
+	check(0, mode)
+	spec["of"] = "read"
+	check(1, mode)
+	host.Parameters = []Parameter{{Flags: []string{"all"}}}
+	check(0, mode)
+}
+
+func TestReflectedSafeSearch(t *testing.T) {
+	text := object{"kind": "scalar", "of": "string"}
+	opaque := object{"kind": "type-ref"}
+	filter := object{"name": "where", "type": opaque, "required": false}
+	sig := object{"parameters": []any{
+		object{"name": "text", "type": text, "required": true}, filter,
+		object{"name": "select", "type": opaque, "required": false},
+		object{"name": "limit", "type": object{"kind": "scalar", "of": "integer"}, "required": false},
+	}}
+	if _, ok := parameters(sig, false); ok {
+		t.Fatal("relaxed unsafe operation")
+	}
+	params, ok := parameters(sig, true)
+	if !ok || len(params) != 3 || params[1].Name != "where" || params[1].rule != nil || !params[2].rule(json.Number("5")) {
+		t.Fatal("wrong optional search flags")
+	}
+	op := Reflected{Parameters: params, success: metadataType(text)}
+	if code, err := op.Invoke(context.Background(), map[string]string{"text": "ATL", "where": "{}"}, io.Discard); code != 1 || err == nil || !strings.Contains(err.Error(), "--where") {
+		t.Fatal("unsupported filter must stop before dispatch", code, err)
+	}
+	filter["required"] = true
+	if _, ok := parameters(sig, true); ok {
+		t.Fatal("ignored required unsupported parameter")
+	}
+}
+
+func TestReflectedResultRule(t *testing.T) {
+	result := unpack([]byte(`{"kind":"record","open":false,"properties":[
+	{"name":"more","required":true,"type":{"kind":"scalar","of":"bool"}},
+	{"name":"hits","required":true,"type":{"kind":"array","element":{"kind":"record","open":false,"properties":[
+	{"name":"resource","required":true,"type":{"kind":"union","options":[{"kind":"ref"},{"kind":"record","open":true,"properties":[]}]}},
+	{"name":"score","required":true,"type":{"kind":"scalar","of":"number"}},
+	{"name":"snippet","required":false,"type":{"kind":"scalar","of":"string"}}]}}}]}`))
+	rule := resultRule(result, 0)
+	if rule == nil {
+		t.Fatal("search success type unavailable")
+	}
+	for _, valid := range []string{
+		`{"hits":[],"more":false}`,
+		`{"hits":[{"resource":{"id":"a"},"score":0.75},{"resource":{"body":{"title":"ATL"}},"score":1,"snippet":"ATL"}],"more":true}`,
+	} {
+		if !rule(unpack([]byte(valid))) {
+			t.Fatal("valid reply refused", valid)
+		}
+	}
+	for _, invalid := range []string{
+		`{"hits":[]}`, `{"hits":[],"more":false,"extra":0}`, `{"hits":null,"more":false}`,
+		`{"hits":[{"resource":true,"score":1}],"more":true}`,
+		`{"hits":[{"resource":{},"score":"1"}],"more":false}`,
+		`{"hits":[{"resource":{},"score":1,"snippet":null}],"more":false}`,
+		`{"hits":[{"resource":{},"score":1,"extra":0}],"more":false}`,
+	} {
+		if rule(unpack([]byte(invalid))) {
+			t.Fatal("invalid reply accepted", invalid)
+		}
+	}
+	if resultRule(result, 33) != nil || resultRule(object{"kind": "array", "element": object{"kind": "type-ref"}}, 0) != nil {
+		t.Fatal("unsupported shape admitted")
+	}
+}
+
+func TestCLIWire(t *testing.T) {
+	row := member("sys/packages/model/Bead")
+	changed := unpack(encode(row))
+	obj(changed["id"])["rev"] = "unverified"
+	if equivalentDeclarations(map[string]object{"bead": row}, map[string]object{"bead": changed}) {
+		t.Fatal("accepted changed type pin")
+	}
+	set := resultRule(unpack([]byte(`{"kind":"set","element":{"kind":"any"}}`)), 0)
+	if set == nil || set([]any{json.Number("43"), json.Number("43.0")}) || !set([]any{json.Number("43"), "43"}) {
+		t.Fatal("numeric set equality")
+	}
+	tuple := resultRule(unpack([]byte(`{"kind":"set","on":["k"],"element":{"kind":"record","open":true,"properties":[{"name":"k","required":true,"type":{"kind":"any"}}]}}`)), 0)
+	if tuple == nil || tuple([]any{object{"k": "a"}, object{"k": "a", "other": true}}) || !tuple([]any{object{"k": "a"}, object{"k": "b"}}) {
+		t.Fatal("set key equality")
+	}
+	if conforms("ListLimits", object{"conditions": nil}) {
+		t.Fatal("invalid List limits")
+	}
+
+	args, e := literalArgs([]string{"plain=false", "label=a=b"}, []string{"count=9007199254740991", "flag=false", "note=null"})
+	if e != nil || string(encode(args)) != `{"count":9007199254740991,"flag":false,"label":"a=b","note":null,"plain":"false"}` {
+		t.Fatal(args, e)
+	}
+	for _, bad := range []string{"no-separator", "x=1", "z=01", `z={"x":0,"x":1}`} {
+		if _, err := literalArgs([]string{"x=1"}, []string{bad}); err == nil {
+			t.Error(bad)
+		}
+	}
+	negated, err := parseWhere([]string{"not count = 4"})
+	if err != nil || obj(negated[0])["kind"] != "not" {
+		t.Fatal(negated, err)
+	}
+	for _, kind := range []string{"compare", "not"} {
+		if allowsTerms(object{"limits": object{"conditions": []any{kind}}}, negated) {
+			t.Error("missing condition admitted", kind)
+		}
+	}
+	if !allowsTerms(object{"limits": object{"conditions": []any{"compare", "not"}, "filterFields": []any{}}}, negated) {
+		t.Error("cost hint treated as prohibition")
+	}
+	if _, err := intrinsicComparisons(negated); err == nil {
+		t.Error("negation lost on intrinsic route")
+	}
+	for _, bad := range []map[string]string{
+		{"properties": "{}", "set-property": `["a=1"]`},
+		{"patch-metadata": "[]", "replace-metadata": "{}"},
+		{"set-metadata": `["k=x","k=y"]`},
+	} {
+		if _, e := PlanApplication("update", []string{"note"}, bad); e == nil {
+			t.Error("accepted conflicting edit")
+		}
+	}
+	update, e := PlanApplication("update", []string{"note"}, map[string]string{"unset-metadata": `["a/b~c"]`, "replace-properties": `{"ok":false}`})
+	if e != nil || !strings.Contains(string(encode(update.args)), `"path":"/a~1b~0c"`) {
+		t.Fatal(update, e)
 	}
 }

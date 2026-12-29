@@ -101,7 +101,7 @@ func runRemote(ctx context.Context, base string, args []string, in io.Reader, ou
 	}
 	switch op {
 	case "scope", "types", "operations", "list", "page":
-		return runWire(ctx, wire811, append([]string{"--scope", base, op}, args...), out)
+		return runWire(ctx, wire812, append([]string{"--scope", base, op}, args...), out)
 	}
 	cmd, e := planWorkspace(base, op, format, args, safe, in)
 	if e != nil {
@@ -114,7 +114,7 @@ func runRemote(ctx context.Context, base string, args []string, in io.Reader, ou
 func dispatchWorkspace(ctx context.Context, base string, out io.Writer, cmd wireCommand) (int, error) {
 	op, args, mapping, digest := cmd.op, cmd.args, cmd.mapping, cmd.digest
 	path, media, call, payload, safe := cmd.path, cmd.media, cmd.call, cmd.payload, cmd.safe
-	raw, exit, err := readWire(ctx, wire811, base, []string{"scope"})
+	raw, exit, err := readWire(ctx, wire812, base, []string{"scope"})
 	if exit != 0 {
 		if err == nil {
 			_, err = fmt.Fprintln(out, string(raw))
@@ -206,7 +206,7 @@ func exchangeWorkspace(ctx context.Context, c *http.Client, base string, out io.
 	if e != nil {
 		return 1, e
 	}
-	req.Header.Set("BDP-Version", wire811)
+	req.Header.Set("BDP-Version", wire812)
 	req.Header.Set("Accept", media)
 	if method == "POST" {
 		req.Header.Set("Content-Type", content)
@@ -228,7 +228,7 @@ func exchangeWorkspace(ctx context.Context, c *http.Client, base string, out io.
 		return 5, unknown(invalidReply)
 	}
 	mt, params, e := mime.ParseMediaType(res.Header.Get("Content-Type"))
-	if e != nil || len(res.Header.Values("Content-Type")) != 1 || len(res.Header.Values("BDP-Version")) != 1 || res.Header.Get("BDP-Version") != wire811 {
+	if e != nil || len(res.Header.Values("Content-Type")) != 1 || len(res.Header.Values("BDP-Version")) != 1 || res.Header.Get("BDP-Version") != wire812 {
 		return 5, unknown(invalidReply)
 	}
 	// A whole GET Call returns the Outcome directly, including on fault.
@@ -265,7 +265,16 @@ func exchangeWorkspace(ctx context.Context, c *http.Client, base string, out io.
 		if mt == "application/json" {
 			fault = settlement(fault)
 			o := obj(fault["outcome"])
-			if call == "" || !conforms("Reply", fault) || str(fault["cause"]) == "" || str(fault["callId"]) == "" || o["kind"] != "fault" {
+			if call == "" || !conforms("Reply", fault) || str(fault["cause"]) == "" || str(fault["callId"]) == "" {
+				return 5, unknown(invalidReply)
+			}
+			if o["kind"] == "failure" && cmd.failure != nil && cmd.failure(o["error"]) && res.StatusCode == 409 && bdpbead.UniqueJSON(body) {
+				if _, err := out.Write(body); err != nil {
+					return 5, err
+				}
+				return 4, nil
+			}
+			if o["kind"] != "fault" {
 				return 5, unknown(invalidReply)
 			}
 			fault = obj(o["problem"])
@@ -293,7 +302,9 @@ func exchangeWorkspace(ctx context.Context, c *http.Client, base string, out io.
 				return 5, invalidReply
 			}
 			if offer == "show" {
-				if len(args) != 2 || !wholeAt(base, args[0], args[1], unpack(body), false, versioned) {
+				row := unpack(body)
+				ref := obj(row["id"])
+				if len(args) != 2 || rowID(row) != args[0] || str(row["type"]) == "" || ref["scope"] != nil && ref["scope"] != base || args[1] != "" && ref["rev"] != args[1] || req.URL.Query().Get("select") == "" && !wholeAt(base, args[0], args[1], row, false, versioned) {
 					return 5, invalidReply
 				}
 			} else {
@@ -333,7 +344,11 @@ func exchangeWorkspace(ctx context.Context, c *http.Client, base string, out io.
 				}
 				return 0, nil
 			}
-			if media == pageMedia || !conforms(call+".success", o["value"]) {
+			if cmd.reflected != nil {
+				if res.StatusCode != 200 || params["bdp"] != "" || !cmd.reflected(o["value"]) {
+					return 5, unknown(invalidReply)
+				}
+			} else if media == pageMedia || !conforms(call+".success", o["value"]) {
 				return 5, unknown(invalidReply)
 			}
 			v := obj(o["value"])
@@ -353,6 +368,10 @@ func exchangeWorkspace(ctx context.Context, c *http.Client, base string, out io.
 				expected := str(obj(a["target"])["id"])
 				if requested := obj(a["requestedId"]); requested["kind"] == "exact" {
 					expected = str(requested["value"])
+				} else if requested["kind"] == "prefix" {
+					if suffix, ok := strings.CutPrefix(rowID(v), str(requested["value"])); !ok || suffix == "" {
+						return 5, unknown(invalidReply)
+					}
 				}
 				if expected != "" && rowID(v) != expected || !wholeAt(base, rowID(v), "", v, false, versioned) {
 					return 5, unknown(invalidReply)
@@ -360,9 +379,9 @@ func exchangeWorkspace(ctx context.Context, c *http.Client, base string, out io.
 			case "delete":
 				a := obj(unpack(payload)["arguments"])
 				dry := a["dryRun"] == true
-				// Both verified ordinary installations explicitly decline ifAffected.
+				// A token is usable only on a preview from a binding offering membership guards.
 				_, token := v["affectedToken"]
-				if v["dryRun"] != dry || token && cmd.op == "" {
+				if v["dryRun"] != dry || token && cmd.op == "" && (!cmd.membership || !dry || str(v["affectedToken"]) == "") {
 					return 5, unknown(invalidReply)
 				}
 				seen := map[string]bool{}

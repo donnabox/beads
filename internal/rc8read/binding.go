@@ -17,7 +17,7 @@ import (
 )
 
 // Pinned manifest for the scope-specific, independently approved installation.
-const manifest81 = "9ce698ea57428172cb49aa380dd808f33a99519890a9ba0bc73d11ed46718847"
+const manifest81 = "f8c2817d9d8ed9534f530553587ff5c32ccddede8fff25f5637cb56c98e00122"
 
 // A non-local binding is an independent operator input. Discovery is never
 // allowed to populate the trust document, even on a first connection.
@@ -70,7 +70,7 @@ func loadBindings(path, base, digest string) (*coreBinding, error) {
 }
 
 func resolveCore(ctx context.Context, c *http.Client, base, name string, bindings *coreBinding) (string, int, error) {
-	raw, exit, e := getWire(ctx, wire811, c, base+"-/operations", false)
+	raw, exit, e := getWire(ctx, wire812, c, base+"-/operations", false)
 	if exit != 0 {
 		return "", exit, e
 	}
@@ -158,7 +158,7 @@ func installedTypesMatch(ctx context.Context, c *http.Client, base string, point
 	if len(expected) == 0 {
 		return true
 	}
-	raw, code, e := getWire(ctx, wire811, c, base+"-/types", false)
+	raw, code, e := getWire(ctx, wire812, c, base+"-/types", false)
 	if e != nil || code != 0 || !bdpbead.UniqueJSON(raw) {
 		return false
 	}
@@ -199,7 +199,7 @@ func verifyInstallation(ctx context.Context, c *http.Client, base string, points
 		return false
 	}
 	return verifyPoints(base, points, func(address string) ([]byte, error) {
-		raw, code, err := getWire(ctx, wire811, c, address, false)
+		raw, code, err := getWire(ctx, wire812, c, address, false)
 		if code != 0 {
 			return nil, invalidReply
 		}

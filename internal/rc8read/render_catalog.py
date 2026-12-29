@@ -1,7 +1,7 @@
 """Render the two pinned packages for the local opt-in workspace.
 
 Run python3 render_catalog.py PATH_TO_BDP using a checkout of
-gastownhall/bdp at f9dc15d225461f46b4ef4541e45037a500ef97cb.
+gastownhall/bdp at d69a6d4e0e889c91dc8ab1833f101620b5d81f65.
 All inputs are checked against the pinned combined manifest.
 This renderer is specific to those declarations and this service's limits.
 """
@@ -15,7 +15,7 @@ def check(path, expected):
     if hashlib.sha256(raw).hexdigest() != expected:
         raise ValueError(str(path))
     return raw.decode()
-manifest = json.loads(check(P / 'manifest.json', '9ce698ea57428172cb49aa380dd808f33a99519890a9ba0bc73d11ed46718847'))
+manifest = json.loads(check(P / 'manifest.json', 'f8c2817d9d8ed9534f530553587ff5c32ccddede8fff25f5637cb56c98e00122'))
 
 def locked(name):
     return check(P / name, manifest['sha256'][name])

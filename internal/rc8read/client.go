@@ -111,7 +111,7 @@ func getWire(ctx context.Context, wire string, c *http.Client, address string, p
 	defer func() { _ = res.Body.Close() }()
 	const maxSize = 8 << 20
 	raw, err := io.ReadAll(io.LimitReader(res.Body, maxSize+1))
-	if err != nil || len(raw) > maxSize || !json.Valid(raw) || wire == wire811 && !bdpbead.UniqueJSON(raw) || len(res.Header.Values("Content-Type")) != 1 {
+	if err != nil || len(raw) > maxSize || !json.Valid(raw) || wire == wire812 && !bdpbead.UniqueJSON(raw) || len(res.Header.Values("Content-Type")) != 1 {
 		return nil, 5, invalidReply
 	}
 	mt, params, err := mime.ParseMediaType(res.Header.Get("Content-Type"))
@@ -214,7 +214,7 @@ func readDocument(ctx context.Context, wire string, base string, args []string, 
 		return caps, exit, err
 	}
 	var ceiling uint64
-	if wire == wire811 {
+	if wire == wire812 {
 		capability := unpack(caps)
 		if !conforms("Capabilities", capability) {
 			return nil, 5, invalidReply
@@ -259,7 +259,7 @@ func readDocument(ctx context.Context, wire string, base string, args []string, 
 			return nil, 5, invalidReply
 		}
 		var next string
-		if p.Next != nil && (wire == wire811 && len(p.Items) == 0 || json.Unmarshal(p.Next, &next) != nil || !pagePath(base, next)) {
+		if p.Next != nil && (wire == wire812 && len(p.Items) == 0 || json.Unmarshal(p.Next, &next) != nil || !pagePath(base, next)) {
 			return nil, 5, invalidReply
 		}
 		more = p.Next != nil
@@ -275,7 +275,7 @@ func readDocument(ctx context.Context, wire string, base string, args []string, 
 		}
 	}
 	hideSystem := false
-	if wire == wire811 {
+	if wire == wire812 {
 		n := uint64(len(items))
 		if page && ceiling != 0 && n > ceiling {
 			return nil, 5, invalidReply
@@ -304,7 +304,7 @@ func readDocument(ctx context.Context, wire string, base string, args []string, 
 	// continuation does not reveal the initial system inclusion setting.
 	seen := make(map[string]bool, len(items))
 	for _, encoded := range items {
-		if wire != wire811 {
+		if wire != wire812 {
 			var i item
 			if json.Unmarshal(encoded, &i) != nil || !i.valid() || args[0] == "show" && i.ID.ID != args[1] {
 				return nil, 5, invalidReply
@@ -335,7 +335,7 @@ func runWire(ctx context.Context, wire string, args []string, out io.Writer) (in
 	if len(args) < 3 || args[0] != "--scope" {
 		return 1, errors.New("expected --scope URL COMMAND or serve")
 	}
-	raw, exit, err := readDocument(ctx, wire, args[1], args[2:], wire == wire811)
+	raw, exit, err := readDocument(ctx, wire, args[1], args[2:], wire == wire812)
 	if err == nil {
 		if _, e := fmt.Fprintln(out, string(raw)); e != nil {
 			return 5, e
@@ -359,7 +359,7 @@ func statusExit(s int) int {
 }
 
 // CurrentVersion is the exact contract embedded for ordinary discovery.
-const CurrentVersion = wire811
+const CurrentVersion = wire812
 
 // CheckService validates the selected contract before reading capabilities.
 func CheckService(raw []byte) (string, error) {
@@ -367,7 +367,7 @@ func CheckService(raw []byte) (string, error) {
 		return "", invalidReply
 	}
 	doc := unpack(raw)
-	if str(doc["version"]) != wire811 || !conforms("ServiceDescriptor", doc) {
+	if str(doc["version"]) != wire812 || !conforms("ServiceDescriptor", doc) {
 		return "", invalidReply
 	}
 	if entries, ok := doc["supportedVersions"].([]any); ok {
@@ -379,7 +379,7 @@ func CheckService(raw []byte) (string, error) {
 			}
 			seen[version] = true
 		}
-		if !seen[wire811] {
+		if !seen[wire812] {
 			return "", invalidReply
 		}
 	}
@@ -416,6 +416,12 @@ func ValidInventory(base, index string, caps, data []byte, links []string) bool 
 // ValidInventoryFormat validates every complete descriptor before output.
 // Never report a partial sequence as the complete inventory.
 func ValidInventoryFormat(base, index string, caps, data []byte, links []string, lines bool) bool {
+	return validateInventory(base, index, caps, data, links, lines, nil)
+}
+
+// Only command reflection supplies conflicts. Every claimant still needs a
+// valid whole descriptor. Ordinary inventory and proof reads remain strict.
+func validateInventory(base, index string, caps, data []byte, links []string, lines bool, conflicts map[string]bool) bool {
 	if index != "types" && index != "operations" || !ValidCapabilities(caps) || !finalLinks(links) {
 		return false
 	}
@@ -445,7 +451,13 @@ func ValidInventoryFormat(base, index string, caps, data []byte, links []string,
 			schema = "rep__model.GraphType"
 		}
 		id := rowID(row)
-		if seen[id] || !wholeAt(base, id, "", row, false, versioned) || !conforms(schema, row) || !conforms(kind, row["body"]) {
+		if seen[id] {
+			if conflicts == nil || index != "operations" {
+				return false
+			}
+			conflicts[id] = true
+		}
+		if !wholeAt(base, id, "", row, false, versioned) || !conforms(schema, row) || !conforms(kind, row["body"]) {
 			return false
 		}
 		for _, seg := range strings.Split(id, "/") {

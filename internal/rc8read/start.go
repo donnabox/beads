@@ -162,7 +162,7 @@ func operatorBinding(dir, catalog, digest string) (leafType, error) {
 	if bytes.Equal(raw, []byte("[]")) && digest == shaHex(raw) {
 		return leafType{}, nil
 	}
-	binding, err := activate(raw, digest)
+	binding, err := activateOperator(raw, digest)
 	if err != nil {
 		return leafType{}, errors.New("unverified BDP installation")
 	}
@@ -244,12 +244,12 @@ func (t leafType) bindStored(c bdpbead.Cut) error {
 		return invalidReply
 	}
 	expected := t.initialRows(c.Epoch, txn, at)
-	if len(expected) != 6 || len(c.History) < len(expected) {
+	if len(expected) != t.protectedCount() || len(c.History) < len(expected) {
 		return invalidReply
 	}
 	for i, e := range c.History {
 		if i >= len(expected) {
-			if e.ID == "sys" || strings.HasPrefix(e.ID, "sys/") || unpack(e.Event)["transaction"] == txn {
+			if e.ID == t.surveyID || e.ID == "sys" || strings.HasPrefix(e.ID, "sys/") || unpack(e.Event)["transaction"] == txn {
 				return invalidReply
 			}
 			continue

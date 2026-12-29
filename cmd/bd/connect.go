@@ -83,7 +83,7 @@ workspace with no sidecar is reported as not connected, with the local
 backend it selects.
 
 Without --protocol, bd checks the supplied root anonymously for BDP
-0.2.3-rc.8.1.1. Only an explicit unmatched route from the native router
+0.2.3-rc.8.1.2. Only an explicit unmatched route from the native router
 permits the v0 handshake. Access failures, ambiguous misses and invalid
 responses stop the connection. Automatic BDP connections use no bearer
 credentials and cannot confirm a project pin.
@@ -411,6 +411,8 @@ func init() {
 	connectCmd.Flags().BoolVar(&connectBDP, "bdp", false, "same as --protocol bdp")
 	connectCmd.Flags().BoolVar(&connectV0, "v0", false, "same as --protocol v0")
 	connectCmd.Flags().BoolVar(&connectClear, "clear", false, "disconnect this directory (same as bd disconnect)")
+	clearFlag := connectCmd.Flags().Lookup("clear")
+	clearFlag.Value = &singleOperand{Value: clearFlag.Value, key: "clear"}
 	rootCmd.AddCommand(connectCmd)
 	rootCmd.AddCommand(&cobra.Command{
 		Use: "disconnect", GroupID: "setup", Short: "Disconnect this directory from a named remote or service URL",

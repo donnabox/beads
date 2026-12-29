@@ -51,6 +51,7 @@ go_library(
         "lines.go",
         "live.go",
         "media.go",
+        "reflection.go",
         "response.go",
         "select.go",
         "serve.go",

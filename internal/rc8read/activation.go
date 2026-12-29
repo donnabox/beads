@@ -214,3 +214,92 @@ func extensionRevision(row object) string {
 	}
 	return shaHex(bytes.TrimSuffix(buf.Bytes(), []byte{'\n'}))
 }
+
+// activateOperator keeps the sealed leaf catalog separate from the optional
+// local survey fixture. The operator pins the envelope, including the original
+// leaf catalog text. No bindings or projected CLI paths come from the network.
+func activateOperator(raw []byte, digest string) (leafType, error) {
+	if !bytes.HasPrefix(bytes.TrimSpace(raw), []byte("{")) {
+		return activate(raw, digest)
+	}
+	var zero leafType
+	if len(raw) > 8<<20 || shaHex(raw) != digest || !bdpbead.UniqueJSON(raw) {
+		return zero, invalidReply
+	}
+	cfg := unpack(raw)
+	doc := str(cfg["survey"])
+	if !hasOnly(cfg, "installation survey") || shaHex([]byte(doc)) != "d44fb0e059f7d48770840c65c77c410905811384c98ece3bde8a49d2db3f5fb0" {
+		return zero, invalidReply
+	}
+	data := []byte(str(cfg["installation"]))
+	t, err := activate(data, shaHex(data))
+	if err != nil {
+		return zero, err
+	}
+	var declaration object
+	if yaml.Unmarshal([]byte(doc), &declaration) != nil {
+		return zero, invalidReply
+	}
+	v := view{installed: t.installed}
+	model := v.member("sys/packages/model")
+	imported := obj(obj(declaration["imports"])["model"])
+	if imported["authority"] != model["authority"] || imported["version"] != obj(model["body"])["version"] {
+		return zero, invalidReply
+	}
+	binding := str(declaration["package"])
+	authority := str(declaration["authority"])
+	for _, r := range t.installed {
+		if obj(r["body"])["packageAuthority"] == authority {
+			return zero, invalidReply
+		}
+	}
+	t.surveyID = "actions/measure-sample"
+	def := object{"type": "PackageDefinition", "authority": model["authority"], "id": object{"id": "sys/definitions/" + shaHex([]byte(doc))}, "body": object{"document": doc, "packageAuthority": authority}}
+	obj(def["id"])["rev"] = extensionRevision(def)
+	members := object{}
+	pkg := object{"type": "Package", "authority": model["authority"], "id": object{"id": "sys/packages/" + binding}, "body": object{"definition": def["id"], "imports": object{"model": model["id"]}, "name": binding, "version": declaration["version"], "packageAuthority": authority, "members": members}}
+	rows := []object{def, pkg}
+	for name, decl := range obj(declaration["operations"]) {
+		members[name] = object{"id": t.surveyID}
+		op := obj(decl)
+		metadata := maps.Clone(obj(op["$metadata"]))
+		if metadata == nil {
+			metadata = object{}
+		}
+		metadata["bdp.cli.paths"] = defaultPlacement(binding, name)
+		parameters := []any{}
+		for field, rawParam := range obj(op["parameters"]) {
+			p := obj(rawParam)
+			parameters = append(parameters, object{"name": field, "type": object{"kind": "scalar", "of": p["type"]}, "required": p["optional"] != true, "about": obj(p["$metadata"])["description"]})
+		}
+		sig := object{"parameters": parameters, "success": object{"kind": "scalar", "of": obj(op["success"])["type"]}}
+		body := object{"memberName": name, "definition": def["id"], "packageAuthority": authority, "about": op["about"], "safe": op["safe"], "idempotent": op["idempotent"], "signature": sig}
+		rows = append(rows, object{"type": "Operation", "authority": model["authority"], "storageClass": "intrinsic", "id": members[name], "body": body, "metadata": metadata})
+	}
+	obj(pkg["id"])["rev"] = extensionRevision(pkg)
+	if len(rows) != 3 {
+		return zero, invalidReply
+	}
+	for _, row := range rows {
+		if v.member(rowID(row)) != nil || !conforms("Resource", row) || !conforms(str(row["type"]), row["body"]) {
+			return zero, invalidReply
+		}
+	}
+	t.installed = append(t.installed, rows...)
+	return t, nil
+}
+
+func defaultPlacement(binding, member string) []any {
+	words := []any{binding}
+	for _, segment := range strings.Split(member, "/") {
+		words = append(words, dashed(segment))
+	}
+	return []any{object{"words": words, "outside": false}}
+}
+
+func (t leafType) protectedCount() int {
+	if t.surveyID != "" {
+		return 8
+	}
+	return 6
+}

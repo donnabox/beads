@@ -378,7 +378,7 @@ func (f ChangeRead) Read(ctx context.Context, c *http.Client, base string, raw [
 		return 5, err
 	}
 	req.Header = headers
-	headers.Set("BDP-Version", wire811)
+	headers.Set("BDP-Version", wire812)
 	headers.Set("Accept", f.media)
 	headers.Set("Accept-Encoding", "identity")
 	client := *c
@@ -403,7 +403,7 @@ func (f ChangeRead) Read(ctx context.Context, c *http.Client, base string, raw [
 	defer func() { _ = res.Body.Close() }()
 	h := res.Header
 	mt, p, err := mime.ParseMediaType(h.Get("Content-Type"))
-	if err != nil || len(h.Values("Content-Type")) != 1 || p["bdp"] != "" || len(h.Values("BDP-Version")) != 1 || h.Get("BDP-Version") != wire811 {
+	if err != nil || len(h.Values("Content-Type")) != 1 || p["bdp"] != "" || len(h.Values("BDP-Version")) != 1 || h.Get("BDP-Version") != wire812 {
 		return 5, invalidReply
 	}
 	versioned := caps.Scope.RevisionModel == "versioned"

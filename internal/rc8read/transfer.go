@@ -124,7 +124,7 @@ func (b *batch) restore(q url.Values, data []byte) (any, error) {
 	seen := map[string]int{}
 	for i, line := range lines[1 : len(lines)-1] {
 		id := rowID(unpack(line))
-		if !writableID(id) && !strings.HasPrefix(id, "sys/") {
+		if id == b.binding.surveyID || !writableID(id) && !strings.HasPrefix(id, "sys/") {
 			return nil, badInput
 		}
 		if first := seen[id]; first != 0 {
@@ -145,7 +145,7 @@ func (b *batch) restore(q url.Values, data []byte) (any, error) {
 	}
 	// This fixed profile accepts standalone user rows or the complete
 	// installed closure. Fragments cannot attest the resolved imports.
-	if count != 0 && count != 6 {
+	if count != 0 && count != b.binding.protectedCount() {
 		return nil, badInput
 	}
 	conflicts := []object{}

@@ -236,7 +236,7 @@ func durableDefinition(r object) bool {
 	return !explicit || class == "durable"
 }
 
-// exactSource recognizes the f9dc15d2 manifest files in declaration order,
+// exactSource recognizes the d69a6d4e manifest files in declaration order,
 // including each front matter and one LF between files. This identifies
 // syntax only. Authority and addresses never come from a document digest.
 func exactSource(name, document string) bool {
@@ -244,7 +244,7 @@ func exactSource(name, document string) bool {
 	case "model": // model, values, expressions, distribution
 		return shaHex([]byte(document)) == "231c71dc15feface7c847015710c0d7328f63d05f10608ec9afb1996fa231cb6"
 	case "core": // core, wire
-		return shaHex([]byte(document)) == "49b93a0c125aa23489482ee84e738810529f91526fefb7e243cdf9dada43c071"
+		return shaHex([]byte(document)) == "92ed3e5389e0dc578881b69e618c566b67a1cbe7569918460e7026c875c4c1b7"
 	}
 	return false
 }

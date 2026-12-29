@@ -3222,6 +3222,7 @@ func main() {
 	// a cloned repository sets.
 	rootCmd.SetErr(remedy.TextWriter(os.Stderr))
 	registerSavedApplication(os.Args[1:])
+	registerReflected(os.Args[1:])
 	executedCmd, err := rootCmd.ExecuteC()
 
 	// Let this command's fire-and-forget hooks finish, for the same

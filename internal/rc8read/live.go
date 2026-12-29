@@ -68,11 +68,11 @@ func (h *live) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if len(vs) == 1 && vs[0] != wire811 {
+	if len(vs) == 1 && vs[0] != wire812 {
 		problem(w, 406, "unsupported-version")
 		return
 	}
-	w.Header().Set("BDP-Version", wire811)
+	w.Header().Set("BDP-Version", wire812)
 	path, valid := resolvePath(strings.TrimPrefix(r.URL.EscapedPath(), h.mount))
 	if !valid {
 		invalid(w)
@@ -130,8 +130,11 @@ func (h *live) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if row["type"] == "Operation" && b["packageAuthority"] == core["packageAuthority"] {
 			op = str(b["memberName"])
 		}
+		if h.binding.surveyID != "" && m == h.binding.surveyID && row["type"] == "Operation" {
+			op = "surveyEcho"
+		}
 		switch op {
-		case "create", "update", "delete", "list", "show":
+		case "surveyEcho", "create", "update", "delete", "list", "show":
 		default:
 			w.Header().Set("Allow", "")
 			problem(w, 405, "method-not-allowed")
@@ -294,7 +297,13 @@ func (h *live) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 
 		}
-		if !conforms(op+".arguments", req["arguments"]) {
+		if op == "surveyEcho" {
+			args := obj(req["arguments"])
+			if _, ok := args["sampleName"].(string); !ok || len(args) != 1 || len(q) != 0 {
+				invalid(w)
+				return
+			}
+		} else if !conforms(op+".arguments", req["arguments"]) {
 			invalid(w)
 			return
 		}
@@ -334,6 +343,8 @@ func (h *live) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		b.cut = c
 		var e error
 		switch {
+		case op == "surveyEcho":
+			value = obj(req["arguments"])["sampleName"]
 		case op == "show":
 			a := obj(req["arguments"])
 			ref := obj(a["target"])

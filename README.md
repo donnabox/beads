@@ -354,7 +354,7 @@ under its entry in `remotes:` in your user `config.yaml` (no command writes
 it yet): bd then trusts only that CA for the remote.
 
 Registration works offline. With no protocol flag, `bd connect URL` checks
-the supplied root anonymously for BDP 0.2.3-rc.8.1.1. Only an explicit
+the supplied root anonymously for BDP 0.2.3-rc.8.1.2. Only an explicit
 native route miss permits a v0 handshake. Use a named remote for login.
 An anonymous workspace does not supply credentials to that remote.
 

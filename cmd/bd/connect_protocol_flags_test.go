@@ -100,7 +100,7 @@ func TestMissingRootRoute(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, observed := c.DiscoveryJSON(t.Context(), "0.2.3-rc.8.1.1", false)
+			_, observed := c.DiscoveryJSON(t.Context(), "0.2.3-rc.8.1.2", false)
 			if observed == nil || (observed == wire.ErrNativeRouteMiss) != tc.want {
 				t.Fatalf("observed %v, want native miss %v", observed, tc.want)
 			}
@@ -109,8 +109,8 @@ func TestMissingRootRoute(t *testing.T) {
 }
 
 func TestDetectedDiscovery(t *testing.T) {
-	const v = "0.2.3-rc.8.1.1"
-	const root = `{"version":"0.2.3-rc.8.1.1"}`
+	const v = "0.2.3-rc.8.1.2"
+	const root = `{"version":"0.2.3-rc.8.1.2"}`
 	for _, mount := range []string{"/", "/v-bdp/"} {
 		for _, tc := range []struct {
 			name, service string
@@ -118,8 +118,8 @@ func TestDetectedDiscovery(t *testing.T) {
 		}{
 			{"current", root, true},
 			{"future", `{"version":"0.2.3-rc.9"}`, false},
-			{"duplicate", `{"version":"0.2.3-rc.8.1.1","version":"0.2.3-rc.8.1.1"}`, false},
-			{"omitted", `{"version":"0.2.3-rc.8.1.1","supportedVersions":[]}`, false},
+			{"duplicate", `{"version":"0.2.3-rc.8.1.2","version":"0.2.3-rc.8.1.2"}`, false},
+			{"omitted", `{"version":"0.2.3-rc.8.1.2","supportedVersions":[]}`, false},
 			{"legacy", `{"version":"0.2.3"}`, false},
 			{"missingHeader", root, false}, {"duplicateHeader", root, false}, {"denied", root, false}, {"wrongHeader", root, false},
 		} {
@@ -168,7 +168,7 @@ func TestDetectedDiscovery(t *testing.T) {
 
 func TestConnectAnonymousRoot(t *testing.T) {
 	bd := buildBDForInitTests(t)
-	const version = "0.2.3-rc.8.1.1"
+	const version = "0.2.3-rc.8.1.2"
 	for _, mount := range []string{"/", "/v-bdp/", "/nested/bdp/"} {
 		t.Run(mount, func(t *testing.T) {
 			var requests atomic.Int32
@@ -187,7 +187,7 @@ func TestConnectAnonymousRoot(t *testing.T) {
 					return
 				}
 				w.Header().Set("BDP-Version", version)
-				_, _ = io.WriteString(w, `{"version":"0.2.3-rc.8.1.1"}`)
+				_, _ = io.WriteString(w, `{"version":"0.2.3-rc.8.1.2"}`)
 			}))
 			defer srv.Close()
 			home := t.TempDir()
@@ -240,16 +240,16 @@ func TestConnectAnonymousRoot(t *testing.T) {
 			}
 			run(false, 5, "connect", target, "--expect-project-id", "required", "--json")
 			run(false, 5, "bdp", "get", "example")
-			// Ordinary Show and List can now probe the saved root anonymously.
+			// Ordinary Show, Call and List can now probe the saved root anonymously.
 			// A generic miss must stop each before any other route.
 			run(false, 6, "show", "example/id")
-			run(false, 6, "call", "core/show")
-			run(false, 7, "list")
-			run(true, 7, "connect", "--clear")
+			run(false, 7, "call", "core/show")
+			run(false, 8, "list")
+			run(true, 8, "connect", "--clear")
 			// Clearing selects local Dolt. Start fresh so discovery is exercised.
 			home = t.TempDir()
 			path = filepath.Join(home, ".beads", httpclient.TargetFileName)
-			run(false, 8, "connect", target)
+			run(false, 9, "connect", target)
 			if _, err := os.Stat(path); !os.IsNotExist(err) {
 				t.Fatal("generic miss changed selection")
 			}
@@ -273,8 +273,8 @@ func TestRehearsalEntrypointsExcluded(t *testing.T) {
 
 func TestSavedScope(t *testing.T) {
 	bd := buildBDForInitTests(t)
-	const v = "0.2.3-rc.8.1.1"
-	const root = `{"version":"0.2.3-rc.8.1.1","revision":"live"}`
+	const v = "0.2.3-rc.8.1.2"
+	const root = `{"version":"0.2.3-rc.8.1.2","revision":"live"}`
 	const caps = `{"scope":{"revisionModel":"unversioned","idModel":"reusable","storageClasses":["ephemeral"],"provenance":false},"intrinsics":{"show":{},"list":{},"types":{},"operations":{}}}`
 	const unsupported = `{"type":"tag:bdp.dev,2026:problem/unsupported-version","title":"Unavailable","status":406,"code":"unsupported-version","retry":"never"}`
 	const denial = `{"type":"tag:bdp.dev,2026:problem/forbidden","title":"Forbidden","status":403,"code":"forbidden","retry":"never"}`
@@ -409,7 +409,7 @@ func TestSavedScope(t *testing.T) {
 
 func TestSavedInventory(t *testing.T) {
 	bd := buildBDForInitTests(t)
-	const v = "0.2.3-rc.8.1.1"
+	const v = "0.2.3-rc.8.1.2"
 	const caps = `{"scope":{"revisionModel":"versioned","idModel":"permanent","storageClasses":["durable"],"provenance":true},"intrinsics":{"show":{},"list":{},"types":{},"operations":{}}}`
 	const typesBody = `[{"id":{"id":"model/B","rev":"one"},"type":"BeadType","body":{"memberName":"B","bodySchema":{"kind":"any"},"supertypes":[]}},{"id":{"id":"model/R","rev":"two"},"type":"RelationshipType","body":{"memberName":"R","bodySchema":{"kind":"any"},"supertypes":[]}}]`
 	const opsBody = `[{"id":{"id":"tools/find","rev":"three"},"type":"Operation","body":{"memberName":"find","signature":{}}}]`
@@ -451,7 +451,7 @@ func TestSavedInventory(t *testing.T) {
 						w.Header().Set("BDP-Version", v)
 						w.Header().Set("Content-Type", "application/json")
 						if n == 1 {
-							_, _ = io.WriteString(w, `{"version":"0.2.3-rc.8.1.1"}`)
+							_, _ = io.WriteString(w, `{"version":"0.2.3-rc.8.1.2"}`)
 							return
 						}
 						if n == 2 {
@@ -646,9 +646,9 @@ func TestGlobalOutputFormat(t *testing.T) {
 					t.Errorf("unexpected: %s %s", r.Method, r.RequestURI)
 				}
 				w.Header().Set("Content-Type", "application/json")
-				w.Header().Set("BDP-Version", "0.2.3-rc.8.1.1")
+				w.Header().Set("BDP-Version", "0.2.3-rc.8.1.2")
 				if n%2 == 1 {
-					_, _ = io.WriteString(w, `{"version":"0.2.3-rc.8.1.1"}`)
+					_, _ = io.WriteString(w, `{"version":"0.2.3-rc.8.1.2"}`)
 					return
 				}
 				_, _ = io.WriteString(w, `{"scope":{"revisionModel":"versioned","idModel":"permanent","storageClasses":["durable"],"provenance":true},"intrinsics":{"show":{},"list":{},"types":{},"operations":{}}}`)
@@ -703,7 +703,7 @@ func TestGlobalOutputFormat(t *testing.T) {
 
 func TestDiscoveryMetadata(t *testing.T) {
 	bd := buildBDForInitTests(t)
-	const v = "0.2.3-rc.8.1.1"
+	const v = "0.2.3-rc.8.1.2"
 	const caps = `{"scope":{"revisionModel":"versioned","idModel":"permanent","storageClasses":["durable"],"provenance":true},"intrinsics":{"show":{},"list":{},"types":{},"operations":{}},"requestMetadata":[{"name":"Budget","type":{"kind":"scalar","of":"integer"},"default":1.0},{"name":"region","required":true,"type":{"kind":"scalar","of":"string"}}],"replyMetadata":[{"name":"ok","type":{"kind":"scalar","of":"bool"},"required":true}]}`
 	const mixed = `{"Budget":9007199254740993,"tags":[null,"π"],"budget":false}`
 	for _, mount := range []string{"/", "/v-bdp/"} {
@@ -757,7 +757,7 @@ func TestDiscoveryMetadata(t *testing.T) {
 					}
 					switch path {
 					case mount:
-						_, _ = io.WriteString(w, `{"version":"0.2.3-rc.8.1.1"}`)
+						_, _ = io.WriteString(w, `{"version":"0.2.3-rc.8.1.2"}`)
 					case mount + "-/capabilities":
 						data := caps
 						if tc.name == "undeclared" {
@@ -818,7 +818,7 @@ func TestIndexTerminal(t *testing.T) {
 
 func TestSavedApplication(t *testing.T) {
 	bd := buildBDForInitTests(t)
-	const v = "0.2.3-rc.8.1.1"
+	const v = "0.2.3-rc.8.1.2"
 	for _, mount := range []string{"/", "/v-bdp/"} {
 		t.Run(mount, func(t *testing.T) {
 			var count atomic.Int32
@@ -832,10 +832,10 @@ func TestSavedApplication(t *testing.T) {
 				w.Header().Set("Content-Type", "application/json")
 				switch strings.TrimPrefix(r.RequestURI, mount) {
 				case "":
-					_, _ = io.WriteString(w, `{"version":"0.2.3-rc.8.1.1"}`)
+					_, _ = io.WriteString(w, `{"version":"0.2.3-rc.8.1.2"}`)
 				case "-/capabilities":
 					_, _ = io.WriteString(w, `{"scope":{"revisionModel":"versioned","idModel":"permanent","storageClasses":["durable"],"provenance":true},"intrinsics":{"show":{},"list":{},"types":{},"operations":{},"revisions":{}}}`)
-				case "-/operations", "-/types", "-/list?limit=2":
+				case "-/operations", "-/types", "-/list?limit=2", "-/list?body.count=43", "-/list?body.count=43&body.active=true":
 					_, _ = io.WriteString(w, "[]")
 				case "a/b/-/revisions?limit=1":
 					w.Header().Set("Link", "<other>; rel=prev, <?limit=1&after=r%2B1>; rel=\"next\"")
@@ -866,6 +866,30 @@ func TestSavedApplication(t *testing.T) {
 			if err := httpclient.SaveTarget(dir, httpclient.Target{BaseURL: u, Protocol: "bdp", AnonymousBDP: true, V0NotOffered: true}); err != nil {
 				t.Fatal(err)
 			}
+			for command, topics := range map[string][]string{
+				"list":   {"--where", "count = 43", "bd operations", "whole", "--include", "--omit", "--expand"},
+				"show":   {"--include", "--omit", "--expand", "whole"},
+				"create": {"--id-prefix", "literal", "delegate"},
+				"delete": {"--if-affected", "--dry-run=false", "membership"},
+				"export": {"--data-only", "partial", "matching installed packages"},
+			} {
+				count.Store(0)
+				proc := exec.CommandContext(t.Context(), bd, command, "--help")
+				proc.Dir = home
+				proc.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "BD_DISABLE_METRICS=1", "BD_DISABLE_EVENT_FLUSH=1"}
+				out, err := proc.CombinedOutput()
+				if err != nil || count.Load() != 0 {
+					t.Errorf("%s help: %v requests %d", command, err, count.Load())
+				}
+				if command == "list" && strings.Contains(string(out), "(default 50)") || command == "create" && strings.Contains(string(out), `(default "task")`) {
+					t.Errorf("%s printed native defaults", command)
+				}
+				for _, topic := range topics {
+					if !strings.Contains(string(out), topic) {
+						t.Errorf("%s help missing %s", command, topic)
+					}
+				}
+			}
 			for _, kind := range []string{"intrinsic", "ephemeral", "urn"} {
 				source, class := "https://example.org"+mount, kind
 				if kind == "urn" {
@@ -893,6 +917,22 @@ func TestSavedApplication(t *testing.T) {
 				{"create --type Bin --body {} --properties {}", 1, 0},
 				{"update demo@p --properties {}", 1, 0},
 				{"list --closed", 1, 0},
+				{"list\t--where\tcount =  43", 0, 5},
+				{"list\t--where\tcount =  43\t--where\tactive = true", 0, 5},
+				{"list\t--where\tcount > 43", 1, 4},
+				{"list\t--where\tcount = 43 OR count = 44", 1, 0},
+				{"list\t--where\tcount = 43 and", 1, 0},
+				{"list\t--where\tcount in 43", 1, 0},
+				{"list\t--where\tcount = 43\t--where\tcount = 42", 1, 4},
+				{"create --type Bin --id-prefix notes/", 3, 4},
+				{"create --type Bin --id-prefix notes/ --id x", 1, 0},
+				{"delete demo --if-affected token", 1, 0},
+				{"export --data-only", 3, 4},
+				{"export --data-only=false", 3, 4},
+				{"export --data-only=false --data-only", 1, 0},
+				{"export --data-only=0", 1, 0},
+				{"export --data-only --history", 1, 0},
+				{"export --history --data-only", 1, 0},
 				{"create --id=--demo --type Bin --properties {}", 3, 4},
 				{"create --id --demo --type Bin --properties {}", 1, 0},
 				{"update demo --if-revision --other --properties {}", 1, 0},
@@ -906,6 +946,13 @@ func TestSavedApplication(t *testing.T) {
 				{"delete demo", 3, 4},
 				{"delete --target demo --if-revision r --dry-run=false", 3, 4},
 				{"delete demo --dry-run=true --dry-run=false", 1, 0},
+				{"core delete demo --dry-run=0", 1, 0},
+				{"core delete demo --dry-run=true --dry-run=false", 1, 0},
+				{"core delete demo --cascade=false --cascade=true", 1, 0},
+				{"core delete demo --cascade=1", 1, 0},
+				{"core update demo --patch-properties=[] --patch-properties=[]", 1, 0},
+				{"update demo --patch-metadata=[] --patch-metadata=[]", 1, 0},
+				{"update demo --replace-metadata={} --replace-metadata={}", 1, 0},
 				{"delete demo --dry-run=0", 1, 0},
 				{"delete demo --force", 1, 0},
 				{"delete demo@r", 1, 0},
@@ -936,7 +983,11 @@ func TestSavedApplication(t *testing.T) {
 				{"import", 1, 0},
 			} {
 				count.Store(0)
-				proc := exec.CommandContext(t.Context(), bd, strings.Fields(tc.argv)...)
+				argv := strings.Fields(tc.argv)
+				if strings.Contains(tc.argv, "\t") {
+					argv = strings.Split(tc.argv, "\t")
+				}
+				proc := exec.CommandContext(t.Context(), bd, argv...)
 				proc.Stdin = strings.NewReader(`{"kind":"export-begin","scope":"https://example.org/","cursor":"cursor","history":false}
 {"kind":"export-end","count":0}
 `)
@@ -956,10 +1007,10 @@ func TestSavedApplication(t *testing.T) {
 
 func TestScopeMarkdownPair(t *testing.T) {
 	bd := buildBDForInitTests(t)
-	const v = "0.2.3-rc.8.1.1"
-	const root = `{"version":"0.2.3-rc.8.1.1"}`
+	const v = "0.2.3-rc.8.1.2"
+	const root = `{"version":"0.2.3-rc.8.1.2"}`
 	const caps = `{"scope":{"revisionModel":"versioned","idModel":"permanent","storageClasses":["durable"],"provenance":true},"intrinsics":{"show":{},"list":{},"types":{},"operations":{}}}`
-	const serviceMD = "---\nversion: 0.2.3-rc.8.1.1\n$bdp: {bodyProperty: about}\n---\nA\n---\nverbatim with no final LF"
+	const serviceMD = "---\nversion: 0.2.3-rc.8.1.2\n$bdp: {bodyProperty: about}\n---\nA\n---\nverbatim with no final LF"
 	const capsMD = "---\n" + caps + "\n---\n# Capabilities\r\n"
 	const refusal = `{"type":"tag:bdp.dev,2026:problem/not-acceptable","title":"Not Acceptable","code":"not-acceptable","status":406,"retry":"never"}`
 	const denial = `{"type":"tag:bdp.dev,2026:problem/forbidden","title":"Forbidden","code":"forbidden","status":403,"retry":"never"}`
@@ -1100,7 +1151,7 @@ func TestSavedChanges(t *testing.T) {
 				var count atomic.Int32
 				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					n := int(count.Add(1))
-					want, accept, body := mount, "application/json", `{"version":"0.2.3-rc.8.1.1"}`
+					want, accept, body := mount, "application/json", `{"version":"0.2.3-rc.8.1.2"}`
 					if n == 2 {
 						want += "-/capabilities"
 						body = `{"scope":{"revisionModel":"versioned","idModel":"permanent","storageClasses":["durable"],"provenance":true},"intrinsics":{"changes":{"sse":true},"show":{},"list":{},"types":{},"operations":{}}}`
@@ -1113,10 +1164,10 @@ func TestSavedChanges(t *testing.T) {
 						accept, body = tc.accept, tc.body
 						w.Header().Set("BDP-Change-Epoch", "e")
 					}
-					if r.RequestURI != want || r.Header.Get("Accept") != accept || r.Method != "GET" || r.Header.Get("Authorization") != "" || r.Header.Get("BDP-Version") != "0.2.3-rc.8.1.1" {
+					if r.RequestURI != want || r.Header.Get("Accept") != accept || r.Method != "GET" || r.Header.Get("Authorization") != "" || r.Header.Get("BDP-Version") != "0.2.3-rc.8.1.2" {
 						t.Errorf("unexpected request %s", r.RequestURI)
 					}
-					w.Header().Set("BDP-Version", "0.2.3-rc.8.1.1")
+					w.Header().Set("BDP-Version", "0.2.3-rc.8.1.2")
 					w.Header().Set("Content-Type", accept)
 					_, _ = io.WriteString(w, body)
 				}))

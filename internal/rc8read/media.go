@@ -131,6 +131,9 @@ func (h *presentation) negotiate(r *http.Request, path, op string, q url.Values,
 			def = mdMedia
 		}
 		choices = []string{def, pageMedia, mdMedia}
+	case op == "surveyEcho":
+		choices = []string{jsonMedia}
+		def = jsonMedia
 	case op == "list":
 		choices = []string{pageMedia, jsonMedia, mdMedia, linesMedia, eventMedia}
 		def = jsonMedia
@@ -150,7 +153,8 @@ func (h *presentation) negotiate(r *http.Request, path, op string, q url.Values,
 		def = jsonMedia
 	case path == "-/list" || path == "-/operations" || path == "-/types":
 		choices = []string{pageMedia, mdMedia, jsonMedia, linesMedia}
-	case path == "" || path == "-/capabilities":
+	default:
+		// Discovery and intrinsic Show prefer Markdown on equal quality.
 		choices = []string{mdMedia, jsonMedia}
 	}
 	accept := r.Header.Values("Accept")

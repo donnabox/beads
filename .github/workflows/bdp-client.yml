@@ -1,0 +1,50 @@
+name: BDP CLI conformance
+on:
+  pull_request:
+    branches: [integration/rc811]
+  push:
+    branches: [integration/rc811]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  client:
+    if: github.repository == 'donnabox/beads'
+    name: BDP conformance (client)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.11'
+      - uses: ./.github/actions/setup-bazel
+      - name: Build the CLI
+        run: bazel build //cmd/bd:bd
+      - name: Check out the pinned public suite
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: gastownhall/bdp
+          ref: f2fbbe719895abad90f9152bf506cbc4d8c5e3dd
+          persist-credentials: false
+          path: cli-suite
+      - name: Require full synthetic CLI conformance
+        working-directory: cli-suite
+        run: |
+          python3 -m venv "$RUNNER_TEMP/cli-env"
+          source "$RUNNER_TEMP/cli-env/bin/activate"
+          python3 -m pip install -r conformance/v3/client/requirements.txt
+          python3 conformance/v3/client/product_ci.py \
+            --executable "$GITHUB_WORKSPACE/bazel-bin/cmd/bd/bd_/bd" \
+            --output "$RUNNER_TEMP/evidence/cli"
+      - name: Preserve results and HTTP observations
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: bd-cli-conformance
+          path: ${{ runner.temp }}/evidence/cli
+          if-no-files-found: error

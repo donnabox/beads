@@ -18,7 +18,7 @@ import (
 
 var validEpoch = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
-const wire811 = "0.2.3-rc.8.1.1"
+const wire812 = "0.2.3-rc.8.1.2"
 
 // All reads operate on one caller-visible journal snapshot and the same
 // immutable verified installation. The owner serializes continuation access.
@@ -170,7 +170,7 @@ func (h *view) get(w http.ResponseWriter, path string, q url.Values, c bdpbead.C
 			return nil, badInput
 		}
 		if path == "" {
-			return object{"version": wire811, "about": fmt.Sprintf("[Capabilities](%s-/capabilities)\n\n[Types](%s-/types)\n\n[Operations](%s-/operations)", h.base, h.base, h.base)}, nil
+			return object{"version": wire812, "about": fmt.Sprintf("[Capabilities](%s-/capabilities)\n\n[Types](%s-/types)\n\n[Operations](%s-/operations)", h.base, h.base, h.base)}, nil
 		}
 		w.Header().Set("Link", "<"+h.base+">; rel=\"service\"")
 		caps := caps81()
@@ -210,10 +210,15 @@ func (h *view) get(w http.ResponseWriter, path string, q url.Values, c bdpbead.C
 		}
 		return buf.Bytes(), nil
 	case "-/export":
-		if !allowed(q, "history") || q.Has("history") && q.Get("history") != "true" && q.Get("history") != "false" {
+		if !allowed(q, "history dataOnly") || q.Get("history") == "true" && q.Get("dataOnly") == "true" {
 			return nil, badInput
 		}
-		if q.Get("history") == "true" {
+		for _, key := range []string{"history", "dataOnly"} {
+			if q.Has(key) && q.Get(key) != "true" && q.Get(key) != "false" {
+				return nil, badInput
+			}
+		}
+		if q.Get("history") == "true" || q.Get("dataOnly") == "true" {
 			return nil, unsupported
 		}
 		var buf bytes.Buffer
