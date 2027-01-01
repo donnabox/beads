@@ -126,7 +126,7 @@ func revisionWalk(ctx context.Context, c *http.Client, base string, first *url.U
 			return nil, e
 		}
 		req.Header.Set("Accept", "application/json")
-		req.Header.Set("BDP-Version", wire812)
+		req.Header.Set("BDP-Version", wire813)
 		// #nosec G704 -- exact same loopback authority and resource, redirects disabled.
 		res, e := c.Do(req)
 		if e != nil {
@@ -136,7 +136,7 @@ func revisionWalk(ctx context.Context, c *http.Client, base string, first *url.U
 		_ = res.Body.Close()
 		h = res.Header
 		mt, params, err := mime.ParseMediaType(h.Get("Content-Type"))
-		if e != nil || err != nil || mt != "application/json" || params["bdp"] != "" || res.StatusCode != 200 || len(h.Values("Content-Type")) != 1 || len(h.Values("BDP-Version")) != 1 || h.Get("BDP-Version") != wire812 {
+		if e != nil || err != nil || mt != "application/json" || params["bdp"] != "" || res.StatusCode != 200 || len(h.Values("Content-Type")) != 1 || len(h.Values("BDP-Version")) != 1 || h.Get("BDP-Version") != wire813 {
 			return nil, invalidReply
 		}
 	}
@@ -161,7 +161,7 @@ func showMany(ctx context.Context, base string, args []string, out io.Writer, ma
 		}
 		paths[i] = p
 	}
-	raw, exit, e := readWire(ctx, wire812, base, []string{"scope"})
+	raw, exit, e := readWire(ctx, wire813, base, []string{"scope"})
 	if exit != 0 {
 		if e == nil {
 			_, e = out.Write(raw)
@@ -183,12 +183,12 @@ func showMany(ctx context.Context, base string, args []string, out io.Writer, ma
 	}
 	results := []json.RawMessage{}
 	for i, p := range paths {
-		body, code, err := getWire(ctx, wire812, c, base+p, false)
+		body, code, err := getWire(ctx, wire813, c, base+p, false)
 		if err != nil {
 			return 5, err
 		}
 		if code != 0 {
-			if code != 4 || str(unpack(body)["code"]) != "resource-not-found" && str(unpack(body)["code"]) != "resource-erased" {
+			if code != 4 || str(unpack(body)["code"]) != "resource-not-found" && str(unpack(body)["code"]) != "resource-retired" {
 				_, err = out.Write(body)
 				return code, err
 			}

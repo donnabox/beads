@@ -101,7 +101,7 @@ func runRemote(ctx context.Context, base string, args []string, in io.Reader, ou
 	}
 	switch op {
 	case "scope", "types", "operations", "list", "page":
-		return runWire(ctx, wire812, append([]string{"--scope", base, op}, args...), out)
+		return runWire(ctx, wire813, append([]string{"--scope", base, op}, args...), out)
 	}
 	cmd, e := planWorkspace(base, op, format, args, safe, in)
 	if e != nil {
@@ -114,7 +114,7 @@ func runRemote(ctx context.Context, base string, args []string, in io.Reader, ou
 func dispatchWorkspace(ctx context.Context, base string, out io.Writer, cmd wireCommand) (int, error) {
 	op, args, mapping, digest := cmd.op, cmd.args, cmd.mapping, cmd.digest
 	path, media, call, payload, safe := cmd.path, cmd.media, cmd.call, cmd.payload, cmd.safe
-	raw, exit, err := readWire(ctx, wire812, base, []string{"scope"})
+	raw, exit, err := readWire(ctx, wire813, base, []string{"scope"})
 	if exit != 0 {
 		if err == nil {
 			_, err = fmt.Fprintln(out, string(raw))
@@ -206,7 +206,7 @@ func exchangeWorkspace(ctx context.Context, c *http.Client, base string, out io.
 	if e != nil {
 		return 1, e
 	}
-	req.Header.Set("BDP-Version", wire812)
+	req.Header.Set("BDP-Version", wire813)
 	req.Header.Set("Accept", media)
 	if method == "POST" {
 		req.Header.Set("Content-Type", content)
@@ -228,7 +228,7 @@ func exchangeWorkspace(ctx context.Context, c *http.Client, base string, out io.
 		return 5, unknown(invalidReply)
 	}
 	mt, params, e := mime.ParseMediaType(res.Header.Get("Content-Type"))
-	if e != nil || len(res.Header.Values("Content-Type")) != 1 || len(res.Header.Values("BDP-Version")) != 1 || res.Header.Get("BDP-Version") != wire812 {
+	if e != nil || len(res.Header.Values("Content-Type")) != 1 || len(res.Header.Values("BDP-Version")) != 1 || res.Header.Get("BDP-Version") != wire813 {
 		return 5, unknown(invalidReply)
 	}
 	// A whole GET Call returns the Outcome directly, including on fault.
@@ -284,12 +284,28 @@ func exchangeWorkspace(ctx context.Context, c *http.Client, base string, out io.
 		}
 	} else if (offer == "export" || offer == "import") && (res.StatusCode != 200 || params["bdp"] != "" || !finalLinks(res.Header.Values("Link")) || res.ProtoMajor == 1 && res.ContentLength < 0 && len(res.TransferEncoding) == 0) {
 		return 5, unknown(invalidReply)
-	} else if media == pageMedia && mt == jsonMedia && params["bdp"] == "page" {
-		page := unpack(body)
+	} else if media == pageMedia && mt == jsonMedia && params["bdp"] == "page" || media == mdMedia && call == "" && offer == "list" {
+		data := body
+		if media == mdMedia {
+			front, ok := IndexFrontMatter(body)
+			if !ok || mt != mdMedia || params["bdp"] != "" {
+				return 5, invalidReply
+			}
+			data = front
+		}
+		page := unpack(data)
 		items, array := page["items"].([]any)
 		next, has := page["next"]
-		if !array || has && !pagePath(base, str(next)) || !bdpbead.UniqueJSON(body) || !validCallList(base, req, payload, raw, items, has, true) {
+		if !array || has && !pagePath(base, str(next)) || !bdpbead.UniqueJSON(data) || !validCallList(base, req, payload, raw, items, has, true) {
 			return 5, unknown(invalidReply)
+		}
+	} else if media == pageMedia && offer == "list" && call == "" && !req.URL.Query().Has("bdp-page-size") {
+		return 5, invalidReply
+	} else if media == mdMedia && call == "" && offer == "show" {
+		row, ok := resourceFrontMatter(body)
+		ref := obj(row["id"])
+		if !ok || mt != mdMedia || params["bdp"] != "" || !finalLinks(res.Header.Values("Link")) || len(args) != 2 || rowID(row) != args[0] || ref["scope"] != nil && ref["scope"] != base || args[1] != "" && ref["rev"] != args[1] || req.URL.Query().Get("select") == "" && !wholeAt(base, args[0], args[1], row, false, versioned) {
+			return 5, invalidReply
 		}
 	} else if mt != media && !(media == pageMedia && mt == jsonMedia && params["bdp"] == "") {
 		return 5, unknown(invalidReply)
@@ -411,6 +427,24 @@ func exchangeWorkspace(ctx context.Context, c *http.Client, base string, out io.
 				return 5, unknown(invalidReply)
 			}
 		}
+	} else if offer == "list" && call == "" && mt == linesMedia {
+		if res.StatusCode != http.StatusOK || params["bdp"] != "" || !finalLinks(res.Header.Values("Link")) || !finiteLines(res, body) {
+			return 5, invalidReply
+		}
+		// Validate the entire bounded response before exposing any prefix.
+		// Preserve numeric spelling, whitespace and line endings on output.
+		var rows []any
+		for rest := body; len(rest) > 0; {
+			line, tail, ok := bytes.Cut(rest, []byte{'\n'})
+			if !ok || !bdpbead.UniqueJSON(line) {
+				return 5, invalidReply
+			}
+			rows = append(rows, unpack(line))
+			rest = tail
+		}
+		if !validCallList(base, req, nil, raw, rows, false, false) {
+			return 5, invalidReply
+		}
 	} else if offer == "changes" {
 		var epoch string
 		var after uint64
@@ -421,7 +455,7 @@ func exchangeWorkspace(ctx context.Context, c *http.Client, base string, out io.
 		if !checkChanges(base, res, body, epoch, after, versioned) {
 			return 5, unknown(invalidReply)
 		}
-	} else if !checkBackup(base, res, body, caps.Intrinsics["changes"] != nil, versioned) {
+	} else if !checkBackup(base, res, body, caps.Intrinsics["changes"] != nil, versioned) || !withinDataOffer(body, caps.Intrinsics["export"]) {
 		return 5, unknown(invalidReply)
 	}
 	_, err := out.Write(body)
@@ -448,7 +482,12 @@ func validCallList(base string, req *http.Request, payload, raw []byte, rows []a
 	if page {
 		maxSize := obj(unpack(raw)["pages"])["maxPageSize"]
 		k, e := keyFor(maxSize, true)
-		size, err := strconv.ParseUint(q.Get("bdp-page-size"), 10, 64)
+		// Without an explicit size, only the advertised maximum applies.
+		size := ^uint64(0)
+		var err error
+		if q.Has("bdp-page-size") {
+			size, err = strconv.ParseUint(q.Get("bdp-page-size"), 10, 64)
+		}
 		if err != nil || e != nil || k.num == nil || !k.num.IsInt() || k.num.Sign() <= 0 || k.num.Num().IsUint64() && n > k.num.Num().Uint64() || n > size || more && n == 0 {
 			return false
 		}

@@ -153,7 +153,7 @@ func checkLateWorkspace(t *testing.T, current bool) {
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					step := requests.Add(1)
 					switch {
-					case step == 1 && r.Method == "GET" && r.RequestURI == "/" && r.Header.Get("BDP-Version") == "0.2.3-rc.8.1.2":
+					case step == 1 && r.Method == "GET" && r.RequestURI == "/" && r.Header.Get("BDP-Version") == "0.2.3-rc.8.1.3":
 						if !current {
 							w.Header().Set("Content-Type", "application/problem+json")
 							w.WriteHeader(http.StatusNotFound)
@@ -172,8 +172,8 @@ func checkLateWorkspace(t *testing.T, current bool) {
 					}
 					w.Header().Set("Content-Type", "application/json")
 					if current {
-						w.Header().Set("BDP-Version", "0.2.3-rc.8.1.2")
-						_, _ = w.Write([]byte(`{"version":"0.2.3-rc.8.1.2"}`))
+						w.Header().Set("BDP-Version", "0.2.3-rc.8.1.3")
+						_, _ = w.Write([]byte(`{"version":"0.2.3-rc.8.1.3"}`))
 						return
 					}
 					_, _ = w.Write([]byte(handshake))

@@ -737,7 +737,7 @@ func TestNamedRemoteOverAnonymousWorkspace(t *testing.T) {
 	for _, mount := range []string{"/", "/v-bdp/"} {
 		t.Run(mount, func(t *testing.T) {
 			dir, home := t.TempDir(), t.TempDir()
-			const version = "0.2.3-rc.8.1.2"
+			const version = "0.2.3-rc.8.1.3"
 			var requests atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				requests.Add(1)

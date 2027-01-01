@@ -22,8 +22,16 @@ import (
 var invalidReply = errors.New("invalid RC8 response")
 
 func pagePath(base, raw string) bool {
-	token, ok := strings.CutPrefix(raw, base+"-/pages/")
-	return ok && token != "" && token != "." && token != ".." && strings.Trim(token, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~") == ""
+	path, query, has := strings.Cut(raw, "?")
+	if has && query != "bdp-format=page" && query != "bdp-format=markdown" {
+		return false
+	}
+	token, ok := strings.CutPrefix(path, base+"-/pages/")
+	if !ok || strings.ContainsAny(token, "# ") {
+		return false
+	}
+	decoded, err := url.PathUnescape(token)
+	return err == nil && decoded != "" && decoded != "." && decoded != ".." && !strings.ContainsAny(decoded, "/\\\\") && strings.IndexFunc(decoded, func(r rune) bool { return r < 32 || r == 127 }) < 0
 }
 
 func target(base string, args []string) (string, bool, error) {
@@ -111,7 +119,7 @@ func getWire(ctx context.Context, wire string, c *http.Client, address string, p
 	defer func() { _ = res.Body.Close() }()
 	const maxSize = 8 << 20
 	raw, err := io.ReadAll(io.LimitReader(res.Body, maxSize+1))
-	if err != nil || len(raw) > maxSize || !json.Valid(raw) || wire == wire812 && !bdpbead.UniqueJSON(raw) || len(res.Header.Values("Content-Type")) != 1 {
+	if err != nil || len(raw) > maxSize || !json.Valid(raw) || wire == wire813 && !bdpbead.UniqueJSON(raw) || len(res.Header.Values("Content-Type")) != 1 {
 		return nil, 5, invalidReply
 	}
 	mt, params, err := mime.ParseMediaType(res.Header.Get("Content-Type"))
@@ -214,7 +222,7 @@ func readDocument(ctx context.Context, wire string, base string, args []string, 
 		return caps, exit, err
 	}
 	var ceiling uint64
-	if wire == wire812 {
+	if wire == wire813 {
 		capability := unpack(caps)
 		if !conforms("Capabilities", capability) {
 			return nil, 5, invalidReply
@@ -259,7 +267,7 @@ func readDocument(ctx context.Context, wire string, base string, args []string, 
 			return nil, 5, invalidReply
 		}
 		var next string
-		if p.Next != nil && (wire == wire812 && len(p.Items) == 0 || json.Unmarshal(p.Next, &next) != nil || !pagePath(base, next)) {
+		if p.Next != nil && (wire == wire813 && len(p.Items) == 0 || json.Unmarshal(p.Next, &next) != nil || !pagePath(base, next)) {
 			return nil, 5, invalidReply
 		}
 		more = p.Next != nil
@@ -275,7 +283,7 @@ func readDocument(ctx context.Context, wire string, base string, args []string, 
 		}
 	}
 	hideSystem := false
-	if wire == wire812 {
+	if wire == wire813 {
 		n := uint64(len(items))
 		if page && ceiling != 0 && n > ceiling {
 			return nil, 5, invalidReply
@@ -304,7 +312,7 @@ func readDocument(ctx context.Context, wire string, base string, args []string, 
 	// continuation does not reveal the initial system inclusion setting.
 	seen := make(map[string]bool, len(items))
 	for _, encoded := range items {
-		if wire != wire812 {
+		if wire != wire813 {
 			var i item
 			if json.Unmarshal(encoded, &i) != nil || !i.valid() || args[0] == "show" && i.ID.ID != args[1] {
 				return nil, 5, invalidReply
@@ -335,7 +343,7 @@ func runWire(ctx context.Context, wire string, args []string, out io.Writer) (in
 	if len(args) < 3 || args[0] != "--scope" {
 		return 1, errors.New("expected --scope URL COMMAND or serve")
 	}
-	raw, exit, err := readDocument(ctx, wire, args[1], args[2:], wire == wire812)
+	raw, exit, err := readDocument(ctx, wire, args[1], args[2:], wire == wire813)
 	if err == nil {
 		if _, e := fmt.Fprintln(out, string(raw)); e != nil {
 			return 5, e
@@ -359,7 +367,7 @@ func statusExit(s int) int {
 }
 
 // CurrentVersion is the exact contract embedded for ordinary discovery.
-const CurrentVersion = wire812
+const CurrentVersion = wire813
 
 // CheckService validates the selected contract before reading capabilities.
 func CheckService(raw []byte) (string, error) {
@@ -367,7 +375,7 @@ func CheckService(raw []byte) (string, error) {
 		return "", invalidReply
 	}
 	doc := unpack(raw)
-	if str(doc["version"]) != wire812 || !conforms("ServiceDescriptor", doc) {
+	if str(doc["version"]) != wire813 || !conforms("ServiceDescriptor", doc) {
 		return "", invalidReply
 	}
 	if entries, ok := doc["supportedVersions"].([]any); ok {
@@ -379,7 +387,7 @@ func CheckService(raw []byte) (string, error) {
 			}
 			seen[version] = true
 		}
-		if !seen[wire812] {
+		if !seen[wire813] {
 			return "", invalidReply
 		}
 	}

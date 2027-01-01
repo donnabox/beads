@@ -1400,11 +1400,19 @@ var rootCmd = &cobra.Command{
 				if err := flags.Set("json", "true"); err != nil {
 					return err
 				}
+			case "page":
+				_, saved := cmd.Context().Value(nativeApplicationKey{}).(func([]string) error)
+				if commandRegistryPath(cmd) != "list" || !saved || jsonOutput {
+					return HandleError("page requires a saved BDP list without --json")
+				}
+				cmd.SetContext(context.WithValue(cmd.Context(), indexFormatKey{}, "page"))
 			case "jsonl", "markdown", "sse":
 				path := commandRegistryPath(cmd)
 				index := path == "types" || path == "operations"
-				backup := path == "export" && cmd.Annotations["saved-bdp-transfer"] == "1" && values[0] == "jsonl"
-				if !(backup || index && values[0] != "sse" || path == "scope" && values[0] == "markdown" || path == "changes" && values[0] != "markdown") {
+				backup := cmd.Name() == "export" && cmd.Annotations["saved-bdp-transfer"] == "1" && values[0] == "jsonl"
+				savedRead := cmd.Context().Value(nativeApplicationKey{}) != nil &&
+					((path == "show" || path == "list") && values[0] == "markdown" || path == "list" && values[0] == "jsonl")
+				if !(savedRead || backup || index && values[0] != "sse" || path == "scope" && values[0] == "markdown" || path == "changes" && values[0] != "markdown") {
 					return HandleError("unsupported --output-format for %s", path)
 				}
 				if enabled, _ := flags.GetBool("json"); enabled && flags.Changed("json") {
@@ -1714,6 +1722,25 @@ var rootCmd = &cobra.Command{
 			}
 			if current {
 				skipsStoreInit = true
+			}
+		}
+
+		// Saved BDP reads bypass the store factory. Reject
+		// database overrides here so a read cannot silently use the saved
+		// service when the caller requested a different database.
+		readCtx := cmd.Context()
+		if readCtx == nil {
+			readCtx = context.Background()
+		}
+		savedApplication := readCtx.Value(nativeApplicationKey{}) != nil && commandOptsOutOfStore(cmd)
+		pathForRead := commandRegistryPath(cmd)
+		savedDiscovery := pathForRead == "scope" || pathForRead == "operations" || pathForRead == "types" && readCtx.Value(inventoryTargetKey{}) != nil
+		if savedApplication || savedDiscovery {
+			if databaseFlag != "" && dbNameFromDBFlag != "" && databaseFlag != dbNameFromDBFlag {
+				return HandleError("conflicting database selection: --db=%q vs --database=%q", dbNameFromDBFlag, databaseFlag)
+			}
+			if databaseFlag != "" || dbNameFromDBFlag != "" {
+				return HandleErrorRespectJSON("--database (or a --db value naming a database) is only supported in proxied-server mode")
 			}
 		}
 

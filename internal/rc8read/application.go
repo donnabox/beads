@@ -13,6 +13,8 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"text/tabwriter"
+	"unicode"
 
 	"github.com/steveyegge/beads/internal/bdpbead"
 )
@@ -92,12 +94,16 @@ func (p *proofProblem) Error() string { return "installation proof refused" }
 // No proof read carries the caller's application metadata. Reject a partial
 // body and validate declared response fields on every successful proof.
 func proofRead(ctx context.Context, c *http.Client, address string, policy DiscoveryFields) ([]byte, http.Header, error) {
+	return proofReadAs(ctx, c, address, policy, jsonMedia)
+}
+
+func proofReadAs(ctx context.Context, c *http.Client, address string, policy DiscoveryFields, accept string) ([]byte, http.Header, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return nil, nil, err
 	}
-	req.Header.Set("Accept", jsonMedia)
-	req.Header.Set("BDP-Version", wire812)
+	req.Header.Set("Accept", accept)
+	req.Header.Set("BDP-Version", wire813)
 	// #nosec G704 -- fixed or verified relative paths under the saved base, redirects disabled.
 	res, err := c.Do(req)
 	if err != nil {
@@ -106,7 +112,11 @@ func proofRead(ctx context.Context, c *http.Client, address string, policy Disco
 	defer func() { _ = res.Body.Close() }()
 	h := res.Header
 	mt, p, e := mime.ParseMediaType(h.Get("Content-Type"))
-	if e != nil || p["bdp"] != "" || len(h.Values("Content-Type")) != 1 || len(h.Values("BDP-Version")) != 1 || h.Get("BDP-Version") != wire812 {
+	kind, present := p["bdp"]
+	if present && (kind != "page" || accept == jsonMedia || mt != jsonMedia || res.StatusCode != http.StatusOK) {
+		return nil, nil, invalidReply
+	}
+	if e != nil || len(h.Values("Content-Type")) != 1 || len(h.Values("BDP-Version")) != 1 || h.Get("BDP-Version") != wire813 {
 		return nil, nil, invalidReply
 	}
 	body, err := io.ReadAll(io.LimitReader(res.Body, (8<<20)+1))
@@ -119,13 +129,13 @@ func proofRead(ctx context.Context, c *http.Client, address string, policy Disco
 		}
 		return nil, nil, invalidReply
 	}
-	if mt != jsonMedia || policy.CheckReply(h) != nil || !finalLinks(h.Values("Link")) {
+	if mt != jsonMedia || accept == pageMedia && !present || policy.CheckReply(h) != nil || !finalLinks(h.Values("Link")) {
 		return nil, nil, invalidReply
 	}
 	return body, h, nil
 }
 
-func ordinaryBinding(ctx context.Context, c *http.Client, base, name string, caps []byte, policy DiscoveryFields, targetID ...string) (object, error) {
+func readCoreInventory(ctx context.Context, c *http.Client, base string, caps []byte, policy DiscoveryFields) ([]object, error) {
 	var all []object
 	for _, index := range []string{"operations", "types"} {
 		raw, h, e := proofRead(ctx, c, base+"-/"+index, policy)
@@ -143,12 +153,66 @@ func ordinaryBinding(ctx context.Context, c *http.Client, base, name string, cap
 		}
 		all = append(all, rows...)
 	}
+	return all, nil
+}
+func readDurable(ctx context.Context, c *http.Client, base, name string, caps []byte, policy DiscoveryFields, all []object) (map[string]object, error) {
+	intr := obj(unpack(caps)["intrinsics"])
+	if intr["list"] == nil || intr["show"] == nil || intr["call"] == nil {
+		return nil, invalidReply
+	}
+	data, err := reflectedInventory(ctx, c, base, "-/list?includeSystem=true&type=Package", caps, policy)
+	if err != nil {
+		return nil, err
+	}
+	var packages []object
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if dec.Decode(&packages) != nil {
+		return nil, invalidReply
+	}
+	return durablePoints(base, name, str(obj(unpack(caps)["scope"])["revisionModel"]), all, packages, func(id string) (object, error) {
+		path, _, err := target(base, []string{"show", id})
+		if err != nil {
+			return nil, invalidReply
+		}
+		data, _, err := proofRead(ctx, c, base+path, policy)
+		if err != nil {
+			return nil, err
+		}
+		return unpack(data), nil
+	})
+}
+func ordinaryBinding(ctx context.Context, c *http.Client, base, name string, caps []byte, policy DiscoveryFields, targetID ...string) (object, error) {
+	all, e := readCoreInventory(ctx, c, base, caps, policy)
+	if e != nil {
+		return nil, e
+	}
 	points, e := ordinaryClosure(name, all)
+	durable := false
+	scope := obj(unpack(caps)["scope"])
+	unversioned := scope["revisionModel"] == "unversioned" && scope["provenance"] == false
+	if e != nil && (name == "show" || name == "list") && (unversioned || scope["revisionModel"] == "versioned") {
+		for _, row := range all {
+			if obj(row["body"])["memberName"] == name && row["type"] == "Operation" && durableDefinition(row) && (unversioned || row["provenance"] != nil) && obj(row["body"])["packageAuthority"] == obj(member("sys/packages/core")["body"])["packageAuthority"] {
+				durable = true
+				break
+			}
+		}
+		if durable {
+			points, e = readDurable(ctx, c, base, name, caps, policy, all)
+		}
+	}
 	if e != nil || points == nil {
 		return nil, e
 	}
 	core := points["sys/packages/core"]
-	if !reflect.DeepEqual(core, member("sys/packages/core")) {
+	if durable {
+		for _, p := range points {
+			if p["type"] == "Package" && obj(p["body"])["name"] == "core" {
+				core = p
+			}
+		}
+	} else if !reflect.DeepEqual(core, member("sys/packages/core")) {
 		data, _, err := proofRead(ctx, c, base+"sys/packages/core", policy)
 		if err != nil {
 			return nil, err
@@ -160,7 +224,7 @@ func ordinaryBinding(ctx context.Context, c *http.Client, base, name string, cap
 		obj(core["id"])["rev"] = pin
 	}
 	var proofErr error
-	if !verifyPoints(base, points, func(address string) ([]byte, error) {
+	if !verifyPointsForScope(base, points, durable && unversioned, func(address string) ([]byte, error) {
 		raw, _, err := proofRead(ctx, c, address, policy)
 		proofErr = err
 		return raw, err
@@ -170,41 +234,64 @@ func ordinaryBinding(ctx context.Context, c *http.Client, base, name string, cap
 		}
 		return nil, errors.New("unverified installed Core points")
 	}
+	// A sibling may gain an alias or change its mount while point proofs
+	// are in flight. Recompute placement against a fresh inventory and keep
+	// the exact Core and Model points that passed both reads.
+	if durable {
+		fresh, err := readCoreInventory(ctx, c, base, caps, policy)
+		if err != nil {
+			return nil, err
+		}
+		current, err := readDurable(ctx, c, base, name, caps, policy, fresh)
+		if err != nil {
+			return nil, err
+		}
+		if !reflect.DeepEqual(current, points) {
+			return nil, invalidReply
+		}
+	}
 	address := str(obj(obj(obj(core["body"])["members"])[name])["id"])
 	if len(targetID) > 0 {
 		if address != targetID[0] {
 			return nil, invalidReply
 		}
-	} else if address != "sys/packages/core/"+name {
+	} else if name != "show" && name != "list" && address != "sys/packages/core/"+name {
 		return nil, invalidReply
 	}
 	member := obj(points[address]["body"])
 	if member == nil || member["memberName"] != name {
 		return nil, invalidReply
 	}
-	return member, nil
+	return points[address], nil
 }
 
 // Application is a single validated ordinary command. Construction does
 // not access a workspace, consult a provider or make a request.
 type Application struct {
-	name, id, pin string
-	Explicit      bool
-	Filters       []FilterOperand
-	Input         string
-	upload        []byte
-	args          object
+	scan                       bool
+	afterID                    string
+	RenderShow, MarkdownShow   bool
+	TerminalList, MarkdownList bool
+	LinesList                  bool
+	Page                       bool
+	targets                    []showTarget
+	name, id, pin              string
+	Explicit                   bool
+	Filters                    []FilterOperand
+	Input                      string
+	upload                     []byte
+	args                       object
 }
 
 func PlanApplication(name string, operands []string, flags map[string]string, where ...string) (Application, error) {
 	flags = maps.Clone(flags)
 	a := Application{name: name, args: object{}}
-	bad := func() (Application, error) {
-		return Application{}, errors.New("invalid or unsupported BDP " + name + " arguments")
+	bad := func() error {
+		return errors.New("invalid or unsupported BDP " + name + " arguments")
 	}
 	allowed := map[string]string{"export": "history data-only", "import": "file input conflict dry-run", "show": "target", "delete": "target if-revision dry-run if-affected cascade", "revisions": "target after limit", "list": "limit", "create": "id id-prefix authority type properties body", "update": "target if-revision properties replace-properties"}
 	if _, ok := allowed[name]; !ok || len(where) > 0 && name != "list" {
-		return bad()
+		return Application{}, bad()
 	}
 	if name == "show" || name == "list" {
 		sel := object{}
@@ -212,11 +299,11 @@ func PlanApplication(name string, operands []string, flags map[string]string, wh
 			if raw, ok := flags[k]; ok {
 				var values []string
 				if json.Unmarshal([]byte(raw), &values) != nil || len(values) == 0 {
-					return bad()
+					return Application{}, bad()
 				}
 				for _, val := range values {
 					if val == "" || k != "expand" && !strings.HasPrefix(val, "/") {
-						return bad()
+						return Application{}, bad()
 					}
 				}
 				sel[k] = values
@@ -228,9 +315,28 @@ func PlanApplication(name string, operands []string, flags map[string]string, wh
 		}
 	}
 	if name == "list" {
+		if scan, ok := flags["scan"]; ok {
+			if scan != "true" {
+				return Application{}, bad()
+			}
+			a.scan = true
+			delete(flags, "scan")
+		}
+		if id, ok := flags["after-id"]; ok {
+			if !a.scan {
+				return Application{}, bad()
+			}
+			for segment := range strings.SplitSeq(id, "/") {
+				if !validSegment(segment) {
+					return Application{}, bad()
+				}
+			}
+			a.afterID = id
+			delete(flags, "after-id")
+		}
 		if v, ok := flags["include-system"]; ok {
 			if v != "true" && v != "false" {
-				return bad()
+				return Application{}, bad()
 			}
 			a.args["includeSystem"] = v == "true"
 			delete(flags, "include-system")
@@ -249,23 +355,23 @@ func PlanApplication(name string, operands []string, flags map[string]string, wh
 					continue
 				}
 				if edit != nil || v == "" {
-					return bad()
+					return Application{}, bad()
 				}
 				delete(flags, key)
 				if strings.HasPrefix(key, "set-") || strings.HasPrefix(key, "unset-") {
 					var values []string
 					if json.Unmarshal([]byte(v), &values) != nil || len(values) == 0 {
-						return bad()
+						return Application{}, bad()
 					}
 					m := object{}
 					var patch []any
 					for _, item := range values {
 						k, value, pair := strings.Cut(item, "=")
 						if k == "" || pair != strings.HasPrefix(key, "set-") {
-							return bad()
+							return Application{}, bad()
 						}
 						if _, dup := m[k]; dup {
-							return bad()
+							return Application{}, bad()
 						}
 						m[k] = value
 						if !pair {
@@ -274,7 +380,7 @@ func PlanApplication(name string, operands []string, flags map[string]string, wh
 					}
 					if len(patch) > 0 {
 						if name != "update" {
-							return bad()
+							return Application{}, bad()
 						}
 						edit = object{"kind": "jsonpatch", "operations": patch}
 						continue
@@ -283,21 +389,21 @@ func PlanApplication(name string, operands []string, flags map[string]string, wh
 				}
 				val, e := argumentJSON(v)
 				if e != nil {
-					return bad()
+					return Application{}, bad()
 				}
 				if strings.HasPrefix(key, "patch-") {
 					if name != "update" {
-						return bad()
+						return Application{}, bad()
 					}
 					edit = object{"kind": "jsonpatch", "operations": val}
 					continue
 				}
 				if obj(val) == nil {
-					return bad()
+					return Application{}, bad()
 				}
 				if name == "create" {
 					if strings.HasPrefix(key, "replace-") {
-						return bad()
+						return Application{}, bad()
 					}
 					edit = val
 				} else {
@@ -315,14 +421,14 @@ func PlanApplication(name string, operands []string, flags map[string]string, wh
 	}
 	for key, value := range flags {
 		if value == "" || !strings.Contains(" "+allowed[name]+" ", " "+key+" ") {
-			return bad()
+			return Application{}, bad()
 		}
 	}
 	switch name {
 	case "export":
 		if v, ok := flags["data-only"]; ok {
 			if v != "true" && v != "false" {
-				return bad()
+				return Application{}, bad()
 			}
 			if v == "true" && flags["history"] == "true" {
 				return Application{}, errors.New("--history and --data-only cannot both be true")
@@ -330,7 +436,7 @@ func PlanApplication(name string, operands []string, flags map[string]string, wh
 			a.args["dataOnly"] = v == "true"
 		}
 		if len(operands) != 0 || flags["history"] != "" && flags["history"] != "false" {
-			return bad()
+			return Application{}, bad()
 		}
 		if flags["history"] != "" {
 			a.args["history"] = false
@@ -342,19 +448,22 @@ func PlanApplication(name string, operands []string, flags map[string]string, wh
 				operands = append(operands, source)
 			}
 		}
+		if len(operands) == 0 {
+			operands = []string{"-"}
+		}
 		if len(operands) != 1 || operands[0] == "" {
-			return bad()
+			return Application{}, bad()
 		}
 		a.Input = operands[0]
 		if dry, ok := flags["dry-run"]; ok {
 			if dry != "true" && dry != "false" {
-				return bad()
+				return Application{}, bad()
 			}
 			a.args["dryRun"] = dry
 		}
 		if conflict, ok := flags["conflict"]; ok {
 			if conflict != "fail" && conflict != "skip" && conflict != "replace" {
-				return bad()
+				return Application{}, bad()
 			}
 			a.args["conflict"] = conflict
 		}
@@ -362,18 +471,25 @@ func PlanApplication(name string, operands []string, flags map[string]string, wh
 	case "show", "update", "delete", "revisions":
 		if t, ok := flags["target"]; ok {
 			if len(operands) != 0 {
-				return bad()
+				return Application{}, bad()
 			}
 			operands = []string{t}
 		}
-		if len(operands) != 1 || strings.HasPrefix(operands[0], "--") {
-			return bad()
+		if len(operands) == 0 || name != "show" && len(operands) != 1 {
+			return Application{}, bad()
 		}
-		id, pin, pinned := strings.Cut(operands[0], "@")
-		if _, _, e := target("", []string{"show", id}); e != nil || pinned && (pin == "" || name != "show") {
-			return bad()
+		// Validate the entire sequence before discovery or any application I/O.
+		for _, operand := range operands {
+			id, pin, pinned := strings.Cut(operand, "@")
+			if _, _, e := target("", []string{"show", id}); e != nil || strings.HasPrefix(operand, "--") || pinned && (pin == "" || name != "show") {
+				return Application{}, bad()
+			}
+			if len(operands) > 1 {
+				a.targets = append(a.targets, showTarget{id, pin})
+			} else {
+				a.id, a.pin = id, pin
+			}
 		}
-		a.id, a.pin = id, pin
 		if name == "show" {
 			return a, nil
 		}
@@ -381,7 +497,7 @@ func PlanApplication(name string, operands []string, flags map[string]string, wh
 			if limit, ok := flags["limit"]; ok {
 				n, e := strconv.ParseUint(limit, 10, 32)
 				if e != nil || n == 0 {
-					return bad()
+					return Application{}, bad()
 				}
 				a.args["limit"] = strconv.FormatUint(n, 10)
 			}
@@ -393,13 +509,13 @@ func PlanApplication(name string, operands []string, flags map[string]string, wh
 		if name == "delete" {
 			if token, has := flags["if-affected"]; has {
 				if flags["dry-run"] != "false" {
-					return bad()
+					return Application{}, bad()
 				}
 				a.args["ifAffected"] = token
 			}
 			if v, has := flags["cascade"]; has {
 				if v != "true" && v != "false" {
-					return bad()
+					return Application{}, bad()
 				}
 				a.args["cascade"] = v == "true"
 			}
@@ -409,16 +525,16 @@ func PlanApplication(name string, operands []string, flags map[string]string, wh
 			case "false":
 				a.args["dryRun"] = false
 			default:
-				return bad()
+				return Application{}, bad()
 			}
 		}
-		a.args["target"] = object{"id": id}
+		a.args["target"] = object{"id": a.id}
 		if rev, has := flags["if-revision"]; has {
 			a.args["ifRevision"] = rev
 		}
 	case "create":
 		if len(operands) != 0 || flags["type"] == "" {
-			return bad()
+			return Application{}, bad()
 		}
 		a.args["type"] = flags["type"]
 		if authority, ok := flags["authority"]; ok {
@@ -432,7 +548,7 @@ func PlanApplication(name string, operands []string, flags map[string]string, wh
 		}
 		if id, ok := flags["id"]; ok {
 			if _, _, err := target("", []string{"show", id}); err != nil {
-				return bad()
+				return Application{}, bad()
 			}
 			a.args["requestedId"] = object{"kind": "exact", "value": id}
 		}
@@ -445,27 +561,27 @@ func PlanApplication(name string, operands []string, flags map[string]string, wh
 			a.args["where"] = terms
 		}
 		if len(operands) != 0 {
-			return bad()
+			return Application{}, bad()
 		}
 		if limit, ok := flags["limit"]; ok {
 			n, err := strconv.ParseUint(limit, 10, 32)
 			if err != nil {
-				return bad()
+				return Application{}, bad()
 			}
 			a.args["limit"] = json.Number(strconv.FormatUint(n, 10))
 		}
 	}
 	if body, ok := flags["body"]; ok {
 		if a.args["body"] != nil || !bdpbead.UniqueJSON([]byte(body)) || unpack([]byte(body)) == nil {
-			return bad()
+			return Application{}, bad()
 		}
 		a.args["body"] = unpack([]byte(body))
 	}
 	if name == "update" && a.args["body"] == nil && a.args["metadata"] == nil {
-		return bad()
+		return Application{}, bad()
 	}
 	if !conforms(name+".arguments", unpack(encode(a.args))) {
-		return bad()
+		return Application{}, bad()
 	}
 	return a, nil
 }
@@ -492,11 +608,18 @@ func (a Application) Execute(ctx context.Context, c *http.Client, base string, r
 	if len(policy.reply) != 0 || len(policy.request) != 0 {
 		return 3, errors.New("application metadata declarations unsupported")
 	}
-	member, err := ordinaryBinding(ctx, c, base, a.name, raw, policy)
+	descriptor, err := ordinaryBinding(ctx, c, base, a.name, raw, policy)
 	if err != nil {
 		return proofFailure(err, out)
 	}
-	installed := member != nil
+	member := obj(descriptor["body"])
+	installed := descriptor != nil
+	if a.LinesList && (a.name != "list" || installed || a.Page || a.MarkdownList) {
+		return 3, errors.New("JSONL requires intrinsic List")
+	}
+	if (a.Page || a.MarkdownList) && (a.name != "list" || installed || obj(unpack(raw)["pages"]) == nil) {
+		return 3, errors.New("intrinsic BDP List pages unavailable")
+	}
 	if len(a.Filters) > 0 {
 		terms, e := listConditions(ctx, c, base, raw, policy, member, a.Filters)
 		if e != nil {
@@ -507,13 +630,22 @@ func (a Application) Execute(ctx context.Context, c *http.Client, base string, r
 			return 1, badInput
 		}
 	}
+	if a.name == "list" {
+		limits := obj(member["limits"])
+		if !installed {
+			limits = obj(obj(unpack(raw)["intrinsics"])["list"])
+		}
+		if err := a.listWindow(limits, installed); err != nil {
+			return 1, err
+		}
+	}
 	if a.args["select"] != nil && a.name == "list" && (!installed || obj(member["limits"])["selector"] == false) {
 		return 1, badInput
 	}
 	if a.args["select"] != nil && a.name == "show" && !a.Explicit && obj(a.args["select"])["expand"] != nil && obj(obj(unpack(raw)["intrinsics"])["show"])["expand"] != true {
 		return 1, badInput
 	}
-	if a.Explicit && !installed {
+	if a.Explicit && !installed && a.name != "import" && a.name != "export" {
 		return 1, badInput
 	}
 	if a.name == "delete" {
@@ -522,7 +654,62 @@ func (a Application) Execute(ctx context.Context, c *http.Client, base string, r
 			return 1, badInput
 		}
 	}
+	if a.MarkdownShow && (a.Explicit || len(a.targets) > 0) {
+		return 1, badInput
+	}
+	if len(a.targets) == 0 {
+		return a.executeOne(ctx, c, base, raw, out, caps, descriptor)
+	}
+	// Resolve the binding once. Each read retains its own status and payload,
+	// including a missing pin or retired resource. Never coalesce duplicates.
+	var presentation bytes.Buffer
+	rows := make([]json.RawMessage, 0, len(a.targets))
+	exit := 0
+	for _, ref := range a.targets {
+		a.id, a.pin = ref.id, ref.pin
+		var buf bytes.Buffer
+		code, err := a.executeOne(ctx, c, base, raw, &buf, caps, descriptor)
+		if err != nil {
+			return code, err
+		}
+		exit = max(exit, code)
+		if a.RenderShow {
+			if code != 0 {
+				label := ref.id
+				if ref.pin != "" {
+					label += "@" + ref.pin
+				}
+				presentation.WriteString(terminalField(label) + "  " + terminalField(strings.TrimSpace(buf.String())) + "\n")
+			} else {
+				presentation.Write(buf.Bytes())
+			}
+			continue
+		}
+		if !json.Valid(buf.Bytes()) {
+			return 5, invalidReply
+		}
+		rows = append(rows, json.RawMessage(buf.Bytes()))
+	}
+	if a.RenderShow {
+		if _, err := presentation.WriteTo(out); err != nil {
+			return 5, err
+		}
+		return exit, nil
+	}
+	if err := json.NewEncoder(out).Encode(rows); err != nil {
+		return 5, err
+	}
+	return exit, nil
+}
+
+type showTarget struct{ id, pin string }
+
+func (a Application) executeOne(ctx context.Context, c *http.Client, base string, raw []byte, out io.Writer, caps readCapabilities, descriptor object) (int, error) {
+	member := obj(descriptor["body"])
+	installed := descriptor != nil
+	var err error
 	if a.name == "show" && a.Explicit {
+		a.args = maps.Clone(a.args)
 		a.args["target"] = object{"id": a.id}
 		if a.pin != "" {
 			obj(a.args["target"])["rev"] = a.pin
@@ -558,6 +745,9 @@ func (a Application) Execute(ctx context.Context, c *http.Client, base string, r
 		}
 		cmd.args = []string{a.id}
 	case a.name == "show" && !a.Explicit:
+		if a.MarkdownShow || a.RenderShow {
+			cmd.media = mdMedia
+		}
 		cmd.path, _, err = target(base, []string{"show", a.id})
 		if err != nil {
 			return 1, err
@@ -575,6 +765,15 @@ func (a Application) Execute(ctx context.Context, c *http.Client, base string, r
 		cmd.args = []string{a.id, a.pin}
 	case !installed && a.name == "list":
 		cmd.path = "-/list"
+		if a.LinesList {
+			cmd.media = linesMedia
+		}
+		if a.MarkdownList {
+			cmd.media = mdMedia
+		}
+		if a.Page {
+			cmd.media = pageMedia
+		}
 		sep := "?"
 		if terms, ok := a.args["where"].([]any); ok {
 			query, err := intrinsicComparisons(terms)
@@ -583,6 +782,13 @@ func (a Application) Execute(ctx context.Context, c *http.Client, base string, r
 			}
 			cmd.path += "?" + query
 			sep = "&"
+		}
+		if a.scan {
+			cmd.path += sep + "orderById=true"
+			sep = "&"
+			if a.afterID != "" {
+				cmd.path += "&afterId=" + intrinsicScalar(a.afterID)
+			}
 		}
 		if n, ok := a.args["limit"].(json.Number); ok {
 			cmd.path += sep + "limit=" + n.String()
@@ -595,8 +801,91 @@ func (a Application) Execute(ctx context.Context, c *http.Client, base string, r
 		return 3, errors.New("installed Core operation unavailable")
 	default:
 		cmd.method, cmd.content, cmd.call = "POST", jsonMedia, a.name
-		cmd.path = "sys/packages/core/" + a.name + "/-/call"
+		path, _, e := target(base, []string{"show", rowID(descriptor)})
+		if e != nil {
+			return 5, invalidReply
+		}
+		cmd.path = path + "/-/call"
 		cmd.payload = encode(object{"arguments": a.args, "outputFormat": "json"})
+	}
+	if cmd.call != "" && (a.RenderShow || a.TerminalList) {
+		var result bytes.Buffer
+		status, e := exchangeWorkspace(ctx, c, base, &result, cmd, raw, caps, a.name)
+		if e != nil {
+			return status, e
+		}
+		outcome := obj(unpack(result.Bytes())["outcome"])
+		if status != 0 || outcome["kind"] != "success" {
+			if _, e = io.WriteString(out, terminalField(strings.TrimSpace(result.String()))+"\n"); e != nil {
+				return 5, e
+			}
+			return status, nil
+		}
+		if a.name == "list" {
+			e = renderIntrinsicList(out, encode(outcome["value"]))
+		} else {
+			e = renderResource(out, obj(outcome["value"]))
+		}
+		if e != nil {
+			return 5, e
+		}
+		return 0, nil
+	}
+	if cmd.media == mdMedia && a.RenderShow {
+		var result bytes.Buffer
+		status, err := exchangeWorkspace(ctx, c, base, &result, cmd, raw, caps, a.name)
+		if err != nil {
+			return status, err
+		}
+		if status != 0 {
+			if _, err = result.WriteTo(out); err != nil {
+				return 5, err
+			}
+			return status, nil
+		}
+		row, ok := resourceFrontMatter(result.Bytes())
+		if !ok {
+			return 5, invalidReply
+		}
+		if err = renderResource(out, row); err != nil {
+			return 5, err
+		}
+		return 0, nil
+	}
+	if a.TerminalList && !a.LinesList && !a.Page && a.name == "list" && !installed {
+		var result bytes.Buffer
+		status, err := exchangeWorkspace(ctx, c, base, &result, cmd, raw, caps, a.name)
+		if err != nil {
+			return status, err
+		}
+		if status != 0 {
+			if _, err = result.WriteTo(out); err != nil {
+				return 5, err
+			}
+			return status, nil
+		}
+		data := result.Bytes()
+		var next string
+		if a.MarkdownList {
+			front, ok := IndexFrontMatter(data)
+			if !ok {
+				return 5, invalidReply
+			}
+			page := unpack(front)
+			data = encode(page["items"])
+			next = str(page["next"])
+		}
+		if next == "" || !bytes.Equal(data, []byte("[]")) {
+			if err = renderIntrinsicList(out, data); err != nil {
+				return 5, err
+			}
+		}
+		if next != "" {
+			if _, err = io.WriteString(out, "Next: "+terminalField(next)+"\n"); err != nil {
+				return 5, err
+			}
+		}
+		return 0, nil
 	}
 	return exchangeWorkspace(ctx, c, base, out, cmd, raw, caps, a.name)
 }
@@ -624,16 +913,13 @@ func (a Application) transfer(caps readCapabilities) (wireCommand, int, error) {
 		return wireCommand{}, 3, errors.New("BDP transfer unavailable")
 	}
 	if a.name == "export" {
-		if a.args["dataOnly"] == true {
-			if string(offer["dataOnly"]) != "true" {
-				return wireCommand{}, 3, errors.New("BDP service does not offer --data-only export")
-			}
-			return wireCommand{}, 3, errors.New("this client cannot validate data-only exports")
+		if a.args["dataOnly"] == true && string(offer["dataOnly"]) != "true" {
+			return wireCommand{}, 3, errors.New("BDP service does not offer --data-only export")
 		}
 		path, sep := "-/export", "?"
 		for _, key := range []string{"history", "dataOnly"} {
 			if a.args[key] != nil {
-				path += sep + key + "=false"
+				path += sep + key + "=" + strconv.FormatBool(a.args[key] == true)
 				sep = "&"
 			}
 		}
@@ -641,6 +927,9 @@ func (a Application) transfer(caps readCapabilities) (wireCommand, int, error) {
 	}
 	if a.upload == nil {
 		return wireCommand{}, 5, errors.New("missing current backup")
+	}
+	if !withinDataOffer(a.upload, offer) {
+		return wireCommand{}, 3, errors.New("data-only import unavailable or exceeds advertised limits")
 	}
 	if string(offer["atomic"]) != "true" {
 		return wireCommand{}, 3, errors.New("atomic BDP import unavailable")
@@ -880,6 +1169,13 @@ func equivalentDeclarations(expected, observed map[string]object) bool {
 			body := obj(row["body"])
 			if row["type"] == "Operation" {
 				md := obj(row["metadata"])
+				// A peer can omit display text without changing the signature.
+				if _, present := obj(got["body"])["about"]; !present {
+					delete(body, "about")
+				}
+				if _, present := obj(got["metadata"])["extern.cli"]; !present {
+					delete(md, "extern.cli")
+				}
 				if md["bdp.path"] == "core/"+str(body["memberName"]) {
 					delete(md, "bdp.path")
 				}
@@ -1153,4 +1449,151 @@ func listConditions(ctx context.Context, c *http.Client, base string, caps []byt
 		}
 	}
 	return terms, nil
+}
+
+// Intrinsic List has no verified presentation roles. Preserve the complete
+// reference and label all other returned fields without guessing a title.
+func renderIntrinsicList(out io.Writer, data []byte) error {
+	var rows []object
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if dec.Decode(&rows) != nil || rows == nil {
+		return invalidReply
+	}
+	if len(rows) == 0 {
+		_, err := io.WriteString(out, "No results.\n")
+		return err
+	}
+	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	if _, err := io.WriteString(table, "ID\tType\tFields\n"); err != nil {
+		return err
+	}
+	for _, row := range rows {
+		id, typ := rowID(row), str(row["type"])
+		if id == "" || typ == "" {
+			return invalidReply
+		}
+		if len(obj(row["id"])) == 1 {
+			delete(row, "id")
+		}
+		delete(row, "type")
+		if _, err := io.WriteString(table, terminalField(id)+"\t"+terminalField(typ)+"\t"+terminalField(string(encode(row)))+"\n"); err != nil {
+			return err
+		}
+	}
+	return table.Flush()
+}
+
+func terminalField(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' {
+			q := strconv.QuoteRuneToASCII(r)
+			b.WriteString(q[1 : len(q)-1])
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func renderResource(out io.Writer, row object) error {
+	const rule = "----------------------------------------\n"
+	var b strings.Builder
+	b.WriteString(rule)
+	for _, key := range []string{"id", "type"} {
+		b.WriteString(key + ": " + terminalField(string(encode(row[key]))) + "\n")
+		delete(row, key)
+	}
+	data, err := json.MarshalIndent(row, "", "  ")
+	if err != nil {
+		return err
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		b.WriteString(terminalField(line) + "\n")
+	}
+	b.WriteString(rule)
+	_, err = io.WriteString(out, b.String())
+	return err
+}
+
+// CoreHelp is display information from the same verified installation that
+// dispatch checks. Missing support and failed verification remain distinct.
+type CoreHelp struct {
+	Short, Long          string
+	Parameters           map[string]string
+	MaxLimit             string
+	Selector, IfAffected bool
+	Compare, Not, IsType bool
+}
+
+// ReadCoreHelp performs only discovery and point reads. It cannot call an operation.
+func ReadCoreHelp(ctx context.Context, c *http.Client, base, name string, caps []byte) (*CoreHelp, error) {
+	policy, err := DiscoveryPolicy(caps)
+	if err != nil || len(policy.request) != 0 || len(policy.reply) != 0 {
+		return nil, invalidReply
+	}
+	if obj(obj(unpack(caps)["intrinsics"])["call"]) == nil {
+		return nil, nil
+	}
+	row, err := ordinaryBinding(ctx, c, base, name, caps, policy)
+	if err != nil || row == nil {
+		return nil, err
+	}
+	return coreHelp(row), nil
+}
+
+func coreHelp(row object) *CoreHelp {
+	body := obj(row["body"])
+	limits := obj(body["limits"])
+	hints := obj(obj(row["metadata"])["extern.cli"])
+	info := &CoreHelp{Short: simpleText(str(body["about"])), Long: simpleText(str(hints["longHelp"])), Parameters: map[string]string{}, Selector: limits["selector"] != false, IfAffected: limits["ifAffected"] == true}
+	// Keep displayed filter flags aligned with invocation on this installation.
+	info.Compare = allowsTerms(body, []any{object{"kind": "compare"}})
+	info.Not = allowsTerms(body, []any{object{"kind": "not", "condition": object{"kind": "compare"}}})
+	info.IsType = allowsTerms(body, []any{object{"kind": "is-type"}})
+	if n, ok := limits["maxResultSize"].(json.Number); ok {
+		info.MaxLimit = n.String()
+	}
+	params, _ := obj(body["signature"])["parameters"].([]any)
+	for _, raw := range params {
+		p := obj(raw)
+		if text := simpleText(str(p["about"])); text != "" {
+			info.Parameters[dashed(str(p["name"]))] = strings.ReplaceAll(text, "`", "'")
+		}
+	}
+	return info
+}
+
+// listWindow applies only the selected binding's ceiling. Page size bounds
+// delivery and cannot authorize a larger logical result.
+func (a Application) listWindow(limits object, installed bool) error {
+	if raw, ok := limits["maxResultSize"]; ok {
+		ceiling, err := keyFor(raw, true)
+		if err != nil || ceiling.num == nil || !ceiling.num.IsInt() || ceiling.num.Sign() <= 0 {
+			return invalidReply
+		}
+		if n, ok := a.args["limit"]; ok {
+			requested, err := keyFor(n, true)
+			if err != nil || requested.num == nil || requested.num.Cmp(ceiling.num) > 0 {
+				return errors.New("requested limit exceeds maxResultSize")
+			}
+		}
+	}
+	if !a.scan || !installed {
+		return nil
+	}
+	if limits["sort"] == false {
+		return errors.New("installed List does not support ID ordering")
+	}
+	field := []any{"id", "id"}
+	a.args["sort"] = []any{object{"field": field, "direction": "asc"}}
+	if a.afterID != "" {
+		terms, _ := a.args["where"].([]any)
+		a.args["where"] = append(terms, object{"kind": "compare", "field": field, "op": "gt", "value": a.afterID})
+	}
+	if !conforms("list.arguments", unpack(encode(a.args))) {
+		return badInput
+	}
+	return nil
 }

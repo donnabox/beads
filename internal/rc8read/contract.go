@@ -9,7 +9,7 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-// RC8.1.2, from gastownhall/bdp at d69a6d4e0e889c91dc8ab1833f101620b5d81f65.
+// RC8.1.3, from gastownhall/bdp at 55ee8243499dbd1008488333eda929a7bad5044d.
 // Copy specs/generated/combined/set1.schema.json unchanged into contract.json.
 // No service-provided URL or schema participates in compilation.
 //
@@ -18,7 +18,7 @@ var stamped []byte
 
 var compiledContracts = sync.OnceValues(func() (map[string]*jsonschema.Schema, error) {
 	c := jsonschema.NewCompiler()
-	const uri = "urn:bdp:local:rc812"
+	const uri = "urn:bdp:local:rc813"
 	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(stamped))
 	if err != nil {
 		return nil, err
@@ -27,7 +27,7 @@ var compiledContracts = sync.OnceValues(func() (map[string]*jsonschema.Schema, e
 		return nil, err
 	}
 	result := map[string]*jsonschema.Schema{}
-	keys := []string{"ListLimits", "ServiceDescriptor", "Capabilities", "Request", "Reply", "ImportReport", "Problem", "ExportRecord", "Resource", "ChangeEvent", "rep__model.Operation", "rep__model.GraphType"}
+	keys := []string{"UpdateLimits", "DeleteLimits", "ListLimits", "ServiceDescriptor", "Capabilities", "Request", "Reply", "ImportReport", "Problem", "ExportRecord", "Resource", "ChangeEvent", "rep__model.Operation", "rep__model.GraphType"}
 	for _, op := range []string{"show", "create", "update", "delete", "list"} {
 		keys = append(keys, op+".arguments", op+".success")
 	}

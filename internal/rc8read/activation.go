@@ -8,7 +8,7 @@ import (
 	"maps"
 	"net/url"
 	"reflect"
-	"slices"
+
 	"strings"
 
 	"github.com/steveyegge/beads/internal/bdpbead"
@@ -112,7 +112,35 @@ func activate(raw []byte, digest string) (leafType, error) {
 	if len(types) != 1 || !hasOnly(record, "refines properties") || record["refines"] != "model.Bead" {
 		return zero, invalidReply
 	}
-	validate := recordValidator(obj(record["properties"]), obj(lb["bodySchema"]))
+	var tree yaml.Node
+	if yaml.Unmarshal([]byte(front), &tree) != nil || len(tree.Content) != 1 {
+		return zero, invalidReply
+	}
+	node := tree.Content[0]
+	for _, part := range []string{"beadTypes", key, "properties"} {
+		if node.Kind != yaml.MappingNode {
+			return zero, invalidReply
+		}
+		var child *yaml.Node
+		for i := 0; i < len(node.Content); i += 2 {
+			if node.Content[i].Value == part {
+				child = node.Content[i+1]
+				break
+			}
+		}
+		if child == nil {
+			return zero, invalidReply
+		}
+		node = child
+	}
+	if node.Kind != yaml.MappingNode {
+		return zero, invalidReply
+	}
+	var names []string
+	for i := 0; i < len(node.Content); i += 2 {
+		names = append(names, node.Content[i].Value)
+	}
+	validate := recordValidator(obj(record["properties"]), obj(lb["bodySchema"]), names, authority)
 	if validate == nil {
 		return zero, invalidReply
 	}
@@ -121,49 +149,35 @@ func activate(raw []byte, digest string) (leafType, error) {
 
 // Derive the supported schema from declarations. No dynamic references,
 // implicit defaults, validators from the network or undeclared properties.
-func recordValidator(props, body object) func(object) bool {
-	inline := obj(body["jsonSchema"])
-	if len(props) == 0 || !hasOnly(body, "kind jsonSchema") || body["kind"] != "json-type" || !hasOnly(inline, "kind text") || inline["kind"] != "inline" {
-		return nil
-	}
-	raw := []byte(str(inline["text"]))
-	if !bdpbead.UniqueJSON(raw) {
-		return nil
-	}
-	schema := unpack(raw)
-	if !hasOnly(schema, "type properties required additionalProperties $defs") || schema["type"] != "object" || schema["additionalProperties"] != false || !reflect.DeepEqual(schema["$defs"], object{}) {
+func recordValidator(props, body object, names []string, authority string) func(object) bool {
+	if len(props) == 0 || len(names) != len(props) {
 		return nil
 	}
 	required := map[string]bool{}
-	if v, present := schema["required"]; present {
-		names, ok := v.([]any)
-		if !ok {
-			return nil
-		}
-		for _, v := range names {
-			k := str(v)
-			if props[k] == nil || required[k] {
-				return nil
-			}
-			required[k] = true
-		}
-	}
 	fields := object{}
-	for _, k := range slices.Sorted(maps.Keys(props)) {
+	var properties []any
+	for _, k := range names {
 		prop := obj(props[k])
-		if !localName.MatchString(k) || !hasOnly(prop, "type optional") || !bools(prop, "optional") || required[k] == (prop["optional"] == true) {
+		if !localName.MatchString(k) || !hasOnly(prop, "type optional") || !bools(prop, "optional") {
 			return nil
 		}
+		var typ object
 		switch prop["type"] {
 		case "string":
-			fields[k] = object{"type": "string"}
+			typ = object{"kind": "scalar", "of": "string"}
 		case "model.integer":
-			fields[k] = object{"type": "integer"}
+			typ = object{"kind": "type-ref", "id": object{"authority": authority, "memberName": "integer"}}
 		default:
 			return nil
 		}
+		fields[k] = object{"type": strings.TrimPrefix(str(prop["type"]), "model.")}
+		needed := prop["optional"] != true
+		if needed {
+			required[k] = true
+		}
+		properties = append(properties, object{"name": k, "type": typ, "required": needed})
 	}
-	if !reflect.DeepEqual(schema["properties"], fields) {
+	if !reflect.DeepEqual(body, object{"kind": "record", "properties": properties}) {
 		return nil
 	}
 	return func(value object) bool {
@@ -228,7 +242,7 @@ func activateOperator(raw []byte, digest string) (leafType, error) {
 	}
 	cfg := unpack(raw)
 	doc := str(cfg["survey"])
-	if !hasOnly(cfg, "installation survey") || shaHex([]byte(doc)) != "d44fb0e059f7d48770840c65c77c410905811384c98ece3bde8a49d2db3f5fb0" {
+	if !hasOnly(cfg, "installation survey") || shaHex([]byte(doc)) != "0612b89953e99a30738f8be99f81cecdc6242af03256d8e00375c126942fde63" {
 		return zero, invalidReply
 	}
 	data := []byte(str(cfg["installation"]))

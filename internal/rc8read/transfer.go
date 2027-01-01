@@ -181,7 +181,7 @@ func (b *batch) restore(q url.Values, data []byte) (any, error) {
 				return nil, unsupported
 			}
 			if old["retired"] == true && policy == "replace" {
-				return nil, refusal{410, "resource-erased", ""}
+				return nil, refusal{410, "resource-retired", ""}
 			}
 			if old["retired"] != true && reflect.DeepEqual(old["body"], r["body"]) && reflect.DeepEqual(old["metadata"], r["metadata"]) {
 				same++

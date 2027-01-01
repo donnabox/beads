@@ -432,7 +432,7 @@ func capabilitySummary(buf *bytes.Buffer, caps object) {
 			continue
 		}
 		var details []string
-		for _, field := range [][2]string{{"maxLimit", "limit up to "}, {"sse", "SSE: "}, {"tracing", "tracing: "}, {"history", "history: "}, {"continuation", "continuation: "}, {"atomic", "atomic: "}, {"maxBytes", "maximum bytes: "}} {
+		for _, field := range [][2]string{{"maxLimit", "limit up to "}, {"maxResultSize", "result size up to "}, {"sse", "SSE: "}, {"tracing", "tracing: "}, {"history", "history: "}, {"continuation", "continuation: "}, {"atomic", "atomic: "}, {"maxBytes", "maximum bytes: "}} {
 			if value, ok := obj(offer)[field[0]]; ok {
 				details = append(details, field[1]+string(encode(value)))
 			}

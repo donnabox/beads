@@ -3,11 +3,13 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"reflect"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 	"github.com/steveyegge/beads/internal/rc8read"
@@ -77,7 +79,7 @@ func registerReflected(argv []string) {
 	if err != nil {
 		return
 	}
-	ops, err := rc8read.Reflect(ctx, client, conn.Client.BaseURL().JoinPath("/").String(), pair.caps)
+	ops, showCore, err := rc8read.Reflect(ctx, client, conn.Client.BaseURL().JoinPath("/").String(), pair.caps, rootHelp && len(args) == 1 && !builtins["core"])
 	if err != nil {
 		return
 	}
@@ -151,6 +153,14 @@ func registerReflected(argv []string) {
 	// The native dependency graph is unavailable on a current BDP connection.
 	// Limit this presentation change to live root help.
 	if rootHelp {
+		if showCore {
+			// Use the same group as explicit saved Core commands. This
+			// registration only affects the current help invocation.
+			registerSavedApplication([]string{"core"})
+		}
+		// Explicit saved commands reserve core even when verification
+		// fails. Never list a sibling in its place.
+		builtins["core"] = true
 		for _, cmd := range rootCmd.Commands() {
 			if cmd.GroupID == "deps" {
 				cmd.Hidden = true
@@ -164,6 +174,9 @@ func registerReflected(argv []string) {
 		}
 		collision := false
 		for _, param := range op.Parameters {
+			if param.Short != "" && rootCmd.PersistentFlags().ShorthandLookup(param.Short) != nil {
+				collision = true
+			}
 			for _, key := range param.Flags {
 				if rootCmd.PersistentFlags().Lookup(key) != nil {
 					collision = true
@@ -204,15 +217,23 @@ func registerReflected(argv []string) {
 			parent = node
 		}
 		leaf := parent
-		leaf.Short = op.About
-		leaf.Long = strings.TrimSpace(op.About + "\n\n" + op.Long)
+		leaf.Short, leaf.Long = op.Help()
 		leaf.Args = cobra.NoArgs
-		if len(op.Parameters) == 1 && op.Parameters[0].Positional {
+		if slices.ContainsFunc(op.Parameters, func(p rc8read.Parameter) bool { return p.Positional }) {
 			leaf.Args = cobra.ArbitraryArgs
 		}
 		for _, param := range op.Parameters {
 			for _, key := range param.Flags {
-				leaf.Flags().StringArray(key, nil, param.About)
+				kind, usage := param.FlagHelp()
+				short := ""
+				if key == param.Flags[0] {
+					short = param.Short
+				}
+				if key == param.File {
+					kind = "path"
+					usage = "Read " + param.Name + " from a UTF-8 file"
+				}
+				leaf.Flags().VarP(&reflectedValues{kind: kind}, key, short, usage)
 				leaf.Flags().Lookup(key).Hidden = param.Hidden
 			}
 		}
@@ -224,7 +245,8 @@ func registerReflected(argv []string) {
 			for _, p := range mode.Parameters {
 				for _, flag := range p.Flags {
 					if leaf.Flags().Lookup(flag) == nil {
-						leaf.Flags().StringArray(flag, nil, p.About)
+						kind, usage := p.FlagHelp()
+						leaf.Flags().Var(&reflectedValues{kind: kind}, flag, usage)
 						leaf.Flags().Lookup(flag).Hidden = mode.Hidden || p.Hidden
 					}
 				}
@@ -253,10 +275,11 @@ func registerReflected(argv []string) {
 			}
 			values := map[string][]string{}
 			if len(operands) > 0 {
-				if len(chosen.Parameters) != 1 || !chosen.Parameters[0].Positional {
+				i := slices.IndexFunc(chosen.Parameters, func(p rc8read.Parameter) bool { return p.Positional })
+				if i < 0 || len(operands) > 1 && !chosen.Parameters[i].CSV() {
 					return HandleError("unexpected operands")
 				}
-				values[chosen.Parameters[0].Name] = operands
+				values[chosen.Parameters[i].Name] = operands
 			}
 			consumed := map[string]bool{selectedMode: true}
 			for _, param := range chosen.Parameters {
@@ -272,6 +295,18 @@ func registerReflected(argv []string) {
 						if strings.HasPrefix(value, "--") && !slices.Contains(argv, "--"+key+"="+value) {
 							return HandleError("missing value for --%s", key)
 						}
+					}
+					if key == param.File {
+						f, err := os.Open(v[0])
+						if err != nil {
+							return HandleError("opening --%s: %v", key, err)
+						}
+						data, err := io.ReadAll(io.LimitReader(f, (8<<20)+1))
+						closeErr := f.Close()
+						if err != nil || closeErr != nil || len(data) > 8<<20 || !utf8.Valid(data) {
+							return HandleError("invalid UTF-8 file or size for --%s", key)
+						}
+						v = []string{string(data)}
 					}
 					values[param.Name] = v
 					consumed[key] = true
@@ -306,3 +341,15 @@ func registerReflected(argv []string) {
 		}
 	}
 }
+
+// Keep each occurrence intact for signature validation and CSV decoding.
+// Cobra displays the installed parameter type instead of the storage type.
+type reflectedValues struct {
+	kind   string
+	values []string
+}
+
+func (v *reflectedValues) Type() string         { return v.kind }
+func (v *reflectedValues) Set(raw string) error { v.values = append(v.values, raw); return nil }
+func (v *reflectedValues) String() string       { return strings.Join(v.values, ",") }
+func (v *reflectedValues) GetSlice() []string   { return v.values }

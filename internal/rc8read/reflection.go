@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -32,12 +33,12 @@ type Reflected struct {
 	success       scalarRule
 }
 type Parameter struct {
-	Name, About      string
-	Flags            []string
-	Required, Hidden bool
-	Positional       bool
-	schema           object
-	rule             scalarRule
+	Name, About, Short, File string
+	Flags                    []string
+	Required, Hidden         bool
+	Positional               bool
+	schema                   object
+	rule                     scalarRule
 }
 
 func dashed(s string) string {
@@ -88,6 +89,8 @@ func placements(raw any) [][]string {
 
 func parameters(signature object, safe bool) ([]Parameter, bool) {
 	var result []Parameter
+	positional := false
+	shorts := map[string]bool{"h": true}
 	seen := map[string]bool{"help": true, "select": true, "output-mode": true, "output-format": true, "request-metadata": true, "scope": true}
 	names := map[string]bool{}
 	params, ok := signature["parameters"].([]any)
@@ -98,16 +101,32 @@ func parameters(signature object, safe bool) ([]Parameter, bool) {
 		p := obj(v)
 		name := str(p["name"])
 		hints := obj(obj(p["metadata"])["extern.cli"])
-		if name == "" || names[name] || hints != nil && !hasOnly(hints, "flag aliases hidden positional") {
+		if name == "" || names[name] || hints != nil && !hasOnly(hints, "flag aliases hidden positional source short") {
 			return nil, false
 		}
 		names[name] = true
 		param := Parameter{Name: name, About: simpleText(str(p["about"])), Required: p["required"] == true, Hidden: hints["hidden"] == true, schema: obj(p["type"]), rule: resultRule(obj(p["type"]), 0)}
+		text := param.schema["kind"] == "scalar" && param.schema["of"] == "string"
+		if raw, exists := hints["short"]; exists {
+			s := str(raw)
+			if len(s) != 1 || s[0] < 'a' || s[0] > 'z' || shorts[s] {
+				return nil, false
+			}
+			shorts[s] = true
+			param.Short = s
+		}
+		if source, exists := hints["source"]; exists {
+			param.File = str(obj(source)["file"])
+			if !text || len(obj(source)) != 1 || param.File == "" {
+				return nil, false
+			}
+		}
 		if pos, exists := hints["positional"]; exists {
-			if pos != json.Number("0") || len(params) != 1 || !param.CSV() {
+			if pos != json.Number("0") || positional || !(len(params) == 1 && param.CSV() || text && str(hints["flag"]) != "") {
 				return nil, false
 			}
 			param.Positional = true
+			positional = true
 		}
 		if param.rule == nil {
 			// Safe operations may omit optional operands with unsupported codecs.
@@ -128,6 +147,9 @@ func parameters(signature object, safe bool) ([]Parameter, bool) {
 		for _, a := range aliases {
 			param.Flags = append(param.Flags, str(a))
 		}
+		if param.File != "" {
+			param.Flags = append(param.Flags, param.File)
+		}
 		for _, f := range param.Flags {
 			if !flagName.MatchString(f) || seen[f] {
 				return nil, false
@@ -141,6 +163,56 @@ func parameters(signature object, safe bool) ([]Parameter, bool) {
 
 // Read a complete binding inventory only when an Operation lacks placement.
 // Never derive an address from the binding, member name or command spelling.
+// Finish the entire visible cut before resolving collisions or reading
+// points. A later page can invalidate an apparently unique command.
+func reflectedInventory(ctx context.Context, c *http.Client, base, route string, caps []byte, policy DiscoveryFields) ([]byte, error) {
+	ceiling := ^uint64(0)
+	if pages := obj(unpack(caps)["pages"]); pages != nil {
+		k, e := keyFor(pages["maxPageSize"], true)
+		if e != nil || k.num == nil || !k.num.IsInt() || k.num.Sign() <= 0 {
+			return nil, invalidReply
+		}
+		if k.num.Num().IsUint64() {
+			ceiling = k.num.Num().Uint64()
+		}
+	}
+	address := base + route
+	accept := jsonMedia + ", " + pageMedia + ";q=0.9"
+	seen := map[string]bool{}
+	remaining := 8 << 20
+	rows := []json.RawMessage{}
+	for len(seen) < 4096 && !seen[address] {
+		seen[address] = true
+		raw, h, err := proofReadAs(ctx, c, address, policy, accept)
+		if err != nil {
+			return nil, err
+		}
+		remaining -= len(raw)
+		if remaining < 0 {
+			return nil, invalidReply
+		}
+		_, params, _ := mime.ParseMediaType(h.Get("Content-Type"))
+		if params["bdp"] != "page" {
+			return raw, nil
+		}
+		var page map[string]json.RawMessage
+		var items []json.RawMessage
+		if json.Unmarshal(raw, &page) != nil || json.Unmarshal(page["items"], &items) != nil || items == nil || uint64(len(items)) > ceiling {
+			return nil, invalidReply
+		}
+		rows = append(rows, items...)
+		next, more := page["next"]
+		if !more {
+			return json.Marshal(rows)
+		}
+		if len(items) == 0 && strings.HasPrefix(route, "-/list?") || json.Unmarshal(next, &address) != nil || !pagePath(base, address) || strings.Contains(address, "?bdp-format=markdown") {
+			return nil, invalidReply
+		}
+		accept = pageMedia
+	}
+	return nil, invalidReply
+}
+
 func bindingInventory(ctx context.Context, c *http.Client, base string, policy DiscoveryFields) []object {
 	data, h, err := proofRead(ctx, c, base+"-/list?includeSystem=true&type=Package", policy)
 	if err != nil || !finalLinks(h.Values("Link")) {
@@ -167,11 +239,20 @@ func localRef(base string, ref object) bool {
 	return true
 }
 
-func visiblePackage(base string, rows []object, op object) object {
+// #1451 placement interpretation. Only an absent revision is valid on
+// unversioned scopes. A local definition never carries a scope key.
+func definitionRef(base, model string, ref object) bool {
+	if !localRef(base, ref) || !hasOnly(ref, "id rev") || strings.TrimSpace(str(ref["id"])) == "" {
+		return false
+	}
+	rev, present := ref["rev"]
+	return model == "unversioned" && !present || model == "versioned" && strings.TrimSpace(str(rev)) != ""
+}
+func visiblePackage(base, model string, rows []object, op object) object {
 	body := obj(op["body"])
 	member := str(body["memberName"])
 	def := obj(body["definition"])
-	if !localRef(base, def) || strings.TrimSpace(str(def["rev"])) == "" || strings.TrimSpace(str(def["id"])) == "" {
+	if !definitionRef(base, model, def) {
 		return nil
 	}
 	var pkg object
@@ -183,7 +264,7 @@ func visiblePackage(base string, rows []object, op object) object {
 		}
 		pin := obj(b["definition"])
 		if pkg != nil || row["current"] != nil || row["transaction"] != nil || row["retired"] == true || row["authority"] != op["authority"] || row["type"] != "Package" ||
-			!localRef(base, obj(row["id"])) || !localRef(base, ref) || !localRef(base, pin) ||
+			!localRef(base, obj(row["id"])) || !localRef(base, ref) || !definitionRef(base, model, pin) ||
 			pin["id"] != def["id"] || pin["rev"] != def["rev"] ||
 			ref["rev"] != nil && ref["rev"] != obj(op["id"])["rev"] ||
 			!conforms("Resource", row) || !conforms("Package", b) {
@@ -202,8 +283,8 @@ func visiblePackage(base string, rows []object, op object) object {
 	return pkg
 }
 
-func inferredPaths(base string, rows []object, op, hints object) [][]string {
-	pkg := visiblePackage(base, rows, op)
+func inferredPaths(base, model string, rows []object, op, hints object) [][]string {
+	pkg := visiblePackage(base, model, rows, op)
 	if pkg == nil {
 		return nil
 	}
@@ -261,21 +342,21 @@ func commandWord(w string) bool {
 }
 
 // Reflect preserves explicit placement even when the Package is hidden.
-func Reflect(ctx context.Context, c *http.Client, base string, caps []byte) ([]Reflected, error) {
+func Reflect(ctx context.Context, c *http.Client, base string, caps []byte, rootHelp bool) ([]Reflected, bool, error) {
 	policy, e := DiscoveryPolicy(caps)
 	if e != nil || len(policy.request)+len(policy.reply) != 0 || obj(unpack(caps)["intrinsics"])["call"] == nil {
-		return nil, invalidReply
+		return nil, false, invalidReply
 	}
-	data, h, e := proofRead(ctx, c, base+"-/operations", policy)
+	data, e := reflectedInventory(ctx, c, base, "-/operations", caps, policy)
 	conflicts := map[string]bool{}
-	if e != nil || !validateInventory(base, "operations", caps, data, h.Values("Link"), false, conflicts) {
-		return nil, invalidReply
+	if e != nil || !validateInventory(base, "operations", caps, data, nil, false, conflicts) {
+		return nil, false, invalidReply
 	}
 	var rows []object
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	if dec.Decode(&rows) != nil {
-		return nil, invalidReply
+		return nil, false, invalidReply
 	}
 	model := str(member("sys/packages/model")["authority"])
 	system := map[string]bool{}
@@ -314,11 +395,19 @@ func Reflect(ctx context.Context, c *http.Client, base string, caps []byte) ([]R
 		paths := placements(raw)
 		if !explicit && obj(unpack(caps)["intrinsics"])["list"] != nil {
 			if !loaded {
-				packages = bindingInventory(ctx, c, base, policy)
+				raw, err := reflectedInventory(ctx, c, base, "-/list?includeSystem=true&type=Package", caps, policy)
+				if err != nil {
+					return nil, false, err
+				}
+				decode := json.NewDecoder(bytes.NewReader(raw))
+				decode.UseNumber()
+				if decode.Decode(&packages) != nil || packages == nil {
+					return nil, false, invalidReply
+				}
 				loaded = true
 			}
 			if !mode {
-				paths = inferredPaths(base, packages, r, hints)
+				paths = inferredPaths(base, str(obj(unpack(caps)["scope"])["revisionModel"]), packages, r, hints)
 			}
 		}
 		if mode && explicit || !mode && len(paths) == 0 {
@@ -342,7 +431,7 @@ func Reflect(ctx context.Context, c *http.Client, base string, caps []byte) ([]R
 		}
 		addr, _, err := target(base, []string{"show", rowID(r)})
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		point, _, err := proofRead(ctx, c, base+addr, policy)
 		if err != nil || !reflect.DeepEqual(unpack(point), r) {
@@ -361,20 +450,42 @@ func Reflect(ctx context.Context, c *http.Client, base string, caps []byte) ([]R
 	unique := all[:0]
 	for _, op := range all {
 		if counts[strings.Join(op.Words, " ")] == 1 {
-			op.Modes = attachedModes(base, packages, op, modes)
+			op.Modes = attachedModes(base, str(obj(unpack(caps)["scope"])["revisionModel"]), packages, op, modes)
 			unique = append(unique, op)
 		}
 	}
-	return unique, nil
+	// Only saved root help needs the built-in Core group. An inventory
+	// entry alone cannot establish its placement or authorize a Call.
+	if rootHelp {
+		if name := coreHelpCandidate(rows, conflicts); name != "" {
+			info, err := ReadCoreHelp(ctx, c, base, name, caps)
+			return unique, err == nil && info != nil, nil
+		}
+	}
+	return unique, false, nil
+}
+
+func coreHelpCandidate(rows []object, conflicts map[string]bool) string {
+	core := obj(member("sys/packages/core")["body"])["packageAuthority"]
+	model := member("sys/packages/model")["authority"]
+	for _, name := range []string{"show", "list"} {
+		for _, row := range rows {
+			body := obj(row["body"])
+			if row["type"] == "Operation" && row["authority"] == model && body["packageAuthority"] == core && body["memberName"] == name && !conflicts[rowID(row)] {
+				return name
+			}
+		}
+	}
+	return ""
 }
 
 // A mode belongs to one verified host member in the same visible binding.
 // Its address and signature remain independent of the host and its aliases.
-func attachedModes(base string, packages []object, host Reflected, modes []Reflected) map[string]Reflected {
+func attachedModes(base, model string, packages []object, host Reflected, modes []Reflected) map[string]Reflected {
 	if len(modes) == 0 {
 		return nil
 	}
-	pkg := visiblePackage(base, packages, host.row)
+	pkg := visiblePackage(base, model, packages, host.row)
 	if pkg == nil {
 		return nil
 	}
@@ -405,7 +516,7 @@ func attachedModes(base string, packages []object, host Reflected, modes []Refle
 			}
 			of = short
 		}
-		if of != member || !flagName.MatchString(flag) || rowID(visiblePackage(base, packages, op.row)) != rowID(pkg) {
+		if of != member || !flagName.MatchString(flag) || rowID(visiblePackage(base, model, packages, op.row)) != rowID(pkg) {
 			continue
 		}
 		if seen[flag] {
@@ -582,7 +693,7 @@ func LiteralRead(ctx context.Context, c *http.Client, base string, raw []byte, i
 	if err != nil {
 		return proofFailure(err, out)
 	}
-	if verified == nil || !reflect.DeepEqual(verified, body) {
+	if verified == nil || !reflect.DeepEqual(verified["body"], body) {
 		return 1, badInput
 	}
 	if name == "list" && (!allowsTerms(body, args["where"]) || args["select"] != nil && obj(body["limits"])["selector"] == false) {
@@ -613,7 +724,7 @@ func helpParameters(sig object) []Parameter {
 			continue
 		}
 		seen[key] = true
-		result = append(result, Parameter{Name: name, About: simpleText(str(p["about"])), Flags: []string{key}, Hidden: hints["hidden"] == true})
+		result = append(result, Parameter{Name: name, Required: p["required"] == true, About: simpleText(str(p["about"])), Flags: []string{key}, Hidden: hints["hidden"] == true})
 	}
 	return result
 }
@@ -777,8 +888,14 @@ func resultRule(t object, depth int) scalarRule {
 		}
 	case "record":
 		fields, ok := t["properties"].([]any)
-		open, valid := t["open"].(bool)
-		if !ok || !valid {
+		var extra scalarRule
+		if raw, present := t["additionalProperties"]; present {
+			extra = child(raw)
+			if extra == nil {
+				return nil
+			}
+		}
+		if _, legacy := t["open"]; !ok || legacy {
 			return nil
 		}
 		rules := map[string]scalarRule{}
@@ -811,7 +928,7 @@ func resultRule(t object, depth int) scalarRule {
 					if !r(val) {
 						return false
 					}
-				} else if !open {
+				} else if extra == nil || !extra(val) {
 					return false
 				}
 			}
@@ -868,3 +985,44 @@ func (op Reflected) invokeArgs(ctx context.Context, args, fields object, out io.
 	return exchangeWorkspace(ctx, op.client, op.base, out, cmd, op.caps, readCapabilities{}, "call")
 }
 func slicePrincipals(prov any) []any { ps, _ := obj(prov)["principals"].([]any); return ps }
+
+// Help separates the listing summary from the complete published description.
+func (op Reflected) Help() (string, string) {
+	short := strings.TrimSpace(op.About)
+	for _, end := range []string{". ", "! ", "? "} {
+		if i := strings.Index(short, end); i >= 0 {
+			short = short[:i+1]
+		}
+	}
+	long := strings.TrimSpace(op.About + "\n\n" + op.Long)
+	if op.success == nil {
+		long = strings.TrimSpace(long + "\n\nThis client can display this command but cannot invoke its signature.")
+	}
+	return short, long
+}
+
+// FlagHelp gives pflag an explicit value name before the operation's own text.
+func (p Parameter) FlagHelp() (string, string) {
+	value := "value"
+	switch {
+	case p.CSV():
+		value = "csv"
+	case p.schema["kind"] == "ref":
+		value = "id[@rev]"
+	case p.schema["kind"] == "scalar":
+		switch str(p.schema["of"]) {
+		case "string", "integer", "number", "boolean":
+			value = str(p.schema["of"])
+		}
+	case p.schema != nil:
+		value = "json"
+	}
+	text := p.About
+	if p.Required {
+		text += " (required)"
+	}
+	if p.rule == nil {
+		text += " (unsupported input)"
+	}
+	return value, strings.ReplaceAll(strings.TrimSpace(text), "`", "'")
+}

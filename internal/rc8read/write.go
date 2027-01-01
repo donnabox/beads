@@ -274,7 +274,7 @@ func (b *batch) mutate(op string, a object) (any, error) {
 		return nil, unsupported
 	}
 	if old["retired"] == true {
-		return nil, refusal{410, "resource-erased", ""}
+		return nil, refusal{410, "resource-retired", ""}
 	}
 	if v, ok := a["ifRevision"]; ok {
 		if str(v) == "" {

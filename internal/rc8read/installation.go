@@ -236,15 +236,258 @@ func durableDefinition(r object) bool {
 	return !explicit || class == "durable"
 }
 
-// exactSource recognizes the d69a6d4e manifest files in declaration order,
+// exactSource recognizes the 55ee8243 manifest files in declaration order,
 // including each front matter and one LF between files. This identifies
 // syntax only. Authority and addresses never come from a document digest.
 func exactSource(name, document string) bool {
 	switch name {
 	case "model": // model, values, expressions, distribution
-		return shaHex([]byte(document)) == "231c71dc15feface7c847015710c0d7328f63d05f10608ec9afb1996fa231cb6"
+		return shaHex([]byte(document)) == "21faf44bbfd8fb8d8497b2178f54985969fb86ff61f60513c6798f6600fa337c"
 	case "core": // core, wire
-		return shaHex([]byte(document)) == "92ed3e5389e0dc578881b69e618c566b67a1cbe7569918460e7026c875c4c1b7"
+		return shaHex([]byte(document)) == "33bded85137317709405699c7363f898809b10b674665c2d8dede3bf43c0e8bd"
 	}
 	return false
+}
+
+// An alternative assembly retains each stamped source in full. Reproduce
+// these digests from the checked manifest, never from a provider response.
+// Both packages must use the same recipe.
+func stampedAssembly(name, doc string) bool {
+	switch name {
+	case "core":
+		return shaHex([]byte(doc)) == "455e3c0a56a1aa32f98796c98cd0c17c5e9fcbd739051e622da8154783c0dc6b"
+	case "model":
+		return shaHex([]byte(doc)) == "3c5cd503e947514345be943210e6992bd936d43f5b67db1409e5c7cc80260669"
+	}
+	return false
+}
+
+// Match durable members against the stamped declarations with only the
+// documented installation choices. Retain the original row for point reads.
+func durableMember(want, got object) bool {
+	if want["type"] != "Operation" {
+		return reflect.DeepEqual(want, got)
+	}
+	body, local := obj(got["body"]), obj(want["body"])
+	if body == nil {
+		return false
+	}
+	if body["idempotency"] == false {
+		local["idempotency"] = false
+	}
+	if _, ok := body["safe"]; !ok && local["safe"] == false {
+		delete(local, "safe")
+	}
+	name := str(local["memberName"])
+	if _, ok := body["atomic"]; !ok && name != "create" && name != "update" && name != "delete" {
+		delete(local, "atomic")
+	}
+	if kind := map[string]string{"list": "ListLimits", "update": "UpdateLimits", "delete": "DeleteLimits"}[name]; kind != "" {
+		if body["limitsFor"] != "0.2.3" || !conforms(kind, body["limits"]) {
+			return false
+		}
+		local["limits"] = body["limits"]
+	}
+	for _, key := range []string{"bdp.cli.paths", "bdp.path"} {
+		if _, ok := obj(got["metadata"])[key]; !ok {
+			delete(obj(want["metadata"]), key)
+		}
+	}
+	params, _ := obj(body["signature"])["parameters"].([]any)
+	for _, raw := range params {
+		p := obj(raw)
+		md := obj(p["metadata"])
+		if desc, ok := md["description"]; ok && str(desc) != "" && desc == p["about"] {
+			delete(md, "description")
+			if len(md) == 0 {
+				delete(p, "metadata")
+			}
+		}
+	}
+	return reflect.DeepEqual(want, got)
+}
+
+// Resolve the two package roots and walk their local definition pins and
+// complete member maps. Each fetched identity must recur exactly at both
+// its current and revision URLs in verifyPoints. An explicitly unversioned scope instead requires exact current reads and no pins.
+func durablePoints(base, name, revisionModel string, rows, packages []object, read func(string) (object, error)) (map[string]object, error) {
+	catalog := map[string]object{}
+	for _, r := range descriptors() {
+		catalog[rowID(r)] = r
+	}
+	inventory := map[string]object{}
+	for _, r := range rows {
+		id := rowID(r)
+		if id == "" || inventory[id] != nil {
+			return nil, invalidReply
+		}
+		inventory[id] = r
+	}
+	points := map[string]object{}
+	var installedAt string
+	bind := func(want, actual object) bool {
+		id := rowID(actual)
+		if id == "" || points[id] != nil || !durableDefinition(actual) || !definitionRef(base, revisionModel, obj(actual["id"])) {
+			return false
+		}
+		if revisionModel == "unversioned" {
+			if _, ok := actual["provenance"]; ok {
+				return false
+			}
+			if _, ok := actual["createdAt"]; ok {
+				return false
+			}
+		} else {
+			if _, ok := actual["provenance"]; !ok {
+				return false
+			}
+			at, ok := installationTime(actual, actual)
+			if !ok || installedAt != "" && installedAt != at {
+				return false
+			}
+			installedAt = at
+		}
+		copyRow := unpack(encode(actual))
+		delete(copyRow, "createdAt")
+		delete(copyRow, "provenance")
+		delete(copyRow, "storageClass")
+		delete(want, "storageClass")
+		want["id"] = actual["id"]
+		if !durableMember(want, copyRow) {
+			return false
+		}
+		points[id] = actual
+		return true
+	}
+	roots := map[string]object{}
+	for _, pkg := range packages {
+		name := str(obj(pkg["body"])["name"])
+		if name == "model" || name == "core" {
+			if roots[name] != nil {
+				return nil, invalidReply
+			}
+			roots[name] = pkg
+		}
+	}
+	recipe := ""
+	for _, n := range []string{"model", "core"} {
+		root := "sys/packages/" + n
+		pkg := roots[n]
+		want := catalog[root]
+		body, local := obj(pkg["body"]), obj(want["body"])
+		if rowID(pkg) == "" || body["packageAuthority"] != local["packageAuthority"] {
+			return nil, invalidReply
+		}
+		ref := body["definition"]
+		if !definitionRef(base, revisionModel, obj(ref)) {
+			return nil, invalidReply
+		}
+		def, err := read(rowIDRef(ref))
+		if err != nil {
+			return nil, err
+		}
+		expected := catalog[rowIDRef(local["definition"])]
+		doc := str(obj(def["body"])["document"])
+		mode := "canonical"
+		if doc != obj(expected["body"])["document"] {
+			switch {
+			case stampedAssembly(n, doc):
+				mode = "complete"
+			case jsonAssembly(n, doc):
+				mode = "json"
+			default:
+				return nil, invalidReply
+			}
+			obj(expected["body"])["document"] = doc
+		}
+		if recipe != "" && recipe != mode || !reflect.DeepEqual(def["id"], ref) || !bind(expected, def) {
+			return nil, invalidReply
+		}
+		recipe = mode
+		local["definition"] = ref
+		if n == "core" {
+			obj(local["imports"])["model"] = roots["model"]["id"]
+		}
+		for key, canonical := range obj(local["members"]) {
+			member := catalog[rowIDRef(canonical)]
+			id := rowIDRef(obj(body["members"])[key])
+			row := inventory[id]
+			if member == nil || row == nil {
+				return nil, invalidReply
+			}
+			// A named Core root proves the installation, but another
+			// Package may claim the same implicit command on a later page.
+			if _, explicit := obj(row["metadata"])["bdp.cli.paths"]; n == "core" && key == name && !explicit {
+				if rowID(visiblePackage(base, revisionModel, packages, row)) != rowID(pkg) {
+					return nil, invalidReply
+				}
+			}
+			obj(member["body"])["definition"] = ref
+			if !bind(member, row) {
+				return nil, invalidReply
+			}
+			obj(local["members"])[key] = object{"id": id}
+		}
+		if !bind(want, pkg) {
+			return nil, invalidReply
+		}
+	}
+	for id, r := range inventory {
+		a := obj(r["body"])["packageAuthority"]
+		if a == obj(roots["core"]["body"])["packageAuthority"] || a == obj(roots["model"]["body"])["packageAuthority"] || points[id] != nil {
+			if !reflect.DeepEqual(points[id], r) {
+				return nil, invalidReply
+			}
+		} else if r["type"] == "Operation" && !disjointCommand(base, name, revisionModel, packages, r, roots["core"]["authority"]) {
+			return nil, invalidReply
+		}
+	}
+	return points, nil
+}
+
+// A sibling only contributes possible spellings. It never supplies a
+// destination or authorizes a Call. Explicit paths need no visible Package.
+func disjointCommand(base, name, revisionModel string, packages []object, r object, model any) bool {
+	if r["authority"] != model || r["retired"] == true {
+		return false
+	}
+	md := obj(r["metadata"])
+	hints := obj(md["extern.cli"])
+	if _, present := md["extern.cli"]; present && hints == nil {
+		return false
+	}
+	if _, mode := hints["modeOf"]; mode {
+		return false
+	}
+	if v, present := hints["hidden"]; present {
+		if _, ok := v.(bool); !ok {
+			return false
+		}
+	}
+	raw, explicit := md["bdp.cli.paths"]
+	paths := placements(raw)
+	if !explicit {
+		// A pinned definition does not pin the package that selects its mount.
+		pkg := visiblePackage(base, revisionModel, packages, r)
+		if !definitionRef(base, revisionModel, obj(pkg["id"])) {
+			return false
+		}
+		paths = inferredPaths(base, revisionModel, packages, r, hints)
+	}
+	if len(paths) == 0 {
+		return false
+	}
+	for _, words := range paths {
+		if len(words) == 2 && words[0] == "core" && words[1] == name {
+			return false
+		}
+	}
+	return true
+}
+
+// Exact JSON-front-matter assemblies verified against abb4eb54 combined
+// declarations and unchanged source prose. No peer-selected normalization.
+func jsonAssembly(name, doc string) bool {
+	digest := shaHex([]byte(doc))
+	return name == "core" && digest == "9af9af25f43c9b627b94ce98859dcc8b6546457db46dec42b7812c4d633e4b35" || name == "model" && digest == "a370230d2a7a99e64595b39d979f10d0742c3bb7fc46794b7f47f1aa22cb9339"
 }

@@ -1,10 +1,11 @@
 """Render the two pinned packages for the local opt-in workspace.
 
 Run python3 render_catalog.py PATH_TO_BDP using a checkout of
-gastownhall/bdp at d69a6d4e0e889c91dc8ab1833f101620b5d81f65.
+gastownhall/bdp at 55ee8243499dbd1008488333eda929a7bad5044d.
 All inputs are checked against the pinned combined manifest.
 This renderer is specific to those declarations and this service's limits.
 """
+import yaml
 import hashlib, json, pathlib, re, sys
 root = pathlib.Path(sys.argv[1])
 P = root / 'specs/generated/combined'
@@ -15,7 +16,7 @@ def check(path, expected):
     if hashlib.sha256(raw).hexdigest() != expected:
         raise ValueError(str(path))
     return raw.decode()
-manifest = json.loads(check(P / 'manifest.json', 'f8c2817d9d8ed9534f530553587ff5c32ccddede8fff25f5637cb56c98e00122'))
+manifest = json.loads(check(P / 'manifest.json', '7bc488d0c084f4b3658027e5c4de85beb14881f9ba12f62b915a809e38359909'))
 
 def locked(name):
     return check(P / name, manifest['sha256'][name])
@@ -25,20 +26,69 @@ ops = json.loads(locked('operations.json'))
 def compact(x):
     return json.dumps(x, separators=(',', ':'))
 
-def typ(v):
-    defs = {}
+def native(v, owner):
+    def lower(d):
+        return native(d, owner)
+    if 'const' in v:
+        return dict(kind='literal', value=v['const'])
+    if 'properties' in v:
+        result = dict(kind='record', properties=[
+            field(k, decl, owner) for k, decl in v['properties'].items()])
+        if 'additionalProperties' in v:
+            result['additionalProperties'] = lower(v['additionalProperties'])
+        return result
+    if 'anyOf' in v:
+        return dict(kind='union', options=list(map(lower, v['anyOf'])))
+    t = v['type']
+    if t in ('string', 'bool', 'integer', 'number'):
+        return dict(kind='scalar', of=t)
+    if t == 'null':
+        return dict(kind='literal', value=None)
+    if t in ('array', 'sequence', 'stream'):
+        return dict(kind=t, element=lower(v['items']))
+    if t == 'rep':
+        return dict(kind=t, body=lower(v['arguments'][0]))
+    if t in ('ref', 'any'):
+        assert t == 'any' or v['arguments'] == [{'type':'any'}]
+        return dict(kind=t)
+    if t.startswith('model.'):
+        owner, t = model, t[6:]
+    node = dict(kind='type-ref', id=dict(authority=owner, memberName=t))
+    if 'arguments' in v:
+        node['arguments'] = list(map(lower, v['arguments']))
+    return node
 
-    def visit(x):
-        for k in re.findall('"\\$ref":"#/\\$defs/([^"]+)"', compact(x)):
-            if k not in defs:
-                defs[k] = d[k]
-                visit(d[k])
-    visit(v)
-    return dict(kind='json-type', jsonSchema=dict(kind='inline', text=compact(dict(v, **{'$defs': defs}))))
+def field(k, decl, owner, parameter=False):
+    f = dict(name=k, required=not decl.get('optional',False), type=native(decl, owner))
+    for key in ('access', 'default'):
+        if key in decl:
+            f[key] = decl[key]
+    meta = decl.get('$metadata', {})
+    if 'description' in meta:
+        f['about'] = meta['description']
+    if parameter and 'extern.cli' in meta:
+        f['metadata'] = {'extern.cli': meta['extern.cli']}
+    return f
+
+def effective(n, name):
+    decl = sources[n]['beadTypes'][name]
+    props = {}
+    if 'refines' in decl:
+        parent = decl['refines']
+        pn, _, key = parent.rpartition('.')
+        props.update(effective(pn or n, key))
+    for key, field_decl in decl['properties'].items():
+        # GraphType narrows Type.bodySchema in its original position.
+        if key in props:
+            assert (name, key) == ('GraphType','bodySchema')
+        props[key] = field_decl
+    return props
+
+sources = {n: yaml.safe_load(locked(n+'.yaml')) for n in ('model','core')}
 auth = ops['core/list']['packageAuthority']
 model = auth.removesuffix('core') + 'model'
 items = []
-limits = {'list': dict(maxLimit=1000, conditions=['compare'], sort=True, selector=True), 'update': dict(ifRevision=True, ifAbsent=False, precondition=False), 'delete': dict(ifRevision=True, ifAffected=False, precondition=False)}
+limits = {'list': dict(maxResultSize=1000, conditions=['compare'], sort=True, selector=True), 'update': dict(ifRevision=True, ifAbsent=False, precondition=False), 'delete': dict(ifRevision=True, ifAffected=False, precondition=False)}
 
 def placement(binding, name, metadata, seen):
     if 'bdp.cli.paths' in metadata:
@@ -53,31 +103,16 @@ for k, v in ops.items():
     if not k.startswith('core/'):
         continue
     name = v['memberName']
-    a = d['core.' + name + '.arguments']
-    params = []
-    for n, t in a['properties'].items():
-        p = dict(name=n, required=n in a.get('required', []), type=typ(t))
-        if n == 'records':
-            p['type'] = dict(kind='sequence', element=typ(t['items']))
-        if n == 'target' and name != 'invoke':
-            p['metadata'] = {'extern.cli': dict(positional=0, flag='target')}
-        if n in ['select', 'ifRevision', 'includeSystem']:
-            p['metadata'] = {'extern.cli': dict(flag={'select': 'select', 'ifRevision': 'if-revision', 'includeSystem': 'include-system'}[n])}
-        if n == 'includeSystem':
-            p['default'] = False
-            p['about'] = 'Include visible system resources alongside ordinary resources.'
-        if n == 'dryRun' and name == 'delete':
-            p['metadata'] = {'extern.cli': {'default': True}}
-        params.append(p)
-    result = typ(d[v.get('responseItem', v['success']).split('/')[-1]])
-    if 'responseItem' in v:
-        result = dict(kind='stream' if name == 'changes' else 'sequence', element=result)
+    op = sources['core']['operations'][name]
+    params = [field(k, t, auth, True) for k,t in op['parameters'].items()]
+    result = native(op['success'], auth)
     body = dict(packageAuthority=auth, memberName=name, signature=dict(parameters=params, success=result), safe=name in ['show', 'list', 'types', 'operations', 'changes', 'revisions', 'export'], atomic=name not in ['changes', 'invoke'])
+    body['about'] = op['about']
     if body['safe']:
         body['idempotent'] = True
     if name in limits:
         body.update(limitsFor='0.2.3', limits=limits[name])
-    metadata = placement('core', name, {'bdp.path': k}, seen)
+    metadata = placement('core', name, {'bdp.path': k, **op.get('$metadata', {})}, seen)
     items.append(dict(metadata=metadata, id=dict(id='sys/packages/' + k), type='Operation', authority=model, storageClass='intrinsic', body=body))
 
 def digest(s):
@@ -115,7 +150,7 @@ for n, a, parts in [('model', model, ['model', 'values', 'expressions', 'distrib
             parent = m[1]
             supers.append(dict(authority=model, memberName=parent))
             src = decl.get(parent, '')
-        body = dict(packageAuthority=a, memberName=name, definition=ref, supertypes=supers, bodySchema=typ(d[n + '.' + name]))
+        body = dict(packageAuthority=a, memberName=name, definition=ref, supertypes=supers, bodySchema=native(dict(properties=effective(n, name)), a))
         if supers:
             body['refines'] = dict(kind='type-ref', id=supers[0])
         if '    abstract: true' in decl[name]:
