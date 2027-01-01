@@ -39,7 +39,7 @@ func TestBDPProjectCommands(t *testing.T) {
 			data = "[]"
 		case "/mount/a/b+c":
 			data = row
-		case "/mount/-/list", "/mount/-/list?limit=1":
+		case "/mount/-/list?orderById=true", "/mount/-/list?afterId=a%2Fa%2B%25&limit=1&orderById=true", "/mount/-/list", "/mount/-/list?limit=1":
 			data = "[" + row + "]"
 		case "/mount/no":
 			w.Header().Set("Content-Type", "application/problem+json")
@@ -94,6 +94,12 @@ func TestBDPProjectCommands(t *testing.T) {
 		{"--output-format json list --output-format json", 1, ""},
 		{"show wrong", 5, ""}, {"show hint", 5, ""}, {"show unknown", 5, ""}, {"show busy", 5, busy}, {"show bad", 5, ""},
 		{"show", 1, ""}, {"show a b", 1, ""}, {"list extra", 1, ""}, {"show --unknown", 1, ""},
+		{"list --scan", 0, "[" + row + "]"},
+		{"list --scan --after-id a/a+% --limit 1", 0, "[" + row + "]"},
+		{"list --after-id x", 1, ""}, {"list --scan --after-id=", 1, ""},
+		{"list --scan --after-id a/../b", 1, ""}, {"list --scan --after-id a/-/call", 1, ""},
+		{"list --scan --after-id a --after-id b", 1, ""}, {"list --scan --scan", 1, ""},
+		{"list --scan --sort id", 1, ""}, {"list --scan=false", 1, ""}, {"list --scan=", 1, ""}, {"list --limit=", 1, ""}, {"list --output-format=", 1, ""},
 		{"list -n 0", 0, "[" + row + "]"}, {"list -n -1", 1, ""}, {"list -n 1 --limit 2", 1, ""},
 		{"--scope= list", 1, ""}, {"--scope https://name@example.invalid list", 1, ""},
 	} {

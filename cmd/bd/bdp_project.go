@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"github.com/steveyegge/beads/internal/httpclient/wire"
 )
 
@@ -19,6 +20,9 @@ func projectReadCommands() []*cobra.Command {
 	show := &cobra.Command{Use: "show <id>", Aliases: []string{"get"}, Short: "Read one whole issue by local ID", Args: cobra.ExactArgs(1)}
 	list := &cobra.Command{Use: "list", Short: "Read the current issue collection", Args: cobra.NoArgs}
 	list.Flags().StringArrayP("limit", "n", nil, "Maximum number of issues (zero for all)")
+	list.Flags().StringArray("scan", nil, "Order by ascending local ID")
+	list.Flags().Lookup("scan").NoOptDefVal = "true"
+	list.Flags().StringArray("after-id", nil, "Start strictly after this local ID (requires --scan)")
 	for _, cmd := range []*cobra.Command{show, list} {
 		cmd.SilenceUsage = true
 		cmd.SilenceErrors = true
@@ -42,6 +46,12 @@ func projectUsage(cmd *cobra.Command, err error) error {
 	return &exitError{Code: 1}
 }
 
+// Read the parsed operands directly. GetStringArray round-trips through
+// CSV, which can turn an explicit empty operand into an absent flag.
+func projectOperands(flags *pflag.FlagSet, name string) []string {
+	return flags.Lookup(name).Value.(pflag.SliceValue).GetSlice()
+}
+
 func runProjectRead(cmd *cobra.Command, args []string) error {
 	fail := func(code int, msg string) error {
 		fmt.Fprintln(cmd.ErrOrStderr(), "Error:", msg)
@@ -51,8 +61,8 @@ func runProjectRead(cmd *cobra.Command, args []string) error {
 	if flags.Changed("output-mode") {
 		return fail(1, "--output-mode is retired, use --output-format")
 	}
-	formats, err := flags.GetStringArray("output-format")
-	if err != nil || len(formats) > 1 || len(formats) == 1 && (formats[0] != "json" || flags.Changed("json")) {
+	formats := projectOperands(flags, "output-format")
+	if len(formats) > 1 || len(formats) == 1 && (formats[0] != "json" || flags.Changed("json")) {
 		return fail(1, "expected a single --output-format json")
 	}
 	scope, err := flags.GetString("scope")
@@ -66,9 +76,23 @@ func runProjectRead(cmd *cobra.Command, args []string) error {
 		}
 	}
 	limit := 0
+	var scan bool
+	var after string
 	if cmd.Name() == "list" {
-		limits, err := flags.GetStringArray("limit")
-		if err != nil || len(limits) > 1 {
+		scans := projectOperands(flags, "scan")
+		if len(scans) > 1 || len(scans) == 1 && scans[0] != "true" {
+			return fail(1, "expected a single --scan")
+		}
+		scan = len(scans) == 1
+		bounds := projectOperands(flags, "after-id")
+		if len(bounds) > 1 || len(bounds) == 1 && (!scan || !wire.ValidProjectBoundary(bounds[0])) {
+			return fail(1, "--after-id requires --scan and a single local ID")
+		}
+		if len(bounds) == 1 {
+			after = bounds[0]
+		}
+		limits := projectOperands(flags, "limit")
+		if len(limits) > 1 {
 			return fail(1, "expected one --limit")
 		}
 		if len(limits) == 1 {
@@ -86,13 +110,18 @@ func runProjectRead(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	var data json.RawMessage
-	if cmd.Name() == "list" {
+	if scan {
+		data, err = conn.ProjectScan(cmd.Context(), limit, after)
+	} else if cmd.Name() == "list" {
 		data, err = conn.ProjectList(cmd.Context(), limit)
 	} else {
 		data, err = conn.ProjectShow(cmd.Context(), args[0])
 	}
 	code := 0
 	if err != nil {
+		if errors.Is(err, wire.ErrProjectLimit) {
+			return fail(1, err.Error())
+		}
 		var fault *wire.ProjectFault
 		if !errors.As(err, &fault) {
 			return fail(bdpExitOther, err.Error())
