@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -18,7 +19,7 @@ import (
 func projectTestServer(t *testing.T, protocol ServeProtocol) *testServer {
 	t.Helper()
 	reader := &roleReader{page: issueops.IssuePage{Items: countedPage()}}
-	return newTestServer(t, rolesConfig(Config{Protocol: protocol, Reader: reader}), func(s *Server) { s.http.Handler = s.projectHandler(projectCacheDir(t)) })
+	return newTestServer(t, rolesConfig(Config{Protocol: protocol, Reader: reader}), useProjectHandler(t))
 }
 
 func projectGET(t *testing.T, ts *testServer, path, media string, status int, versions ...string) []byte {
@@ -106,7 +107,7 @@ func TestProjectRefusals(t *testing.T) {
 
 func TestProjectAuthentication(t *testing.T) {
 	auth, _, _ := newAuthForTest(t, "good-token\n")
-	ts := newTestServer(t, Config{Protocol: ServeProtocolBoth, Auth: auth}, func(s *Server) { s.http.Handler = s.projectHandler(projectCacheDir(t)) })
+	ts := newTestServer(t, Config{Protocol: ServeProtocolBoth, Auth: auth}, useProjectHandler(t))
 	projectGET(t, ts, projectMount, projectJSON, 200)
 	for _, path := range []string{"-/capabilities", "-/list", "bd-1"} {
 		projectGET(t, ts, projectMount+path, projectJSON, 401)
@@ -121,7 +122,7 @@ func TestProjectAuthentication(t *testing.T) {
 func TestProjectIDWindow(t *testing.T) {
 	items := countedPage()
 	items[0], items[1] = items[1], items[0]
-	ts := newTestServer(t, rolesConfig(Config{Protocol: ServeProtocolBoth, Reader: &roleReader{page: issueops.IssuePage{Items: items}}}), func(s *Server) { s.http.Handler = s.projectHandler(projectCacheDir(t)) })
+	ts := newTestServer(t, rolesConfig(Config{Protocol: ServeProtocolBoth, Reader: &roleReader{page: issueops.IssuePage{Items: items}}}), useProjectHandler(t))
 	for _, tc := range []struct{ suffix, id string }{
 		{"", "bd-1"}, {"&afterId=bd-1", "bd-2"}, {"&afterId=bd-1%2Fx", "bd-2"}, {"&afterId=bd-2", ""},
 	} {
@@ -255,4 +256,84 @@ func projectCacheDir(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return dir
+}
+
+func TestProjectCacheLifecycle(t *testing.T) {
+	dir := projectCacheDir(t)
+	c, err := openProjectWalks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	walk := &projectWalk{rows: []bdpProjectIssue{{}, {}}, size: 1}
+	if _, status := c.issue(projectOwner{}, walk, projectPosition{1, projectPage}); status != 200 {
+		t.Fatal(status)
+	}
+	// Simulate a callback that wakes before a restored wall-clock deadline.
+	walk.timer.Stop()
+	c.expire(walk)
+	if !walk.timer.Stop() {
+		t.Fatal("early cleanup did not reschedule")
+	}
+	walk.expires = time.Now().Add(-time.Second)
+	c.expire(walk)
+	if len(c.active) != 0 || c.bytes != 0 {
+		t.Fatal("expired walk retained")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "walk-"+walk.id)); !os.IsNotExist(err) {
+		t.Fatalf("snapshot removal: %v", err)
+	}
+}
+
+func useProjectHandler(t *testing.T) func(*Server) {
+	t.Helper()
+	return func(s *Server) {
+		h, err := s.projectHandler(projectCacheDir(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.http.Handler = h
+	}
+}
+
+func TestProjectCacheBudget(t *testing.T) {
+	dir := projectCacheDir(t)
+	c, err := openProjectWalks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.bytes = projectCacheBytes - 1
+	walk := &projectWalk{rows: []bdpProjectIssue{{}, {}}, size: 1}
+	if _, status := c.issue(projectOwner{}, walk, projectPosition{1, projectPage}); status != 429 || len(c.active) != 0 {
+		t.Fatalf("capacity %d", status)
+	}
+	path := filepath.Join(dir, "walk-large")
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(path, projectCacheBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openProjectWalks(dir); err == nil {
+		t.Fatal("accepted oversized snapshot")
+	}
+}
+
+func TestProjectOversize(t *testing.T) {
+	dir := projectCacheDir(t)
+	c, err := openProjectWalks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.capacity = 1
+	walk := &projectWalk{rows: []bdpProjectIssue{{}, {}}, size: 1}
+	w := httptest.NewRecorder()
+	c.deliver(w, httptest.NewRequest(http.MethodGet, projectMount+"-/list", nil), walk, 0, projectPage)
+	var problem map[string]any
+	if json.Unmarshal(w.Body.Bytes(), &problem) != nil || w.Code != 422 || problem["code"] != "limit-exceeded" || problem["next"] != nil || problem["items"] != nil {
+		t.Fatalf("oversize: %d %s", w.Code, w.Body.String())
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 || entries[0].Name() != "key" || len(c.active) != 0 {
+		t.Fatalf("retained %v %v", entries, err)
+	}
 }

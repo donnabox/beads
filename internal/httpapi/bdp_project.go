@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -20,11 +21,13 @@ const (
 	semPre          = "(" + semNumber + "|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
 )
 
-var projectImportKey = regexp.MustCompile("^[A-Za-z0-9_-]{1,256}$")
+var projectImportKey = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile("^[A-Za-z0-9_-]+$") })
 
-var projectLocalName = regexp.MustCompile("^[A-Za-z][A-Za-z0-9_-]*$")
+var projectLocalName = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile("^[A-Za-z][A-Za-z0-9_-]*$") })
 
-var projectSemVer = regexp.MustCompile("^" + semNumber + "[.]" + semNumber + "[.]" + semNumber + "(-" + semPre + "([.]" + semPre + ")*)?([+][0-9A-Za-z-]+([.][0-9A-Za-z-]+)*)?$")
+var projectSemVer = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile("^" + semNumber + "[.]" + semNumber + "[.]" + semNumber + "(-" + semPre + "([.]" + semPre + ")*)?([+][0-9A-Za-z-]+([.][0-9A-Za-z-]+)*)?$")
+})
 
 type projectScope struct {
 	server *Server
@@ -34,14 +37,14 @@ type projectScope struct {
 // projectHandler stages the read-only replacement for the RC4 mount. Only
 // tests opt in until the coordinated pin and client change. Dispatch before
 // ServeMux cleans paths so invalid IDs cannot redirect to another resource.
-func (s *Server) projectHandler(dir string) http.Handler {
+func (s *Server) projectHandler(dir string) (http.Handler, error) {
 	current := s.handler()
 	if !s.cfg.Protocol.servesBDP() {
-		return current
+		return current, nil
 	}
 	walks, err := openProjectWalks(dir)
 	if err != nil {
-		panic(err)
+		return nil, err
 	}
 	scope := s.withRequestContext(s.checkHost(&projectScope{server: s, walks: walks}))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -50,7 +53,7 @@ func (s *Server) projectHandler(dir string) http.Handler {
 			return
 		}
 		current.ServeHTTP(w, r)
-	})
+	}), nil
 }
 
 func projectFail(w http.ResponseWriter, r *http.Request, status int, code string) {
@@ -72,7 +75,7 @@ func projectFail(w http.ResponseWriter, r *http.Request, status int, code string
 func projectSelect(w http.ResponseWriter, r *http.Request) bool {
 	w.Header().Add("Vary", "Accept, BDP-Version")
 	values := r.Header.Values("BDP-Version")
-	if len(values) > 1 || len(values) == 1 && !projectSemVer.MatchString(values[0]) {
+	if len(values) > 1 || len(values) == 1 && !projectSemVer().MatchString(values[0]) {
 		projectFail(w, r, 400, "invalid-parameter")
 		return false
 	}
@@ -165,7 +168,7 @@ func (p *projectScope) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	keys := r.Header.Values("BDP-Import-Key")
 	initial := path == "-/import" && r.Method == http.MethodPost && q.Get("segmented") == "true"
-	if initial && (len(keys) != 1 || !projectImportKey.MatchString(keys[0])) || !initial && len(keys) != 0 {
+	if initial && (len(keys) != 1 || len(keys[0]) > 256 || !projectImportKey().MatchString(keys[0])) || !initial && len(keys) != 0 {
 		projectFail(w, r, 400, "invalid-parameter")
 		return
 	}

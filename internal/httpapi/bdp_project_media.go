@@ -169,7 +169,7 @@ func parseProjectSelector(raw string) (projectSelection, bool) {
 				return nil, false
 			}
 			if name == "expand" {
-				if !projectLocalName.MatchString(*ptr) {
+				if !projectLocalName().MatchString(*ptr) {
 					return nil, false
 				}
 			} else if !validProjectPointer(*ptr) {

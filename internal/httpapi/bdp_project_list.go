@@ -208,6 +208,7 @@ func projectOwnerOf(r *http.Request) projectOwner {
 }
 
 type projectWalk struct {
+	bytes   int64
 	id      string
 	rows    []bdpProjectIssue
 	size    int
@@ -224,16 +225,21 @@ type projectPosition struct {
 // projects or listeners. Only the signing key outlives the page snapshots.
 // A valid receipt for a discarded snapshot is distinct from a guessed token.
 type projectWalks struct {
-	mu     sync.Mutex
-	dir    string
-	key    []byte
-	active map[string]*projectWalk
+	capacity int64
+	mu       sync.Mutex
+	dir      string
+	key      []byte
+	bytes    int64
+	active   map[string]*projectWalk
 }
 
 type projectSnapshot struct {
 	Rows []bdpProjectIssue
 	Size int
 }
+
+// Limit serialized snapshots per scope, independently of the walk count.
+const projectCacheBytes = 64 << 20
 
 const projectTTL = projectLifetime * time.Second
 
@@ -262,7 +268,7 @@ func openProjectWalks(dir string) (*projectWalks, error) {
 	if err != nil || len(key) != 32 {
 		return nil, errors.New("cannot load page cache key")
 	}
-	c := &projectWalks{dir: dir, key: key, active: make(map[string]*projectWalk)}
+	c := &projectWalks{capacity: projectCacheBytes, dir: dir, key: key, active: make(map[string]*projectWalk)}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, entry := range entries {
@@ -285,6 +291,9 @@ func openProjectWalks(dir string) (*projectWalks, error) {
 			}
 			continue
 		}
+		if len(c.active) >= 32 || stat.Size() > c.capacity-c.bytes {
+			return nil, errors.New("page cache exceeds capacity")
+		}
 		data, err := root.ReadFile(entry.Name())
 		if err != nil {
 			return nil, err
@@ -297,7 +306,12 @@ func openProjectWalks(dir string) (*projectWalks, error) {
 			}
 			continue
 		}
-		c.retain(&projectWalk{id: id, rows: snap.Rows, size: snap.Size}, until)
+		c.active[id] = &projectWalk{id: id, rows: snap.Rows, size: snap.Size, expires: until, bytes: stat.Size()}
+		c.bytes += stat.Size()
+	}
+	// Only start cleanup once the whole directory has been accepted.
+	for _, walk := range c.active {
+		c.retain(walk, walk.expires)
 	}
 	return c, nil
 }
@@ -309,18 +323,27 @@ func (c *projectWalks) retain(walk *projectWalk, until time.Time) {
 		return
 	}
 	c.active[walk.id] = walk
-	walk.timer = time.AfterFunc(time.Until(until), func() {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		if time.Now().Before(walk.expires) {
-			return
-		}
-		if err := os.Remove(filepath.Join(c.dir, "walk-"+walk.id)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			walk.timer.Reset(time.Minute)
-			return
-		}
-		delete(c.active, walk.id)
-	})
+	walk.timer = time.AfterFunc(time.Until(until), func() { c.expire(walk) })
+}
+
+func (c *projectWalks) expire(walk *projectWalk) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.active[walk.id] != walk {
+		return
+	}
+	// A restored file deadline is wall time. A monotonic timer can wake
+	// before it, or a new successor may have extended it during cleanup.
+	if remaining := time.Until(walk.expires); remaining > 0 {
+		walk.timer.Reset(remaining)
+		return
+	}
+	if err := os.Remove(filepath.Join(c.dir, "walk-"+walk.id)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		walk.timer.Reset(time.Minute)
+		return
+	}
+	delete(c.active, walk.id)
+	c.bytes -= walk.bytes
 }
 
 func (c *projectWalks) receipt(owner projectOwner, payload string) string {
@@ -384,6 +407,13 @@ func (c *projectWalks) issue(owner projectOwner, walk *projectWalk, pos projectP
 		if err != nil {
 			return "", 503
 		}
+		walk.bytes = int64(len(data))
+		if walk.bytes > c.capacity {
+			return "", 422
+		}
+		if walk.bytes > c.capacity-c.bytes {
+			return "", 429
+		}
 		// The Reader can reuse its Issue pointers, including nested slices.
 		// Serve even the first delivery from the same image used on restart.
 		var frozen projectSnapshot
@@ -402,7 +432,13 @@ func (c *projectWalks) issue(owner projectOwner, walk *projectWalk, pos projectP
 	}
 	now := time.Now()
 	if err := os.Chtimes(filepath.Join(c.dir, "walk-"+walk.id), now, now); err != nil {
+		if walk.timer == nil {
+			_ = os.Remove(filepath.Join(c.dir, "walk-"+walk.id))
+		}
 		return "", 503
+	}
+	if walk.timer == nil {
+		c.bytes += walk.bytes
 	}
 	c.retain(walk, now.Add(projectTTL))
 	payload := base64.RawURLEncoding.EncodeToString([]byte(walk.id + ":" + strconv.Itoa(pos.offset) + ":" + pos.media))
@@ -416,6 +452,10 @@ func (c *projectWalks) deliver(w http.ResponseWriter, r *http.Request, walk *pro
 		token, status := c.issue(projectOwnerOf(r), walk, projectPosition{end, media})
 		if status == 503 {
 			projectFail(w, r, 503, "temporarily-unavailable")
+			return
+		}
+		if status == 422 {
+			projectFail(w, r, 422, "limit-exceeded")
 			return
 		}
 		if status == 429 {
