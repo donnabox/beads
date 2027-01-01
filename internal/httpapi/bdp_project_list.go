@@ -65,7 +65,7 @@ func parseProjectQuery(q url.Values) (projectQuery, bool) {
 			}
 			f.orderByID = true
 		case "afterId":
-			if q.Get("orderById") != "true" || strings.ContainsAny(v, "@\\") || strings.ContainsFunc(v, isControlChar) {
+			if q.Get("orderById") != "true" || strings.Contains(v, "@") {
 				return f, false
 			}
 			for _, part := range strings.Split(v, "/") {

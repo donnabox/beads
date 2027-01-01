@@ -124,7 +124,7 @@ func TestProjectIDWindow(t *testing.T) {
 	items[0], items[1] = items[1], items[0]
 	ts := newTestServer(t, rolesConfig(Config{Protocol: ServeProtocolBoth, Reader: &roleReader{page: issueops.IssuePage{Items: items}}}), useProjectHandler(t))
 	for _, tc := range []struct{ suffix, id string }{
-		{"", "bd-1"}, {"&afterId=bd-1", "bd-2"}, {"&afterId=bd-1%2Fx", "bd-2"}, {"&afterId=bd-2", ""},
+		{"", "bd-1"}, {"&afterId=a%5Cb", "bd-1"}, {"&afterId=bd-1", "bd-2"}, {"&afterId=bd-1%2Fx", "bd-2"}, {"&afterId=bd-2", ""},
 	} {
 		raw := projectGET(t, ts, projectMount+"-/list?orderById=true&limit=1"+tc.suffix, projectJSON, 200)
 		var rows []bdpProjectIssue
