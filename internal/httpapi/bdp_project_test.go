@@ -163,3 +163,19 @@ func TestProjectMethodPrecedence(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectActionRoutes(t *testing.T) {
+	ts := projectTestServer(t, ServeProtocolBoth)
+	for _, tc := range []struct {
+		method, path string
+		status       int
+	}{
+		{"PUT", "bd-1/-/call", 501}, {"GET", "nested/bd-1/-/call", 501}, {"POST", "-/imports/t", 501}, {"POST", "-/imports/t/extra", 404}, {"GET", "-/pages/t/extra", 404}, {"GET", "-/unknown/-/call", 404}, {"GET", "bd-1/-/other/-/revisions", 404},
+	} {
+		r := ts.do(t, tc.method, projectMount+tc.path, nil)
+		r.Body.Close()
+		if r.StatusCode != tc.status || r.Header.Get("Allow") != "" {
+			t.Errorf("%s %s: %s Allow %q", tc.method, tc.path, r.Status, r.Header.Get("Allow"))
+		}
+	}
+}

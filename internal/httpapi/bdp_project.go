@@ -111,20 +111,34 @@ func (p *projectScope) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// Decide the method before admitting endpoint-specific controls.
+	// Classify the first action fence before looking at methods or keys.
+	// This project offers no Call endpoints, so it cannot advertise Allow
+	// on a Call target, even when the request uses an unsupported method.
+	target, action, fenced := strings.Cut("/"+path, "/-/")
 	allow := "GET"
-	switch {
-	case path == "-/import" || strings.HasPrefix(path, "-/imports/"):
-		allow = "POST"
-	case strings.HasSuffix(path, "/-/call"):
-		allow = "GET, POST"
-	case path == "-/capabilities", path == "-/list", path == "-/operations", path == "-/types",
-		path == "-/changes", path == "-/export", strings.HasSuffix(path, "/-/revisions"), strings.HasPrefix(path, "-/pages/"):
-	case strings.HasPrefix(path, "-/") || strings.Contains(path, "/-/"):
-		projectFail(w, r, 404, "resource-not-found")
-		return
+	unavailable := false
+	if fenced {
+		name, token, hasToken := strings.Cut(action, "/")
+		singleToken := hasToken && token != "" && !strings.Contains(token, "/")
+		switch {
+		case target != "" && action == "call":
+			projectFail(w, r, 501, "capability-not-supported")
+			return
+		case target != "" && action == "revisions":
+			unavailable = true
+		case target == "" && (action == "import" || name == "imports" && singleToken):
+			allow = "POST"
+			unavailable = true
+		case target == "" && (action == "changes" || action == "export"):
+			unavailable = true
+		case target == "" && (action == "capabilities" || action == "list" || action == "operations" || action == "types" || name == "pages" && singleToken):
+			// Supported read.
+		default:
+			projectFail(w, r, 404, "resource-not-found")
+			return
+		}
 	}
-	if r.Method != allow && !(allow == "GET, POST" && (r.Method == "GET" || r.Method == "POST")) {
+	if r.Method != allow {
 		w.Header().Set("Allow", allow)
 		projectFail(w, r, 405, "method-not-allowed")
 		return
@@ -155,7 +169,7 @@ func (p *projectScope) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		projectFail(w, r, 400, "invalid-parameter")
 		return
 	}
-	if strings.HasSuffix(path, "/-/revisions") || strings.HasSuffix(path, "/-/call") || path == "-/changes" || path == "-/export" || path == "-/import" || strings.HasPrefix(path, "-/imports/") {
+	if unavailable {
 		projectFail(w, r, 501, "capability-not-supported")
 		return
 	}
