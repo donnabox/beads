@@ -178,6 +178,23 @@ func TestAsBuiltOptionalArguments(t *testing.T) {
 	}
 }
 
+// Compare the two transports for identical input. Separate CLI invocations
+// can enumerate the configured infrastructure types in different orders.
+func TestAsBuiltListQueryArrays(t *testing.T) {
+	t.Run("single label stays an array", func(t *testing.T) {
+		checkAsBuiltRoundTrip(t, v0GoldenRequest{
+			op: wire.OpListIssues, method: "GET", path: "/v0/beads/issues",
+			query: url.Values{"exclude_label": {"a+b"}},
+		}, `[{"name":"exclude_label","value":["a+b"]}]`)
+	})
+	t.Run("ready exclusions keep order and multiplicity", func(t *testing.T) {
+		checkAsBuiltRoundTrip(t, v0GoldenRequest{
+			op: wire.OpListReadyWork, method: "GET", path: "/v0/beads/ready",
+			query: url.Values{"exclude_type": {"gate", "message", "agent", "role", "agent"}},
+		}, `[{"name":"exclude_type","value":["gate","message","agent","role","agent"]}]`)
+	})
+}
+
 func renderBDPCallTranscript(reqs []v0GoldenRequest) (string, error) {
 	var b strings.Builder
 	for i, g := range reqs {
