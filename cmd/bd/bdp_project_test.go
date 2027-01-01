@@ -120,7 +120,12 @@ func TestBDPProjectCommands(t *testing.T) {
 		{"--output-mode raw list", 1, ""}, {"list --output-format bad", 1, ""},
 		{"--output-format json list --output-format json", 1, ""},
 		{"show wrong", 5, ""}, {"show hint", 5, ""}, {"show unknown", 5, ""}, {"show busy", 5, busy}, {"show bad", 5, ""},
-		{"show", 1, ""}, {"show a b", 1, ""}, {"list extra", 1, ""}, {"show --unknown", 1, ""},
+		{"show", 1, ""}, {"show a/b+c bad@r", 1, ""},
+		{"show a/b+c no a/b+c", 4, "[" + row + "," + missing + "," + row + "]"},
+		{"get a/b+c a/b+c --omit=", 0, "[" + minimal + "," + minimal + "]"},
+		{"show busy no off a/b+c", 5, "[" + busy + "," + missing + "," + unsupported + "," + row + "]"},
+		{"show off no busy a/b+c", 5, "[" + unsupported + "," + missing + "," + busy + "," + row + "]"},
+		{"show a/b+c bad a/b+c", 5, ""}, {"list extra", 1, ""}, {"show --unknown", 1, ""},
 		{"list --scan", 0, "[" + row + "]"},
 		{"list --scan --after-id a/a+% --limit 1", 0, "[" + row + "]"},
 		{"list --after-id x", 1, ""}, {"list --scan --after-id=", 1, ""},
@@ -164,6 +169,14 @@ func TestBDPProjectCommands(t *testing.T) {
 			}
 			if tc.args == "show a/b+c --expand owner" {
 				count = 3
+			}
+			switch tc.args {
+			case "show a/b+c no a/b+c":
+				count = 6
+			case "get a/b+c a/b+c --omit=", "show a/b+c bad a/b+c":
+				count = 5
+			case "show off no busy a/b+c", "show busy no off a/b+c":
+				count = 7
 			}
 			var wantExplicit int32
 			if strings.Contains(tc.args, "--scope") {

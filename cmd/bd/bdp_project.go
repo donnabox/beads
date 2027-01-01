@@ -17,8 +17,10 @@ import (
 // projection. Tests mount it under bdp in place of the RC4 commands.
 // Leave the shipping command tree untouched until the coordinated cutover.
 func projectReadCommands() []*cobra.Command {
-	show := &cobra.Command{Use: "show <id>", Aliases: []string{"get"}, Short: "Read an issue by local ID", Args: cobra.ExactArgs(1)}
-	show.Long = `Read the whole issue by default. The service expands authorized references,
+	show := &cobra.Command{Use: "show <id> [id...]", Aliases: []string{"get"}, Short: "Read an issue by local ID", Args: cobra.MinimumNArgs(1)}
+	show.Long = `Read whole issues by default. Multiple IDs return a JSON array in input
+order, including duplicates and individual Problems. The highest exit code wins.
+ The service expands authorized references,
 then includes selected locations, then removes omissions. Identity and type
 always remain. Repeat options to select multiple locations or names, for example
 
@@ -122,8 +124,10 @@ func runProjectRead(cmd *cobra.Command, args []string) error {
 			limit = int(n)
 		}
 	} else {
-		if !wire.ValidProjectID(args[0]) {
-			return fail(1, "invalid project ID")
+		for _, id := range args {
+			if !wire.ValidProjectID(id) {
+				return fail(1, "invalid project ID")
+			}
 		}
 		if flags.Changed("include") {
 			selector.Include = projectOperands(flags, "include")
@@ -143,14 +147,30 @@ func runProjectRead(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	var data json.RawMessage
+	code := 0
 	if scan {
 		data, err = conn.ProjectScan(cmd.Context(), limit, after)
 	} else if cmd.Name() == "list" {
 		data, err = conn.ProjectList(cmd.Context(), limit)
 	} else {
-		data, err = conn.ProjectShowSelected(cmd.Context(), args[0], selector)
+		var rows []wire.ProjectShowResult
+		rows, err = conn.ProjectShowMany(cmd.Context(), args, selector)
+		if err == nil {
+			values := make([]json.RawMessage, len(rows))
+			for i, row := range rows {
+				values[i] = row.Body
+				if row.Fault != nil {
+					values[i] = row.Fault.Body
+					code = max(code, projectFaultExit(row.Fault.Status))
+				}
+			}
+			if len(values) == 1 {
+				data = values[0]
+			} else {
+				data, err = json.Marshal(values)
+			}
+		}
 	}
-	code := 0
 	if err != nil {
 		if errors.Is(err, wire.ErrProjectLimit) || errors.Is(err, wire.ErrProjectExpansion) {
 			return fail(1, err.Error())
@@ -160,13 +180,7 @@ func runProjectRead(cmd *cobra.Command, args []string) error {
 			return fail(bdpExitOther, err.Error())
 		}
 		data = fault.Body
-		code = bdpExitOther
-		switch {
-		case fault.Status == 501:
-			code = bdpExitNotSupported
-		case fault.Status >= 400 && fault.Status < 500:
-			code = bdpExitClientError
-		}
+		code = projectFaultExit(fault.Status)
 	}
 	if _, err := fmt.Fprintln(cmd.OutOrStdout(), string(data)); err != nil {
 		return fail(bdpExitOther, "writing project response failed")
@@ -175,4 +189,14 @@ func runProjectRead(cmd *cobra.Command, args []string) error {
 		return &exitError{Code: code}
 	}
 	return nil
+}
+
+func projectFaultExit(status int) int {
+	if status == 501 {
+		return bdpExitNotSupported
+	}
+	if status >= 400 && status < 500 {
+		return bdpExitClientError
+	}
+	return bdpExitOther
 }
