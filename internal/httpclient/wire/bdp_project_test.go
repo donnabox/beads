@@ -369,3 +369,144 @@ func TestProjectWireNext(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectWireInventory(t *testing.T) {
+	const caps = `{"scope":{"revisionModel":"unversioned"},"intrinsics":{"operations":{},"types":{}},"pages":{"maxPageSize":1,"minLifetimeSeconds":300}}`
+	const op = `{"id":{"id":"actions/42"},"type":"Operation","body":{"n":9007199254740993}}`
+	const typ = `{"id":{"id":"types/one"},"type":"BeadType","body":{}}`
+	const next = "/mount/-/pages/a%2Bb?opaque=b+a%25&x=1"
+	for _, mode := range []string{"ok", "empty", "duplicate", "wrong-kind", "cycle", "outside", "malformed", "late", "oversize", "no-types", "null-rev", "versioned", "foreign", "missing-rev", "alias", "types-only", "ops-only", "computed", "retired", "transaction", "missing-body", "explicit-scope", "null-scope", "wrong-scope", "duplicate-null", "duplicate-exact", "other-mount", "unexpected-ref"} {
+		t.Run(mode, func(t *testing.T) {
+			c, rec := newTestClient(t, Options{Protocol: ProtocolBDP}, nil, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("BDP-Version", projectReadVersion)
+				w.Header().Set("Content-Type", "application/json")
+				want := "application/json"
+				data := caps
+				versioned := mode == "computed" || mode == "versioned" || mode == "missing-rev"
+				switch r.RequestURI {
+				case "/mount/":
+					data = readRoot
+				case "/mount/-/capabilities":
+					if mode == "no-types" {
+						data = readCaps
+					}
+					if versioned {
+						data = strings.Replace(data, "unversioned", "versioned", 1)
+					}
+				default:
+					want = projectPageMedia
+					w.Header().Set("Content-Type", want)
+					link := "http://" + r.Host + next
+					data = `{"items":[]}`
+					switch r.RequestURI {
+					case "/mount/-/operations":
+						if mode == "types-only" || mode == "empty" {
+							break
+						}
+						if mode == "outside" {
+							link = "http://" + r.Host + "/other/-/pages/t"
+						}
+						if mode == "malformed" {
+							link += "%"
+						}
+						items := ""
+						if mode == "duplicate" || mode == "duplicate-null" || mode == "duplicate-exact" {
+							items = op
+						}
+						if mode == "oversize" {
+							items = op + "," + strings.Replace(op, "42", "43", 1)
+						}
+						data = fmt.Sprintf(`{"items":[%s],"next":%q}`, items, link)
+					case next:
+						data = `{"items":[` + op + `]}`
+						if mode == "cycle" {
+							data = fmt.Sprintf(`{"items":[],"next":%q}`, link)
+						}
+						switch mode {
+						case "null-scope", "duplicate-null":
+							data = strings.Replace(data, `"id":"actions/42"`, `"id":"actions/42","scope":null`, 1)
+						case "wrong-scope":
+							data = strings.Replace(data, `"id":"actions/42"`, `"id":"actions/42","scope":false`, 1)
+						case "unexpected-ref":
+							data = strings.Replace(data, `"id":"actions/42"`, `"id":"actions/42","extra":null`, 1)
+						case "other-mount":
+							data = strings.Replace(data, `"id":"actions/42"`, fmt.Sprintf(`"id":"actions/42","scope":"http://%s/other/"`, r.Host), 1)
+						case "explicit-scope", "duplicate-exact":
+							data = strings.Replace(data, `"id":"actions/42"`, fmt.Sprintf(`"id":"actions/42","scope":"http://%s/mount/"`, r.Host), 1)
+						case "computed":
+							data = strings.Replace(data, `"type":`, `"storageClass":"intrinsic","type":`, 1)
+						case "transaction":
+							data = strings.Replace(data, `"type":`, `"transaction":{},"type":`, 1)
+						case "retired":
+							data = strings.Replace(data, `"type":`, `"retired":true,"type":`, 1)
+						case "missing-body":
+							data = strings.Replace(data, `"body":`, `"other":`, 1)
+						}
+						if mode == "null-rev" {
+							data = strings.Replace(data, `"actions/42"`, `"actions/42","rev":null`, 1)
+						}
+						if mode == "foreign" {
+							data = strings.Replace(data, `"actions/42"`, `"actions/42","scope":"https://example.invalid/"`, 1)
+						}
+					case "/mount/-/types":
+						if mode == "ops-only" || mode == "empty" {
+							break
+						}
+						data = `{"items":[` + typ + `]}`
+						if mode == "late" {
+							data = `{"items":null}`
+						}
+						if mode == "wrong-kind" {
+							data = strings.Replace(data, "BeadType", "Type", 1)
+						}
+						if mode == "alias" {
+							data = strings.Replace(data, "types/one", "actions/42", 1)
+						}
+					default:
+						t.Errorf("unexpected request %s", r.RequestURI)
+					}
+					if versioned && !((mode == "missing-rev" || mode == "computed") && r.RequestURI == next) {
+						data = strings.ReplaceAll(data, `"id":{"id":`, `"id":{"rev":"r1","id":`)
+					}
+				}
+				if r.Method != "GET" || r.Header.Get("Accept") != want {
+					t.Errorf("request %s %s", r.Method, r.Header.Get("Accept"))
+				}
+				_, _ = io.WriteString(w, data)
+			})
+			c.base.Path = "/mount"
+			got, err := c.ProjectInventory(context.Background())
+			switch mode {
+			case "ops-only":
+				if err != nil || len(got.Operations) != 1 || len(got.Types) != 0 || rec.count() != 5 {
+					t.Fatalf("%+v %v", got, err)
+				}
+			case "types-only":
+				if err != nil || len(got.Operations) != 0 || len(got.Types) != 1 || rec.count() != 4 {
+					t.Fatalf("%+v %v", got, err)
+				}
+			case "ok", "versioned", "computed", "explicit-scope", "null-scope":
+				if err != nil || len(got.Types) != 1 || len(got.Operations) != 1 || rec.count() != 5 || !strings.Contains(string(got.Operations[0]), "9007199254740993") {
+					t.Fatalf("%+v %v requests %d", got, err, rec.count())
+				}
+			case "empty":
+				if err != nil || len(got.Types)+len(got.Operations) != 0 || rec.count() != 4 {
+					t.Fatalf("%+v %v", got, err)
+				}
+			default:
+				want := 4
+				switch mode {
+				case "no-types":
+					want = 2
+				case "oversize", "outside", "malformed":
+					want = 3
+				case "late", "alias", "wrong-kind":
+					want = 5
+				}
+				if err == nil || got != nil || rec.count() != want {
+					t.Fatalf("partial inventory %+v %v count %d", got, err, rec.count())
+				}
+			}
+		})
+	}
+}
