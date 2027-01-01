@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -24,6 +25,60 @@ const projectReadRevision = "db8d9f78f0b7dd55ae11afba614b3c210d430424"
 
 // ProjectShow reads one whole resource by decoded, local ID.
 func (c *Client) ProjectShow(ctx context.Context, id string) (json.RawMessage, error) {
+	return c.ProjectShowSelected(ctx, id, ProjectSelector{})
+}
+
+// ProjectSelector preserves literal operand order. Nil means absent, while
+// a non-nil empty Include requests only the identity and type.
+type ProjectSelector struct {
+	Include, Omit, Expand []string
+}
+
+// Validate checks pointer syntax and local expansion names before discovery.
+func (s ProjectSelector) Validate() error {
+	for _, paths := range [][]string{s.Include, s.Omit} {
+		for _, path := range paths {
+			if !utf8.ValidString(path) || path != "" && path[0] != '/' {
+				return errors.New("expected a JSON Pointer")
+			}
+			for i := 0; i < len(path); i++ {
+				if path[i] == '~' {
+					i++
+					if i == len(path) || path[i] != '0' && path[i] != '1' {
+						return errors.New("invalid JSON Pointer escape")
+					}
+				}
+			}
+		}
+	}
+	for _, name := range s.Expand {
+		if name == "" {
+			return errors.New("missing expansion name")
+		}
+		for i, r := range name {
+			if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || i > 0 && (r == '_' || r == '-' || r >= '0' && r <= '9') {
+				continue
+			}
+			return errors.New("invalid expansion name")
+		}
+	}
+	return nil
+}
+
+// In this projection body.id is a scalar. Only the pointer itself or
+// one of its ancestors can include or remove it.
+func (s ProjectSelector) includesBodyID() bool {
+	covers := func(paths []string) bool {
+		return slices.Contains(paths, "") || slices.Contains(paths, "/body") || slices.Contains(paths, "/body/id")
+	}
+	return (s.Include == nil || covers(s.Include)) && !covers(s.Omit)
+}
+
+// ProjectShowSelected delegates selection to direct Show without local filtering.
+func (c *Client) ProjectShowSelected(ctx context.Context, id string, sel ProjectSelector) (json.RawMessage, error) {
+	if err := sel.Validate(); err != nil {
+		return nil, err
+	}
 	if !ValidProjectID(id) {
 		return nil, fmt.Errorf("invalid project ID")
 	}
@@ -31,7 +86,25 @@ func (c *Client) ProjectShow(ctx context.Context, id string) (json.RawMessage, e
 	for i, s := range parts {
 		parts[i] = url.PathEscape(s)
 	}
-	return c.projectRead(ctx, "show", strings.Join(parts, "/"), nil, id, 0)
+	fields := map[string][]string{}
+	if sel.Include != nil {
+		fields["include"] = sel.Include
+	}
+	if sel.Omit != nil {
+		fields["omit"] = sel.Omit
+	}
+	if sel.Expand != nil {
+		fields["expand"] = sel.Expand
+	}
+	var q url.Values
+	if len(fields) > 0 {
+		raw, err := json.Marshal(fields)
+		if err != nil {
+			return nil, err
+		}
+		q = url.Values{"select": {string(raw)}}
+	}
+	return c.projectRead(ctx, "show", strings.Join(parts, "/"), q, id, 0, sel)
 }
 
 // ValidProjectID checks a decoded ID against the mounted Issue reader and Protocol path rules.
@@ -70,6 +143,9 @@ func (c *Client) ProjectScan(ctx context.Context, limit int, after string) (json
 	return c.projectList(ctx, limit, true, after)
 }
 
+// ErrProjectExpansion means a nonempty --expand cannot be honored by direct Show.
+var ErrProjectExpansion = errors.New("direct Show does not advertise expansion")
+
 // ErrProjectLimit means the caller requested more than the advertised
 // intrinsic maximum. No application read was sent.
 var ErrProjectLimit = errors.New("limit exceeds the intrinsic List maximum")
@@ -88,13 +164,13 @@ func (c *Client) projectList(ctx context.Context, limit int, scan bool, after st
 	if limit > 0 {
 		q.Set("limit", strconv.Itoa(limit))
 	}
-	return c.projectRead(ctx, "list", BDPListPath, q, "", limit)
+	return c.projectRead(ctx, "list", BDPListPath, q, "", limit, ProjectSelector{})
 }
 
 // Only the unversioned projection without installed operations is staged
 // here. A general client must resolve installed bindings before choosing
 // a transport. Never fall back to an intrinsic after a failed Call.
-func (c *Client) projectRead(ctx context.Context, op, path string, q url.Values, id string, limit int) (json.RawMessage, error) {
+func (c *Client) projectRead(ctx context.Context, op, path string, q url.Values, id string, limit int, sel ProjectSelector) (json.RawMessage, error) {
 	if c.protocol != ProtocolBDP {
 		return nil, fmt.Errorf("project reads require BDP")
 	}
@@ -128,6 +204,9 @@ func (c *Client) projectRead(ctx context.Context, op, path string, q url.Values,
 	operations, ok := inventory.([]any)
 	if !ok || len(operations) != 0 {
 		return nil, fmt.Errorf("expected an empty Operations inventory")
+	}
+	if len(sel.Expand) > 0 && binding["expand"] != true {
+		return nil, ErrProjectExpansion
 	}
 	// Logical limits are independent of pages.maxPageSize.
 	if op == "list" {
@@ -164,12 +243,14 @@ func (c *Client) projectRead(ctx context.Context, op, path string, q url.Values,
 		local, _ := resource["id"].(map[string]any)
 		got, _ := local["id"].(string)
 		typ, _ := resource["type"].(string)
-		body, _ := resource["body"].(map[string]any)
+		rawBody, hasBody := resource["body"]
+		body, validBody := rawBody.(map[string]any)
+		bodyID, hasID := body["id"]
 		_, retired := resource["retired"]
 		if len(local) != 1 || !ValidProjectID(got) || id != "" && got != id || seen[got] || op == "list" && strings.HasPrefix(got, "sys/") {
 			return nil, fmt.Errorf("invalid project resource identity")
 		}
-		if typ != "v0/Issue" || retired || body["id"] != got {
+		if typ != "v0/Issue" || retired || hasBody && !validBody || hasID != sel.includesBodyID() || hasID && bodyID != got {
 			return nil, fmt.Errorf("invalid project resource identity")
 		}
 		if q.Has("orderById") && got <= previous {
