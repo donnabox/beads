@@ -2,11 +2,17 @@ package httpapi
 
 import (
 	"bytes"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"math/big"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -185,7 +191,7 @@ func (p *projectScope) list(w http.ResponseWriter, r *http.Request, q url.Values
 	if size == 0 {
 		size = projectMaxPage
 	}
-	p.walks.deliver(w, r, &projectWalk{rows: rows, size: size, owner: projectOwnerOf(r)}, 0, media)
+	p.walks.deliver(w, r, &projectWalk{rows: rows, size: size}, 0, media)
 }
 
 const projectLifetime = 300
@@ -202,48 +208,149 @@ func projectOwnerOf(r *http.Request) projectOwner {
 }
 
 type projectWalk struct {
-	owner   projectOwner
+	id      string
 	rows    []bdpProjectIssue
 	size    int
 	expires time.Time
-	tokens  map[projectPosition]string
 	timer   *time.Timer
 }
+
 type projectPosition struct {
 	offset int
 	media  string
 }
 
-type projectResume struct {
-	walk     *projectWalk
-	position projectPosition
-}
-
-// All token maps and expiry fields are under mu. The snapshot rows and
-// owner never change. Never hold mu while encoding or writing a response.
+// Each scope has an exclusive private cache directory. Never share it between
+// projects or listeners. Only the signing key outlives the page snapshots.
+// A valid receipt for a discarded snapshot is distinct from a guessed token.
 type projectWalks struct {
-	mu      sync.Mutex
-	count   int
-	tokens  map[string]projectResume
-	expired map[string]projectOwner
+	mu     sync.Mutex
+	dir    string
+	key    []byte
+	active map[string]*projectWalk
 }
 
-func (c *projectWalks) expire(walk *projectWalk) {
+type projectSnapshot struct {
+	Rows []bdpProjectIssue
+	Size int
+}
+
+const projectTTL = projectLifetime * time.Second
+
+func openProjectWalks(dir string) (*projectWalks, error) {
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+		return nil, errors.New("expected private page cache directory")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	key, err := root.ReadFile("key")
+	if errors.Is(err, os.ErrNotExist) && len(entries) == 0 {
+		key = make([]byte, 32)
+		if _, err := rand.Read(key); err != nil {
+			return nil, err
+		}
+		err = root.WriteFile("key", key, 0600)
+	}
+	if err != nil || len(key) != 32 {
+		return nil, errors.New("cannot load page cache key")
+	}
+	c := &projectWalks{dir: dir, key: key, active: make(map[string]*projectWalk)}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if time.Now().Before(walk.expires) {
+	for _, entry := range entries {
+		if entry.Name() == "key" {
+			continue
+		}
+		id, ok := strings.CutPrefix(entry.Name(), "walk-")
+		if !ok || !entry.Type().IsRegular() {
+			return nil, errors.New("unexpected page cache entry")
+		}
+		stat, err := entry.Info()
+		if err != nil {
+			return nil, err
+		}
+		until := stat.ModTime().Add(projectTTL)
+		path := filepath.Join(dir, entry.Name())
+		if !time.Now().Before(until) {
+			if err := os.Remove(path); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		data, err := root.ReadFile(entry.Name())
+		if err != nil {
+			return nil, err
+		}
+		var snap projectSnapshot
+		if json.Unmarshal(data, &snap) != nil || snap.Size < 1 || snap.Size > projectMaxPage || len(snap.Rows) <= snap.Size {
+			// An interrupted initial write cannot have yielded a usable link.
+			if err := os.Remove(path); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		c.retain(&projectWalk{id: id, rows: snap.Rows, size: snap.Size}, until)
+	}
+	return c, nil
+}
+
+func (c *projectWalks) retain(walk *projectWalk, until time.Time) {
+	walk.expires = until
+	if walk.timer != nil {
+		walk.timer.Reset(time.Until(until))
 		return
 	}
-	// Release the entire snapshot even when no further requests arrive.
-	// Retain recent tombstones to distinguish expiry from unknown URLs.
-	for _, token := range walk.tokens {
-		delete(c.tokens, token)
-		if len(c.expired) >= 4096 {
-			clear(c.expired)
+	c.active[walk.id] = walk
+	walk.timer = time.AfterFunc(time.Until(until), func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if time.Now().Before(walk.expires) {
+			return
 		}
-		c.expired[token] = walk.owner
+		if err := os.Remove(filepath.Join(c.dir, "walk-"+walk.id)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			walk.timer.Reset(time.Minute)
+			return
+		}
+		delete(c.active, walk.id)
+	})
+}
+
+func (c *projectWalks) receipt(owner projectOwner, payload string) string {
+	mac := hmac.New(sha256.New, c.key)
+	for _, field := range []string{owner.host, owner.method, owner.subject, payload} {
+		mac.Write([]byte(strconv.Quote(field)))
 	}
-	c.count--
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+func (c *projectWalks) lookup(owner projectOwner, token string) (*projectWalk, projectPosition, int) {
+	var pos projectPosition
+	payload, sig, ok := strings.Cut(token, ".")
+	if !ok || !hmac.Equal([]byte(c.receipt(owner, payload)), []byte(sig)) {
+		return nil, pos, 404
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(payload)
+	parts := strings.SplitN(string(raw), ":", 3)
+	if err != nil || len(parts) != 3 {
+		return nil, pos, 404
+	}
+	pos.offset, err = strconv.Atoi(parts[1])
+	pos.media = parts[2]
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	walk := c.active[parts[0]]
+	if walk == nil || !time.Now().Before(walk.expires) || err != nil || pos.offset <= 0 || pos.offset >= len(walk.rows) {
+		return nil, pos, 410
+	}
+	return walk, pos, 200
 }
 
 func (c *projectWalks) resume(w http.ResponseWriter, r *http.Request, token string, q url.Values) {
@@ -251,65 +358,66 @@ func (c *projectWalks) resume(w http.ResponseWriter, r *http.Request, token stri
 		projectFail(w, r, 400, "invalid-parameter")
 		return
 	}
-	owner := projectOwnerOf(r)
-	c.mu.Lock()
-	ref, found := c.tokens[token]
-	old, expired := c.expired[token]
-	if found && ref.walk.owner == owner && time.Now().After(ref.walk.expires) {
-		old, expired = owner, true
-	}
-	c.mu.Unlock()
-	if expired && old == owner {
+	walk, pos, status := c.lookup(projectOwnerOf(r), token)
+	if status == 410 {
 		projectFail(w, r, 410, "cursor-expired")
 		return
 	}
-	if !found || ref.walk.owner != owner {
+	if status != 200 {
 		projectFail(w, r, 404, "resource-not-found")
 		return
 	}
-	media, _ := projectMedia(w, r, q, true, ref.position.media)
+	media, _ := projectMedia(w, r, q, true, pos.media)
 	if media != "" {
-		c.deliver(w, r, ref.walk, ref.position.offset, media)
+		c.deliver(w, r, walk, pos.offset, media)
 	}
 }
 
-func (c *projectWalks) issue(walk *projectWalk, pos projectPosition) (string, int) {
+func (c *projectWalks) issue(owner projectOwner, walk *projectWalk, pos projectPosition) (string, int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if walk.tokens == nil {
-		if c.count >= 32 {
+	if walk.id == "" {
+		if len(c.active) >= 32 {
 			return "", 429
 		}
-		if c.tokens == nil {
-			c.tokens = make(map[string]projectResume)
-			c.expired = make(map[string]projectOwner)
+		data, err := json.Marshal(projectSnapshot{walk.rows, walk.size})
+		if err != nil {
+			return "", 503
 		}
-		c.count++
-		walk.tokens = make(map[projectPosition]string)
-	} else if time.Now().After(walk.expires) {
+		// The Reader can reuse its Issue pointers, including nested slices.
+		// Serve even the first delivery from the same image used on restart.
+		var frozen projectSnapshot
+		if err := json.Unmarshal(data, &frozen); err != nil {
+			return "", 503
+		}
+		walk.rows = frozen.Rows
+		walk.id = rand.Text()
+		path := filepath.Join(c.dir, "walk-"+walk.id)
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			_ = os.Remove(path)
+			return "", 503
+		}
+	} else if !time.Now().Before(walk.expires) {
 		return "", 410
 	}
-	if token := walk.tokens[pos]; token != "" {
-		return token, 200
+	now := time.Now()
+	if err := os.Chtimes(filepath.Join(c.dir, "walk-"+walk.id), now, now); err != nil {
+		return "", 503
 	}
-	token := rand.Text()
-	walk.tokens[pos] = token
-	c.tokens[token] = projectResume{walk, pos}
-	lifetime := projectLifetime * time.Second
-	walk.expires = time.Now().Add(lifetime)
-	if walk.timer == nil {
-		walk.timer = time.AfterFunc(lifetime, func() { c.expire(walk) })
-	} else {
-		walk.timer.Reset(lifetime)
-	}
-	return token, 200
+	c.retain(walk, now.Add(projectTTL))
+	payload := base64.RawURLEncoding.EncodeToString([]byte(walk.id + ":" + strconv.Itoa(pos.offset) + ":" + pos.media))
+	return payload + "." + c.receipt(owner, payload), 200
 }
 
 func (c *projectWalks) deliver(w http.ResponseWriter, r *http.Request, walk *projectWalk, start int, media string) {
 	end := min(start+walk.size, len(walk.rows))
-	page := projectWindow{Items: walk.rows[start:end]}
+	var page projectWindow
 	if end < len(walk.rows) {
-		token, status := c.issue(walk, projectPosition{end, media})
+		token, status := c.issue(projectOwnerOf(r), walk, projectPosition{end, media})
+		if status == 503 {
+			projectFail(w, r, 503, "temporarily-unavailable")
+			return
+		}
 		if status == 429 {
 			projectFail(w, r, 429, "rate-limited")
 			return
@@ -323,5 +431,6 @@ func (c *projectWalks) deliver(w http.ResponseWriter, r *http.Request, walk *pro
 			page.Next += "?bdp-format=" + format
 		}
 	}
+	page.Items = walk.rows[start:end]
 	projectRender(w, r, "-/list", media, page, page.Items, page.Next)
 }

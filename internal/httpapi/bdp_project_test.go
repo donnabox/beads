@@ -4,17 +4,21 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/steveyegge/beads/internal/types"
 	"github.com/steveyegge/beads/issueops"
 )
 
 func projectTestServer(t *testing.T, protocol ServeProtocol) *testServer {
 	t.Helper()
 	reader := &roleReader{page: issueops.IssuePage{Items: countedPage()}}
-	return newTestServer(t, rolesConfig(Config{Protocol: protocol, Reader: reader}), func(s *Server) { s.http.Handler = s.projectHandler() })
+	return newTestServer(t, rolesConfig(Config{Protocol: protocol, Reader: reader}), func(s *Server) { s.http.Handler = s.projectHandler(projectCacheDir(t)) })
 }
 
 func projectGET(t *testing.T, ts *testServer, path, media string, status int, versions ...string) []byte {
@@ -102,7 +106,7 @@ func TestProjectRefusals(t *testing.T) {
 
 func TestProjectAuthentication(t *testing.T) {
 	auth, _, _ := newAuthForTest(t, "good-token\n")
-	ts := newTestServer(t, Config{Protocol: ServeProtocolBoth, Auth: auth}, func(s *Server) { s.http.Handler = s.projectHandler() })
+	ts := newTestServer(t, Config{Protocol: ServeProtocolBoth, Auth: auth}, func(s *Server) { s.http.Handler = s.projectHandler(projectCacheDir(t)) })
 	projectGET(t, ts, projectMount, projectJSON, 200)
 	for _, path := range []string{"-/capabilities", "-/list", "bd-1"} {
 		projectGET(t, ts, projectMount+path, projectJSON, 401)
@@ -117,7 +121,7 @@ func TestProjectAuthentication(t *testing.T) {
 func TestProjectIDWindow(t *testing.T) {
 	items := countedPage()
 	items[0], items[1] = items[1], items[0]
-	ts := newTestServer(t, rolesConfig(Config{Protocol: ServeProtocolBoth, Reader: &roleReader{page: issueops.IssuePage{Items: items}}}), func(s *Server) { s.http.Handler = s.projectHandler() })
+	ts := newTestServer(t, rolesConfig(Config{Protocol: ServeProtocolBoth, Reader: &roleReader{page: issueops.IssuePage{Items: items}}}), func(s *Server) { s.http.Handler = s.projectHandler(projectCacheDir(t)) })
 	for _, tc := range []struct{ suffix, id string }{
 		{"", "bd-1"}, {"&afterId=bd-1", "bd-2"}, {"&afterId=bd-1%2Fx", "bd-2"}, {"&afterId=bd-2", ""},
 	} {
@@ -178,4 +182,77 @@ func TestProjectActionRoutes(t *testing.T) {
 			t.Errorf("%s %s: %s Allow %q", tc.method, tc.path, r.Status, r.Header.Get("Allow"))
 		}
 	}
+}
+
+func TestProjectRestart(t *testing.T) {
+	dir := projectCacheDir(t)
+	open := func() *projectWalks {
+		c, err := openProjectWalks(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	c := open()
+	owner := projectOwner{"localhost", "test", "alice"}
+	source := &types.Issue{ID: "two", Labels: []string{"original"}}
+	walk := &projectWalk{rows: []bdpProjectIssue{projectIssue(&types.Issue{ID: "one"}), projectIssue(source)}, size: 1}
+	pos := projectPosition{1, projectPage}
+	token, status := c.issue(owner, walk, pos)
+	if status != 200 {
+		t.Fatal(status)
+	}
+	source.Title = "changed"
+	source.Labels[0] = "edited"
+	check := func() *projectWalk {
+		t.Helper()
+		got, p, status := c.lookup(owner, token)
+		if status != 200 || p != pos {
+			t.Fatalf("replay %v %d", p, status)
+		}
+		row := got.rows[1].Body
+		if row.Title != "" || row.ID != "two" || !reflect.DeepEqual(row.Labels, []string{"original"}) {
+			t.Fatalf("changed replay %q %v", row.Title, row.Labels)
+		}
+		return got
+	}
+	check()
+	check()
+	walk.timer.Stop()
+	c = open()
+	check()
+	got := check()
+	for _, other := range []projectOwner{{"other", "test", "alice"}, {"localhost", "test", "bob"}, {"localhost", "other", "alice"}} {
+		if _, _, status := c.lookup(other, token); status != 404 {
+			t.Fatalf("owner %v: %d", other, status)
+		}
+	}
+	if _, _, status := c.lookup(owner, token+"x"); status != 404 {
+		t.Fatalf("unknown %d", status)
+	}
+	got.timer.Stop()
+	past := time.Now().Add(-2 * projectTTL)
+	path := filepath.Join(dir, "walk-"+got.id)
+	if err := os.Chtimes(path, past, past); err != nil {
+		t.Fatal(err)
+	}
+	c = open()
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("expired snapshot retained %v", err)
+	}
+	if _, _, status := c.lookup(owner, token); status != 410 {
+		t.Fatalf("expired %d", status)
+	}
+	if _, _, status := c.lookup(projectOwner{}, token); status != 404 {
+		t.Fatalf("disclosed expired %d", status)
+	}
+}
+
+func projectCacheDir(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "pages")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }

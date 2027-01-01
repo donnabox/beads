@@ -28,18 +28,22 @@ var projectSemVer = regexp.MustCompile("^" + semNumber + "[.]" + semNumber + "[.
 
 type projectScope struct {
 	server *Server
-	walks  projectWalks
+	walks  *projectWalks
 }
 
 // projectHandler stages the read-only replacement for the RC4 mount. Only
 // tests opt in until the coordinated pin and client change. Dispatch before
 // ServeMux cleans paths so invalid IDs cannot redirect to another resource.
-func (s *Server) projectHandler() http.Handler {
+func (s *Server) projectHandler(dir string) http.Handler {
 	current := s.handler()
 	if !s.cfg.Protocol.servesBDP() {
 		return current
 	}
-	scope := s.withRequestContext(s.checkHost(&projectScope{server: s}))
+	walks, err := openProjectWalks(dir)
+	if err != nil {
+		panic(err)
+	}
+	scope := s.withRequestContext(s.checkHost(&projectScope{server: s, walks: walks}))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == BDPMountPath || strings.HasPrefix(r.URL.Path, projectMount) {
 			scope.ServeHTTP(w, r)
