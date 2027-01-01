@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -95,7 +94,7 @@ func (g v0GoldenRequest) encodeCall() (*wire.CallRequest, error) {
 
 // Check the actual client encoder and server decoder together. The golden
 // transcript separately pins the Call itself, so coordinated drift is visible.
-func checkAsBuiltRoundTrip(t *testing.T, g v0GoldenRequest) {
+func checkAsBuiltRoundTrip(t *testing.T, g v0GoldenRequest, wantArgs string) {
 	t.Helper()
 	call, err := g.encodeCall()
 	if err != nil {
@@ -104,6 +103,15 @@ func checkAsBuiltRoundTrip(t *testing.T, g v0GoldenRequest) {
 	raw, err := json.Marshal(call)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if wantArgs != "" {
+		args, err := json.Marshal(call.Arguments)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(args) != wantArgs {
+			t.Errorf("Call arguments %s, want %s", args, wantArgs)
+		}
 	}
 	method, target, body, err := httpapi.BDPCallTarget(g.op, raw)
 	if err != nil {
@@ -116,50 +124,56 @@ func checkAsBuiltRoundTrip(t *testing.T, g v0GoldenRequest) {
 	if method != g.method || target != want {
 		t.Errorf("%s rebuilt %s %s, want %s %s", g.op, method, target, g.method, want)
 	}
-	decode := func(b []byte) any {
-		if len(b) == 0 {
-			return nil
-		}
-		if !json.Valid(b) {
-			t.Fatalf("invalid JSON body %q", b)
-		}
-		d := json.NewDecoder(bytes.NewReader(b))
-		d.UseNumber()
-		var v any
-		if err := d.Decode(&v); err != nil {
+	var compact bytes.Buffer
+	if len(g.body) > 0 {
+		if err := json.Compact(&compact, g.body); err != nil {
 			t.Fatal(err)
 		}
-		return v
 	}
-	if (len(body) == 0) != (len(g.body) == 0) || !reflect.DeepEqual(decode(body), decode(g.body)) {
+	if !bytes.Equal(body, compact.Bytes()) {
 		t.Errorf("%s rebuilt body %s, want %s", g.op, body, g.body)
 	}
 }
 
 func TestAsBuiltOptionalArguments(t *testing.T) {
-	for _, g := range []v0GoldenRequest{
+	for _, tc := range []struct {
+		request v0GoldenRequest
+		args    string
+	}{
 		{
-			op: wire.OpUpdateIssue, method: "PATCH", path: "/v0/beads/issues/bd-1",
-			body: []byte(`{"actor":"alice","patch":{"closed_by_session":"session-1"}}`),
+			request: v0GoldenRequest{
+				op: wire.OpUpdateIssue, method: "PATCH", path: "/v0/beads/issues/bd-1",
+				body: []byte(`{"actor":"alice","patch":{"closed_by_session":"session-1"}}`),
+			},
+			args: `[{"name":"id","value":"bd-1"},{"name":"actor","value":"alice"},{"name":"patch","value":{"closed_by_session":"session-1"}}]`,
 		},
 		{
-			op: wire.OpBatchCloseIssues, method: "POST", path: "/v0/beads/issues:batchClose",
-			body: []byte(`{"actor":"alice","items":[{"id":"bd-1"}],"claim_next":{"assignee":"a+b","label":["one","two"],"include_deferred":false}}`),
+			request: v0GoldenRequest{
+				op: wire.OpBatchCloseIssues, method: "POST", path: "/v0/beads/issues:batchClose",
+				body: []byte(`{"actor":"alice","items":[{"id":"bd-1"}],"claim_next":{"assignee":"a+b","label":["one","two"],"include_deferred":false}}`),
+			},
+			args: `[{"name":"actor","value":"alice"},{"name":"items","value":[{"id":"bd-1"}]},{"name":"claim_next","value":{"assignee":"a+b","label":["one","two"],"include_deferred":false}}]`,
 		},
 		{
-			op: wire.OpSweepIssues, method: "POST", path: "/v0/beads/issues:sweep",
-			body: []byte(`{"actor":"alice","tier":"ephemeral","dry_run":true}`),
+			request: v0GoldenRequest{
+				op: wire.OpSweepIssues, method: "POST", path: "/v0/beads/issues:sweep",
+				body: []byte(`{"actor":"alice","tier":"ephemeral","dry_run":true}`),
+			},
+			args: `[{"name":"actor","value":"alice"},{"name":"tier","value":"ephemeral"},{"name":"dry_run","value":true}]`,
 		},
 	} {
-		t.Run(g.op, func(t *testing.T) { checkAsBuiltRoundTrip(t, g) })
+		t.Run(tc.request.op, func(t *testing.T) { checkAsBuiltRoundTrip(t, tc.request, tc.args) })
 	}
 	for _, value := range []string{"", "false", "true"} {
 		t.Run("column="+value, func(t *testing.T) {
-			query := url.Values{"issue_id": {"bd-1", "bd-2"}, "is_blocked": {"true"}}
+			query := url.Values{"issue_id": {"bd-2", "bd-1"}, "is_blocked": {"true"}}
+			args := `[{"name":"is_blocked","value":"true"},`
 			if value != "" {
+				args += `{"name":"is_blocked_column","value":"` + value + `"},`
 				query.Set("is_blocked_column", value)
 			}
-			checkAsBuiltRoundTrip(t, v0GoldenRequest{op: wire.OpListBlockingAnnotations, method: "GET", path: "/v0/beads/dependencies/blocking", query: query})
+			args += `{"name":"issue_id","value":["bd-2","bd-1"]}]`
+			checkAsBuiltRoundTrip(t, v0GoldenRequest{op: wire.OpListBlockingAnnotations, method: "GET", path: "/v0/beads/dependencies/blocking", query: query}, args)
 		})
 	}
 }
@@ -219,7 +233,7 @@ func TestBDPCallGoldens(t *testing.T) {
 		}
 		for _, g := range reqs {
 			if g.op != wire.OpWatchEvents {
-				t.Run(name+"/"+g.op, func(t *testing.T) { checkAsBuiltRoundTrip(t, g) })
+				t.Run(name+"/"+g.op, func(t *testing.T) { checkAsBuiltRoundTrip(t, g, "") })
 			}
 		}
 		got, err := renderBDPCallTranscript(reqs)
