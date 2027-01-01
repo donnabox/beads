@@ -72,11 +72,17 @@ func TestBDPProjectCommands(t *testing.T) {
 		_, _ = io.WriteString(w, data)
 	}))
 	defer srv.Close()
-	base := srv.URL + "/mount/"
+	var explicitCalls atomic.Int32
+	override := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		explicitCalls.Add(1)
+		srv.Config.Handler.ServeHTTP(w, r)
+	}))
+	defer override.Close()
+	base := override.URL + "/mount/"
 	dir := t.TempDir()
 	t.Setenv("BEADS_DIR", dir)
 	path := filepath.Join(dir, "http_target.json")
-	saved := fmt.Sprintf(`{"url":%q,"api":"v0","protocol":"bdp","v0_not_offered":true}`, base)
+	saved := fmt.Sprintf(`{"url":%q,"api":"v0","protocol":"bdp","v0_not_offered":true}`, srv.URL+"/mount/")
 	if err := os.WriteFile(path, []byte(saved), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -101,6 +107,14 @@ func TestBDPProjectCommands(t *testing.T) {
 		{"list --scan --after-id a --after-id b", 1, ""}, {"list --scan --scan", 1, ""},
 		{"list --scan --sort id", 1, ""}, {"list --scan=false", 1, ""}, {"list --scan=", 1, ""}, {"list --limit=", 1, ""}, {"list --output-format=", 1, ""},
 		{"list -n 0", 0, "[" + row + "]"}, {"list -n -1", 1, ""}, {"list -n 1 --limit 2", 1, ""},
+		{"list --scope=" + base, 0, "[" + row + "]"},
+		{"--scope " + base + " show a/b+c --scope=" + base, 1, ""},
+		{"list --scope= --scope " + base, 1, ""},
+		{"--scope " + base + " --scope " + base + " list", 1, ""},
+		{"--scope http://:80 list", 1, ""},
+		{"--scope http://localhost: list", 1, ""},
+		{"--scope http://localhost:0 list", 1, ""},
+		{"--scope http://localhost:65536 list", 1, ""},
 		{"--scope= list", 1, ""}, {"--scope https://name@example.invalid list", 1, ""},
 	} {
 		t.Run(tc.args, func(t *testing.T) {
@@ -113,6 +127,7 @@ func TestBDPProjectCommands(t *testing.T) {
 			cmd.SetErr(&stderr)
 			cmd.SetArgs(strings.Fields(tc.args))
 			calls.Store(0)
+			explicitCalls.Store(0)
 			err := cmd.Execute()
 			code := 0
 			if err != nil {
@@ -125,6 +140,13 @@ func TestBDPProjectCommands(t *testing.T) {
 			count := int32(4)
 			if tc.status == 1 {
 				count = 0
+			}
+			var wantExplicit int32
+			if strings.Contains(tc.args, "--scope") {
+				wantExplicit = count
+			}
+			if got := explicitCalls.Load(); got != wantExplicit {
+				t.Errorf("explicit requests %d want %d", got, wantExplicit)
 			}
 			if code != tc.status || strings.TrimSpace(stdout.String()) != tc.body || calls.Load() != count {
 				t.Fatalf("exit %d stdout %q stderr %q requests %d", code, stdout.String(), stderr.String(), calls.Load())
