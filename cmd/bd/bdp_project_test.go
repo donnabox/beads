@@ -17,6 +17,7 @@ import (
 
 func TestBDPProjectCommands(t *testing.T) {
 	const version = "0.2.3-rc.8.1.3"
+	const minimal = `{"id":{"id":"a/b+c"},"type":"v0/Issue"}`
 	const row = `{"id":{"id":"a/b+c"},"type":"v0/Issue","storageClass":"durable","body":{"id":"a/b+c","serial":9007199254740993}}`
 	const missing = `{"type":"tag:bdp.dev,2026:problem/resource-not-found","title":"Missing","status":404,"code":"resource-not-found","retry":"after-state-change"}`
 	const unsupported = `{"type":"tag:bdp.dev,2026:problem/capability-not-supported","title":"Unsupported","retry":"never","status":501,"code":"capability-not-supported"}`
@@ -35,8 +36,16 @@ func TestBDPProjectCommands(t *testing.T) {
 			data = `{"version":"0.2.3-rc.8.1.3","revision":"db8d9f78f0b7dd55ae11afba614b3c210d430424"}`
 		case "/mount/-/capabilities":
 			data = `{"scope":{"revisionModel":"unversioned"},"intrinsics":{"operations":{},"show":{},"list":{}}}`
+			if r.Header.Get("X-Test-Expansion") == "yes" {
+				data = strings.Replace(data, `"show":{}`, `"show":{"expand":true}`, 1)
+			}
 		case "/mount/-/operations":
 			data = "[]"
+		case "/mount/a/b+c?select=%7B%22include%22%3A%5B%22%2Fbody%22%5D%2C%22omit%22%3A%5B%22%2Fbody%22%5D%7D",
+			"/mount/a/b+c?select=%7B%22omit%22%3A%5B%22%22%5D%7D":
+			data = minimal
+		case "/mount/a/b+c?select=%7B%22expand%22%3A%5B%22owner%22%2C%22author%22%5D%2C%22include%22%3A%5B%22%2Fid%22%2C%22%2Fx%2Cy%22%2C%22%2Fid%22%5D%2C%22omit%22%3A%5B%22%2Fid%22%2C%22%2Fx%2Cy%22%5D%7D":
+			data = minimal
 		case "/mount/a/b+c":
 			data = row
 		case "/mount/-/list?orderById=true", "/mount/-/list?afterId=a%2Fa%2B%25&limit=1&orderById=true", "/mount/-/list", "/mount/-/list?limit=1":
@@ -75,6 +84,9 @@ func TestBDPProjectCommands(t *testing.T) {
 	var explicitCalls atomic.Int32
 	override := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		explicitCalls.Add(1)
+		if r.URL.Path == "/mount/-/capabilities" {
+			r.Header.Set("X-Test-Expansion", "yes")
+		}
 		srv.Config.Handler.ServeHTTP(w, r)
 	}))
 	defer override.Close()
@@ -92,6 +104,15 @@ func TestBDPProjectCommands(t *testing.T) {
 		body   string
 	}{
 		{"--output-format json show a/b+c", 0, row},
+		{"show a/b+c --include /body --omit /body", 0, minimal},
+		{"show a/b+c --expand owner", 1, ""},
+		{"--scope " + base + " show a/b+c --include /id --expand owner --include /x,y --omit /id --expand author --omit /x,y --include /id", 0, minimal},
+		{"get a/b+c --omit=", 0, minimal},
+		{"show a/b+c --select {}", 1, ""},
+		{"show a/b+c --include bad", 1, ""},
+		{"show a/b+c --omit /a~2", 1, ""},
+		{"show a/b+c --expand a.b", 1, ""},
+		{"list --include /id", 1, ""}, {"list --omit /body", 1, ""}, {"list --expand owner", 1, ""},
 		{"get a/b+c --output-format json", 0, row},
 		{"--scope " + base + " list --limit 1", 0, "[" + row + "]"},
 		{"show no", 4, missing}, {"show off", 3, unsupported},
@@ -140,6 +161,9 @@ func TestBDPProjectCommands(t *testing.T) {
 			count := int32(4)
 			if tc.status == 1 {
 				count = 0
+			}
+			if tc.args == "show a/b+c --expand owner" {
+				count = 3
 			}
 			var wantExplicit int32
 			if strings.Contains(tc.args, "--scope") {

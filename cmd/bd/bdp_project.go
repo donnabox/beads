@@ -17,7 +17,15 @@ import (
 // projection. Tests mount it under bdp in place of the RC4 commands.
 // Leave the shipping command tree untouched until the coordinated cutover.
 func projectReadCommands() []*cobra.Command {
-	show := &cobra.Command{Use: "show <id>", Aliases: []string{"get"}, Short: "Read one whole issue by local ID", Args: cobra.ExactArgs(1)}
+	show := &cobra.Command{Use: "show <id>", Aliases: []string{"get"}, Short: "Read an issue by local ID", Args: cobra.ExactArgs(1)}
+	show.Long = `Read the whole issue by default. The service expands authorized references,
+then includes selected locations, then removes omissions. Identity and type
+always remain. Repeat options to select multiple locations or names, for example
+
+  bd bdp show item --expand owner --expand author --include /body --include /type --omit /body/private --omit /body/notes`
+	show.Flags().StringArray("include", nil, "Include a JSON Pointer into the resource")
+	show.Flags().StringArray("omit", nil, "Omit a JSON Pointer from the resource")
+	show.Flags().StringArray("expand", nil, "Expand an authorized reference by local name")
 	list := &cobra.Command{Use: "list", Short: "Read the current issue collection", Args: cobra.NoArgs}
 	list.Flags().StringArrayP("limit", "n", nil, "Maximum number of issues (zero for all)")
 	list.Flags().StringArray("scan", nil, "Order by ascending local ID")
@@ -86,6 +94,7 @@ func runProjectRead(cmd *cobra.Command, args []string) error {
 		}
 	}
 	limit := 0
+	var selector wire.ProjectSelector
 	var scan bool
 	var after string
 	if cmd.Name() == "list" {
@@ -112,8 +121,22 @@ func runProjectRead(cmd *cobra.Command, args []string) error {
 			}
 			limit = int(n)
 		}
-	} else if !wire.ValidProjectID(args[0]) {
-		return fail(1, "invalid project ID")
+	} else {
+		if !wire.ValidProjectID(args[0]) {
+			return fail(1, "invalid project ID")
+		}
+		if flags.Changed("include") {
+			selector.Include = projectOperands(flags, "include")
+		}
+		if flags.Changed("omit") {
+			selector.Omit = projectOperands(flags, "omit")
+		}
+		if flags.Changed("expand") {
+			selector.Expand = projectOperands(flags, "expand")
+		}
+		if err := selector.Validate(); err != nil {
+			return fail(1, err.Error())
+		}
 	}
 	conn, _, err := dialBDPScope(scope)
 	if err != nil {
@@ -125,11 +148,11 @@ func runProjectRead(cmd *cobra.Command, args []string) error {
 	} else if cmd.Name() == "list" {
 		data, err = conn.ProjectList(cmd.Context(), limit)
 	} else {
-		data, err = conn.ProjectShow(cmd.Context(), args[0])
+		data, err = conn.ProjectShowSelected(cmd.Context(), args[0], selector)
 	}
 	code := 0
 	if err != nil {
-		if errors.Is(err, wire.ErrProjectLimit) {
+		if errors.Is(err, wire.ErrProjectLimit) || errors.Is(err, wire.ErrProjectExpansion) {
 			return fail(1, err.Error())
 		}
 		var fault *wire.ProjectFault
