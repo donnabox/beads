@@ -44,7 +44,6 @@ set -euo pipefail
 # Every vendored file, with the consumer that justifies it.
 BDP_PATHS=(
     LICENSE                                  # MIT notice; license compliance
-    specs/src/core/core.lumen                # bd serve's BDP surface (call, /sys/capabilities, /sys/changes): the normative source
     specs/generated/openapi/core.openapi.json # bd serve's BDP surface: the routed operations and their faults
     specs/generated/schema/core.schema.json  # bd serve's BDP surface: Reply, Problem and ChangeEvent shapes
 )
@@ -58,9 +57,6 @@ SPEC_REVISION_SOURCES=(
     specs/src/core/core.lumen
     specs/src/bdp.md
 )
-# Keep REPOSITORY and SPEC_REVISION_RULE in step with pinRepository and
-# pinSpecRevisionRule in third_party/bdp/pin_test.go.
-SPEC_REVISION_RULE="git log -1 --format=%H <commit> -- ${SPEC_REVISION_SOURCES[*]} (bdp $SPEC_REVISION_SCRIPT; not --first-parent)"
 REPOSITORY="https://github.com/gastownhall/bdp"
 
 die() {
@@ -165,6 +161,30 @@ fi
 # plain `git log -1` (e.g. --first-parent).
 rule_script="$(bdp_git show "$COMMIT:$SPEC_REVISION_SCRIPT" 2>/dev/null)" ||
     die "$SPEC_REVISION_SCRIPT does not exist at $COMMIT; bdp's specRevision rule moved, update this script"
+# Select by the pinned source layout. Validate the complete canonical list
+# below, including directory pathspecs, before copying any package bytes.
+if bdp_git cat-file -e "$COMMIT:specs/src/protocol.lumen.md" 2>/dev/null; then
+    SPEC_REVISION_SOURCES=(
+        specs/src/protocol.lumen.md
+        specs/src/packages/model
+        specs/src/packages/core
+        specs/src/packages/stdlib
+        specs/generated/core.lumen
+        scripts/rc6-source.py
+    )
+    BDP_PATHS+=(
+        specs/src/protocol.lumen.md                    # client and service wire contract
+        specs/src/bdp-cli.lumen.md                     # projected CLI contract
+        specs/src/packages/core/{core,wire}.lumen.md   # Core operation declarations
+        specs/src/packages/model/{model,values,expressions,distribution}.lumen.md
+        specs/src/packages/asbuilt/asbuilt.lumen.md    # v0 bridge declarations
+    )
+else
+    BDP_PATHS+=(specs/src/core/core.lumen)
+fi
+# Keep REPOSITORY and SPEC_REVISION_RULE in step with pinRepository and
+# pinSpecRevisionRule in third_party/bdp/pin_test.go.
+SPEC_REVISION_RULE="git log -1 --format=%H <commit> -- ${SPEC_REVISION_SOURCES[*]} (bdp $SPEC_REVISION_SCRIPT; not --first-parent)"
 for src in "${SPEC_REVISION_SOURCES[@]}"; do
     bdp_git cat-file -e "$COMMIT:$src" 2>/dev/null ||
         die "specRevision source $src does not exist at $COMMIT; update this script's rule"

@@ -227,13 +227,14 @@ same kinds of tags, and needs no separate sign-off. A pin set there reaches
 - **Its own PR.** The pin, the copy re-vendored byte-for-byte from the
   checkpoint, and only the beads changes the new checkpoint requires. A
   change to shared code lands first, in its own PR.
-- **specRevision.** The last commit at or before the pinned commit that
-  changed `specs/src/core/core.lumen` or `specs/src/bdp.md` (0.2.3; before
-  it, the four profile documents under `specs/profiles/`). bdp's
-  `scripts/canonical-spec-revision.mjs` computes it the same way: a plain
-  `git log -1` over those files, not `--first-parent`, so it can
-  be a merge inside a PR branch. It can differ from the pinned commit. The
-  vendored copy has no git history to recompute it, so the pin records it.
+- **specRevision.** Use the last commit touching the canonical sources
+  listed by the checkpoint's `scripts/canonical-spec-revision.mjs`. RC4
+  uses `specs/src/core/core.lumen` and `specs/src/bdp.md`. The package
+  layout uses `specs/src/protocol.lumen.md`, the Model, Core and stdlib
+  directories under `specs/src/packages/`, `specs/generated/core.lumen`
+  and `scripts/rc6-source.py`. Use plain `git log -1` over the exact
+  ordered pathspecs. A change confined to AsBuilt can leave specRevision
+  unchanged. Record the checkpoint commit and verify the locked files too.
 - **What changed.** The PR lists the bdp changes between the two checkpoints
   that alter what `bd serve` or `bd connect` sends or accepts.
 
@@ -268,16 +269,15 @@ specRevision) without bdp's history, so the reviewer of every PR that
 touches `bdp.pin` runs `scripts/bdp-vendor.sh <bdp checkout> <tag> --check`
 against a full, freshly fetched clone of gastownhall/bdp.
 
-The copy holds only files with a named consumer: bdp's `LICENSE`, and
-0.2.3 Core's normative source (`specs/src/core/core.lumen`) and its
-generated OpenAPI and JSON Schema (`specs/generated/`), which `bd serve`'s
-BDP surface (a later slice) will read. Until it lands, nothing in beads
-reads them. A slice that adds a consumer of another bdp file
-adds the path to the script's list, with the consumer beside it, and reruns
-the script at the same pin. bdp's TypeScript, its conformance catalogs,
-development data and fixtures, and spec prose are not vendored: nothing in
-beads runs or reads them. Failure messages link to the spec at the pinned
-commit instead.
+The RC4 copy holds the license, Core source, generated OpenAPI and JSON
+Schema. For a checkpoint with the package layout, the vendor script keeps
+the license and generated contracts and replaces the single source with
+Protocol, CLI, Core, Model and AsBuilt sources for the service and client.
+The revision pathspecs and the files copied serve different purposes.
+For example, stdlib contributes to specRevision even when no stdlib
+operations are exposed. Add a file to the script alongside its consumer
+and regenerate at the same checkpoint. Conformance runners and fixtures
+are outside this source list.
 
 **Re-pinning.** Run `scripts/bdp-vendor.sh <bdp checkout> <tag>` from a
 full (not shallow), freshly fetched clone of gastownhall/bdp, for a new
