@@ -218,3 +218,66 @@ func TestProjectWireMaximum(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectWireSelection(t *testing.T) {
+	const minimal = `{"id":{"id":"a/b+c"},"type":"v0/Issue"}`
+	const partial = `{"id":{"id":"a/b+c"},"type":"v0/Issue","body":{"serial":9007199254740993}}`
+	ctx := context.Background()
+	s := ProjectSelector{Include: []string{"/body/serial", "/x,y +%", "/a~1b~0c", "/body/serial"}, Omit: []string{"/foo", "/bar"}, Expand: []string{"owner", "A_1-b"}}
+	offer := strings.Replace(readCaps, `"show":{}`, `"show":{"expand":true}`, 1)
+	c, r := readFixture(t, map[string]string{"/a/b+c": partial, "/-/capabilities": offer})
+	got, err := c.ProjectShowSelected(ctx, "a/b+c", s)
+	if err != nil || string(got) != partial {
+		t.Fatalf("%s %v", got, err)
+	}
+	const query = "select=%7B%22expand%22%3A%5B%22owner%22%2C%22A_1-b%22%5D%2C%22include%22%3A%5B%22%2Fbody%2Fserial%22%2C%22%2Fx%2Cy%20%2B%25%22%2C%22%2Fa~1b~0c%22%2C%22%2Fbody%2Fserial%22%5D%2C%22omit%22%3A%5B%22%2Ffoo%22%2C%22%2Fbar%22%5D%7D"
+	if actual := r.at(t, 3).rawQuery; actual != query {
+		t.Fatal(actual)
+	}
+	for _, bad := range []ProjectSelector{{Include: []string{"a"}}, {Omit: []string{"/~"}}, {Include: []string{"/\xff"}}, {Expand: []string{""}}, {Expand: []string{"1a"}}, {Expand: []string{"x,y"}}} {
+		if _, err := c.ProjectShowSelected(ctx, "a/b+c", bad); err == nil || r.count() != 4 {
+			t.Errorf("accepted %+v", bad)
+		}
+	}
+	empty := ProjectSelector{Include: []string{}}
+	for _, tc := range []struct {
+		sel   ProjectSelector
+		row   string
+		valid bool
+	}{
+		{empty, minimal, true}, {empty, readRow, false}, {empty, strings.Replace(minimal, "a/b+c", "x", 1), false},
+		{empty, strings.Replace(minimal, "v0/Issue", "Other", 1), false},
+		{ProjectSelector{Omit: []string{"/body/id"}}, partial, true},
+		{ProjectSelector{Include: []string{""}}, partial, false},
+		{ProjectSelector{Include: []string{"/body"}}, partial, false},
+		{ProjectSelector{Include: []string{"/body/id"}}, minimal, false},
+		{ProjectSelector{Omit: []string{"/body/other"}}, minimal, false},
+		{ProjectSelector{Expand: []string{"owner"}}, minimal, false},
+		{ProjectSelector{Include: []string{"/body"}, Omit: []string{""}}, minimal, true},
+	} {
+		c, r := readFixture(t, map[string]string{"/a/b+c": tc.row, "/-/capabilities": offer})
+		got, err := c.ProjectShowSelected(ctx, "a/b+c", tc.sel)
+		if (err == nil) != tc.valid || !tc.valid && got != nil {
+			t.Errorf("%+v: %s %v", tc, got, err)
+		}
+		if tc.sel.Include != nil && len(tc.sel.Include) == 0 && r.at(t, 3).rawQuery != "select=%7B%22include%22%3A%5B%5D%7D" {
+			t.Fatal("lost empty array")
+		}
+	}
+}
+
+func TestProjectWireExpansionOffer(t *testing.T) {
+	ctx := context.Background()
+	for _, show := range []string{`{}`, `{"expand":false}`, `{"expand":"true"}`, `{"expand":null}`} {
+		caps := strings.Replace(readCaps, `"show":{}`, `"show":`+show, 1)
+		c, r := readFixture(t, map[string]string{"/-/capabilities": caps})
+		if got, err := c.ProjectShowSelected(ctx, "a/b+c", ProjectSelector{Expand: []string{"owner"}}); err == nil || got != nil || r.count() != 3 {
+			t.Errorf("show %s: %s %v requests %d", show, got, err, r.count())
+		}
+	}
+	c, r := readFixture(t, nil)
+	got, err := c.ProjectShowSelected(ctx, "a/b+c", ProjectSelector{Expand: []string{}})
+	if err != nil || string(got) != readRow || r.at(t, 3).rawQuery != "select=%7B%22expand%22%3A%5B%5D%7D" {
+		t.Fatalf("%s %v", got, err)
+	}
+}
