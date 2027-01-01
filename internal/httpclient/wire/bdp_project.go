@@ -76,15 +76,37 @@ func (s ProjectSelector) includesBodyID() bool {
 
 // ProjectShowSelected delegates selection to direct Show without local filtering.
 func (c *Client) ProjectShowSelected(ctx context.Context, id string, sel ProjectSelector) (json.RawMessage, error) {
+	rows, err := c.ProjectShowMany(ctx, []string{id}, sel)
+	if err != nil {
+		return nil, err
+	}
+	if rows[0].Fault != nil {
+		return nil, rows[0].Fault
+	}
+	return rows[0].Body, nil
+}
+
+// ProjectShowResult carries either one whole or selected resource or a
+// validated Problem from that specific application request.
+type ProjectShowResult struct {
+	Body  json.RawMessage
+	Fault *ProjectFault
+}
+
+// ProjectShowMany checks all operands before discovery and uses a single
+// binding for the entire sequence. Only application Problems are per-ID
+// results. Discovery and malformed responses never yield a partial array.
+func (c *Client) ProjectShowMany(ctx context.Context, ids []string, sel ProjectSelector) ([]ProjectShowResult, error) {
+	if len(ids) == 0 {
+		return nil, errors.New("missing project ID")
+	}
 	if err := sel.Validate(); err != nil {
 		return nil, err
 	}
-	if !ValidProjectID(id) {
-		return nil, fmt.Errorf("invalid project ID")
-	}
-	parts := strings.Split(id, "/")
-	for i, s := range parts {
-		parts[i] = url.PathEscape(s)
+	for _, id := range ids {
+		if !ValidProjectID(id) {
+			return nil, errors.New("invalid project ID")
+		}
 	}
 	fields := map[string][]string{}
 	if sel.Include != nil {
@@ -104,7 +126,27 @@ func (c *Client) ProjectShowSelected(ctx context.Context, id string, sel Project
 		}
 		q = url.Values{"select": {string(raw)}}
 	}
-	return c.projectRead(ctx, "show", strings.Join(parts, "/"), q, id, 0, sel)
+	binding, err := c.projectBinding(ctx, "show")
+	if err != nil {
+		return nil, err
+	}
+	if len(sel.Expand) > 0 && binding["expand"] != true {
+		return nil, ErrProjectExpansion
+	}
+	rows := make([]ProjectShowResult, 0, len(ids))
+	for _, id := range ids {
+		parts := strings.Split(id, "/")
+		for i, part := range parts {
+			parts[i] = url.PathEscape(part)
+		}
+		body, err := c.projectRead(ctx, "show", strings.Join(parts, "/"), q, id, 0, sel)
+		var fault *ProjectFault
+		if err != nil && !errors.As(err, &fault) {
+			return nil, err
+		}
+		rows = append(rows, ProjectShowResult{Body: body, Fault: fault})
+	}
+	return rows, nil
 }
 
 // ValidProjectID checks a decoded ID against the mounted Issue reader and Protocol path rules.
@@ -164,13 +206,33 @@ func (c *Client) projectList(ctx context.Context, limit int, scan bool, after st
 	if limit > 0 {
 		q.Set("limit", strconv.Itoa(limit))
 	}
+	binding, err := c.projectBinding(ctx, "list")
+	if err != nil {
+		return nil, err
+	}
+	// Logical limits are independent of pages.maxPageSize.
+
+	if raw, present := binding["maxResultSize"]; present {
+		n, _ := raw.(json.Number)
+		// Model integers include exact decimal and exponent spellings.
+		maxRows, valid := new(big.Rat).SetString(string(n))
+		if !valid || !maxRows.IsInt() || maxRows.Sign() <= 0 {
+			return nil, fmt.Errorf("invalid intrinsic List maximum")
+		}
+		if maxRows.Num().Cmp(big.NewInt(int64(limit))) < 0 {
+			return nil, ErrProjectLimit
+		}
+		if limit == 0 && maxRows.Num().IsInt64() && maxRows.Num().Int64() <= int64(^uint(0)>>1) {
+			limit = int(maxRows.Num().Int64())
+		}
+	}
 	return c.projectRead(ctx, "list", BDPListPath, q, "", limit, ProjectSelector{})
 }
 
 // Only the unversioned projection without installed operations is staged
 // here. A general client must resolve installed bindings before choosing
 // a transport. Never fall back to an intrinsic after a failed Call.
-func (c *Client) projectRead(ctx context.Context, op, path string, q url.Values, id string, limit int, sel ProjectSelector) (json.RawMessage, error) {
+func (c *Client) projectBinding(ctx context.Context, op string) (map[string]any, error) {
 	if c.protocol != ProtocolBDP {
 		return nil, fmt.Errorf("project reads require BDP")
 	}
@@ -205,32 +267,17 @@ func (c *Client) projectRead(ctx context.Context, op, path string, q url.Values,
 	if !ok || len(operations) != 0 {
 		return nil, fmt.Errorf("expected an empty Operations inventory")
 	}
-	if len(sel.Expand) > 0 && binding["expand"] != true {
-		return nil, ErrProjectExpansion
-	}
-	// Logical limits are independent of pages.maxPageSize.
-	if op == "list" {
-		if raw, present := binding["maxResultSize"]; present {
-			n, _ := raw.(json.Number)
-			// Model integers include exact decimal and exponent spellings.
-			maxRows, valid := new(big.Rat).SetString(string(n))
-			if !valid || !maxRows.IsInt() || maxRows.Sign() <= 0 {
-				return nil, fmt.Errorf("invalid intrinsic List maximum")
-			}
-			if maxRows.Num().Cmp(big.NewInt(int64(limit))) < 0 {
-				return nil, ErrProjectLimit
-			}
-			if limit == 0 && maxRows.Num().IsInt64() && maxRows.Num().Int64() <= int64(^uint(0)>>1) {
-				limit = int(maxRows.Num().Int64())
-			}
-		}
-	}
+	return binding, nil
+}
+
+func (c *Client) projectRead(ctx context.Context, op, path string, q url.Values, id string, limit int, sel ProjectSelector) (json.RawMessage, error) {
 	result, data, err := c.projectJSON(ctx, path, q)
 	if err != nil {
 		return nil, err
 	}
 	rows := []any{data}
 	if op == "list" {
+		var ok bool
 		rows, ok = data.([]any)
 		if !ok || limit > 0 && len(rows) > limit {
 			return nil, fmt.Errorf("invalid BDP List array")
