@@ -132,7 +132,11 @@ func (c *Client) projectJSON(ctx context.Context, path string, q url.Values) (js
 	if err != nil {
 		return nil, nil, err
 	}
-	r := Request{Op: "BDP project read", Method: http.MethodGet, Path: path, Query: q, Header: make(http.Header)}
+	// As in readPage and discover, this is a protocol read with no v0
+	// operation or AsBuilt equivalent. TestProjectWireReads pins its requests.
+	var r Request
+	r.Op, r.Method, r.Path, r.Query = "BDP project read", http.MethodGet, path, q
+	r.Header = make(http.Header)
 	r.Header.Set("Accept", "application/json")
 	if path != "/" {
 		r.Header.Set("BDP-Version", projectReadVersion)
