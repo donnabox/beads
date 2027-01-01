@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "descriptors.go",
         "paths.go",
+        "tree.go",
     ],
     embedsrcs = ["set1.schema.json"],
     importpath = "github.com/steveyegge/beads/internal/httpclient/bdpreflect",
@@ -20,6 +21,7 @@ go_test(
     srcs = [
         "descriptors_test.go",
         "paths_test.go",
+        "tree_test.go",
     ],
     embed = [":bdpreflect"],
     deps = ["//internal/httpclient/wire"],
