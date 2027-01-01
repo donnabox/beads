@@ -281,3 +281,24 @@ func TestProjectWireExpansionOffer(t *testing.T) {
 		t.Fatalf("%s %v", got, err)
 	}
 }
+
+func TestProjectWireOrderedShow(t *testing.T) {
+	ctx := context.Background()
+	c, rec := readFixture(t, map[string]string{"/z": strings.ReplaceAll(readRow, "a/b+c", "z")})
+	for _, ids := range [][]string{nil, {"z", "bad@r"}, {"z", "a/-/call"}} {
+		if _, err := c.ProjectShowMany(ctx, ids, ProjectSelector{}); err == nil || rec.count() != 0 {
+			t.Fatalf("accepted %q", ids)
+		}
+	}
+	ids := []string{"z", "a/b+c", "z", "z", "a/b+c", "z"}
+	rows, err := c.ProjectShowMany(ctx, ids, ProjectSelector{Omit: []string{"/other"}})
+	if err != nil || len(rows) != len(ids) || rec.count() != 3+len(ids) {
+		t.Fatalf("%d results, %d requests: %v", len(rows), rec.count(), err)
+	}
+	for i, id := range ids {
+		r := rec.at(t, i+3)
+		if r.method != "GET" || r.path != "/"+id || r.rawQuery != "select=%7B%22omit%22%3A%5B%22%2Fother%22%5D%7D" || rows[i].Fault != nil || string(rows[i].Body) != strings.ReplaceAll(readRow, "a/b+c", id) {
+			t.Fatalf("operand %d: %s %s %s", i, r.path, r.rawQuery, rows[i].Body)
+		}
+	}
+}
