@@ -247,10 +247,7 @@ type projectOffers struct {
 	capabilities map[string]any
 }
 
-// Only the unversioned projection without installed operations is staged
-// here. A general client must resolve installed bindings before choosing
-// a transport. Never fall back to an intrinsic after a failed Call.
-func (c *Client) projectBinding(ctx context.Context, op string) (*projectOffers, error) {
+func (c *Client) projectCapabilities(ctx context.Context) (map[string]any, error) {
 	if c.protocol != ProtocolBDP {
 		return nil, fmt.Errorf("project reads require BDP")
 	}
@@ -267,6 +264,17 @@ func (c *Client) projectBinding(ctx context.Context, op string) (*projectOffers,
 		return nil, err
 	}
 	caps, _ := raw.(map[string]any)
+	return caps, nil
+}
+
+// Only the unversioned projection without installed operations is staged
+// here. A general client must resolve installed bindings before choosing
+// a transport. Never fall back to an intrinsic after a failed Call.
+func (c *Client) projectBinding(ctx context.Context, op string) (*projectOffers, error) {
+	caps, err := c.projectCapabilities(ctx)
+	if err != nil {
+		return nil, err
+	}
 	scope, _ := caps["scope"].(map[string]any)
 	intrinsics, _ := caps["intrinsics"].(map[string]any)
 	binding, reads := intrinsics[op].(map[string]any)
@@ -331,9 +339,9 @@ func validateProjectRows(result json.RawMessage, data any, op string, q url.Valu
 	return result, nil
 }
 
-func (c *Client) projectPage(ctx context.Context, q url.Values, limit int, binding *projectOffers) (json.RawMessage, error) {
+func projectCeiling(caps map[string]any) (*big.Int, error) {
 	var ceiling *big.Int
-	if policy, present := binding.capabilities["pages"]; present {
+	if policy, present := caps["pages"]; present {
 		fields, _ := policy.(map[string]any)
 		for _, k := range []string{"maxPageSize", "minLifetimeSeconds"} {
 			n, _ := fields[k].(json.Number)
@@ -345,6 +353,14 @@ func (c *Client) projectPage(ctx context.Context, q url.Values, limit int, bindi
 				ceiling = value.Num()
 			}
 		}
+	}
+	return ceiling, nil
+}
+
+func (c *Client) projectPage(ctx context.Context, q url.Values, limit int, binding *projectOffers) (json.RawMessage, error) {
+	ceiling, err := projectCeiling(binding.capabilities)
+	if err != nil {
+		return nil, err
 	}
 	raw, value, err := c.projectRequest(ctx, BDPListPath, q, projectPageMedia)
 	if err != nil {
@@ -438,6 +454,10 @@ func (c *Client) projectRequest(ctx context.Context, path string, q url.Values, 
 	}
 	// Intrinsic queries use literal plus, unlike form-encoded Calls.
 	u.RawQuery = strings.ReplaceAll(u.RawQuery, "+", "%20")
+	return c.projectReadURL(ctx, path, q, u, accept)
+}
+
+func (c *Client) projectReadURL(ctx context.Context, path string, q url.Values, u *url.URL, accept string) (json.RawMessage, any, error) {
 	// As in readPage and discover, this is a protocol read with no v0
 	// operation or AsBuilt equivalent. TestProjectWireReads pins its requests.
 	var r Request
@@ -613,4 +633,141 @@ func projectProblemRule(code string) (int, string) {
 		return 503, "never"
 	}
 	return 0, ""
+}
+
+// ProjectDescriptors contains both complete index walks. These are inputs
+// to schema and installation checks, never authorization to dispatch.
+type ProjectDescriptors struct {
+	Operations, Types []json.RawMessage
+}
+
+// ProjectInventory is independent of Call and the existing-Issue profile.
+// A failure on either walk invalidates the entire discovery result.
+func (c *Client) ProjectInventory(ctx context.Context) (*ProjectDescriptors, error) {
+	caps, err := c.projectCapabilities(ctx)
+	if err != nil {
+		return nil, err
+	}
+	scope, _ := caps["scope"].(map[string]any)
+	model, _ := scope["revisionModel"].(string)
+	intrinsics, _ := caps["intrinsics"].(map[string]any)
+	_, ops := intrinsics["operations"].(map[string]any)
+	_, types := intrinsics["types"].(map[string]any)
+	if !ops || !types || model != "versioned" && model != "unversioned" {
+		return nil, errors.New("invalid discovery offers")
+	}
+	ceiling, err := projectCeiling(caps)
+	if err != nil {
+		return nil, err
+	}
+	walk := descriptorWalk{ceiling: ceiling, versioned: model == "versioned", seen: make(map[string]bool)}
+	var result ProjectDescriptors
+	result.Operations, err = walk.collect(ctx, c, "operations")
+	if err != nil {
+		return nil, err
+	}
+	result.Types, err = walk.collect(ctx, c, "types")
+	if err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+type descriptorWalk struct {
+	ceiling   *big.Int
+	versioned bool
+	seen      map[string]bool
+}
+
+func (w *descriptorWalk) collect(ctx context.Context, c *Client, index string) ([]json.RawMessage, error) {
+	path := "-/" + index
+	u, err := c.resolve(path, nil)
+	if err != nil {
+		return nil, err
+	}
+	visited := map[string]bool{}
+	rows := []json.RawMessage{}
+	// Local resource budgets per index. Never return a truncated inventory.
+	remaining := 8 << 20
+	for len(visited) < 4096 && !visited[u.String()] {
+		visited[u.String()] = true
+		raw, value, err := c.projectReadURL(ctx, path, nil, u, projectPageMedia)
+		if err != nil {
+			return nil, err
+		}
+		remaining -= len(raw)
+		page, _ := value.(map[string]any)
+		items, ok := page["items"].([]any)
+		if remaining < 0 || !ok || w.ceiling != nil && w.ceiling.Cmp(big.NewInt(int64(len(items)))) < 0 {
+			return nil, errors.New("invalid or excessive descriptor Page")
+		}
+		// Keep the original numbers and member order for later schema checks.
+		var original map[string]json.RawMessage
+		var rawItems []json.RawMessage
+		if json.Unmarshal(raw, &original) != nil || json.Unmarshal(original["items"], &rawItems) != nil || len(rawItems) != len(items) {
+			return nil, errors.New("invalid descriptor Page")
+		}
+		for j, item := range items {
+			row, _ := item.(map[string]any)
+			if !w.accept(c, index, row) {
+				return nil, errors.New("invalid or duplicate installed descriptor")
+			}
+			rows = append(rows, rawItems[j])
+		}
+		v, more := page["next"]
+		if !more {
+			return rows, nil
+		}
+		next, _ := v.(string)
+		if !c.projectNext(next) {
+			return nil, errors.New("invalid descriptor continuation")
+		}
+		// The checked absolute URL is opaque. Never use JoinPath or form
+		// encoding on its path or query.
+		u, err = url.Parse(next)
+		if err != nil {
+			return nil, err
+		}
+		path = "-/pages"
+	}
+	return nil, errors.New("cyclic or excessive descriptor walk")
+}
+
+func (w *descriptorWalk) accept(c *Client, index string, row map[string]any) bool {
+	ref, _ := row["id"].(map[string]any)
+	id, _ := ref["id"].(string)
+	kind, _ := row["type"].(string)
+	_, body := row["body"].(map[string]any)
+	if !body || !ValidProjectBoundary(id) || w.seen[id] || index == "operations" && kind != "Operation" || index == "types" && kind != "BeadType" && kind != "RelationshipType" {
+		return false
+	}
+	for field := range ref {
+		if field != "scope" && field != "id" && field != "rev" {
+			return false
+		}
+	}
+	// CLI §3 treats omitted, null and exact local scope alike on an
+	// inventory ResourceId. Package.definition has stricter rules.
+	if scope := ref["scope"]; scope != nil && scope != c.base.String()+"/" {
+		return false
+	}
+	for _, key := range []string{"current", "transaction"} {
+		if _, ok := row[key]; ok {
+			return false
+		}
+	}
+	if retired, ok := row["retired"]; ok && retired != false {
+		return false
+	}
+	rev, present := ref["rev"]
+	pin, _ := rev.(string)
+	if present && (!w.versioned || pin == "") {
+		return false
+	}
+	// Intrinsic computed descriptors can have no retained revision.
+	if w.versioned && !present && (row["storageClass"] != "intrinsic" || row["createdAt"] != nil || row["provenance"] != nil) {
+		return false
+	}
+	w.seen[id] = true
+	return true
 }
