@@ -170,3 +170,51 @@ func TestProjectWireVersionFault(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectWireScan(t *testing.T) {
+	ctx := context.Background()
+	c, rec := readFixture(t, nil)
+	if _, err := c.ProjectScan(ctx, 2, "a /+%é\\x"); err != nil {
+		t.Fatal(err)
+	}
+	if want, got := "afterId=a%20%2F%2B%25%C3%A9%5Cx&limit=2&orderById=true", rec.at(t, 3).rawQuery; want != got {
+		t.Fatalf("query %s want %s", got, want)
+	}
+	for _, bad := range []string{"a/-/b", "a//b", "a@r", "x/.."} {
+		if _, err := c.ProjectScan(ctx, 0, bad); err == nil || rec.count() != 4 {
+			t.Errorf("sent boundary %q", bad)
+		}
+	}
+	later := strings.ReplaceAll(readRow, "a/b+c", "b")
+	for _, tc := range []struct{ after, rows string }{
+		{"a/b+c", readRow}, {"b", readRow}, {"", later + "," + readRow}, {"", readRow + "," + readRow},
+	} {
+		client, _ := readFixture(t, map[string]string{"/-/list": "[" + tc.rows + "]"})
+		if got, err := client.ProjectScan(ctx, 0, tc.after); err == nil || got != nil {
+			t.Errorf("accepted %s after %q", tc.rows, tc.after)
+		}
+	}
+}
+
+func TestProjectWireMaximum(t *testing.T) {
+	for _, maximum := range []string{"1.0", "1e0", "100e-2", "1e20"} {
+		caps := strings.Replace(readCaps, `"list":{}`, `"list":{"maxResultSize":`+maximum+"}", 1)
+		c, _ := readFixture(t, map[string]string{"/-/capabilities": caps, "/-/list": "[" + readRow + "]"})
+		if _, err := c.ProjectList(context.Background(), 1); err != nil {
+			t.Errorf("maximum %s: %v", maximum, err)
+		}
+	}
+	for _, tc := range []struct {
+		maximum      string
+		limit, count int
+		wantLimit    bool
+	}{
+		{"1.0", 2, 3, true}, {"1e0", 2, 3, true}, {"1.0000000000000001", 1, 3, false}, {"1", 2, 3, true}, {"1", 0, 4, false}, {"0", 1, 3, false}, {"null", 1, 3, false}, {`"1"`, 1, 3, false},
+	} {
+		caps := strings.Replace(readCaps, `"list":{}`, `"list":{"maxResultSize":`+tc.maximum+`}`, 1)
+		c, rec := readFixture(t, map[string]string{"/-/capabilities": caps, "/-/list": "[" + readRow + "," + strings.ReplaceAll(readRow, "a/b+c", "b") + "]"})
+		if _, err := c.ProjectList(context.Background(), tc.limit); err == nil || (err == ErrProjectLimit) != tc.wantLimit || rec.count() != tc.count {
+			t.Errorf("case %+v: err %v count %d", tc, err, rec.count())
+		}
+	}
+}

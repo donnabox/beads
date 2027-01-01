@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math/big"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -34,7 +36,14 @@ func (c *Client) ProjectShow(ctx context.Context, id string) (json.RawMessage, e
 
 // ValidProjectID checks a decoded ID against the mounted Issue reader and Protocol path rules.
 func ValidProjectID(id string) bool {
-	if !utf8.ValidString(id) || utf8.RuneCountInString(id) > types.MaxFieldLen || strings.TrimSpace(id) != id || strings.ContainsAny(id, "@,\\\u2028\u2029") || strings.ContainsFunc(id, unicode.IsControl) {
+	return utf8.RuneCountInString(id) <= types.MaxFieldLen && strings.TrimSpace(id) == id && !strings.ContainsAny(id, ",\\\u2028\u2029") &&
+		!strings.ContainsFunc(id, unicode.IsControl) && ValidProjectBoundary(id)
+}
+
+// ValidProjectBoundary checks a decoded local ID. A boundary need not
+// exist or fit in the backing Issue table.
+func ValidProjectBoundary(id string) bool {
+	if !utf8.ValidString(id) || strings.Contains(id, "@") {
 		return false
 	}
 	for _, s := range strings.Split(id, "/") {
@@ -49,10 +58,33 @@ func ValidProjectID(id string) bool {
 // ProjectList requests a complete JSON array, with an optional logical
 // limit. This is deliberately separate from the RC4 Page/cursor decoder.
 func (c *Client) ProjectList(ctx context.Context, limit int) (json.RawMessage, error) {
+	return c.projectList(ctx, limit, false, "")
+}
+
+// ProjectScan asks the service for ascending decoded IDs. Empty after
+// starts at the first match. The boundary is exclusive.
+func (c *Client) ProjectScan(ctx context.Context, limit int, after string) (json.RawMessage, error) {
+	if after != "" && !ValidProjectBoundary(after) {
+		return nil, fmt.Errorf("invalid scan boundary")
+	}
+	return c.projectList(ctx, limit, true, after)
+}
+
+// ErrProjectLimit means the caller requested more than the advertised
+// intrinsic maximum. No application read was sent.
+var ErrProjectLimit = errors.New("limit exceeds the intrinsic List maximum")
+
+func (c *Client) projectList(ctx context.Context, limit int, scan bool, after string) (json.RawMessage, error) {
 	if limit < 0 {
 		return nil, fmt.Errorf("negative list limit")
 	}
 	q := url.Values{}
+	if scan {
+		q.Set("orderById", "true")
+		if after != "" {
+			q.Set("afterId", after)
+		}
+	}
 	if limit > 0 {
 		q.Set("limit", strconv.Itoa(limit))
 	}
@@ -81,7 +113,7 @@ func (c *Client) projectRead(ctx context.Context, op, path string, q url.Values,
 	caps, _ := raw.(map[string]any)
 	scope, _ := caps["scope"].(map[string]any)
 	intrinsics, _ := caps["intrinsics"].(map[string]any)
-	_, reads := intrinsics[op].(map[string]any)
+	binding, reads := intrinsics[op].(map[string]any)
 	_, indexes := intrinsics["operations"].(map[string]any)
 	if scope["revisionModel"] != "unversioned" || !reads || !indexes {
 		return nil, fmt.Errorf("unsupported BDP projection")
@@ -97,6 +129,23 @@ func (c *Client) projectRead(ctx context.Context, op, path string, q url.Values,
 	if !ok || len(operations) != 0 {
 		return nil, fmt.Errorf("expected an empty Operations inventory")
 	}
+	// Logical limits are independent of pages.maxPageSize.
+	if op == "list" {
+		if raw, present := binding["maxResultSize"]; present {
+			n, _ := raw.(json.Number)
+			// Model integers include exact decimal and exponent spellings.
+			maxRows, valid := new(big.Rat).SetString(string(n))
+			if !valid || !maxRows.IsInt() || maxRows.Sign() <= 0 {
+				return nil, fmt.Errorf("invalid intrinsic List maximum")
+			}
+			if maxRows.Num().Cmp(big.NewInt(int64(limit))) < 0 {
+				return nil, ErrProjectLimit
+			}
+			if limit == 0 && maxRows.Num().IsInt64() && maxRows.Num().Int64() <= int64(^uint(0)>>1) {
+				limit = int(maxRows.Num().Int64())
+			}
+		}
+	}
 	result, data, err := c.projectJSON(ctx, path, q)
 	if err != nil {
 		return nil, err
@@ -108,6 +157,7 @@ func (c *Client) projectRead(ctx context.Context, op, path string, q url.Values,
 			return nil, fmt.Errorf("invalid BDP List array")
 		}
 	}
+	previous := q.Get("afterId")
 	seen := make(map[string]bool, len(rows))
 	for _, row := range rows {
 		resource, _ := row.(map[string]any)
@@ -122,6 +172,10 @@ func (c *Client) projectRead(ctx context.Context, op, path string, q url.Values,
 		if typ != "v0/Issue" || retired || body["id"] != got {
 			return nil, fmt.Errorf("invalid project resource identity")
 		}
+		if q.Has("orderById") && got <= previous {
+			return nil, fmt.Errorf("out-of-order project scan")
+		}
+		previous = got
 		seen[got] = true
 	}
 	return result, nil
@@ -132,6 +186,8 @@ func (c *Client) projectJSON(ctx context.Context, path string, q url.Values) (js
 	if err != nil {
 		return nil, nil, err
 	}
+	// Intrinsic queries use literal plus, unlike form-encoded Calls.
+	u.RawQuery = strings.ReplaceAll(u.RawQuery, "+", "%20")
 	// As in readPage and discover, this is a protocol read with no v0
 	// operation or AsBuilt equivalent. TestProjectWireReads pins its requests.
 	var r Request
