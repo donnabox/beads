@@ -131,6 +131,9 @@ func (h *presentation) negotiate(r *http.Request, path, op string, q url.Values,
 			def = mdMedia
 		}
 		choices = []string{def, pageMedia, mdMedia}
+	case op == "surveyEcho":
+		choices = []string{jsonMedia}
+		def = jsonMedia
 	case op == "list":
 		choices = []string{pageMedia, jsonMedia, mdMedia, linesMedia, eventMedia}
 		def = jsonMedia
@@ -150,7 +153,8 @@ func (h *presentation) negotiate(r *http.Request, path, op string, q url.Values,
 		def = jsonMedia
 	case path == "-/list" || path == "-/operations" || path == "-/types":
 		choices = []string{pageMedia, mdMedia, jsonMedia, linesMedia}
-	case path == "" || path == "-/capabilities":
+	default:
+		// Discovery and intrinsic Show prefer Markdown on equal quality.
 		choices = []string{mdMedia, jsonMedia}
 	}
 	accept := r.Header.Values("Accept")
@@ -428,7 +432,7 @@ func capabilitySummary(buf *bytes.Buffer, caps object) {
 			continue
 		}
 		var details []string
-		for _, field := range [][2]string{{"maxLimit", "limit up to "}, {"sse", "SSE: "}, {"tracing", "tracing: "}, {"history", "history: "}, {"continuation", "continuation: "}, {"atomic", "atomic: "}, {"maxBytes", "maximum bytes: "}} {
+		for _, field := range [][2]string{{"maxLimit", "limit up to "}, {"maxResultSize", "result size up to "}, {"sse", "SSE: "}, {"tracing", "tracing: "}, {"history", "history: "}, {"continuation", "continuation: "}, {"atomic", "atomic: "}, {"maxBytes", "maximum bytes: "}} {
 			if value, ok := obj(offer)[field[0]]; ok {
 				details = append(details, field[1]+string(encode(value)))
 			}

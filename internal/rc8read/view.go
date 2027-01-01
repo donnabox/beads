@@ -18,7 +18,7 @@ import (
 
 var validEpoch = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
-const wire811 = "0.2.3-rc.8.1.1"
+const wire813 = "0.2.3-rc.8.1.3"
 
 // All reads operate on one caller-visible journal snapshot and the same
 // immutable verified installation. The owner serializes continuation access.
@@ -140,6 +140,16 @@ func (h *view) list(path string, q url.Values, a object, c bdpbead.Cut) (any, er
 			return nil, err
 		}
 	}
+	// A boundary is a decoded ID, never a lookup or a continuation.
+	if path == "-/list" && q.Has("afterId") {
+		after := q.Get("afterId")
+		for len(rows) > 0 && rowID(rows[0]) <= after {
+			rows = rows[1:]
+		}
+	}
+	if limit == 0 && len(rows) > 1000 {
+		return nil, refusal{422, "limit-exceeded", ""}
+	}
 	if limit > 0 && len(rows) > limit {
 		rows = rows[:limit]
 	}
@@ -170,7 +180,7 @@ func (h *view) get(w http.ResponseWriter, path string, q url.Values, c bdpbead.C
 			return nil, badInput
 		}
 		if path == "" {
-			return object{"version": wire811, "about": fmt.Sprintf("[Capabilities](%s-/capabilities)\n\n[Types](%s-/types)\n\n[Operations](%s-/operations)", h.base, h.base, h.base)}, nil
+			return object{"version": wire813, "about": fmt.Sprintf("[Capabilities](%s-/capabilities)\n\n[Types](%s-/types)\n\n[Operations](%s-/operations)", h.base, h.base, h.base)}, nil
 		}
 		w.Header().Set("Link", "<"+h.base+">; rel=\"service\"")
 		caps := caps81()
@@ -210,10 +220,15 @@ func (h *view) get(w http.ResponseWriter, path string, q url.Values, c bdpbead.C
 		}
 		return buf.Bytes(), nil
 	case "-/export":
-		if !allowed(q, "history") || q.Has("history") && q.Get("history") != "true" && q.Get("history") != "false" {
+		if !allowed(q, "history dataOnly") || q.Get("history") == "true" && q.Get("dataOnly") == "true" {
 			return nil, badInput
 		}
-		if q.Get("history") == "true" {
+		for _, key := range []string{"history", "dataOnly"} {
+			if q.Has(key) && q.Get(key) != "true" && q.Get(key) != "false" {
+				return nil, badInput
+			}
+		}
+		if q.Get("history") == "true" || q.Get("dataOnly") == "true" {
 			return nil, unsupported
 		}
 		var buf bytes.Buffer
@@ -314,14 +329,14 @@ func (h *view) show(w http.ResponseWriter, path string, q url.Values, c bdpbead.
 	}
 	for _, e := range c.History {
 		if e.ID == path {
-			return nil, refusal{410, "resource-erased", ""}
+			return nil, refusal{410, "resource-retired", ""}
 		}
 	}
 	return nil, miss
 }
 func caps81() object {
 	return object{"scope": object{"storageClasses": []string{"durable"}, "revisionModel": "versioned", "idModel": "permanent", "provenance": true},
-		"intrinsics": object{"show": object{}, "list": object{"maxLimit": 1000}, "types": object{}, "operations": object{}, "call": object{}, "revisions": object{}, "changes": object{"sse": true}, "export": object{"history": false, "continuation": false}, "import": object{"history": false, "atomic": true}},
+		"intrinsics": object{"show": object{}, "list": object{"maxResultSize": 1000}, "types": object{}, "operations": object{}, "call": object{}, "revisions": object{}, "changes": object{"sse": true}, "export": object{"history": false, "continuation": false}, "import": object{"history": false, "atomic": true}},
 		"pages":      object{"maxPageSize": 100, "minLifetimeSeconds": 300}}
 }
 
@@ -360,6 +375,19 @@ func (h *view) intrinsicArgs(q url.Values) (object, error) {
 		}
 		s := values[0]
 		switch key {
+		case "orderById":
+			if s != "true" {
+				return nil, badInput
+			}
+		case "afterId":
+			if q.Get("orderById") != "true" {
+				return nil, badInput
+			}
+			for segment := range strings.SplitSeq(s, "/") {
+				if !validSegment(segment) {
+					return nil, badInput
+				}
+			}
 		case "bdp-page-size":
 		case "limit":
 			n := number(q, key, 0)

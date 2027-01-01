@@ -8,7 +8,7 @@ import (
 	"maps"
 	"net/url"
 	"reflect"
-	"slices"
+
 	"strings"
 
 	"github.com/steveyegge/beads/internal/bdpbead"
@@ -112,7 +112,35 @@ func activate(raw []byte, digest string) (leafType, error) {
 	if len(types) != 1 || !hasOnly(record, "refines properties") || record["refines"] != "model.Bead" {
 		return zero, invalidReply
 	}
-	validate := recordValidator(obj(record["properties"]), obj(lb["bodySchema"]))
+	var tree yaml.Node
+	if yaml.Unmarshal([]byte(front), &tree) != nil || len(tree.Content) != 1 {
+		return zero, invalidReply
+	}
+	node := tree.Content[0]
+	for _, part := range []string{"beadTypes", key, "properties"} {
+		if node.Kind != yaml.MappingNode {
+			return zero, invalidReply
+		}
+		var child *yaml.Node
+		for i := 0; i < len(node.Content); i += 2 {
+			if node.Content[i].Value == part {
+				child = node.Content[i+1]
+				break
+			}
+		}
+		if child == nil {
+			return zero, invalidReply
+		}
+		node = child
+	}
+	if node.Kind != yaml.MappingNode {
+		return zero, invalidReply
+	}
+	var names []string
+	for i := 0; i < len(node.Content); i += 2 {
+		names = append(names, node.Content[i].Value)
+	}
+	validate := recordValidator(obj(record["properties"]), obj(lb["bodySchema"]), names, authority)
 	if validate == nil {
 		return zero, invalidReply
 	}
@@ -121,49 +149,35 @@ func activate(raw []byte, digest string) (leafType, error) {
 
 // Derive the supported schema from declarations. No dynamic references,
 // implicit defaults, validators from the network or undeclared properties.
-func recordValidator(props, body object) func(object) bool {
-	inline := obj(body["jsonSchema"])
-	if len(props) == 0 || !hasOnly(body, "kind jsonSchema") || body["kind"] != "json-type" || !hasOnly(inline, "kind text") || inline["kind"] != "inline" {
-		return nil
-	}
-	raw := []byte(str(inline["text"]))
-	if !bdpbead.UniqueJSON(raw) {
-		return nil
-	}
-	schema := unpack(raw)
-	if !hasOnly(schema, "type properties required additionalProperties $defs") || schema["type"] != "object" || schema["additionalProperties"] != false || !reflect.DeepEqual(schema["$defs"], object{}) {
+func recordValidator(props, body object, names []string, authority string) func(object) bool {
+	if len(props) == 0 || len(names) != len(props) {
 		return nil
 	}
 	required := map[string]bool{}
-	if v, present := schema["required"]; present {
-		names, ok := v.([]any)
-		if !ok {
-			return nil
-		}
-		for _, v := range names {
-			k := str(v)
-			if props[k] == nil || required[k] {
-				return nil
-			}
-			required[k] = true
-		}
-	}
 	fields := object{}
-	for _, k := range slices.Sorted(maps.Keys(props)) {
+	var properties []any
+	for _, k := range names {
 		prop := obj(props[k])
-		if !localName.MatchString(k) || !hasOnly(prop, "type optional") || !bools(prop, "optional") || required[k] == (prop["optional"] == true) {
+		if !localName.MatchString(k) || !hasOnly(prop, "type optional") || !bools(prop, "optional") {
 			return nil
 		}
+		var typ object
 		switch prop["type"] {
 		case "string":
-			fields[k] = object{"type": "string"}
+			typ = object{"kind": "scalar", "of": "string"}
 		case "model.integer":
-			fields[k] = object{"type": "integer"}
+			typ = object{"kind": "type-ref", "id": object{"authority": authority, "memberName": "integer"}}
 		default:
 			return nil
 		}
+		fields[k] = object{"type": strings.TrimPrefix(str(prop["type"]), "model.")}
+		needed := prop["optional"] != true
+		if needed {
+			required[k] = true
+		}
+		properties = append(properties, object{"name": k, "type": typ, "required": needed})
 	}
-	if !reflect.DeepEqual(schema["properties"], fields) {
+	if !reflect.DeepEqual(body, object{"kind": "record", "properties": properties}) {
 		return nil
 	}
 	return func(value object) bool {
@@ -213,4 +227,93 @@ func extensionRevision(row object) string {
 		}
 	}
 	return shaHex(bytes.TrimSuffix(buf.Bytes(), []byte{'\n'}))
+}
+
+// activateOperator keeps the sealed leaf catalog separate from the optional
+// local survey fixture. The operator pins the envelope, including the original
+// leaf catalog text. No bindings or projected CLI paths come from the network.
+func activateOperator(raw []byte, digest string) (leafType, error) {
+	if !bytes.HasPrefix(bytes.TrimSpace(raw), []byte("{")) {
+		return activate(raw, digest)
+	}
+	var zero leafType
+	if len(raw) > 8<<20 || shaHex(raw) != digest || !bdpbead.UniqueJSON(raw) {
+		return zero, invalidReply
+	}
+	cfg := unpack(raw)
+	doc := str(cfg["survey"])
+	if !hasOnly(cfg, "installation survey") || shaHex([]byte(doc)) != "0612b89953e99a30738f8be99f81cecdc6242af03256d8e00375c126942fde63" {
+		return zero, invalidReply
+	}
+	data := []byte(str(cfg["installation"]))
+	t, err := activate(data, shaHex(data))
+	if err != nil {
+		return zero, err
+	}
+	var declaration object
+	if yaml.Unmarshal([]byte(doc), &declaration) != nil {
+		return zero, invalidReply
+	}
+	v := view{installed: t.installed}
+	model := v.member("sys/packages/model")
+	imported := obj(obj(declaration["imports"])["model"])
+	if imported["authority"] != model["authority"] || imported["version"] != obj(model["body"])["version"] {
+		return zero, invalidReply
+	}
+	binding := str(declaration["package"])
+	authority := str(declaration["authority"])
+	for _, r := range t.installed {
+		if obj(r["body"])["packageAuthority"] == authority {
+			return zero, invalidReply
+		}
+	}
+	t.surveyID = "actions/measure-sample"
+	def := object{"type": "PackageDefinition", "authority": model["authority"], "id": object{"id": "sys/definitions/" + shaHex([]byte(doc))}, "body": object{"document": doc, "packageAuthority": authority}}
+	obj(def["id"])["rev"] = extensionRevision(def)
+	members := object{}
+	pkg := object{"type": "Package", "authority": model["authority"], "id": object{"id": "sys/packages/" + binding}, "body": object{"definition": def["id"], "imports": object{"model": model["id"]}, "name": binding, "version": declaration["version"], "packageAuthority": authority, "members": members}}
+	rows := []object{def, pkg}
+	for name, decl := range obj(declaration["operations"]) {
+		members[name] = object{"id": t.surveyID}
+		op := obj(decl)
+		metadata := maps.Clone(obj(op["$metadata"]))
+		if metadata == nil {
+			metadata = object{}
+		}
+		metadata["bdp.cli.paths"] = defaultPlacement(binding, name)
+		parameters := []any{}
+		for field, rawParam := range obj(op["parameters"]) {
+			p := obj(rawParam)
+			parameters = append(parameters, object{"name": field, "type": object{"kind": "scalar", "of": p["type"]}, "required": p["optional"] != true, "about": obj(p["$metadata"])["description"]})
+		}
+		sig := object{"parameters": parameters, "success": object{"kind": "scalar", "of": obj(op["success"])["type"]}}
+		body := object{"memberName": name, "definition": def["id"], "packageAuthority": authority, "about": op["about"], "safe": op["safe"], "idempotent": op["idempotent"], "signature": sig}
+		rows = append(rows, object{"type": "Operation", "authority": model["authority"], "storageClass": "intrinsic", "id": members[name], "body": body, "metadata": metadata})
+	}
+	obj(pkg["id"])["rev"] = extensionRevision(pkg)
+	if len(rows) != 3 {
+		return zero, invalidReply
+	}
+	for _, row := range rows {
+		if v.member(rowID(row)) != nil || !conforms("Resource", row) || !conforms(str(row["type"]), row["body"]) {
+			return zero, invalidReply
+		}
+	}
+	t.installed = append(t.installed, rows...)
+	return t, nil
+}
+
+func defaultPlacement(binding, member string) []any {
+	words := []any{binding}
+	for _, segment := range strings.Split(member, "/") {
+		words = append(words, dashed(segment))
+	}
+	return []any{object{"words": words, "outside": false}}
+}
+
+func (t leafType) protectedCount() int {
+	if t.surveyID != "" {
+		return 8
+	}
+	return 6
 }

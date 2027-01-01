@@ -189,3 +189,59 @@ func DiscoveryFrontMatter(raw []byte, root bool) ([]byte, bool) {
 	data, err := json.Marshal(fields)
 	return data, err == nil
 }
+
+// resourceFrontMatter reconstructs one resource, never an ordinary record.
+// Only an explicit bodyProperty makes the text after the delimiter data.
+func resourceFrontMatter(raw []byte) (object, bool) {
+	data, ok := IndexFrontMatter(raw)
+	if !ok {
+		return nil, false
+	}
+	fields := unpack(data)
+	env := obj(fields["$bdp"])
+	if env == nil || str(fields["type"]) == "" {
+		return nil, false
+	}
+	for _, key := range []string{"type", "projection"} {
+		if _, has := env[key]; has {
+			return nil, false
+		}
+	}
+	env["type"] = fields["type"]
+	delete(fields, "type")
+	delete(fields, "$bdp")
+	literal, hasBody := env["body"]
+	omitted, hasOmitted := env["bodyOmitted"]
+	escaped, hasFields := env["fields"]
+	marker, extract := env["bodyProperty"]
+	delete(env, "bodyOmitted")
+	delete(env, "fields")
+	delete(env, "bodyProperty")
+	if hasBody || hasOmitted {
+		if hasBody && hasOmitted || hasOmitted && omitted != true || obj(literal) != nil || hasFields || extract || len(fields) != 0 {
+			return nil, false
+		}
+		return env, true
+	}
+	if hasFields {
+		if obj(escaped) == nil {
+			return nil, false
+		}
+		for k, v := range obj(escaped) {
+			if k != "type" && k != "$bdp" {
+				return nil, false
+			}
+			fields[k] = v
+		}
+	}
+	if extract {
+		key := str(marker)
+		_, body, found := bytes.Cut(raw[4:], []byte("\n---\n"))
+		if _, exists := fields[key]; exists || !found || !validSegment(key) {
+			return nil, false
+		}
+		fields[key] = string(body)
+	}
+	env["body"] = fields
+	return env, true
+}

@@ -277,6 +277,10 @@ func parseGlobalMetadata(cmd *cobra.Command) error {
 	if len(m) == 0 {
 		return nil
 	}
+	if cmd.Annotations["installed-call"] == "1" {
+		cmd.SetContext(context.WithValue(cmd.Context(), metadataKey{}, m))
+		return nil
+	}
 	switch commandRegistryPath(cmd) {
 	case "scope", "types", "operations", "changes":
 		cmd.SetContext(context.WithValue(cmd.Context(), metadataKey{}, m))

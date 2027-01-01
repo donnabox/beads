@@ -32,6 +32,9 @@ type flagBaseline struct {
 	// the unexported "changed" bit that makes the next Set replace instead
 	// of append; for this package's custom values it restores their fields.
 	value reflect.Value
+	// singleOperand wraps a pflag.Value. Restoring the wrapper resets its
+	// duplicate check, but the flag it points at still holds the last input.
+	operand reflect.Value
 	// slice holds a pflag.SliceValue's elements: the struct copy above only
 	// restores the pointer to the bound []string, not its contents.
 	slice   []string
@@ -76,6 +79,11 @@ func snapshotCommandFlags(cmd *cobra.Command) {
 			b.value = reflect.New(rv.Elem().Type()).Elem()
 			b.value.Set(rv.Elem())
 		}
+		if operand, ok := f.Value.(*singleOperand); ok {
+			inner := reflect.ValueOf(operand.Value).Elem()
+			b.operand = reflect.New(inner.Type()).Elem()
+			b.operand.Set(inner)
+		}
 		if sv, ok := f.Value.(pflag.SliceValue); ok {
 			b.isSlice = true
 			b.slice = append([]string(nil), sv.GetSlice()...)
@@ -108,6 +116,9 @@ func resetCommandFlags(cmd *cobra.Command) {
 		}
 		if b.value.IsValid() {
 			reflect.ValueOf(f.Value).Elem().Set(b.value)
+		}
+		if b.operand.IsValid() {
+			reflect.ValueOf(f.Value.(*singleOperand).Value).Elem().Set(b.operand)
 		}
 		if b.isSlice {
 			_ = f.Value.(pflag.SliceValue).Replace(append([]string(nil), b.slice...))

@@ -1,7 +1,7 @@
 ## Ordinary BDP listener
 
 `bd serve --protocol bdp` opens one previously provisioned local journal.
-Both supported installations serve the 0.2.3-rc.8.1.1 kernel.
+Both supported installations serve the 0.2.3-rc.8.1.3 kernel.
 A catalog consisting of the two bytes `[]` binds an empty journal at
 position zero. It has empty inventories and offers neither Call nor Import.
 The other supported catalog installs Core and one closed record extension.
@@ -9,6 +9,13 @@ A missing or invalid installation always stops startup. Clients should check cap
 routes and the Operations inventory for installed members. The server does
 not install asbuilt, translate native issue commands, or initialize a store.
 Default v0 and `--protocol both` retain their original services.
+
+This profile requires native records with properties in declaration order.
+To regenerate the Model and Core catalog, use Python 3.11 with PyYAML and
+run `python3 internal/rc8read/render_catalog.py PATH_TO_BDP` from the repository
+root. Use BDP commit `55ee8243499dbd1008488333eda929a7bad5044d`. The renderer
+checks the combined manifest before reading its declarations. The embedded
+catalog alone does not provision the extension.
 
 In the provisioned directory set `BEADS_BDP_SERVICE` to the absolute path
 of a trusted, operator-owned JSON file outside the data directory. It has
@@ -171,7 +178,7 @@ An explicit limit above 1,000 fails with 400.
 ## Separate writable workspace rehearsal
 
 Only a **leading** `--rc811-workspace` selects the dedicated
-[RC8.1.1 profile](https://github.com/gastownhall/bdp/blob/f9dc15d225461f46b4ef4541e45037a500ef97cb/specs/src/protocol.lumen.md).
+[RC8.1.3 profile](https://github.com/gastownhall/bdp/blob/55ee8243499dbd1008488333eda929a7bad5044d/specs/src/protocol.lumen.md).
 It uses a fresh anonymous loopback Dolt server, a fresh private working
 directory and an independently verified installation. Never point it at
 a native store, a shared database server or an existing workspace.
@@ -215,7 +222,7 @@ the pinned combined `manifest` digest and an `installation` array with
 both Packages, their pinned definitions and all member records.
 
 Alongside bound documents the client accepts the exact paired Model and
-Core source files at BDP f9dc15d2. Concatenate each package in manifest
+Core source files at BDP 55ee8243. Concatenate each package in manifest
 order with original front matter and one additional LF between files.
 The approved map supplies the authorities, pinned Model import, member
 addresses and all descriptors. Source text alone grants no authority.
@@ -265,22 +272,41 @@ bd --output-format json update demo --if-revision "$rev" --properties '{"title":
 bd --output-format json show "demo@$rev"
 ```
 
-Create requests the exact ID. Update merges the object and sends the
-revision guard once. A stale guard is a fault with status 412 and exit 4.
+Here Create requests the exact ID. To request a service-allocated suffix,
+replace `--id demo` with `--id-prefix notes/`. The slash is literal.
+Omit both options to delegate allocation.
+
+Use `bd list --where 'title = "second"'` to match whole resources. Repeat
+`--where` or join comparisons with lowercase `and`. Each value must be JSON.
+Check List limits with `bd operations`. An installed List with empty
+conditions refuses predicates. Without installed List, only direct scalar
+body equality on distinct keys can use intrinsic List. No local filtering
+or retry without the predicate occurs.
+
+Update merges the object and sends the revision guard once.
+A stale guard is a fault with status 412 and exit 4.
 Installed List and writes return the correlated Reply. Show reads a
 resource directly. Never retry a write after an unknown settlement.
 
-The resolver checks the complete visible JSON indexes and current and
-pinned points against the embedded Model and Core templates. It accepts
-two reviewed representations of the same 22 members. The alternate
-fingerprint is SHA-256 over Go encoding/json serialization of the ID-keyed
-map of the independently rendered inline descriptors, sorted by object
-key at every level. Both require the same four protected package records
-with local anonymous installation evidence. This grants no trust to an
-extension, caller identity or provider flag. Incomplete or inconsistent
-proof stops dispatch. Without a visible member, only an available direct
-read is eligible. This slice does not handle paged inventories, provider
-declarations, arbitrary placements or domain-specific options.
+Use `bd list --scan --limit 2 --json` to request ascending ID order. For
+the next window, pass the last decoded ID with `--after-id`, for example
+`bd list --scan --after-id notes/2 --limit 2 --json`. The boundary need
+not exist. Each window reads the current state. A Page continuation stays
+within the original window. The installed List must support sorting and,
+for a boundary, comparison. A refusal never switches to a different route.
+
+The local RC8.1.3 provider limits logical results to 1,000 rows and each
+Page to 100. Requesting more than 1,000 returns 400. A request for all
+matches returns 422 when it would exceed the result ceiling, even when
+paged. The CLI rejects a known excessive positive limit before dispatch.
+
+The resolver checks current and pinned points against the embedded Model
+and Core templates. A peer may omit optional help text. Its declarations
+still need to match the installed signatures, identities and binding
+evidence. Incomplete or inconsistent proof stops dispatch. Without a
+visible member, only an available direct read is eligible. Reflected
+help follows paged Operations and Package inventories before resolving
+command collisions. An ambiguous binding cannot execute.
 
 ## Change log on a saved anonymous connection
 
@@ -313,7 +339,8 @@ On an anonymous current connection, preview a single installed Core
 Delete with `bd delete ID --if-revision REV`. Only `--dry-run=false`
 commits the deletion. Pass the same current revision to guard that
 commit. A stale guard returns a 412 fault. Native force, batch and
-cascade options are not supported by this binding.
+cascade options are not supported by this binding. Neither verified profile
+offers membership protection. The client refuses `--if-affected` locally.
 
 Use `bd revisions ID --limit 1` for whole JSON history, oldest first.
 The limit is the window size. The client follows matching history links
@@ -328,6 +355,12 @@ In the source workspace run `bd export --output-format jsonl > current.jsonl`.
 Use the file only after a successful exit. The client checks the source
 scope, cut, resource identities, closing count and complete response before
 writing the original JSONL. Omit `--history` or specify `--history=false`.
+Omitting `--data-only` and passing `--data-only=false` both keep whole
+backups. Use `--data-only` only with a service offering partial export.
+The client accepts a current data-only file with an empty requirements
+array and no installed resources. It refuses history and files requiring
+package resolution. The same transfer flags work under `bd core export`
+and `bd core import`.
 
 In the destination workspace preview the file before committing it.
 
@@ -336,7 +369,7 @@ bd import --file current.jsonl --conflict=fail --dry-run=true
 bd import --file current.jsonl --conflict=fail --dry-run=false
 ```
 
-Import **commits by default**. Supply exactly one path, either positional,
+Import **commits by default**. With no path it reads stdin. Supply at most one path, either positional,
 by `--file` or by `--input`. Use `-` for stdin. The client checks the
 complete backup before sending its original bytes to the saved destination.
 It never connects to a URL from the file. The destination must advertise
@@ -352,3 +385,66 @@ at the destination before attempting another import.
 Only single-file current backups are supported. The local bounds are
 16 MiB for Export and 8 MiB for Import, also subject to advertised upload
 limits. There is no automatic retry or history, page or segment traversal.
+
+### Saved command reflection
+
+On an anonymous current connection, use `bd --help` and each branch's
+`--help` to inspect installed commands. The client uses the published
+`bdp.cli.paths` and checks each listed operation against its current
+resource. Missing and conflicting paths do not select an operation.
+Saved root help lists the Core group after verifying an installed Show or
+List binding. This check uses GET requests only.
+Successful current root discovery omits the native dependency group from
+the help listing. Direct native commands retain precedence.
+
+On services without request or reply metadata declarations, reflected JSON
+Calls support scalar arguments and results. An explicitly safe operation
+can also return a supported record, array, union or reference. You can omit
+optional arguments whose types the client cannot encode. Supplying one
+stops the command before dispatch. Required arguments still need supported
+types. Discovery and help never issue a Call.
+
+A reflected string parameter may declare a positional argument at index
+zero, an alias, a short flag or an explicit file flag. Supply one form
+per scalar parameter. File input must be UTF-8 and at most 8 MiB. A file
+flag reads the named path only during invocation.
+
+For versioned durable Core Show and List, the client verifies the visible
+Model and Core packages, exact document assemblies, local member IDs,
+signatures, limits and current and pinned representations. Both packages
+must use the same assembly. The alternate assembly concatenates the
+complete manifest-checked source sections after the combined YAML header.
+This read path checks command placement before and after the point
+reads. An unrelated operation can coexist if its published paths or its
+visible package binding establish a distinct spelling. An ambiguous alias
+or unresolved mode prevents dispatch. It does not authorize writes. For unversioned scopes without
+provenance the private Show/List experiment checks the exact current
+records, definitions and repeated binding inventories. It rejects revision
+keys, including null. This cannot establish immutable identity over time.
+Issue #1451 placement interpretation is separate from conformance scores.
+
+The separate disposable survey profile takes an operator-pinned JSON object
+with two string fields. `installation` contains the original verified leaf
+catalog text and `survey` contains the exact approved survey document
+(SHA-256 `0612b89953e99a30738f8be99f81cecdc6242af03256d8e00375c126942fde63`).
+Provision a fresh directory and use the envelope digest at startup and reopen.
+This profile adds two protected resources and an intrinsic Operation.
+Its sole additional handler echoes the supplied string without journal writes.
+
+    bd survey notes audit as-of --sample-name quartz
+
+Original array catalogs and empty kernels use their existing provisioning inputs.
+
+### Discovering installed commands
+
+On a saved anonymous BDP connection, use `bd --help` and then
+`bd <binding> --help`. Explicit operation paths work even when the Package is
+hidden. If paths are absent, the client reads the visible Package list and
+matches each member by its installed address, authority and pinned definition.
+For example, a binding named `survey` with member `notes/audit/asOf` exposes
+`bd survey notes audit as-of` unless CLI hints change the spelling. Commands
+with unsupported signatures remain visible in help.
+
+An operation marked `modeOf` uses a flag on its verified host in the same
+binding. Supply the parameters for the selected mode only. Duplicate mode
+flags and flags from another mode are refused before dispatch.

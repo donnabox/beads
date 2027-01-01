@@ -106,12 +106,16 @@ func checkBackup(base string, res *http.Response, data []byte, changes, versione
 	if !finiteLines(res, data) || !finalLinks(res.Header.Values("Link")) || len(data) == 0 {
 		return false
 	}
-	return currentBackup(base, data, changes, versioned)
+	partial := res.Request != nil && res.Request.URL != nil && res.Request.URL.Query().Get("dataOnly") == "true"
+	return validateBackup(base, data, changes, versioned, partial)
 }
 
 // A file supplied to Import names its own source. Never use that URI as a
 // connection target. On Export the source and cut must match discovery.
 func currentBackup(base string, data []byte, changes, versioned bool) bool {
+	return validateBackup(base, data, changes, versioned, false)
+}
+func validateBackup(base string, data []byte, changes, versioned, partial bool) bool {
 	supplied := base == ""
 	if len(data) == 0 || data[len(data)-1] != '\n' {
 		return false
@@ -137,7 +141,18 @@ func currentBackup(base string, data []byte, changes, versioned bool) bool {
 				}
 				_, changes = row["changeEpoch"]
 			}
-			if row["kind"] != "export-begin" || row["scope"] != base || row["history"] == true || str(row["cursor"]) == "" || !validCut(row, changes) {
+			if supplied {
+				partial = row["kind"] == "data-export-begin"
+			}
+			if partial {
+				requirements, ok := row["requirements"].([]any)
+				if row["kind"] != "data-export-begin" || !ok || len(requirements) != 0 {
+					return false
+				}
+			} else if row["kind"] != "export-begin" {
+				return false
+			}
+			if row["scope"] != base || row["history"] == true || str(row["cursor"]) == "" || !validCut(row, changes) {
 				return false
 			}
 		case len(lines) - 1:
@@ -145,6 +160,11 @@ func currentBackup(base string, data []byte, changes, versioned bool) bool {
 				return false
 			}
 		default:
+			if partial {
+				if _, present := row["authority"]; present || protected(row) {
+					return false
+				}
+			}
 			id := rowID(row)
 			if class, explicit := row["storageClass"]; explicit && class != "durable" {
 				return false
@@ -378,7 +398,7 @@ func (f ChangeRead) Read(ctx context.Context, c *http.Client, base string, raw [
 		return 5, err
 	}
 	req.Header = headers
-	headers.Set("BDP-Version", wire811)
+	headers.Set("BDP-Version", wire813)
 	headers.Set("Accept", f.media)
 	headers.Set("Accept-Encoding", "identity")
 	client := *c
@@ -403,7 +423,7 @@ func (f ChangeRead) Read(ctx context.Context, c *http.Client, base string, raw [
 	defer func() { _ = res.Body.Close() }()
 	h := res.Header
 	mt, p, err := mime.ParseMediaType(h.Get("Content-Type"))
-	if err != nil || len(h.Values("Content-Type")) != 1 || p["bdp"] != "" || len(h.Values("BDP-Version")) != 1 || h.Get("BDP-Version") != wire811 {
+	if err != nil || len(h.Values("Content-Type")) != 1 || p["bdp"] != "" || len(h.Values("BDP-Version")) != 1 || h.Get("BDP-Version") != wire813 {
 		return 5, invalidReply
 	}
 	versioned := caps.Scope.RevisionModel == "versioned"
@@ -436,4 +456,27 @@ func (f ChangeRead) Read(ctx context.Context, c *http.Client, base string, raw [
 		return 5, err
 	}
 	return statusExit(res.StatusCode), nil
+}
+
+// A partial file needs its own directional offer even at zero records.
+// validateBackup only admits an empty installation requirements array.
+func withinDataOffer(data []byte, offer map[string]json.RawMessage) bool {
+	first, _, _ := bytes.Cut(data, []byte("\n"))
+	if unpack(first)["kind"] != "data-export-begin" {
+		return true
+	}
+	if string(offer["dataOnly"]) != "true" {
+		return false
+	}
+	limits := unpack(offer["dataOnlyLimits"])
+	for key, size := range map[string]int{"maxBytes": len(data), "maxRecords": bytes.Count(data, []byte("\n")) - 2} {
+		if raw, present := limits[key]; present {
+			n, ok := raw.(json.Number)
+			max, err := strconv.ParseUint(string(n), 10, 64)
+			if !ok || err != nil || max == 0 || size < 0 || uint64(size) > max {
+				return false
+			}
+		}
+	}
+	return true
 }

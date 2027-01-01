@@ -42,7 +42,7 @@ workspace with no sidecar is reported as not connected, with the local
 backend it selects.
 
 Without --protocol, bd checks the supplied root anonymously for BDP
-0.2.3-rc.8.1.1. Only an explicit unmatched route from the native router
+0.2.3-rc.8.1.3. Only an explicit unmatched route from the native router
 permits the v0 handshake. Access failures, ambiguous misses and invalid
 responses stop the connection. Automatic BDP connections use no bearer
 credentials and cannot confirm a project pin.

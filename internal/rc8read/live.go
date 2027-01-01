@@ -40,7 +40,7 @@ func failure(e error) (int, object) {
 	case 503:
 		retry = "after-delay"
 	}
-	if f.code == "resource-erased" {
+	if f.code == "resource-retired" {
 		retry = "after-state-change"
 	}
 	p := object{"type": "tag:bdp.dev,2026:problem/" + f.code, "status": f.status, "title": f.code, "code": f.code, "retry": retry}
@@ -68,11 +68,11 @@ func (h *live) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if len(vs) == 1 && vs[0] != wire811 {
+	if len(vs) == 1 && vs[0] != wire813 {
 		problem(w, 406, "unsupported-version")
 		return
 	}
-	w.Header().Set("BDP-Version", wire811)
+	w.Header().Set("BDP-Version", wire813)
 	path, valid := resolvePath(strings.TrimPrefix(r.URL.EscapedPath(), h.mount))
 	if !valid {
 		invalid(w)
@@ -114,7 +114,7 @@ func (h *live) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				}
 				for _, entry := range c.History {
 					if entry.ID == m {
-						return nil, refusal{410, "resource-erased", ""}
+						return nil, refusal{410, "resource-retired", ""}
 					}
 				}
 				return nil, refusal{404, "resource-not-found", ""}
@@ -130,11 +130,13 @@ func (h *live) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if row["type"] == "Operation" && b["packageAuthority"] == core["packageAuthority"] {
 			op = str(b["memberName"])
 		}
+		if h.binding.surveyID != "" && m == h.binding.surveyID && row["type"] == "Operation" {
+			op = "surveyEcho"
+		}
 		switch op {
-		case "create", "update", "delete", "list", "show":
+		case "surveyEcho", "create", "update", "delete", "list", "show":
 		default:
-			w.Header().Set("Allow", "")
-			problem(w, 405, "method-not-allowed")
+			missing(w)
 			return
 		}
 	}
@@ -294,7 +296,13 @@ func (h *live) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 
 		}
-		if !conforms(op+".arguments", req["arguments"]) {
+		if op == "surveyEcho" {
+			args := obj(req["arguments"])
+			if _, ok := args["sampleName"].(string); !ok || len(args) != 1 || len(q) != 0 {
+				invalid(w)
+				return
+			}
+		} else if !conforms(op+".arguments", req["arguments"]) {
 			invalid(w)
 			return
 		}
@@ -334,6 +342,8 @@ func (h *live) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		b.cut = c
 		var e error
 		switch {
+		case op == "surveyEcho":
+			value = obj(req["arguments"])["sampleName"]
 		case op == "show":
 			a := obj(req["arguments"])
 			ref := obj(a["target"])

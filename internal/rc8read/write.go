@@ -14,6 +14,7 @@ import (
 // A verified, installed leaf type without managed relationships. Only the
 // service supplies this binding. The caller can never choose the validator.
 type leafType struct {
+	surveyID        string
 	name, authority string
 	installed       []object
 	accepts         func(object) bool
@@ -242,7 +243,7 @@ func (b *batch) mutate(op string, a object) (any, error) {
 				return nil, badInput
 			}
 		}
-		if !writableID(id) {
+		if id == b.binding.surveyID || !writableID(id) {
 			return nil, badInput
 		}
 		if b.last(id) != nil {
@@ -273,7 +274,7 @@ func (b *batch) mutate(op string, a object) (any, error) {
 		return nil, unsupported
 	}
 	if old["retired"] == true {
-		return nil, refusal{410, "resource-erased", ""}
+		return nil, refusal{410, "resource-retired", ""}
 	}
 	if v, ok := a["ifRevision"]; ok {
 		if str(v) == "" {

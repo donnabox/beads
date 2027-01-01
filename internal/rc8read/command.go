@@ -13,6 +13,9 @@ import (
 )
 
 type wireCommand struct {
+	membership                                              bool
+	failure                                                 scalarRule
+	reflected                                               scalarRule
 	op, mapping, digest, path, media, method, content, call string
 	args                                                    []string
 	payload                                                 []byte
