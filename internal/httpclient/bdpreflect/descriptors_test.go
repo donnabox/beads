@@ -361,6 +361,7 @@ func TestBindings(t *testing.T) {
 				t.Fatal(err)
 			}
 			got, err := ReadBindings(t.Context(), c)
+			tree := NewCommandTree(got)
 			srv.Close()
 			count := 6
 			switch mode {
@@ -381,9 +382,15 @@ func TestBindings(t *testing.T) {
 				if err != nil || len(got) != 2 || got[0].Err == nil || got[1].Err != nil || got[1].Package != nil {
 					t.Fatalf("mixed: %+v %v", got, err)
 				}
+				if cmd, ok := tree.Lookup("read"); !ok || cmd.Target != "actions/43" || fmt.Sprint(tree.Children()) != "[read]" {
+					t.Fatalf("lost explicit sibling: %v", tree.Children())
+				}
 			case "two":
 				if err != nil || len(got) != 2 || got[0].Err != nil || got[1].Err != nil || string(got[1].Package) != pack {
 					t.Fatalf("two: %+v %v", got, err)
+				}
+				if words := tree.Children("archive", "notes"); fmt.Sprint(words) != "[audit read]" {
+					t.Fatalf("unexpected mounted children: %v", words)
 				}
 			case "exact", "whole", "paged", "versioned":
 				if err != nil || len(got) != 1 || got[0].Err != nil || string(got[0].Package) != pack || string(got[0].Operation) != operation {
