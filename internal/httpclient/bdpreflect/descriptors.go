@@ -8,9 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/big"
-	"strings"
 	"sync"
-	"unicode"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/steveyegge/beads/internal/httpclient/wire"
@@ -243,36 +241,6 @@ func packageMembers(rows []json.RawMessage, versioned bool) (map[memberKey]json.
 	return out, nil
 }
 
-func validPaths(raw any) bool {
-	paths, _ := raw.([]any)
-	if len(paths) == 0 {
-		return false
-	}
-	seen := map[string]bool{}
-	for _, p := range paths {
-		entry, _ := p.(map[string]any)
-		words, _ := entry["words"].([]any)
-		outside, ok := entry["outside"].(bool)
-		if !ok || len(words) == 0 {
-			return false
-		}
-		spelling := make([]string, 0, len(words))
-		for _, v := range words {
-			word, _ := v.(string)
-			if word == "" || strings.HasPrefix(word, "-") || strings.Contains(word, "/") || strings.ContainsFunc(word, unicode.IsSpace) {
-				return false
-			}
-			spelling = append(spelling, word)
-		}
-		path := strings.Join(spelling, " ")
-		if prior, exists := seen[path]; exists && prior != outside {
-			return false
-		}
-		seen[path] = outside
-	}
-	return true
-}
-
 // ReadBindings checks membership before deriving command spellings. Never
 // consult a Package to replace a present path list, even a malformed one.
 func ReadBindings(ctx context.Context, c *wire.Client) ([]Binding, error) {
@@ -304,7 +272,7 @@ func ReadBindings(ctx context.Context, c *wire.Client) ([]Binding, error) {
 		}
 		md, _ := row["metadata"].(map[string]any)
 		if paths, present := md["bdp.cli.paths"]; present {
-			if !validPaths(paths) {
+			if explicitPaths(paths) == nil {
 				entry.Err = fmt.Errorf("Operation %d: invalid bdp.cli.paths", i+1)
 			}
 			continue
