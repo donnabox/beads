@@ -130,7 +130,7 @@ func (c *Client) ProjectShowMany(ctx context.Context, ids []string, sel ProjectS
 	if err != nil {
 		return nil, err
 	}
-	if len(sel.Expand) > 0 && binding["expand"] != true {
+	if len(sel.Expand) > 0 && binding.offer["expand"] != true {
 		return nil, ErrProjectExpansion
 	}
 	rows := make([]ProjectShowResult, 0, len(ids))
@@ -173,7 +173,7 @@ func ValidProjectBoundary(id string) bool {
 // ProjectList requests a complete JSON array, with an optional logical
 // limit. This is deliberately separate from the RC4 Page/cursor decoder.
 func (c *Client) ProjectList(ctx context.Context, limit int) (json.RawMessage, error) {
-	return c.projectList(ctx, limit, false, "")
+	return c.projectList(ctx, limit, false, "", false)
 }
 
 // ProjectScan asks the service for ascending decoded IDs. Empty after
@@ -182,7 +182,7 @@ func (c *Client) ProjectScan(ctx context.Context, limit int, after string) (json
 	if after != "" && !ValidProjectBoundary(after) {
 		return nil, fmt.Errorf("invalid scan boundary")
 	}
-	return c.projectList(ctx, limit, true, after)
+	return c.projectList(ctx, limit, true, after, false)
 }
 
 // ErrProjectExpansion means a nonempty --expand cannot be honored by direct Show.
@@ -192,7 +192,17 @@ var ErrProjectExpansion = errors.New("direct Show does not advertise expansion")
 // intrinsic maximum. No application read was sent.
 var ErrProjectLimit = errors.New("limit exceeds the intrinsic List maximum")
 
-func (c *Client) projectList(ctx context.Context, limit int, scan bool, after string) (json.RawMessage, error) {
+const projectPageMedia = "application/json;bdp=page"
+
+// ProjectListPage requests one bounded delivery and leaves next untouched.
+func (c *Client) ProjectListPage(ctx context.Context, limit int, scan bool, after string) (json.RawMessage, error) {
+	if after != "" && (!scan || !ValidProjectBoundary(after)) {
+		return nil, errors.New("invalid page boundary")
+	}
+	return c.projectList(ctx, limit, scan, after, true)
+}
+
+func (c *Client) projectList(ctx context.Context, limit int, scan bool, after string, page bool) (json.RawMessage, error) {
 	if limit < 0 {
 		return nil, fmt.Errorf("negative list limit")
 	}
@@ -212,7 +222,7 @@ func (c *Client) projectList(ctx context.Context, limit int, scan bool, after st
 	}
 	// Logical limits are independent of pages.maxPageSize.
 
-	if raw, present := binding["maxResultSize"]; present {
+	if raw, present := binding.offer["maxResultSize"]; present {
 		n, _ := raw.(json.Number)
 		// Model integers include exact decimal and exponent spellings.
 		maxRows, valid := new(big.Rat).SetString(string(n))
@@ -226,13 +236,21 @@ func (c *Client) projectList(ctx context.Context, limit int, scan bool, after st
 			limit = int(maxRows.Num().Int64())
 		}
 	}
+	if page {
+		return c.projectPage(ctx, q, limit, binding)
+	}
 	return c.projectRead(ctx, "list", BDPListPath, q, "", limit, ProjectSelector{})
+}
+
+type projectOffers struct {
+	offer        map[string]any
+	capabilities map[string]any
 }
 
 // Only the unversioned projection without installed operations is staged
 // here. A general client must resolve installed bindings before choosing
 // a transport. Never fall back to an intrinsic after a failed Call.
-func (c *Client) projectBinding(ctx context.Context, op string) (map[string]any, error) {
+func (c *Client) projectBinding(ctx context.Context, op string) (*projectOffers, error) {
 	if c.protocol != ProtocolBDP {
 		return nil, fmt.Errorf("project reads require BDP")
 	}
@@ -267,7 +285,7 @@ func (c *Client) projectBinding(ctx context.Context, op string) (map[string]any,
 	if !ok || len(operations) != 0 {
 		return nil, fmt.Errorf("expected an empty Operations inventory")
 	}
-	return binding, nil
+	return &projectOffers{offer: binding, capabilities: caps}, nil
 }
 
 func (c *Client) projectRead(ctx context.Context, op, path string, q url.Values, id string, limit int, sel ProjectSelector) (json.RawMessage, error) {
@@ -275,6 +293,10 @@ func (c *Client) projectRead(ctx context.Context, op, path string, q url.Values,
 	if err != nil {
 		return nil, err
 	}
+	return validateProjectRows(result, data, op, q, id, limit, sel)
+}
+
+func validateProjectRows(result json.RawMessage, data any, op string, q url.Values, id string, limit int, sel ProjectSelector) (json.RawMessage, error) {
 	rows := []any{data}
 	if op == "list" {
 		var ok bool
@@ -309,7 +331,107 @@ func (c *Client) projectRead(ctx context.Context, op, path string, q url.Values,
 	return result, nil
 }
 
+func (c *Client) projectPage(ctx context.Context, q url.Values, limit int, binding *projectOffers) (json.RawMessage, error) {
+	var ceiling *big.Int
+	if policy, present := binding.capabilities["pages"]; present {
+		fields, _ := policy.(map[string]any)
+		for _, k := range []string{"maxPageSize", "minLifetimeSeconds"} {
+			n, _ := fields[k].(json.Number)
+			value, ok := new(big.Rat).SetString(string(n))
+			if !ok || !value.IsInt() || value.Sign() <= 0 {
+				return nil, errors.New("invalid Page policy")
+			}
+			if k == "maxPageSize" {
+				ceiling = value.Num()
+			}
+		}
+	}
+	raw, value, err := c.projectRequest(ctx, BDPListPath, q, projectPageMedia)
+	if err != nil {
+		return nil, err
+	}
+	page, _ := value.(map[string]any)
+	items, ok := page["items"].([]any)
+	if !ok || ceiling != nil && ceiling.Cmp(big.NewInt(int64(len(items)))) < 0 {
+		return nil, errors.New("invalid Page items")
+	}
+	if v, has := page["next"]; has {
+		next, _ := v.(string)
+		if len(items) == 0 || limit > 0 && len(items) >= limit || !c.projectNext(next) {
+			return nil, errors.New("invalid List continuation")
+		}
+	}
+	return validateProjectRows(raw, items, "list", q, "", limit, ProjectSelector{})
+}
+
+// Check the original URL without resolving relative paths or cleaning dot segments.
+func (c *Client) projectNext(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.User != nil || strings.ContainsAny(raw, " #") || u.Scheme != c.base.Scheme || !strings.EqualFold(u.Hostname(), c.base.Hostname()) {
+		return false
+	}
+	// Validate percent escapes and decoded UTF-8 only. The query is
+	// opaque and a literal plus must not go through form decoding.
+	query, err := url.PathUnescape(u.RawQuery)
+	if err != nil || !utf8.ValidString(query) {
+		return false
+	}
+	port := func(u *url.URL) string {
+		if u.Port() != "" {
+			return u.Port()
+		}
+		if u.Scheme == "https" {
+			return "443"
+		}
+		return "80"
+	}
+	if port(u) != port(c.base) || strings.HasSuffix(u.Host, ":") {
+		return false
+	}
+	token, ok := strings.CutPrefix(u.EscapedPath(), strings.TrimSuffix(c.base.EscapedPath(), "/")+"/-/pages/")
+	decoded, err := url.PathUnescape(token)
+	return ok && err == nil && decoded != "" && decoded != "." && decoded != ".." && utf8.ValidString(decoded) && !strings.ContainsAny(decoded, "/\\") && !strings.ContainsFunc(decoded, unicode.IsControl)
+}
+
 func (c *Client) projectJSON(ctx context.Context, path string, q url.Values) (json.RawMessage, any, error) {
+	return c.projectRequest(ctx, path, q, "application/json")
+}
+
+// Match literal HTTP parameter names. MIME continuations must not
+// synthesize a Page marker. Keep ordinary JSON discovery unchanged.
+func projectResponseMedia(raw, accept string) bool {
+	if accept != projectPageMedia {
+		return raw == accept
+	}
+	parts := strings.Split(raw, ";")
+	if !strings.EqualFold(strings.TrimSpace(parts[0]), "application/json") {
+		return false
+	}
+	var page, charset bool
+	for _, part := range parts[1:] {
+		name, value, ok := strings.Cut(strings.TrimSpace(part), "=")
+		if !ok {
+			return false
+		}
+		switch strings.ToLower(name) {
+		case "bdp":
+			if page || value != "page" && value != `"page"` {
+				return false
+			}
+			page = true
+		case "charset":
+			if charset || !strings.EqualFold(value, "utf-8") && !strings.EqualFold(value, `"utf-8"`) {
+				return false
+			}
+			charset = true
+		default:
+			return false
+		}
+	}
+	return page
+}
+
+func (c *Client) projectRequest(ctx context.Context, path string, q url.Values, accept string) (json.RawMessage, any, error) {
 	u, err := c.resolve(path, q)
 	if err != nil {
 		return nil, nil, err
@@ -321,7 +443,7 @@ func (c *Client) projectJSON(ctx context.Context, path string, q url.Values) (js
 	var r Request
 	r.Op, r.Method, r.Path, r.Query = "BDP project read", http.MethodGet, path, q
 	r.Header = make(http.Header)
-	r.Header.Set("Accept", "application/json")
+	r.Header.Set("Accept", accept)
 	if path != "/" {
 		r.Header.Set("BDP-Version", projectReadVersion)
 	}
@@ -337,7 +459,7 @@ func (c *Client) projectJSON(ctx context.Context, path string, q url.Values) (js
 	}
 	versions := res.header.Values("BDP-Version")
 	media := res.header.Values("Content-Type")
-	if len(versions) != 1 || versions[0] != projectReadVersion || len(media) != 1 || media[0] != "application/json" || !utf8.Valid(res.body) || !json.Valid(res.body) {
+	if len(versions) != 1 || versions[0] != projectReadVersion || len(media) != 1 || !projectResponseMedia(media[0], accept) || !utf8.Valid(res.body) || !json.Valid(res.body) {
 		return nil, nil, fmt.Errorf("invalid BDP project response")
 	}
 	dec := json.NewDecoder(bytes.NewReader(res.body))

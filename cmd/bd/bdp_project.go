@@ -40,7 +40,11 @@ always remain. Repeat options to select multiple locations or names, for example
 		// Shadow the inherited scalar on these two commands only. Otherwise
 		// pflag discards earlier scope selections before validation.
 		cmd.Flags().StringArray("scope", nil, "BDP service URL (defaults to the saved connection)")
-		cmd.Flags().StringArray("output-format", nil, "Response format (json)")
+		help := "Response format (json)"
+		if cmd == list {
+			help = "Response format (json for all matches, page for one Page with its continuation)"
+		}
+		cmd.Flags().StringArray("output-format", nil, help)
 		check := cmd.Args
 		cmd.Args = func(cmd *cobra.Command, args []string) error {
 			if err := check(cmd, args); err != nil {
@@ -75,8 +79,9 @@ func runProjectRead(cmd *cobra.Command, args []string) error {
 		return fail(1, "--output-mode is retired, use --output-format")
 	}
 	formats := projectOperands(flags, "output-format")
-	if len(formats) > 1 || len(formats) == 1 && (formats[0] != "json" || flags.Changed("json")) {
-		return fail(1, "expected a single --output-format json")
+	page := len(formats) == 1 && formats[0] == "page" && cmd.Name() == "list"
+	if len(formats) > 1 || len(formats) == 1 && (!page && formats[0] != "json" || flags.Changed("json")) {
+		return fail(1, "expected one --output-format (json, or page for list)")
 	}
 	scopes := projectOperands(flags, "scope")
 	if len(scopes) > 1 {
@@ -148,7 +153,9 @@ func runProjectRead(cmd *cobra.Command, args []string) error {
 	}
 	var data json.RawMessage
 	code := 0
-	if scan {
+	if page {
+		data, err = conn.ProjectListPage(cmd.Context(), limit, scan, after)
+	} else if scan {
 		data, err = conn.ProjectScan(cmd.Context(), limit, after)
 	} else if cmd.Name() == "list" {
 		data, err = conn.ProjectList(cmd.Context(), limit)
