@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/big"
+	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/steveyegge/beads/internal/httpclient/wire"
@@ -33,7 +35,7 @@ var schemas = sync.OnceValues(func() (map[string]*jsonschema.Schema, error) {
 		return nil, err
 	}
 	out := make(map[string]*jsonschema.Schema)
-	for _, key := range []string{"core.rep__model.Operation", "core.rep__model.GraphType", "model.Operation", "model.BeadType", "model.RelationshipType"} {
+	for _, key := range []string{"core.Resource", "model.Package", "core.rep__model.Operation", "core.rep__model.GraphType", "model.Operation", "model.BeadType", "model.RelationshipType"} {
 		schema, err := compiler.Compile(uri + "#/$defs/" + key)
 		if err != nil {
 			return nil, fmt.Errorf("compile %s: %w", key, err)
@@ -93,7 +95,7 @@ func ReadForHelp(ctx context.Context, c *wire.Client) (*wire.ProjectDescriptors,
 	}
 	indexed := make([]map[string]any, len(rows.Operations))
 	for j, raw := range rows.Operations {
-		indexed[j], err = operationValue(raw, rows.Versioned())
+		indexed[j], err = memberValue(raw, rows.Versioned())
 		if err != nil {
 			return nil, fmt.Errorf("Operation %d: %w", j+1, err)
 		}
@@ -106,7 +108,7 @@ func ReadForHelp(ctx context.Context, c *wire.Client) (*wire.ProjectDescriptors,
 		if err = checkIndex(set, []json.RawMessage{raw}, "Operation"); err != nil {
 			return nil, fmt.Errorf("Operation %d point: %w", j+1, err)
 		}
-		got, err := operationValue(raw, rows.Versioned())
+		got, err := memberValue(raw, rows.Versioned())
 		if err != nil {
 			return nil, fmt.Errorf("Operation %d point: %w", j+1, err)
 		}
@@ -119,7 +121,7 @@ func ReadForHelp(ctx context.Context, c *wire.Client) (*wire.ProjectDescriptors,
 
 // The wire layer has already resolved the outer scope to the selected
 // mount. Definition references instead require an absent scope key.
-func operationValue(raw json.RawMessage, versioned bool) (map[string]any, error) {
+func memberValue(raw json.RawMessage, versioned bool) (map[string]any, error) {
 	value, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
 	if err != nil {
 		return nil, err
@@ -182,4 +184,142 @@ func sameJSON(a, b any) bool {
 	default:
 		return a == b
 	}
+}
+
+// Binding keeps the exact observed Operation and the Package used for
+// inference. Explicit paths require no Package. A failed placement is
+// local to this operation and must never be repaired by guessing.
+type Binding struct {
+	Operation, Package json.RawMessage
+	Err                error
+}
+
+type memberKey struct{ authority, definition, revision, member, target string }
+
+func keyFor(body map[string]any, member, target string) memberKey {
+	def, _ := body["definition"].(map[string]any)
+	id, _ := def["id"].(string)
+	rev, _ := def["rev"].(string)
+	authority, _ := body["packageAuthority"].(string)
+	return memberKey{authority, id, rev, member, target}
+}
+
+func packageMembers(rows []json.RawMessage, versioned bool) (map[memberKey]json.RawMessage, error) {
+	set, err := schemas()
+	if err != nil {
+		return nil, err
+	}
+	out := map[memberKey]json.RawMessage{}
+	names := map[string]bool{}
+	for i, raw := range rows {
+		row, err := memberValue(raw, versioned)
+		if err != nil {
+			return nil, fmt.Errorf("Package %d: %w", i+1, err)
+		}
+		body, _ := row["body"].(map[string]any)
+		if set["core.Resource"].Validate(row) != nil || set["model.Package"].Validate(body) != nil {
+			return nil, fmt.Errorf("invalid Package %d", i+1)
+		}
+		name, _ := body["name"].(string)
+		if names[name] {
+			return nil, fmt.Errorf("duplicate Package name %q", name)
+		}
+		names[name] = true
+		members, _ := body["members"].(map[string]any)
+		for member, v := range members {
+			ref, _ := v.(map[string]any)
+			target, _ := ref["id"].(string)
+			if !wire.ValidProjectBoundary(member) || !wire.ValidProjectBoundary(target) {
+				return nil, fmt.Errorf("Package %d: invalid body.members[%q]", i+1, member)
+			}
+			key := keyFor(body, member, target)
+			if _, seen := out[key]; seen {
+				out[key] = nil
+			} else {
+				out[key] = raw
+			}
+		}
+	}
+	return out, nil
+}
+
+func validPaths(raw any) bool {
+	paths, _ := raw.([]any)
+	if len(paths) == 0 {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, p := range paths {
+		entry, _ := p.(map[string]any)
+		words, _ := entry["words"].([]any)
+		outside, ok := entry["outside"].(bool)
+		if !ok || len(words) == 0 {
+			return false
+		}
+		spelling := make([]string, 0, len(words))
+		for _, v := range words {
+			word, _ := v.(string)
+			if word == "" || strings.HasPrefix(word, "-") || strings.Contains(word, "/") || strings.ContainsFunc(word, unicode.IsSpace) {
+				return false
+			}
+			spelling = append(spelling, word)
+		}
+		path := strings.Join(spelling, " ")
+		if prior, exists := seen[path]; exists && prior != outside {
+			return false
+		}
+		seen[path] = outside
+	}
+	return true
+}
+
+// ReadBindings checks membership before deriving command spellings. Never
+// consult a Package to replace a present path list, even a malformed one.
+func ReadBindings(ctx context.Context, c *wire.Client) ([]Binding, error) {
+	index, err := ReadForHelp(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]Binding, len(index.Operations))
+	members := sync.OnceValues(func() (map[memberKey]json.RawMessage, error) {
+		rows, err := index.Packages(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return packageMembers(rows, index.Versioned())
+	})
+	for i, raw := range index.Operations {
+		entry := &result[i]
+		entry.Operation = raw
+		row, err := memberValue(raw, index.Versioned())
+		if err != nil {
+			return nil, err
+		}
+		body, _ := row["body"].(map[string]any)
+		authority, _ := body["packageAuthority"].(string)
+		member, _ := body["memberName"].(string)
+		if authority == "" || !wire.ValidProjectBoundary(member) {
+			entry.Err = fmt.Errorf("Operation %d: invalid body.packageAuthority or body.memberName", i+1)
+			continue
+		}
+		md, _ := row["metadata"].(map[string]any)
+		if paths, present := md["bdp.cli.paths"]; present {
+			if !validPaths(paths) {
+				entry.Err = fmt.Errorf("Operation %d: invalid bdp.cli.paths", i+1)
+			}
+			continue
+		}
+		table, err := members()
+		if err != nil {
+			entry.Err = err
+			continue
+		}
+		ref, _ := row["id"].(map[string]any)
+		target, _ := ref["id"].(string)
+		entry.Package = table[keyFor(body, member, target)]
+		if entry.Package == nil {
+			entry.Err = fmt.Errorf("Operation %q: no unique Package binding for body.memberName %q", target, member)
+		}
+	}
+	return result, nil
 }
