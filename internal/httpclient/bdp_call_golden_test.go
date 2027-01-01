@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/steveyegge/beads/internal/httpapi"
 	"github.com/steveyegge/beads/internal/httpclient/wire"
 )
 
@@ -79,6 +80,121 @@ func parseV0Golden(text string) ([]v0GoldenRequest, error) {
 	return out, nil
 }
 
+func (g v0GoldenRequest) encodeCall() (*wire.CallRequest, error) {
+	var r wire.Request
+	r.Op, r.Method, r.Path = g.op, g.method, g.path
+	if len(g.query) > 0 {
+		r.Query = g.query
+	}
+	if len(g.body) > 0 {
+		r.Body = json.RawMessage(g.body)
+	}
+	return wire.EncodeCall(r, bdpCallGoldenKey)
+}
+
+// Check the actual client encoder and server decoder together. The golden
+// transcript separately pins the Call itself, so coordinated drift is visible.
+func checkAsBuiltRoundTrip(t *testing.T, g v0GoldenRequest, wantArgs string) {
+	t.Helper()
+	call, err := g.encodeCall()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(call)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wantArgs != "" {
+		args, err := json.Marshal(call.Arguments)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(args) != wantArgs {
+			t.Errorf("Call arguments %s, want %s", args, wantArgs)
+		}
+	}
+	method, target, body, err := httpapi.BDPCallTarget(g.op, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := g.path
+	if len(g.query) > 0 {
+		want += "?" + g.query.Encode()
+	}
+	if method != g.method || target != want {
+		t.Errorf("%s rebuilt %s %s, want %s %s", g.op, method, target, g.method, want)
+	}
+	var compact bytes.Buffer
+	if len(g.body) > 0 {
+		if err := json.Compact(&compact, g.body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !bytes.Equal(body, compact.Bytes()) {
+		t.Errorf("%s rebuilt body %s, want %s", g.op, body, g.body)
+	}
+}
+
+func TestAsBuiltOptionalArguments(t *testing.T) {
+	for _, tc := range []struct {
+		request v0GoldenRequest
+		args    string
+	}{
+		{
+			request: v0GoldenRequest{
+				op: wire.OpUpdateIssue, method: "PATCH", path: "/v0/beads/issues/bd-1",
+				body: []byte(`{"actor":"alice","patch":{"closed_by_session":"session-1"}}`),
+			},
+			args: `[{"name":"id","value":"bd-1"},{"name":"actor","value":"alice"},{"name":"patch","value":{"closed_by_session":"session-1"}}]`,
+		},
+		{
+			request: v0GoldenRequest{
+				op: wire.OpBatchCloseIssues, method: "POST", path: "/v0/beads/issues:batchClose",
+				body: []byte(`{"actor":"alice","items":[{"id":"bd-1"}],"claim_next":{"assignee":"a+b","label":["one","two"],"include_deferred":false}}`),
+			},
+			args: `[{"name":"actor","value":"alice"},{"name":"items","value":[{"id":"bd-1"}]},{"name":"claim_next","value":{"assignee":"a+b","label":["one","two"],"include_deferred":false}}]`,
+		},
+		{
+			request: v0GoldenRequest{
+				op: wire.OpSweepIssues, method: "POST", path: "/v0/beads/issues:sweep",
+				body: []byte(`{"actor":"alice","tier":"ephemeral","dry_run":true}`),
+			},
+			args: `[{"name":"actor","value":"alice"},{"name":"tier","value":"ephemeral"},{"name":"dry_run","value":true}]`,
+		},
+	} {
+		t.Run(tc.request.op, func(t *testing.T) { checkAsBuiltRoundTrip(t, tc.request, tc.args) })
+	}
+	for _, value := range []string{"", "false", "true"} {
+		t.Run("column="+value, func(t *testing.T) {
+			query := url.Values{"issue_id": {"bd-2", "bd-1"}, "is_blocked": {"true"}}
+			args := `[{"name":"is_blocked","value":"true"},`
+			if value != "" {
+				args += `{"name":"is_blocked_column","value":"` + value + `"},`
+				query.Set("is_blocked_column", value)
+			}
+			args += `{"name":"issue_id","value":["bd-2","bd-1"]}]`
+			checkAsBuiltRoundTrip(t, v0GoldenRequest{op: wire.OpListBlockingAnnotations, method: "GET", path: "/v0/beads/dependencies/blocking", query: query}, args)
+		})
+	}
+}
+
+// Compare the two transports for identical input. Separate CLI invocations
+// can enumerate the configured infrastructure types in different orders.
+func TestAsBuiltListQueryArrays(t *testing.T) {
+	t.Run("single label stays an array", func(t *testing.T) {
+		checkAsBuiltRoundTrip(t, v0GoldenRequest{
+			op: wire.OpListIssues, method: "GET", path: "/v0/beads/issues",
+			query: url.Values{"exclude_label": {"a+b"}},
+		}, `[{"name":"exclude_label","value":["a+b"]}]`)
+	})
+	t.Run("ready exclusions keep order and multiplicity", func(t *testing.T) {
+		checkAsBuiltRoundTrip(t, v0GoldenRequest{
+			op: wire.OpListReadyWork, method: "GET", path: "/v0/beads/ready",
+			query: url.Values{"exclude_type": {"gate", "message", "agent", "role", "agent"}},
+		}, `[{"name":"exclude_type","value":["gate","message","agent","role","agent"]}]`)
+	})
+}
+
 func renderBDPCallTranscript(reqs []v0GoldenRequest) (string, error) {
 	var b strings.Builder
 	for i, g := range reqs {
@@ -91,15 +207,7 @@ func renderBDPCallTranscript(reqs []v0GoldenRequest) (string, error) {
 			fmt.Fprintf(&b, "(not sent: %v)\n", wire.ErrUnsupportedOverBDP)
 			continue
 		}
-		var r wire.Request
-		r.Op, r.Method, r.Path = g.op, g.method, g.path
-		if len(g.query) > 0 {
-			r.Query = g.query
-		}
-		if len(g.body) > 0 {
-			r.Body = json.RawMessage(g.body)
-		}
-		call, err := wire.EncodeCall(r, bdpCallGoldenKey)
+		call, err := g.encodeCall()
 		if err != nil {
 			return "", fmt.Errorf("request %d (%s): %w", i+1, g.op, err)
 		}
@@ -139,6 +247,11 @@ func TestBDPCallGoldens(t *testing.T) {
 		if err != nil {
 			t.Errorf("%s: %v", name, err)
 			continue
+		}
+		for _, g := range reqs {
+			if g.op != wire.OpWatchEvents {
+				t.Run(name+"/"+g.op, func(t *testing.T) { checkAsBuiltRoundTrip(t, g, "") })
+			}
 		}
 		got, err := renderBDPCallTranscript(reqs)
 		if err != nil {
