@@ -302,3 +302,70 @@ func TestProjectWireOrderedShow(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectWirePage(t *testing.T) {
+	const policy = `{"maxPageSize":1e0,"minLifetimeSeconds":300}`
+	const page = `{"items":[` + readRow + `],"next":"http://HOST/-/pages/a+b?bdp-format=page"}`
+	const empty = `{"items":[]}`
+	two := `{"items":[` + readRow + "," + strings.ReplaceAll(readRow, "a/b+c", "b") + `]}`
+	for _, tc := range []struct {
+		name, body, media, policy string
+		limit, count              int
+		ok                        bool
+	}{
+		{"next", page, projectPageMedia, policy, 2, 4, true},
+		{"empty", empty, projectPageMedia, "", 0, 4, true},
+		{"null", `{"items":[],"next":null}`, projectPageMedia, "", 0, 4, false},
+		{"emptyNext", strings.Replace(page, readRow, "", 1), projectPageMedia, "", 0, 4, false},
+		{"badEscape", strings.Replace(page, "bdp-format=page", "cursor=%ZZ", 1), projectPageMedia, "", 0, 4, false},
+		{"shortEscape", strings.Replace(page, "bdp-format=page", "cursor=%", 1), projectPageMedia, "", 0, 4, false},
+		{"opaque", strings.Replace(page, "bdp-format=page", "cursor=a+b%25", 1), projectPageMedia, "", 0, 4, true},
+		{"outside", strings.Replace(page, "HOST", "example.invalid", 1), projectPageMedia, "", 0, 4, false},
+		{"quoted", page, `Application/JSON; BDP="page"; charset=UTF-8`, policy, 2, 4, true},
+		{"continued", page, "application/json;bdp*0=page", policy, 2, 4, false},
+		{"duplicateMedia", page, "application/json;bdp=page;bdp=page", policy, 2, 4, false},
+		{"wrongMedia", page, "application/json", "", 0, 4, false},
+		{"bare", "[" + readRow + "]", projectPageMedia, "", 0, 4, false},
+		{"duplicate", `{"items":[],"items":[]}`, projectPageMedia, "", 0, 4, false},
+		{"identity", strings.Replace(page, "a/b+c", "other", 1), projectPageMedia, "", 0, 4, false},
+		{"repeat", strings.Replace(two, `"id":"b"`, `"id":"a/b+c"`, -1), projectPageMedia, "", 0, 4, false},
+		{"ceiling", two, projectPageMedia, policy, 0, 4, false},
+		{"limit", two, projectPageMedia, "", 1, 4, false},
+		{"exhausted", page, projectPageMedia, "", 1, 4, false},
+		{"badPolicy", empty, projectPageMedia, `{"maxPageSize":1}`, 0, 3, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caps := readCaps
+			if tc.policy != "" {
+				caps = `{"pages":` + tc.policy + "," + readCaps[1:]
+			}
+			c, r := newTestClient(t, Options{Protocol: ProtocolBDP}, nil, func(w http.ResponseWriter, req *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("BDP-Version", projectReadVersion)
+				if req.URL.Path == "/-/list" {
+					w.Header().Set("Content-Type", tc.media)
+					_, _ = io.WriteString(w, strings.ReplaceAll(tc.body, "HOST", req.Host))
+					return
+				}
+				_, _ = io.WriteString(w, map[string]string{"/": readRoot, "/-/capabilities": caps, "/-/operations": "[]"}[req.URL.Path])
+			})
+			got, err := c.ProjectListPage(context.Background(), tc.limit, true, "a")
+			if (err == nil) != tc.ok || r.count() != tc.count || !tc.ok && got != nil || tc.ok && string(got) != strings.ReplaceAll(tc.body, "HOST", c.base.Host) {
+				t.Fatalf("%s %v requests %d", got, err, r.count())
+			}
+			if tc.count == 4 && r.at(t, 3).header.Get("Accept") != "application/json;bdp=page" {
+				t.Error("wrong media request")
+			}
+		})
+	}
+}
+func TestProjectWireNext(t *testing.T) {
+	c, _ := readFixture(t, nil)
+	c.base.Path = "/mount"
+	prefix := "http://" + c.base.Host
+	for _, bad := range []string{"/mount/-/pages/t", prefix + "/-/pages/t", prefix + "/mount/-/pages/t/x", prefix + "/mount/-/pages/a%2Fb", prefix + "/mount/-/pages/%2e%2e", prefix + "/mount/-/pages/t?opaque=%zz", prefix + "/mount/-/pages/t?opaque=%ff", prefix + "/mount/-/pages/t#", prefix + "/mount/-/pages/", "http://user@" + c.base.Host + "/mount/-/pages/t"} {
+		if c.projectNext(bad) {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}
