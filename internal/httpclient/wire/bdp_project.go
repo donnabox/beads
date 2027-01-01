@@ -22,7 +22,7 @@ const projectReadRevision = "db8d9f78f0b7dd55ae11afba614b3c210d430424"
 
 // ProjectShow reads one whole resource by decoded, local ID.
 func (c *Client) ProjectShow(ctx context.Context, id string) (json.RawMessage, error) {
-	if !projectID(id) {
+	if !ValidProjectID(id) {
 		return nil, fmt.Errorf("invalid project ID")
 	}
 	parts := strings.Split(id, "/")
@@ -32,8 +32,8 @@ func (c *Client) ProjectShow(ctx context.Context, id string) (json.RawMessage, e
 	return c.projectRead(ctx, "show", strings.Join(parts, "/"), nil, id, 0)
 }
 
-// Match the mounted Issue reader as well as the Protocol path rules.
-func projectID(id string) bool {
+// ValidProjectID checks a decoded ID against the mounted Issue reader and Protocol path rules.
+func ValidProjectID(id string) bool {
 	if !utf8.ValidString(id) || utf8.RuneCountInString(id) > types.MaxFieldLen || strings.TrimSpace(id) != id || strings.ContainsAny(id, "@,\\\u2028\u2029") || strings.ContainsFunc(id, unicode.IsControl) {
 		return false
 	}
@@ -116,7 +116,7 @@ func (c *Client) projectRead(ctx context.Context, op, path string, q url.Values,
 		typ, _ := resource["type"].(string)
 		body, _ := resource["body"].(map[string]any)
 		_, retired := resource["retired"]
-		if len(local) != 1 || !projectID(got) || id != "" && got != id || seen[got] || op == "list" && strings.HasPrefix(got, "sys/") {
+		if len(local) != 1 || !ValidProjectID(got) || id != "" && got != id || seen[got] || op == "list" && strings.HasPrefix(got, "sys/") {
 			return nil, fmt.Errorf("invalid project resource identity")
 		}
 		if typ != "v0/Issue" || retired || body["id"] != got {
@@ -146,6 +146,9 @@ func (c *Client) projectJSON(ctx context.Context, path string, q url.Values) (js
 		return nil, nil, c.relabel(err)
 	}
 	if res.status != http.StatusOK {
+		if fault := projectFault(res); fault != nil {
+			return nil, nil, fault
+		}
 		return nil, nil, c.relabel(mapProblem(c.target(r), res.status, res.header, res.body, c.maxRetry))
 	}
 	versions := res.header.Values("BDP-Version")
@@ -202,4 +205,106 @@ func projectValue(dec *json.Decoder) (any, bool) {
 	default:
 		return tok, true
 	}
+}
+
+// ProjectFault carries a validated JSON Problem without re-encoding it.
+// The CLI needs both the original body and the HTTP status for its exit.
+type ProjectFault struct {
+	Status int
+	Body   json.RawMessage
+}
+
+func (e *ProjectFault) Error() string {
+	return fmt.Sprintf("BDP project read refused (HTTP %d)", e.Status)
+}
+
+func projectFault(res *response) *ProjectFault {
+	media := res.header.Values("Content-Type")
+	if res.status < 400 || res.status > 599 || len(media) != 1 || media[0] != "application/problem+json" || !utf8.Valid(res.body) || !json.Valid(res.body) {
+		return nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(res.body))
+	dec.UseNumber()
+	value, ok := projectValue(dec)
+	p, _ := value.(map[string]any)
+	code, _ := p["code"].(string)
+	if !ok || code == "" || p["status"] != json.Number(strconv.Itoa(res.status)) {
+		return nil
+	}
+	title, _ := p["title"].(string)
+	status, retry := projectProblemRule(code)
+	if status != res.status || retry != p["retry"] || title == "" || p["type"] != "tag:bdp.dev,2026:problem/"+code {
+		return nil
+	}
+	if instance, exists := p["instance"]; exists && !absoluteProblemURI(instance) {
+		return nil
+	}
+	if detail, exists := p["detail"]; exists {
+		if _, ok := detail.(string); !ok {
+			return nil
+		}
+	}
+	versions := res.header.Values("BDP-Version")
+	if code == "unsupported-version" {
+		// No contract was selected, so there is no response version.
+		if len(versions) != 0 {
+			return nil
+		}
+	} else if len(versions) != 1 || versions[0] != projectReadVersion {
+		return nil
+	}
+	return &ProjectFault{Status: res.status, Body: bytes.TrimSpace(res.body)}
+}
+
+func absoluteProblemURI(value any) bool {
+	raw, ok := value.(string)
+	if !ok || strings.ContainsFunc(raw, unicode.IsSpace) {
+		return false
+	}
+	u, err := url.Parse(raw)
+	return err == nil && u.IsAbs()
+}
+
+// Protocol §3.6 Problem table (16a58ee2). Ordinary reads never use the
+// protected Call pending-recovery exception.
+func projectProblemRule(code string) (int, string) {
+	switch code {
+	case "malformed-request", "invalid-parameter", "validation-failed":
+		return 400, "never"
+	case "unauthenticated":
+		return 401, "after-state-change"
+	case "forbidden":
+		return 403, "after-state-change"
+	case "resource-not-found":
+		return 404, "after-state-change"
+	case "method-not-allowed":
+		return 405, "never"
+	case "not-acceptable", "unsupported-version":
+		return 406, "never"
+	case "identity-taken", "referential-integrity":
+		return 409, "after-state-change"
+	case "resource-retired":
+		return 410, "after-state-change"
+	case "cursor-expired":
+		return 410, "never"
+	case "revision-mismatch", "precondition-failed":
+		return 412, "after-state-change"
+	case "request-too-large":
+		return 413, "never"
+	case "unsupported-media-type":
+		return 415, "never"
+	case "limit-exceeded":
+		return 422, "never"
+	case "rate-limited":
+		return 429, "after-delay"
+	case "capability-not-supported":
+		return 501, "never"
+	case "upstream-failure":
+		return 502, "never"
+	case "temporarily-unavailable":
+		return 503, "after-delay"
+	case "outcome-unknown", "committed-result-unavailable":
+		return 503, "never"
+	}
+	return 0, ""
 }

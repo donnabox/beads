@@ -120,3 +120,53 @@ func TestProjectWireIdentity(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectWireProblem(t *testing.T) {
+	const valid = `{"status":404,"code":"resource-not-found","title":"Missing","type":"tag:bdp.dev,2026:problem/resource-not-found","retry":"after-state-change","extra":{"serial":9007199254740993}}`
+	for _, tc := range []struct {
+		media, body string
+		valid       bool
+	}{
+		{"application/problem+json", valid, true},
+		{"text/plain", valid, false},
+		{"application/problem+json", strings.ReplaceAll(valid, "resource-not-found", "unknown"), false},
+		{"application/problem+json", strings.ReplaceAll(valid, "resource-not-found", "forbidden"), false},
+		{"application/problem+json", strings.Replace(valid, "tag:bdp.dev,2026:problem/resource-not-found", "urn:test:x", 1), false},
+		{"application/problem+json", strings.Replace(valid, "after-state-change", "never", 1), false},
+		{"application/problem+json", strings.Replace(valid, "extra", "detail", 1), false},
+		{"application/problem+json", strings.Replace(valid, "tag:bdp.dev,2026:problem/resource-not-found", "relative", 1), false},
+		{"application/problem+json", `{"status":409,"code":"conflict"}`, false},
+		{"application/problem+json", `{"status":409,"status":404,"code":"conflict"}`, false},
+	} {
+		c, rec := newTestClient(t, Options{Protocol: ProtocolBDP}, nil, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("BDP-Version", projectReadVersion)
+			w.Header().Set("Content-Type", tc.media)
+			w.WriteHeader(404)
+			_, _ = io.WriteString(w, tc.body)
+		})
+		_, err := c.ProjectList(context.Background(), 0)
+		fault, ok := err.(*ProjectFault)
+		if err == nil || ok != tc.valid || rec.count() != 1 || ok && (fault.Status != 404 || string(fault.Body) != valid) {
+			t.Fatalf("refusal %v requests %d", err, rec.count())
+		}
+	}
+}
+
+func TestProjectWireVersionFault(t *testing.T) {
+	for _, tc := range []struct {
+		version, code string
+		valid         bool
+	}{
+		{"", "unsupported-version", true}, {"", "not-acceptable", false}, {"old", "not-acceptable", false}, {projectReadVersion, "not-acceptable", true},
+	} {
+		h := make(http.Header)
+		h.Set("Content-Type", "application/problem+json")
+		if tc.version != "" {
+			h.Set("BDP-Version", tc.version)
+		}
+		data := fmt.Sprintf(`{"type":"tag:bdp.dev,2026:problem/%s","title":"Not acceptable","status":406,"retry":"never","code":%q}`, tc.code, tc.code)
+		if (projectFault(&response{header: h, status: 406, body: []byte(data)}) != nil) != tc.valid {
+			t.Errorf("case %+v", tc)
+		}
+	}
+}
