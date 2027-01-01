@@ -2,7 +2,10 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "bdpreflect",
-    srcs = ["descriptors.go"],
+    srcs = [
+        "descriptors.go",
+        "paths.go",
+    ],
     embedsrcs = ["set1.schema.json"],
     importpath = "github.com/steveyegge/beads/internal/httpclient/bdpreflect",
     visibility = ["//:__subpackages__"],
@@ -14,7 +17,10 @@ go_library(
 
 go_test(
     name = "bdpreflect_test",
-    srcs = ["descriptors_test.go"],
+    srcs = [
+        "descriptors_test.go",
+        "paths_test.go",
+    ],
     embed = [":bdpreflect"],
     deps = ["//internal/httpclient/wire"],
 )
