@@ -1,0 +1,131 @@
+package main
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/spf13/cobra"
+)
+
+func TestBDPProjectCommands(t *testing.T) {
+	const version = "0.2.3-rc.8.1.3"
+	const row = `{"id":{"id":"a/b+c"},"type":"v0/Issue","storageClass":"durable","body":{"id":"a/b+c","serial":9007199254740993}}`
+	const missing = `{"type":"tag:bdp.dev,2026:problem/resource-not-found","title":"Missing","status":404,"code":"resource-not-found","retry":"after-state-change"}`
+	const unsupported = `{"type":"tag:bdp.dev,2026:problem/capability-not-supported","title":"Unsupported","retry":"never","status":501,"code":"capability-not-supported"}`
+	const busy = `{"type":"tag:bdp.dev,2026:problem/temporarily-unavailable","title":"Busy","retry":"after-delay","status":503,"code":"temporarily-unavailable"}`
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Method != "GET" || r.Header.Get("Accept") != "application/json" {
+			t.Errorf("unexpected %s %s", r.Method, r.Header.Get("Accept"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("BDP-Version", version)
+		var data string
+		switch r.URL.RequestURI() {
+		case "/mount/":
+			data = `{"version":"0.2.3-rc.8.1.3","revision":"db8d9f78f0b7dd55ae11afba614b3c210d430424"}`
+		case "/mount/-/capabilities":
+			data = `{"scope":{"revisionModel":"unversioned"},"intrinsics":{"operations":{},"show":{},"list":{}}}`
+		case "/mount/-/operations":
+			data = "[]"
+		case "/mount/a/b+c":
+			data = row
+		case "/mount/-/list", "/mount/-/list?limit=1":
+			data = "[" + row + "]"
+		case "/mount/no":
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(404)
+			data = missing
+		case "/mount/busy", "/mount/bad":
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(503)
+			data = busy
+			if r.URL.Path == "/mount/bad" {
+				data = `{"status":503,"code":"bad"}`
+			}
+		case "/mount/wrong", "/mount/unknown", "/mount/hint":
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(501)
+			data = strings.ReplaceAll(unsupported, "capability-not-supported", "resource-not-found")
+			if r.URL.Path == "/mount/unknown" {
+				data = strings.ReplaceAll(unsupported, "capability-not-supported", "unknown")
+			}
+			if r.URL.Path == "/mount/hint" {
+				data = strings.Replace(unsupported, "never", "after-delay", 1)
+			}
+		case "/mount/off":
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(501)
+			data = unsupported
+		default:
+			t.Errorf("unexpected target %s", r.URL.RequestURI())
+		}
+		_, _ = io.WriteString(w, data)
+	}))
+	defer srv.Close()
+	base := srv.URL + "/mount/"
+	dir := t.TempDir()
+	t.Setenv("BEADS_DIR", dir)
+	path := filepath.Join(dir, "http_target.json")
+	saved := fmt.Sprintf(`{"url":%q,"api":"v0","protocol":"bdp","v0_not_offered":true}`, base)
+	if err := os.WriteFile(path, []byte(saved), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		args   string
+		status int
+		body   string
+	}{
+		{"--output-format json show a/b+c", 0, row},
+		{"get a/b+c --output-format json", 0, row},
+		{"--scope " + base + " list --limit 1", 0, "[" + row + "]"},
+		{"show no", 4, missing}, {"show off", 3, unsupported},
+		{"show a@r", 1, ""}, {"show a/-/call", 1, ""},
+		{"--output-mode raw list", 1, ""}, {"list --output-format bad", 1, ""},
+		{"--output-format json list --output-format json", 1, ""},
+		{"show wrong", 5, ""}, {"show hint", 5, ""}, {"show unknown", 5, ""}, {"show busy", 5, busy}, {"show bad", 5, ""},
+		{"show", 1, ""}, {"show a b", 1, ""}, {"list extra", 1, ""}, {"show --unknown", 1, ""},
+		{"list -n 0", 0, "[" + row + "]"}, {"list -n -1", 1, ""}, {"list -n 1 --limit 2", 1, ""},
+		{"--scope= list", 1, ""}, {"--scope https://name@example.invalid list", 1, ""},
+	} {
+		t.Run(tc.args, func(t *testing.T) {
+			cmd := &cobra.Command{Use: "bdp"}
+			cmd.PersistentFlags().String("scope", "", "")
+			cmd.PersistentFlags().String("output-mode", "", "")
+			cmd.AddCommand(projectReadCommands()...)
+			var stdout, stderr bytes.Buffer
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			cmd.SetArgs(strings.Fields(tc.args))
+			calls.Store(0)
+			err := cmd.Execute()
+			code := 0
+			if err != nil {
+				var ok bool
+				code, ok = exitCodeFromError(err)
+				if !ok {
+					t.Fatal(err)
+				}
+			}
+			count := int32(4)
+			if tc.status == 1 {
+				count = 0
+			}
+			if code != tc.status || strings.TrimSpace(stdout.String()) != tc.body || calls.Load() != count {
+				t.Fatalf("exit %d stdout %q stderr %q requests %d", code, stdout.String(), stderr.String(), calls.Load())
+			}
+		})
+	}
+	if raw, err := os.ReadFile(path); err != nil || string(raw) != saved {
+		t.Fatal("saved target changed")
+	}
+}
