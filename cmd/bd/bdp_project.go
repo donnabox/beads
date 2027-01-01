@@ -27,6 +27,9 @@ func projectReadCommands() []*cobra.Command {
 		cmd.SilenceUsage = true
 		cmd.SilenceErrors = true
 		cmd.Annotations = map[string]string{skipStoreAnnotation: "1"}
+		// Shadow the inherited scalar on these two commands only. Otherwise
+		// pflag discards earlier scope selections before validation.
+		cmd.Flags().StringArray("scope", nil, "BDP service URL (defaults to the saved connection)")
 		cmd.Flags().StringArray("output-format", nil, "Response format (json)")
 		check := cmd.Args
 		cmd.Args = func(cmd *cobra.Command, args []string) error {
@@ -65,14 +68,21 @@ func runProjectRead(cmd *cobra.Command, args []string) error {
 	if len(formats) > 1 || len(formats) == 1 && (formats[0] != "json" || flags.Changed("json")) {
 		return fail(1, "expected a single --output-format json")
 	}
-	scope, err := flags.GetString("scope")
-	if err != nil {
-		return fail(1, "missing scope option")
+	scopes := projectOperands(flags, "scope")
+	if len(scopes) > 1 {
+		return fail(1, "expected one --scope")
 	}
-	if flags.Changed("scope") {
+	scope := ""
+	if len(scopes) == 1 {
+		scope = scopes[0]
 		u, err := url.Parse(scope)
-		if err != nil || u.Host == "" || u.User != nil || u.Scheme != "http" && u.Scheme != "https" || u.RawQuery != "" || u.ForceQuery || strings.Contains(scope, "#") {
+		if err != nil || u.Hostname() == "" || strings.HasSuffix(u.Host, ":") || u.User != nil || u.Scheme != "http" && u.Scheme != "https" || u.RawQuery != "" || u.ForceQuery || strings.Contains(scope, "#") {
 			return fail(1, "invalid --scope URL")
+		}
+		if port := u.Port(); port != "" {
+			if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+				return fail(1, "invalid --scope port")
+			}
 		}
 	}
 	limit := 0
