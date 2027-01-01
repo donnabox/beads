@@ -25,6 +25,12 @@ func TestBDPProjectCommands(t *testing.T) {
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
+		if r.Method == "GET" && r.Header.Get("Accept") == "application/json;bdp=page" && (r.URL.RequestURI() == "/mount/-/list" || r.URL.RequestURI() == "/mount/-/list?limit=2&orderById=true") {
+			w.Header().Set("BDP-Version", version)
+			w.Header().Set("Content-Type", "application/json;bdp=page")
+			_, _ = fmt.Fprintf(w, `{"items":[%s],"next":"http://%s/mount/-/pages/t"}`, row, r.Host)
+			return
+		}
 		if r.Method != "GET" || r.Header.Get("Accept") != "application/json" {
 			t.Errorf("unexpected %s %s", r.Method, r.Header.Get("Accept"))
 		}
@@ -115,6 +121,10 @@ func TestBDPProjectCommands(t *testing.T) {
 		{"list --include /id", 1, ""}, {"list --omit /body", 1, ""}, {"list --expand owner", 1, ""},
 		{"get a/b+c --output-format json", 0, row},
 		{"--scope " + base + " list --limit 1", 0, "[" + row + "]"},
+		{"list --output-format page", 0, `{"items":[` + row + `],"next":"` + srv.URL + `/mount/-/pages/t"}`},
+		{"--output-format page list --scan -n 2", 0, `{"items":[` + row + `],"next":"` + srv.URL + `/mount/-/pages/t"}`},
+		{"show a/b+c --output-format page", 1, ""},
+		{"list --output-format page --output-format json", 1, ""},
 		{"show no", 4, missing}, {"show off", 3, unsupported},
 		{"show a@r", 1, ""}, {"show a/-/call", 1, ""},
 		{"--output-mode raw list", 1, ""}, {"list --output-format bad", 1, ""},
