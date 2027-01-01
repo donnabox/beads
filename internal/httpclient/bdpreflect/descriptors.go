@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"sync"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -77,4 +78,108 @@ func checkIndex(set map[string]*jsonschema.Schema, rows []json.RawMessage, index
 		}
 	}
 	return nil
+}
+
+// ReadForHelp verifies current visible Operations before help projection.
+// It does not grant invocation rights or infer any Package bindings.
+func ReadForHelp(ctx context.Context, c *wire.Client) (*wire.ProjectDescriptors, error) {
+	rows, err := Read(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	set, err := schemas()
+	if err != nil {
+		return nil, err
+	}
+	indexed := make([]map[string]any, len(rows.Operations))
+	for j, raw := range rows.Operations {
+		indexed[j], err = operationValue(raw, rows.Versioned())
+		if err != nil {
+			return nil, fmt.Errorf("Operation %d: %w", j+1, err)
+		}
+	}
+	for j, want := range indexed {
+		raw, err := rows.OperationPoint(ctx, j)
+		if err != nil {
+			return nil, fmt.Errorf("Operation %d: %w", j+1, err)
+		}
+		if err = checkIndex(set, []json.RawMessage{raw}, "Operation"); err != nil {
+			return nil, fmt.Errorf("Operation %d point: %w", j+1, err)
+		}
+		got, err := operationValue(raw, rows.Versioned())
+		if err != nil {
+			return nil, fmt.Errorf("Operation %d point: %w", j+1, err)
+		}
+		if !sameJSON(want, got) {
+			return nil, fmt.Errorf("Operation %d: current representation differs from inventory", j+1)
+		}
+	}
+	return rows, nil
+}
+
+// The wire layer has already resolved the outer scope to the selected
+// mount. Definition references instead require an absent scope key.
+func operationValue(raw json.RawMessage, versioned bool) (map[string]any, error) {
+	value, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+	if err != nil {
+		return nil, err
+	}
+	row, _ := value.(map[string]any)
+	ref, _ := row["id"].(map[string]any)
+	delete(ref, "scope")
+	body, _ := row["body"].(map[string]any)
+	definition, _ := body["definition"].(map[string]any)
+	id, _ := definition["id"].(string)
+	if !wire.ValidProjectBoundary(id) {
+		return nil, fmt.Errorf("body.definition.id: expected local ID")
+	}
+	if _, ok := definition["scope"]; ok {
+		return nil, fmt.Errorf("body.definition.scope: must be omitted")
+	}
+	rev, has := definition["rev"]
+	pin, _ := rev.(string)
+	if versioned != has || has && pin == "" {
+		return nil, fmt.Errorf("body.definition.rev: incompatible with revision model")
+	}
+	return row, nil
+}
+
+// Compare decoded JSON without rounding numbers or conflating missing
+// fields with null. Only the outer ResourceId scope was normalized.
+func sameJSON(a, b any) bool {
+	switch x := a.(type) {
+	case map[string]any:
+		y, ok := b.(map[string]any)
+		if !ok || len(x) != len(y) {
+			return false
+		}
+		for k, v := range x {
+			other, present := y[k]
+			if !present || !sameJSON(v, other) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		y, ok := b.([]any)
+		if !ok || len(x) != len(y) {
+			return false
+		}
+		for j, v := range x {
+			if !sameJSON(v, y[j]) {
+				return false
+			}
+		}
+		return true
+	case json.Number:
+		y, ok := b.(json.Number)
+		if !ok {
+			return false
+		}
+		left, l := new(big.Rat).SetString(string(x))
+		right, r := new(big.Rat).SetString(string(y))
+		return l && r && left.Cmp(right) == 0
+	default:
+		return a == b
+	}
 }
