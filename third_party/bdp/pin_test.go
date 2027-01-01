@@ -32,6 +32,9 @@ const (
 	pinRepository       = "https://github.com/gastownhall/bdp"
 	pinSpecRevisionRule = "git log -1 --format=%H <commit> -- specs/src/core/core.lumen specs/src/bdp.md " +
 		"(bdp scripts/canonical-spec-revision.mjs; not --first-parent)"
+	packageRevisionRule = "git log -1 --format=%H <commit> -- specs/src/protocol.lumen.md specs/src/packages/model " +
+		"specs/src/packages/core specs/src/packages/stdlib specs/generated/core.lumen scripts/rc6-source.py " +
+		"(bdp scripts/canonical-spec-revision.mjs; not --first-parent)"
 )
 
 // pinKeys are the key/value lines bdp.pin carries, each exactly once and in
@@ -130,8 +133,26 @@ func parsePin(data []byte) (*pin, []error) {
 	if v, ok := p.values["repository"]; ok && v != pinRepository {
 		errs = append(errs, fmt.Errorf("bdp.pin: repository %q, want %q", v, pinRepository))
 	}
-	if v, ok := p.values["spec-revision-rule"]; ok && v != pinSpecRevisionRule {
-		errs = append(errs, fmt.Errorf("bdp.pin: spec-revision-rule %q, want the script's rule %q", v, pinSpecRevisionRule))
+	// The marker selects the exact revision rule. The upstream --check
+	// comparison still verifies the entire manifest at the checkpoint.
+	rule := pinSpecRevisionRule
+	legacy := false
+	for _, f := range p.files {
+		switch f.path {
+		case "specs/src/protocol.lumen.md":
+			rule = packageRevisionRule
+		case "specs/src/core/core.lumen":
+			legacy = true
+		}
+	}
+	if legacy && rule == packageRevisionRule {
+		errs = append(errs, fmt.Errorf("bdp.pin: mixed legacy and package layouts"))
+	}
+	if !legacy && rule == pinSpecRevisionRule {
+		errs = append(errs, fmt.Errorf("bdp.pin: missing source layout marker"))
+	}
+	if v, ok := p.values["spec-revision-rule"]; ok && v != rule {
+		errs = append(errs, fmt.Errorf("bdp.pin: spec-revision-rule %q, want the script's rule %q", v, rule))
 	}
 
 	// Canonical form: the lines the script would write for these values.
@@ -294,6 +315,11 @@ func TestVendoredBDPMatchesPin(t *testing.T) {
 // and a bdp.pin describing them in the script's format, lock line included.
 func writeTree(t *testing.T, files map[string]string) string {
 	t.Helper()
+	return writeTreeWithRule(t, files, pinSpecRevisionRule)
+}
+
+func writeTreeWithRule(t *testing.T, files map[string]string, rule string) string {
+	t.Helper()
 	dir := t.TempDir()
 	lines := []string{
 		"repository " + pinRepository,
@@ -301,7 +327,7 @@ func writeTree(t *testing.T, files map[string]string) string {
 		"tag-object " + strings.Repeat("a", 40),
 		"commit " + strings.Repeat("b", 40),
 		"spec-revision " + strings.Repeat("c", 40),
-		"spec-revision-rule " + pinSpecRevisionRule,
+		"spec-revision-rule " + rule,
 	}
 	paths := make([]string, 0, len(files))
 	for p := range files {
@@ -321,6 +347,51 @@ func writeTree(t *testing.T, files map[string]string) string {
 		t.Fatal(err)
 	}
 	return dir
+}
+
+// Recompute the lock for every case so a stale checksum cannot mask a
+// mismatch between the revision pathspecs and the vendored layout.
+func TestPinRevisionLayout(t *testing.T) {
+	t.Run("missing markers", func(t *testing.T) {
+		dir := writeTreeWithRule(t, map[string]string{
+			"LICENSE":                               "MIT",
+			"specs/src/packages/core/core.lumen.md": "partial",
+		}, pinSpecRevisionRule)
+		if errs := checkVendored(dir); len(errs) != 1 || !strings.Contains(errs[0].Error(), "missing source layout marker") {
+			t.Fatalf("want missing marker error, got %v", errs)
+		}
+	})
+	t.Run("mixed layouts", func(t *testing.T) {
+		dir := writeTreeWithRule(t, map[string]string{
+			"LICENSE":                     "MIT",
+			"specs/src/core/core.lumen":   "legacy",
+			"specs/src/protocol.lumen.md": "protocol",
+		}, packageRevisionRule)
+		if errs := checkVendored(dir); len(errs) != 1 || !strings.Contains(errs[0].Error(), "mixed legacy") {
+			t.Fatalf("want mixed layout error, got %v", errs)
+		}
+	})
+	for _, tc := range []struct {
+		name, path, rule string
+		valid            bool
+	}{
+		{"packages", "specs/src/protocol.lumen.md", packageRevisionRule, true},
+		{"legacy", "specs/src/core/core.lumen", pinSpecRevisionRule, true},
+		{"packages with legacy rule", "specs/src/protocol.lumen.md", pinSpecRevisionRule, false},
+		{"legacy with package rule", "specs/src/core/core.lumen", packageRevisionRule, false},
+		{"missing directory", "specs/src/protocol.lumen.md", strings.Replace(packageRevisionRule, "specs/src/packages/stdlib ", "", 1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := writeTreeWithRule(t, map[string]string{"LICENSE": "MIT", tc.path: "source"}, tc.rule)
+			errs := checkVendored(dir)
+			if tc.valid && len(errs) != 0 {
+				t.Fatal(errs)
+			}
+			if !tc.valid && (len(errs) != 1 || !strings.Contains(errs[0].Error(), "spec-revision-rule")) {
+				t.Fatalf("want revision rule error, got %v", errs)
+			}
+		})
+	}
 }
 
 // writeSpecFile writes raw to spec/<path> in a third_party/bdp tree.
@@ -382,9 +453,10 @@ func editPin(t *testing.T, dir, old, new string) {
 
 func TestCheckVendoredCatchesHandEdits(t *testing.T) {
 	base := map[string]string{
-		"LICENSE":           "MIT License\n", // 12 bytes
-		"specs/a.json":      "{\"a\": 1}\n",
-		"packages/b/c.json": "[]\n",
+		"specs/src/core/core.lumen": "legacy",
+		"LICENSE":                   "MIT License\n", // 12 bytes
+		"specs/a.json":              "{\"a\": 1}\n",
+		"packages/b/c.json":         "[]\n",
 	}
 	for _, tc := range []struct {
 		name   string
