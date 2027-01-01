@@ -639,6 +639,9 @@ func projectProblemRule(code string) (int, string) {
 // to schema and installation checks, never authorization to dispatch.
 type ProjectDescriptors struct {
 	Operations, Types []json.RawMessage
+	source            *Client
+	operationIDs      []string
+	versioned         bool
 }
 
 // ProjectInventory is independent of Call and the existing-Issue profile.
@@ -670,13 +673,45 @@ func (c *Client) ProjectInventory(ctx context.Context) (*ProjectDescriptors, err
 	if err != nil {
 		return nil, err
 	}
+	result.versioned = walk.versioned
+	if _, ok := intrinsics["show"].(map[string]any); ok {
+		result.source = c
+		result.operationIDs = walk.operationIDs
+	}
 	return &result, nil
 }
 
+// Versioned reports the revision model observed on this inventory walk.
+func (d *ProjectDescriptors) Versioned() bool { return d.versioned }
+
+// OperationPoint reads the current descriptor, never a pin that might
+// conceal a replacement. Only IDs observed on this mount are addressable.
+func (d *ProjectDescriptors) OperationPoint(ctx context.Context, pos int) (json.RawMessage, error) {
+	if d.source == nil || pos < 0 || pos >= len(d.operationIDs) {
+		return nil, errors.New("indexed Operation Show unavailable")
+	}
+	id := d.operationIDs[pos]
+	parts := strings.Split(id, "/")
+	for j, part := range parts {
+		parts[j] = url.PathEscape(part)
+	}
+	raw, value, err := d.source.projectJSON(ctx, strings.Join(parts, "/"), nil)
+	if err != nil {
+		return nil, err
+	}
+	row, _ := value.(map[string]any)
+	walk := descriptorWalk{versioned: d.versioned, seen: make(map[string]bool)}
+	if !walk.accept(d.source, "operations", row) || walk.operationIDs[0] != id {
+		return nil, fmt.Errorf("Operation %q: invalid point identity", id)
+	}
+	return raw, nil
+}
+
 type descriptorWalk struct {
-	ceiling   *big.Int
-	versioned bool
-	seen      map[string]bool
+	operationIDs []string
+	ceiling      *big.Int
+	versioned    bool
+	seen         map[string]bool
 }
 
 func (w *descriptorWalk) collect(ctx context.Context, c *Client, index string) ([]json.RawMessage, error) {
@@ -767,6 +802,9 @@ func (w *descriptorWalk) accept(c *Client, index string, row map[string]any) boo
 	// Intrinsic computed descriptors can have no retained revision.
 	if w.versioned && !present && (row["storageClass"] != "intrinsic" || row["createdAt"] != nil || row["provenance"] != nil) {
 		return false
+	}
+	if index == "operations" {
+		w.operationIDs = append(w.operationIDs, id)
 	}
 	w.seen[id] = true
 	return true
