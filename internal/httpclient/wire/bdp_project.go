@@ -220,26 +220,33 @@ func (c *Client) projectList(ctx context.Context, limit int, scan bool, after st
 	if err != nil {
 		return nil, err
 	}
-	// Logical limits are independent of pages.maxPageSize.
-
-	if raw, present := binding.offer["maxResultSize"]; present {
-		n, _ := raw.(json.Number)
-		// Model integers include exact decimal and exponent spellings.
-		maxRows, valid := new(big.Rat).SetString(string(n))
-		if !valid || !maxRows.IsInt() || maxRows.Sign() <= 0 {
-			return nil, fmt.Errorf("invalid intrinsic List maximum")
-		}
-		if maxRows.Num().Cmp(big.NewInt(int64(limit))) < 0 {
-			return nil, ErrProjectLimit
-		}
-		if limit == 0 && maxRows.Num().IsInt64() && maxRows.Num().Int64() <= int64(^uint(0)>>1) {
-			limit = int(maxRows.Num().Int64())
-		}
+	limit, err = projectListLimit(binding.offer, limit)
+	if err != nil {
+		return nil, err
 	}
 	if page {
 		return c.projectPage(ctx, q, limit, binding)
 	}
 	return c.projectRead(ctx, "list", BDPListPath, q, "", limit, ProjectSelector{})
+}
+
+// Logical limits are independent of pages.maxPageSize.
+func projectListLimit(offer map[string]any, limit int) (int, error) {
+	if raw, present := offer["maxResultSize"]; present {
+		n, _ := raw.(json.Number)
+		// Model integers include exact decimal and exponent spellings.
+		maxRows, valid := new(big.Rat).SetString(string(n))
+		if !valid || !maxRows.IsInt() || maxRows.Sign() <= 0 {
+			return 0, fmt.Errorf("invalid intrinsic List maximum")
+		}
+		if maxRows.Num().Cmp(big.NewInt(int64(limit))) < 0 {
+			return 0, ErrProjectLimit
+		}
+		if limit == 0 && maxRows.Num().IsInt64() && maxRows.Num().Int64() <= int64(^uint(0)>>1) {
+			limit = int(maxRows.Num().Int64())
+		}
+	}
+	return limit, nil
 }
 
 type projectOffers struct {
@@ -416,6 +423,9 @@ func (c *Client) projectJSON(ctx context.Context, path string, q url.Values) (js
 // Match literal HTTP parameter names. MIME continuations must not
 // synthesize a Page marker. Keep ordinary JSON discovery unchanged.
 func projectResponseMedia(raw, accept string) bool {
+	if accept == packageMedia {
+		return raw == "application/json" || projectResponseMedia(raw, projectPageMedia)
+	}
 	if accept != projectPageMedia {
 		return raw == accept
 	}
@@ -487,6 +497,12 @@ func (c *Client) projectReadURL(ctx context.Context, path string, q url.Values, 
 	value, ok := projectValue(dec)
 	if !ok {
 		return nil, nil, fmt.Errorf("ambiguous BDP JSON")
+	}
+	if accept == packageMedia {
+		_, array := value.([]any)
+		if array != (media[0] == "application/json") {
+			return nil, nil, errors.New("invalid Package media framing")
+		}
 	}
 	return bytes.TrimSpace(res.body), value, nil
 }
@@ -641,6 +657,7 @@ type ProjectDescriptors struct {
 	Operations, Types []json.RawMessage
 	source            *Client
 	operationIDs      []string
+	packageWalk       *descriptorWalk
 	versioned         bool
 }
 
@@ -674,6 +691,10 @@ func (c *Client) ProjectInventory(ctx context.Context) (*ProjectDescriptors, err
 		return nil, err
 	}
 	result.versioned = walk.versioned
+	if list, ok := intrinsics["list"].(map[string]any); ok {
+		walk.list = list
+		result.packageWalk = &walk
+	}
 	if _, ok := intrinsics["show"].(map[string]any); ok {
 		result.source = c
 		result.operationIDs = walk.operationIDs
@@ -708,15 +729,44 @@ func (d *ProjectDescriptors) OperationPoint(ctx context.Context, pos int) (json.
 }
 
 type descriptorWalk struct {
+	list         map[string]any
 	operationIDs []string
 	ceiling      *big.Int
 	versioned    bool
 	seen         map[string]bool
 }
 
+const packageMedia = "application/json, application/json;bdp=page;q=0.9"
+
+// Packages reads the visible local bindings without changing List defaults.
+func (d *ProjectDescriptors) Packages(ctx context.Context) ([]json.RawMessage, error) {
+	if d.source == nil || d.packageWalk == nil {
+		return nil, errors.New("Package discovery unavailable")
+	}
+	w := *d.packageWalk
+	w.seen = make(map[string]bool, len(d.packageWalk.seen))
+	for id := range d.packageWalk.seen {
+		w.seen[id] = true
+	}
+	return w.collect(ctx, d.source, "packages")
+}
+
 func (w *descriptorWalk) collect(ctx context.Context, c *Client, index string) ([]json.RawMessage, error) {
 	path := "-/" + index
-	u, err := c.resolve(path, nil)
+	var q url.Values
+	var limit int
+	accept := projectPageMedia
+	if index == "packages" {
+		var err error
+		limit, err = projectListLimit(w.list, 0)
+		if err != nil {
+			return nil, err
+		}
+		path = BDPListPath
+		q = url.Values{"includeSystem": {"true"}, "type": {"Package"}}
+		accept = packageMedia
+	}
+	u, err := c.resolve(path, q)
 	if err != nil {
 		return nil, err
 	}
@@ -726,14 +776,31 @@ func (w *descriptorWalk) collect(ctx context.Context, c *Client, index string) (
 	remaining := 8 << 20
 	for len(visited) < 4096 && !visited[u.String()] {
 		visited[u.String()] = true
-		raw, value, err := c.projectReadURL(ctx, path, nil, u, projectPageMedia)
+		raw, value, err := c.projectReadURL(ctx, path, q, u, accept)
 		if err != nil {
 			return nil, err
 		}
 		remaining -= len(raw)
+		if accept == packageMedia {
+			if array, ok := value.([]any); ok {
+				if remaining < 0 || limit > 0 && len(array) > limit {
+					return nil, errors.New("excessive Package inventory")
+				}
+				for _, item := range array {
+					row, _ := item.(map[string]any)
+					if !w.accept(c, index, row) {
+						return nil, errors.New("invalid or duplicate Package")
+					}
+				}
+				if err := json.Unmarshal(raw, &rows); err != nil {
+					return nil, err
+				}
+				return rows, nil
+			}
+		}
 		page, _ := value.(map[string]any)
 		items, ok := page["items"].([]any)
-		if remaining < 0 || !ok || w.ceiling != nil && w.ceiling.Cmp(big.NewInt(int64(len(items)))) < 0 {
+		if remaining < 0 || !ok || limit > 0 && len(rows)+len(items) > limit || w.ceiling != nil && w.ceiling.Cmp(big.NewInt(int64(len(items)))) < 0 {
 			return nil, errors.New("invalid or excessive descriptor Page")
 		}
 		// Keep the original numbers and member order for later schema checks.
@@ -754,7 +821,7 @@ func (w *descriptorWalk) collect(ctx context.Context, c *Client, index string) (
 			return rows, nil
 		}
 		next, _ := v.(string)
-		if !c.projectNext(next) {
+		if index == "packages" && (len(items) == 0 || limit > 0 && len(rows) >= limit) || !c.projectNext(next) {
 			return nil, errors.New("invalid descriptor continuation")
 		}
 		// The checked absolute URL is opaque. Never use JoinPath or form
@@ -764,6 +831,8 @@ func (w *descriptorWalk) collect(ctx context.Context, c *Client, index string) (
 			return nil, err
 		}
 		path = "-/pages"
+		q = nil
+		accept = projectPageMedia
 	}
 	return nil, errors.New("cyclic or excessive descriptor walk")
 }
@@ -773,6 +842,9 @@ func (w *descriptorWalk) accept(c *Client, index string, row map[string]any) boo
 	id, _ := ref["id"].(string)
 	kind, _ := row["type"].(string)
 	_, body := row["body"].(map[string]any)
+	if index == "packages" && kind != "Package" {
+		return false
+	}
 	if !body || !ValidProjectBoundary(id) || w.seen[id] || index == "operations" && kind != "Operation" || index == "types" && kind != "BeadType" && kind != "RelationshipType" {
 		return false
 	}
@@ -800,7 +872,7 @@ func (w *descriptorWalk) accept(c *Client, index string, row map[string]any) boo
 		return false
 	}
 	// Intrinsic computed descriptors can have no retained revision.
-	if w.versioned && !present && (row["storageClass"] != "intrinsic" || row["createdAt"] != nil || row["provenance"] != nil) {
+	if w.versioned && !present && (index == "packages" || row["storageClass"] != "intrinsic" || row["createdAt"] != nil || row["provenance"] != nil) {
 		return false
 	}
 	if index == "operations" {

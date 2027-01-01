@@ -205,3 +205,195 @@ func TestOperationPoints(t *testing.T) {
 		})
 	}
 }
+
+func TestBindings(t *testing.T) {
+	const op = `{"id":{"id":"actions/42"},"type":"Operation","body":{"definition":{"id":"def"},"memberName":"notes/audit","packageAuthority":"urn:example:notes","signature":{}}}`
+	const pkg = `{"id":{"id":"pkg"},"type":"Package","body":{"definition":{"id":"def"},"packageAuthority":"urn:example:notes","name":"archive","version":"1.0.0","imports":{},"members":{"notes/audit":{"id":"actions/42"}}}}`
+	for _, mode := range []string{"whole", "paged", "explicit", "duplicate", "reverse", "foreign", "scope", "target", "authority", "name", "empty", "wrong-kind", "second-failure", "malformed-paths", "member-rev", "invalid-version", "versioned", "pin-drift", "no-own-rev", "whole-limit", "paged-limit", "cumulative", "exact", "bad-limit", "mixed", "two", "conflict", "reversed", "no-authority"} {
+		t.Run(mode, func(t *testing.T) {
+			operation, pack := op, pkg
+			isolated := mode == "conflict" || mode == "reversed" || mode == "no-authority"
+			versioned := mode == "versioned" || mode == "pin-drift" || mode == "no-own-rev"
+			if versioned {
+				operation = strings.NewReplacer(`"id":"def"`, `"id":"def","rev":"d"`, `"id":"actions/42"`, `"id":"actions/42","rev":"o"`).Replace(operation)
+				pack = strings.Replace(pack, `"id":"def"`, `"id":"def","rev":"d"`, 1)
+				if mode != "no-own-rev" {
+					pack = strings.Replace(pack, `"id":"pkg"`, `"id":"pkg","rev":"p"`, 1)
+				}
+			}
+			switch mode {
+			case "explicit", "conflict", "reversed", "no-authority":
+				operation = strings.Replace(operation, `"type":`, `"metadata":{"bdp.cli.paths":[{"words":["foo"],"outside":false}]},"type":`, 1)
+				if mode == "no-authority" {
+					operation = strings.Replace(operation, `"packageAuthority":"urn:example:notes",`, "", 1)
+				}
+				if mode == "conflict" || mode == "reversed" {
+					paths := `{"words":["foo"],"outside":false},{"words":["foo"],"outside":true}`
+					if mode == "reversed" {
+						paths = `{"words":["foo"],"outside":true},{"words":["foo"],"outside":false}`
+					}
+					operation = strings.Replace(operation, `{"words":["foo"],"outside":false}`, paths, 1)
+				}
+			case "malformed-paths":
+				operation = strings.Replace(operation, `"type":`, `"metadata":{"bdp.cli.paths":null},"type":`, 1)
+			case "scope":
+				pack = strings.Replace(pack, `"id":"def"`, `"id":"def","scope":null`, 1)
+			case "member-rev":
+				pack = strings.Replace(pack, `"id":"actions/42"`, `"id":"actions/42","rev":"r"`, 1)
+			case "authority":
+				pack = strings.Replace(pack, "urn:example:notes", "urn:example:other", 1)
+			case "name":
+				pack = strings.Replace(pack, "notes/audit", "audit", 1)
+			case "target":
+				pack = strings.Replace(pack, "actions/42", "actions/43", 1)
+			case "foreign":
+				pack = strings.Replace(pack, `"id":"pkg"`, `"id":"pkg","scope":"https://other.invalid/"`, 1)
+			case "wrong-kind":
+				pack = strings.Replace(pack, "Package", "Operation", 1)
+			case "invalid-version":
+				pack = strings.Replace(pack, `"1.0.0"`, "null", 1)
+			case "pin-drift":
+				pack = strings.Replace(pack, `"rev":"d"`, `"rev":"e"`, 1)
+			}
+			sibling := strings.NewReplacer("actions/42", "actions/43", "notes/audit", "notes/read").Replace(operation)
+			if isolated {
+				sibling = strings.NewReplacer("actions/42", "actions/43", "notes/audit", "notes/read").Replace(op)
+			}
+			if mode == "mixed" || isolated {
+				sibling = strings.Replace(sibling, `"type":`, `"metadata":{"bdp.cli.paths":[{"words":["read"],"outside":false}]},"type":`, 1)
+			} else if mode == "two" {
+				pack = strings.Replace(pack, `"members":{`, `"members":{"notes/read":{"id":"actions/43"},`, 1)
+			}
+			other := strings.NewReplacer(`"pkg"`, `"pkg2"`, "archive", "alternative").Replace(pack)
+			extra := func(n string) string {
+				return strings.NewReplacer("pkg2", "pkg"+n, "alternative", "alternate"+n, "actions/42", "other"+n).Replace(other)
+			}
+			var paths []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				paths = append(paths, r.RequestURI)
+				if r.Method != "GET" {
+					t.Errorf("unexpected method %s", r.Method)
+				}
+				w.Header().Set("BDP-Version", "0.2.3-rc.8.1.3")
+				w.Header().Set("Content-Type", "application/json")
+				data := operation
+				switch r.RequestURI {
+				case "/m/":
+					data = `{"version":"0.2.3-rc.8.1.3","revision":"db8d9f78f0b7dd55ae11afba614b3c210d430424"}`
+				case "/m/-/capabilities":
+					data = `{"scope":{"revisionModel":"unversioned"},"intrinsics":{"list":{},"show":{},"operations":{},"types":{}}}`
+					if mode == "whole-limit" || mode == "paged-limit" {
+						data = strings.Replace(data, `"list":{}`, `"list":{"maxResultSize":1}`, 1)
+					}
+					if mode == "exact" || mode == "cumulative" {
+						limit := 3
+						if mode == "exact" {
+							limit = 4
+						}
+						data = strings.Replace(data, `"list":{}`, fmt.Sprintf(`"list":{"maxResultSize":%d}`, limit), 1)
+					}
+					if mode == "bad-limit" {
+						data = strings.Replace(data, `"list":{}`, `"list":{"maxResultSize":0}`, 1)
+					}
+					if versioned {
+						data = strings.Replace(data, "unversioned", "versioned", 1)
+					}
+				case "/m/-/operations", "/m/-/types":
+					w.Header().Set("Content-Type", "application/json;bdp=page")
+					if r.URL.Path == "/m/-/operations" {
+						items := operation
+						if mode == "mixed" || mode == "two" || isolated {
+							items += "," + sibling
+						}
+						data = `{"items":[` + items + `]}`
+					} else {
+						data = `{"items":[]}`
+					}
+				case "/m/actions/43":
+					data = sibling
+				case "/m/actions/42":
+				case "/m/-/list?includeSystem=true&type=Package":
+					data = "[" + pack + "]"
+					switch mode {
+					case "whole-limit":
+						data = "[" + pack + "," + strings.Replace(other, "actions/42", "other", 1) + "]"
+					case "mixed", "empty":
+						data = "[]"
+					case "exact", "cumulative", "paged", "paged-limit", "duplicate", "reverse", "second-failure":
+						w.Header().Set("Content-Type", "application/json;bdp=page")
+						first := pack
+						if mode == "exact" || mode == "cumulative" {
+							first = extra("2") + "," + extra("3")
+						}
+						if mode == "reverse" {
+							first = other
+						}
+						if mode == "paged-limit" || mode == "paged" {
+							first = strings.Replace(other, "actions/42", "other", 1)
+						}
+						data = fmt.Sprintf(`{"items":[%s],"next":"http://%s/m/-/pages/t?q=+%%25"}`, first, r.Host)
+					}
+				case "/m/-/pages/t?q=+%25":
+					w.Header().Set("Content-Type", "application/json;bdp=page")
+					if mode == "second-failure" {
+						w.WriteHeader(410)
+						return
+					}
+					if mode == "duplicate" {
+						pack = other
+					}
+					data = `{"items":[` + pack + `]}`
+					if mode == "exact" || mode == "cumulative" {
+						data = `{"items":[` + pack + "," + extra("4") + `]}`
+					}
+				default:
+					t.Errorf("unexpected %s", r.RequestURI)
+				}
+				_, _ = io.WriteString(w, data)
+			}))
+			defer srv.Close()
+			base, err := url.Parse(srv.URL + "/m/")
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, err := wire.New(base, nil, wire.Options{Protocol: wire.ProtocolBDP, HTTPClient: srv.Client()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := ReadBindings(t.Context(), c)
+			srv.Close()
+			count := 6
+			switch mode {
+			case "explicit", "malformed-paths", "bad-limit":
+				count = 5
+			case "exact", "cumulative", "paged", "two", "mixed", "duplicate", "reverse", "second-failure":
+				count = 7
+			}
+			if len(paths) != count {
+				t.Fatalf("requests %v error %v", paths, err)
+			}
+			switch mode {
+			case "explicit":
+				if err != nil || len(got) != 1 || got[0].Err != nil || got[0].Package != nil {
+					t.Fatalf("explicit: %v %v", got, err)
+				}
+			case "mixed", "conflict", "reversed", "no-authority":
+				if err != nil || len(got) != 2 || got[0].Err == nil || got[1].Err != nil || got[1].Package != nil {
+					t.Fatalf("mixed: %+v %v", got, err)
+				}
+			case "two":
+				if err != nil || len(got) != 2 || got[0].Err != nil || got[1].Err != nil || string(got[1].Package) != pack {
+					t.Fatalf("two: %+v %v", got, err)
+				}
+			case "exact", "whole", "paged", "versioned":
+				if err != nil || len(got) != 1 || got[0].Err != nil || string(got[0].Package) != pack || string(got[0].Operation) != operation {
+					t.Fatalf("join: %v %v", got, err)
+				}
+			default:
+				if err != nil || len(got) != 1 || got[0].Err == nil || got[0].Package != nil {
+					t.Fatalf("accepted %s", mode)
+				}
+			}
+		})
+	}
+}
