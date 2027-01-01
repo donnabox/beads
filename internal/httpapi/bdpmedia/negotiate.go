@@ -41,13 +41,23 @@ func (o Offers) Select(method string, accept []string, query url.Values, outputF
 		}
 		return o.offered(formats[values[0]])
 	}
+	// Ignore empty list members, but preserve the distinction between an
+	// absent header and a present header with no acceptable ranges.
+	var ranges []string
+	for _, field := range accept {
+		for _, part := range splitOutsideQuotes(field, ',') {
+			if v := strings.TrimSpace(part); v != "" {
+				ranges = append(ranges, v)
+			}
+		}
+	}
 	if outputFormat != "" {
 		if method != http.MethodPost {
 			return "", 400
 		}
 		media := formats[outputFormat]
-		if media != "" && len(accept) > 0 && !(len(accept) == 1 && strings.TrimSpace(accept[0]) == "*/*") {
-			q, explicit := quality(accept, media)
+		if media != "" && len(accept) > 0 && !(len(ranges) == 1 && ranges[0] == "*/*") {
+			q, explicit := quality(ranges, media)
 			if q == 0 || media == Page && !explicit {
 				return "", 400
 			}
@@ -62,7 +72,7 @@ func (o Offers) Select(method string, accept []string, query url.Values, outputF
 	}
 	best, chosen := 0.0, ""
 	for _, media := range o.Media {
-		q, explicit := quality(accept, media)
+		q, explicit := quality(ranges, media)
 		initialPage := media == Page && !o.Continuation
 		if q == 0 || initialPage && !explicit {
 			continue
@@ -122,14 +132,11 @@ func extendedParameter(part string) bool {
 
 // Use the most specific applicable range, then the largest quality among duplicates.
 func quality(values []string, media string) (float64, bool) {
-	if len(values) == 0 {
-		return 1, false
-	}
 	mt, params, _ := mime.ParseMediaType(media)
 	major, _, _ := strings.Cut(mt, "/")
 	best, result := -1, 0.0
-	for _, part := range splitOutsideQuotes(strings.Join(values, ","), ',') {
-		if strings.TrimSpace(part) == "" || extendedParameter(part) {
+	for _, part := range values {
+		if extendedParameter(part) {
 			continue
 		}
 		name, p, e := mime.ParseMediaType(part)

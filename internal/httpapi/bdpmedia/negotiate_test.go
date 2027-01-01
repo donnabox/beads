@@ -53,6 +53,12 @@ func TestNegotiation(t *testing.T) {
 		{"post conflict", "POST", call, []string{Markdown}, "", "json", "", 400},
 		{"post page mirror", "POST", call, []string{JSON}, "", "page", "", 400},
 		{"post explicit", "POST", call, []string{Page}, "", "page", Page, 200},
+		{"post wildcard empty members", "POST", call, []string{", */*,"}, "", "page", Page, 200},
+		{"post wildcard empty field", "POST", call, []string{"", "*/*"}, "", "page", Page, 200},
+		{"post empty only", "POST", call, []string{",,"}, "", "page", "", 400},
+		{"post weighted wildcard", "POST", call, []string{"*/*;q=1"}, "", "page", "", 400},
+		{"post wildcard plus JSON", "POST", call, []string{"*/*", JSON}, "", "page", "", 400},
+		{"post wildcard plus extension", "POST", call, []string{"*/*,application/json;bdp*0=page"}, "", "page", "", 400},
 		{"post wildcard", "POST", call, []string{"*/*"}, "", "page", Page, 200},
 		{"post unavailable", "POST", call, nil, "", "sse", "", 406},
 	} {
