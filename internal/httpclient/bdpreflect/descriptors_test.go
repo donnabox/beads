@@ -456,7 +456,7 @@ func TestBindings(t *testing.T) {
 func TestPrepare(t *testing.T) {
 	const op = `{"id":{"id":"actions/42"},"type":"Operation","body":{"definition":{"id":"def"},"memberName":"audit","packageAuthority":"urn:example:notes","signature":{"parameters":[{"name":"body","type":{"kind":"scalar","of":"string"},"metadata":{"extern.cli":{"source":{"file":"body-file"}}}}]}}}`
 	const pkg = `{"id":{"id":"pkg"},"type":"Package","body":{"definition":{"id":"def"},"packageAuthority":"urn:example:notes","name":"archive","version":"1.0.0","imports":{},"members":{"audit":{"id":"actions/42"}}}}`
-	for _, mode := range []string{"stable", "scope", "signature", "move", "replace", "lost", "collision", "native", "missing", "unknown", "initial"} {
+	for _, mode := range []string{"stable", "scope", "signature", "move", "replace", "lost", "collision", "native", "missing", "unknown", "initial", "unplaced", "late-unplaced", "hint", "marked-hint", "service-default"} {
 		t.Run(mode, func(t *testing.T) {
 			rounds, requests, reads := 0, 0, 0
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -467,6 +467,18 @@ func TestPrepare(t *testing.T) {
 				w.Header().Set("BDP-Version", "0.2.3-rc.8.1.3")
 				w.Header().Set("Content-Type", "application/json")
 				operation, pack := op, pkg
+				switch mode {
+				case "hint", "marked-hint", "service-default":
+					operation = strings.Replace(operation, `"signature":`, `"safe":true,"signature":`, 1)
+					if mode == "service-default" {
+						operation = strings.Replace(operation, `"metadata":`, `"default":"x","metadata":`, 1)
+					} else {
+						operation = strings.Replace(operation, `"source":`, `"default":"x","source":`, 1)
+						if mode == "marked-hint" {
+							operation = strings.Replace(operation, `"extern.cli":`, `"sensitive":true,"extern.cli":`, 1)
+						}
+					}
+				}
 				if rounds == 2 {
 					switch mode {
 					case "scope":
@@ -480,6 +492,10 @@ func TestPrepare(t *testing.T) {
 					}
 				}
 				sibling := strings.NewReplacer("actions/42", "actions/43", `"type":"Operation"`, `"metadata":{"extern.cli":{"hidden":true},"bdp.cli.paths":[{"words":["archive","audit"],"outside":false}]},"type":"Operation"`).Replace(op)
+				unplaced := mode == "unplaced" || mode == "late-unplaced" && rounds == 2
+				if unplaced {
+					sibling = strings.NewReplacer("actions/42", "actions/43", "audit", "unbound").Replace(op)
+				}
 				data := operation
 				switch r.RequestURI {
 				case "/m/":
@@ -492,7 +508,7 @@ func TestPrepare(t *testing.T) {
 					items := ""
 					if r.URL.Path == "/m/-/operations" {
 						items = operation
-						if mode == "initial" || mode == "collision" && rounds == 2 {
+						if unplaced || mode == "initial" || mode == "collision" && rounds == 2 {
 							items += "," + sibling
 						}
 					}
@@ -517,9 +533,18 @@ func TestPrepare(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			in := Invocation{Words: []string{"archive", "audit"}, Args: []string{"--body-file=a"}, ReadFile: func(path string) (string, error) { reads++; return path, nil }}
+			in := Invocation{Words: []string{"archive", "audit"}, Args: []string{"--body-file=a"}, ReadFile: func(path string) (string, error) {
+				if requests != 6 {
+					t.Errorf("source read after %d requests", requests)
+				}
+				reads++
+				return path, nil
+			}}
 			wantReads, wantRequests := 1, 12
 			switch mode {
+			case "hint", "marked-hint", "service-default":
+				in.Args = nil
+				wantReads = 0
 			case "native":
 				in.NativeRoots = []string{"archive"}
 				wantReads, wantRequests = 0, 0
@@ -529,17 +554,37 @@ func TestPrepare(t *testing.T) {
 			case "unknown":
 				in.Words[1] = "other"
 				wantReads, wantRequests = 0, 6
-			case "initial":
+			case "initial", "unplaced":
 				wantReads, wantRequests = 0, 7
 			case "lost":
 				wantRequests = 11
-			case "collision":
+			case "collision", "late-unplaced":
 				wantRequests = 13
 			}
 			got, err := Prepare(t.Context(), c, in)
+			if mode == "hint" || mode == "marked-hint" || mode == "service-default" {
+				if err != nil || reads != 0 || requests != 12 {
+					t.Fatal(err, reads, requests)
+				}
+				plan, e := got.PlanCall(CallPolicy{AllowQuery: true, QueryBudget: 256})
+				if mode == "service-default" {
+					if e != nil || plan.Query != "bdp-args=%7B%7D" {
+						t.Fatal(plan, e)
+					}
+				} else if e == nil || plan != nil {
+					t.Fatal("unresolved CLI default")
+				}
+				return
+			}
 			valid := mode == "stable" || mode == "scope"
 			if (err == nil) != valid || (got != nil) != valid || reads != wantReads || requests != wantRequests {
 				t.Fatalf("got %v err %v reads %d requests %d", got, err, reads, requests)
+			}
+			if valid {
+				plan, e := got.PlanCall(CallPolicy{AllowQuery: true, QueryBudget: 256})
+				if e != nil || plan.Method != "POST" || string(plan.Arguments) != `{"body":"a"}` || plan.Query != "" {
+					t.Fatal(plan, e)
+				}
 			}
 			if valid && (got.Command.Target != "actions/42" || got.Arguments["body"] != "a") {
 				t.Fatal(got)
