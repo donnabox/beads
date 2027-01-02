@@ -222,6 +222,9 @@ func TestBindings(t *testing.T) {
 				}
 			}
 			switch mode {
+			case "two":
+				operation = strings.Replace(operation, `"type":`, `"metadata":{"extern.cli":{"longHelp":"Use the current archive."}},"type":`, 1)
+				operation = strings.Replace(operation, `"signature":{}`, `"about":"Inspect notes. Details follow.","signature":{"parameters":[{"name":"title","type":{"kind":"scalar","of":"string"},"about":"Note title."}]}`, 1)
 			case "explicit", "conflict", "reversed", "no-authority":
 				operation = strings.Replace(operation, `"type":`, `"metadata":{"bdp.cli.paths":[{"words":["foo"],"outside":false}]},"type":`, 1)
 				if mode == "no-authority" {
@@ -362,6 +365,14 @@ func TestBindings(t *testing.T) {
 			}
 			got, err := ReadBindings(t.Context(), c)
 			tree := NewCommandTree(got)
+			if mode == "two" {
+				entries := tree.Listings("archive", "notes")
+				cmd, ok := tree.Lookup("archive", "notes", "audit")
+				h := cmd.Help()
+				if !ok || len(entries) != 2 || entries[0] != (Listing{"audit", "Inspect notes."}) || h.LongHelp != "Use the current archive." || len(h.Parameters) != 1 || h.Parameters[0].About != "Note title." {
+					t.Errorf("mounted help: %+v %+v %v", entries, h, err)
+				}
+			}
 			srv.Close()
 			count := 6
 			switch mode {
