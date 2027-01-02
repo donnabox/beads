@@ -198,3 +198,62 @@ func TestSourceAdmission(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestCLIDefaults(t *testing.T) {
+	const integer = `{"kind":"scalar","of":"integer"}`
+	const text = `{"kind":"scalar","of":"string"}`
+	const ref = `{"kind":"ref"}`
+	const array = `{"kind":"array","element":` + integer + `,"constraints":{"uniqueItems":true}}`
+	for _, tc := range []struct{ name, schema, hint, want string }{
+		{"optional", integer, "9007199254740993", "9007199254740993"},
+		{"exponent", integer, "1e2", "1e2"},
+		{"zero", integer, "0", "0"},
+		{"string", text, `"42"`, `"42"`},
+		{"false", `{"kind":"scalar","of":"bool"}`, "false", "false"},
+		{"reference", ref, `{"id":"a/b","rev":"r@2"}`, `{"id":"a/b","rev":"r@2"}`},
+		{"foreign", ref, `{"id":"a","scope":"https://other.test/"}`, ""},
+		{"shorthand", ref, `"a/b"`, ""},
+		{"array", array, "[2,1]", "[2,1]"},
+		{"empty", array, "[]", "[]"},
+		{"strings", `{"kind":"array","element":` + text + `}`, `["a,b","","a,b"]`, `["a,b","","a,b"]`},
+		{"duplicate", array, "[1,1.0]", ""},
+		{"wrong element", array, `[1,"2"]`, ""},
+		{"scalar array", array, "2", ""},
+		{"numeric string", integer, `"2"`, ""},
+		{"number as text", text, "2", ""},
+		{"null", text, "null", ""},
+		{"fraction", integer, "1.1", ""},
+		{"invalid unicode", text, `"\ud800"`, ""},
+		{"bound", `{"kind":"scalar","of":"string","constraints":{"maxLength":1}}`, `"ab"`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := codecCommand(`{"name":"value","required":false,"type":` + tc.schema + `,"metadata":{"extern.cli":{"default":` + tc.hint + `}}}`)
+			cmd.Binding.localScope = "https://example.test/"
+			cmd.Binding.versioned = true
+			got, err := cmd.DecodeArgv(nil)
+			if tc.want == "" {
+				if err == nil || got != nil {
+					t.Fatal("invalid default accepted")
+				}
+				return
+			}
+			data, e := json.Marshal(got)
+			if err != nil || e != nil || string(data) != `{"value":`+tc.want+`}` {
+				t.Fatal(string(data), err, e)
+			}
+			if plan, e := (Prepared{Command: cmd, Arguments: map[string]any{}}).PlanCall(CallPolicy{}); e == nil || plan != nil {
+				t.Fatal("unresolved optional hint")
+			}
+		})
+	}
+	cmd := codecCommand(`{"name":"note","type":` + text + `,"default":"service","metadata":{"extern.cli":{"flag":"note","default":"cli","source":{"file":"file"}}}}`)
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{{nil, "cli"}, {[]string{"--note="}, ""}, {[]string{"--file=x"}, "file"}} {
+		got, err := cmd.DecodeSources(tc.args, func(string) (string, error) { return "file", nil }, nil)
+		if err != nil || got["note"] != tc.want {
+			t.Fatal(got, err)
+		}
+	}
+}

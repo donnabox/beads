@@ -10,7 +10,7 @@ import (
 	"unicode/utf8"
 )
 
-// DecodeArgv converts explicit ordinary inputs only. Defaults remain absent.
+// DecodeArgv converts ordinary inputs and CLI defaults. Service defaults stay absent.
 // A value codec is not a permission to dispatch an operation.
 func (cmd Command) DecodeArgv(args []string, reserved ...string) (map[string]any, error) {
 	return cmd.DecodeSources(args, nil, nil, reserved...)
@@ -30,9 +30,24 @@ func (cmd Command) DecodeSources(args []string, readFile func(string) (string, e
 		return nil, err
 	}
 	out := make(map[string]any, len(raw))
+	checkedEncoding := false
 	for _, p := range plan {
 		tokens, present := raw[p.Name]
 		if !present {
+			if p.cliDefault {
+				// The JSON decoder would silently replace malformed surrogate escapes.
+				if !checkedEncoding {
+					if !utf8.Valid(cmd.Binding.Operation) || !json.Valid(cmd.Binding.Operation) || !pairedEscapes(string(cmd.Binding.Operation)) {
+						return nil, fmt.Errorf("invalid CLI default encoding")
+					}
+					checkedEncoding = true
+				}
+				value, ok := cmd.Binding.decodeDefault(p.schema, p.defaultValue)
+				if !ok {
+					return nil, fmt.Errorf("invalid or unsupported CLI default for %q", p.Name)
+				}
+				out[p.Name] = value
+			}
 			continue
 		}
 		if path, fromSource := sources[p.Name]; fromSource {
@@ -293,4 +308,32 @@ func scalarPattern(pattern, value string) bool {
 	}
 	match, err := regexp.MatchString(out.String(), value)
 	return err == nil && match
+}
+
+// CLI defaults are already JSON values. Reuse the normal constraints and
+// scope checks, but never coerce strings to numbers or reference shorthand.
+// Each array element is independent, with no CSV parsing.
+func (b Binding) decodeDefault(schema map[string]any, raw any) (any, bool) {
+	values := []any{raw}
+	if schema["kind"] == "array" {
+		var ok bool
+		values, ok = raw.([]any)
+		if !ok {
+			return nil, false
+		}
+	}
+	tokens := make([]string, len(values))
+	for i, v := range values {
+		if text, ok := v.(string); ok {
+			tokens[i] = text
+			continue
+		}
+		data, err := json.Marshal(v)
+		if err != nil {
+			return nil, false
+		}
+		tokens[i] = string(data)
+	}
+	value, ok := b.decodeInput(schema, tokens)
+	return value, ok && sameJSON(raw, value)
 }
