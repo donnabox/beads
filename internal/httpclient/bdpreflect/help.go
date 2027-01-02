@@ -40,14 +40,19 @@ func helpLine(raw any) string {
 	return strings.Join(strings.Fields(helpText(raw)), " ")
 }
 
-func summary(about string) string {
-	line := helpLine(about)
-	for i, r := range line {
-		if r == ' ' && i > 0 && strings.ContainsRune(".!?", rune(line[i-1])) {
-			return line[:i]
+// Description splits the original text before folding whitespace so that
+// detailed help can continue exactly where the listing summary ended.
+func (h OperationHelp) Description() (short, rest string) {
+	text := strings.TrimSpace(h.About)
+	if text == "" {
+		return "Installed operation", ""
+	}
+	for i, r := range text {
+		if unicode.IsSpace(r) && i > 0 && strings.ContainsRune(".!?", rune(text[i-1])) {
+			return helpLine(text[:i]), strings.TrimSpace(text[i:])
 		}
 	}
-	return line
+	return helpLine(text), ""
 }
 
 // Help reads only the checked descriptor. No application request or
@@ -96,16 +101,12 @@ func (tree *CommandTree) Listings(prefix ...string) []Listing {
 			var ok bool
 			text, ok = summaries[cmd.Target]
 			if !ok {
-				text = summary(cmd.Help().About)
+				text, _ = cmd.Help().Description()
 				summaries[cmd.Target] = text
 			}
 		}
 		if text == "" {
-			if cmd == nil || cmd.Hidden {
-				text = "Commands under " + helpLine(word)
-			} else {
-				text = "Installed operation"
-			}
+			text = "Commands under " + helpLine(word)
 		}
 		entries = append(entries, Listing{Word: word, Summary: text})
 	}
