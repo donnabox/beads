@@ -122,7 +122,10 @@ func (p Prepared) jsonRequest(ctx context.Context, policy CallPolicy) (*http.Req
 	body, _ := row["body"].(map[string]any)
 	sig, _ := body["signature"].(map[string]any)
 	// Limit this adapter to directly resolved whole JSON slots.
-	slots := []any{sig["success"], sig["failure"]}
+	if sig == nil || !supportedResults(sig) {
+		return nil, fmt.Errorf("unresolved or unsupported JSON Call result")
+	}
+	var slots []any
 	params, _ := sig["parameters"].([]any)
 	for _, raw := range params {
 		param, _ := raw.(map[string]any)
