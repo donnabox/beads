@@ -10,24 +10,28 @@ import (
 	"github.com/steveyegge/beads/internal/httpclient/wire"
 )
 
-type replyRules map[string]map[string]any
+type metadataRules map[string]map[string]any
 
 var metadataName = regexp.MustCompile("^[a-zA-Z][a-zA-Z0-9-]*$")
 
-func checkReplyDeclarations(rows []any) (replyRules, error) {
+func checkReplyDeclarations(rows []any) (metadataRules, error) {
+	return metadataDeclarations(rows, false)
+}
+
+func metadataDeclarations(rows []any, request bool) (metadataRules, error) {
 	set, err := schemas()
 	if err != nil {
 		return nil, err
 	}
-	rules := replyRules{}
+	rules := metadataRules{}
 	for i, raw := range rows {
 		p, _ := raw.(map[string]any)
 		name, _ := p["name"].(string)
 		key := strings.ToLower(name)
 		_, hasDefault := p["default"]
 		typ, _ := p["type"].(map[string]any)
-		if set["model.ParameterDeclaration"].Validate(raw) != nil || !metadataName.MatchString(name) || key == "outputmode" || rules[key] != nil || hasDefault || !metadataType(typ) {
-			return nil, fmt.Errorf("invalid reply metadata declaration %d", i+1)
+		if set["model.ParameterDeclaration"].Validate(raw) != nil || !metadataName.MatchString(name) || key == "outputmode" || rules[key] != nil || !metadataType(typ) || (hasDefault && (!request || !(Binding{}).resultMatches(typ, p["default"]))) {
+			return nil, fmt.Errorf("invalid metadata declaration %d", i+1)
 		}
 		rules[key] = p
 	}
@@ -72,7 +76,11 @@ func metadataType(t map[string]any) bool {
 	return scalar && nullable && literals == 0 || !scalar && literals > 0
 }
 
-func (rules replyRules) check(values map[string]any) bool {
+func (rules metadataRules) check(values map[string]any) bool {
+	return rules.validate(values, false)
+}
+
+func (rules metadataRules) validate(values map[string]any, bootstrap bool) bool {
 	for key := range values {
 		if strings.EqualFold(key, "outputMode") {
 			return false
@@ -82,7 +90,7 @@ func (rules replyRules) check(values map[string]any) bool {
 		name, _ := decl["name"].(string)
 		v, ok := values[name]
 		if !ok {
-			if decl["required"] == true {
+			if _, def := decl["default"]; !bootstrap && decl["required"] == true && !def {
 				return false
 			}
 			continue
@@ -94,7 +102,7 @@ func (rules replyRules) check(values map[string]any) bool {
 	return true
 }
 
-func (rules replyRules) headers(h http.Header) (map[string]any, bool) {
+func (rules metadataRules) headers(h http.Header) (map[string]any, bool) {
 	out := map[string]any{}
 	for key, fields := range h {
 		name, meta := strings.CutPrefix(strings.ToLower(key), "bdp-meta-")

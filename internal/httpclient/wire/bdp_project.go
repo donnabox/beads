@@ -537,7 +537,7 @@ func projectValue(dec *json.Decoder) (any, bool) {
 		_, err = dec.Token()
 		return obj, err == nil
 	case json.Delim('['):
-		var arr []any
+		arr := []any{}
 		for dec.More() {
 			item, ok := projectValue(dec)
 			if !ok {

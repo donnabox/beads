@@ -12,6 +12,7 @@ go_library(
         "paths.go",
         "reference.go",
         "reply_metadata.go",
+        "request_metadata.go",
         "settlement.go",
         "tree.go",
     ],

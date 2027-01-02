@@ -188,7 +188,7 @@ func sameJSON(a, b any) bool {
 // inference. Explicit paths require no Package. A failed placement is
 // local to this operation and must never be repaired by guessing.
 type Binding struct {
-	reply              replyRules
+	reply              metadataRules
 	callVersion        string
 	localScope         string
 	versioned          bool
