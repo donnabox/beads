@@ -13,6 +13,7 @@ import (
 // Parameter records spellings for an ordinary reflected input. Name is
 // always the exact argument key. Position -1 means flag-only.
 type Parameter struct {
+	defaultValue                         any
 	schema                               map[string]any
 	sensitive, wireRequired, cliDefault  bool
 	Name, About, Short, File             string
@@ -103,7 +104,7 @@ func parseParameter(p map[string]any, count int) (Parameter, error) {
 	schema, _ := p["type"].(map[string]any)
 	q := Parameter{schema: schema, Name: name, About: helpLine(p["about"]), Required: inputRequired(p, hints), Position: -1, Array: schema["kind"] == "array"}
 	q.wireRequired = inputRequired(p, nil)
-	_, q.cliDefault = hints["default"]
+	q.defaultValue, q.cliDefault = hints["default"]
 	if v, present := md["sensitive"]; present {
 		if q.sensitive, ok = v.(bool); !ok {
 			return Parameter{}, fmt.Errorf("invalid sensitive marker")

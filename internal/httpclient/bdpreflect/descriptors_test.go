@@ -571,8 +571,12 @@ func TestPrepare(t *testing.T) {
 					if e != nil || plan.Query != "bdp-args=%7B%7D" {
 						t.Fatal(plan, e)
 					}
-				} else if e == nil || plan != nil {
-					t.Fatal("unresolved CLI default")
+				} else if mode == "marked-hint" {
+					if e != nil || plan.Method != "POST" || plan.Query != "" || string(plan.Arguments) != `{"body":"x"}` {
+						t.Fatal(plan, e)
+					}
+				} else if e != nil || plan.Method != "GET" || plan.Query != "bdp-args=%7B%22body%22%3A%22x%22%7D" {
+					t.Fatal(plan, e)
 				}
 				return
 			}
