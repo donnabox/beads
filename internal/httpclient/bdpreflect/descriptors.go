@@ -33,7 +33,7 @@ var schemas = sync.OnceValues(func() (map[string]*jsonschema.Schema, error) {
 		return nil, err
 	}
 	out := make(map[string]*jsonschema.Schema)
-	for _, key := range []string{"core.Resource", "model.Package", "core.rep__model.Operation", "core.rep__model.GraphType", "model.Operation", "model.BeadType", "model.RelationshipType"} {
+	for _, key := range []string{"core.Problem", "core.Outcome__any__any", "core.Reply", "core.Resource", "model.Package", "core.rep__model.Operation", "core.rep__model.GraphType", "model.Operation", "model.BeadType", "model.RelationshipType"} {
 		schema, err := compiler.Compile(uri + "#/$defs/" + key)
 		if err != nil {
 			return nil, fmt.Errorf("compile %s: %w", key, err)

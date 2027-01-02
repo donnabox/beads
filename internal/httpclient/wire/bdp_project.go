@@ -889,3 +889,33 @@ func (w *descriptorWalk) accept(c *Client, index string, row map[string]any) boo
 	w.seen[id] = true
 	return true
 }
+
+// ProjectVersion is the pinned version selected by staged discovery.
+const ProjectVersion = projectReadVersion
+
+// ProjectObject decodes a single JSON object, preserving numbers and
+// rejecting duplicate decoded keys even in nested extension data.
+func ProjectObject(raw []byte) (map[string]any, bool) {
+	if !utf8.Valid(raw) || !json.Valid(raw) {
+		return nil, false
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	value, ok := projectValue(dec)
+	obj, isObject := value.(map[string]any)
+	return obj, ok && isObject
+}
+
+// ProjectProblemMatches checks cross-field rules after schema validation
+// for ordinary unprotected Calls only.
+func ProjectProblemMatches(p map[string]any, status int) bool {
+	code, _ := p["code"].(string)
+	want, retry := projectProblemRule(code)
+	n, _ := p["status"].(json.Number)
+	v, ok := new(big.Rat).SetString(n.String())
+	if want == 0 || status != want || !ok || v.Cmp(big.NewRat(int64(want), 1)) != 0 || p["type"] != "tag:bdp.dev,2026:problem/"+code || p["retry"] != retry {
+		return false
+	}
+	instance, has := p["instance"]
+	return !has || absoluteProblemURI(instance)
+}
