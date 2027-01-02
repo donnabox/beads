@@ -104,3 +104,97 @@ func TestDecodeConstraints(t *testing.T) {
 		})
 	}
 }
+
+func TestDecodeSources(t *testing.T) {
+	const body = `{"name":"body","type":{"kind":"scalar","of":"string","constraints":{"maxLength":8}},"metadata":{"extern.cli":{"source":{"file":"body-file","stdin":true},"flag":"text","aliases":["note"],"positional":0}}}`
+	cmd := codecCommand(body + `,{"name":"depth","type":{"kind":"scalar","of":"integer"},"required":false}`)
+	for _, tc := range []struct {
+		name  string
+		args  []string
+		stdin bool
+		reads string
+		ok    bool
+	}{
+		{"file", []string{"--body-file", "a=b"}, false, "a=b", true},
+		{"empty file", []string{"--body-file=empty"}, false, "empty", true},
+		{"stdin", nil, true, "stdin", true},
+		{"inline", []string{"--note", "x"}, false, "", true},
+		{"stdin duplicate", []string{"--text=x"}, true, "", false},
+		{"both", []string{"--body-file=a"}, true, "", false},
+		{"alias", []string{"--body-file=a", "--note=b"}, false, "", false},
+		{"positional", []string{"x", "--body-file=a"}, false, "", false},
+		{"repeat", []string{"--body-file=a", "--body-file=b"}, false, "", false},
+		{"missing", nil, false, "", false},
+		{"empty path", []string{"--body-file="}, false, "", false},
+		{"help", []string{"--body-file=a", "--help"}, false, "", false},
+		{"bad later", []string{"--body-file=a", "--depth=bad"}, false, "", false},
+		{"read error", []string{"--body-file=err"}, false, "err", false},
+		{"size", []string{"--body-file=long"}, false, "long", false},
+		{"invalid", []string{"--body-file=bad"}, false, "bad", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reads := ""
+			read := func(path string) (string, error) {
+				reads += path
+				switch path {
+				case "empty":
+					return "", nil
+				case "err":
+					return "partial", fmt.Errorf("read failed")
+				case "long":
+					return "123456789", nil
+				case "bad":
+					return "\xff", nil
+				}
+				return " a\r\n,b ", nil
+			}
+			var stdin func() (string, error)
+			if tc.stdin {
+				stdin = func() (string, error) { return read("stdin") }
+			}
+			got, err := cmd.DecodeSources(tc.args, read, stdin)
+			if reads != tc.reads || (err == nil) != tc.ok || !tc.ok && got != nil {
+				t.Fatalf("reads=%q got=%v err=%v", reads, got, err)
+			}
+			if tc.ok {
+				want := " a\r\n,b "
+				if reads == "empty" {
+					want = ""
+				} else if reads == "" {
+					want = "x"
+				}
+				if len(got) != 1 || got["body"] != want {
+					t.Fatal(got)
+				}
+			}
+		})
+	}
+	if _, err := cmd.DecodeArgv([]string{"--body-file=a"}); err == nil {
+		t.Fatal("implicit read")
+	}
+}
+
+func TestSourceAdmission(t *testing.T) {
+	read := func(string) (string, error) { t.Fatal("unexpected file read"); return "", nil }
+	stdin := func() (string, error) { t.Fatal("unexpected stdin read"); return "", nil }
+	const file = `{"name":"body","type":{"kind":"scalar","of":"string"},"required":false,"metadata":{"extern.cli":{"source":{"file":"body-file"}}}}`
+	cmd := codecCommand(file)
+	got, err := cmd.DecodeSources(nil, read, nil)
+	if err != nil || len(got) != 0 {
+		t.Fatal(got, err)
+	}
+	if got, err := cmd.DecodeSources(nil, read, stdin); err == nil || got != nil {
+		t.Fatal(got)
+	}
+	if got, err := cmd.DecodeSources([]string{"--body-file=a"}, nil, nil); err == nil || got != nil {
+		t.Fatal(got)
+	}
+	got, err = cmd.DecodeSources([]string{"--body-file=-"}, func(path string) (string, error) { return path, nil }, nil)
+	if err != nil || got["body"] != "-" {
+		t.Fatal(got, err)
+	}
+	cmd = codecCommand(file + `,{"name":"n","type":{"kind":"scalar","of":"integer"},"metadata":{"extern.cli":{"source":{"file":"n-file"}}}}`)
+	if got, err := cmd.DecodeSources([]string{"--body-file=a", "--n-file=b"}, read, nil); err == nil || got != nil {
+		t.Fatal(got)
+	}
+}

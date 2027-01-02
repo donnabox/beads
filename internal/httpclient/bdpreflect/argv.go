@@ -14,10 +14,10 @@ func (cmd Command) BindArgv(args []string, reserved ...string) (map[string][]str
 	if err != nil {
 		return nil, err
 	}
-	return bindTokens(plan, args, reserved)
+	return bindTokens(plan, args, reserved, nil, false)
 }
 
-func bindTokens(plan []Parameter, args, reserved []string) (map[string][]string, error) {
+func bindTokens(plan []Parameter, args, reserved []string, sources map[string]string, stdin bool) (map[string][]string, error) {
 	options := make(map[string]Parameter)
 	slots := make(map[int]Parameter)
 	controls := reservedOptions(reserved)
@@ -31,12 +31,29 @@ func bindTokens(plan []Parameter, args, reserved []string) (map[string][]string,
 		if p.Short != "" {
 			options["-"+p.Short] = p
 		}
-		// Recognize file options even though reading sources is a later step.
+
 		if p.File != "" {
-			controls["--"+p.File] = true
+			if sources != nil {
+				options["--"+p.File] = p
+			} else {
+				controls["--"+p.File] = true
+			}
 		}
 	}
 	result := map[string][]string{}
+	// Reserve the sole declared stdin slot before accepting inline values.
+	if stdin {
+		for _, p := range plan {
+			if p.Stdin {
+				sources[p.Name] = ""
+				result[p.Name] = nil
+				break
+			}
+		}
+		if len(sources) == 0 {
+			return nil, fmt.Errorf("stdin is unavailable")
+		}
+	}
 	var operands []string
 	for len(args) > 0 {
 		token := args[0]
@@ -64,7 +81,18 @@ func bindTokens(plan []Parameter, args, reserved []string) (map[string][]string,
 			}
 			value, args = args[0], args[1:]
 		}
+		if p.File != "" && key == "--"+p.File {
+			if _, exists := result[p.Name]; exists || value == "" {
+				return nil, fmt.Errorf("empty or duplicate source for %q", p.Name)
+			}
+			sources[p.Name] = value
+			result[p.Name] = nil
+			continue
+		}
 		if p.Array {
+			if _, exists := sources[p.Name]; exists {
+				return nil, fmt.Errorf("duplicate argument %q", p.Name)
+			}
 			fields, err := arrayFields(value)
 			if err != nil {
 				return nil, fmt.Errorf("invalid CSV for %s", key)
