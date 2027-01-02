@@ -13,10 +13,10 @@ import (
 // Parameter records spellings for an ordinary reflected input. Name is
 // always the exact argument key. Position -1 means flag-only.
 type Parameter struct {
-	Name, About, Short, File      string
-	Flags                         []string
-	Position                      int
-	Hidden, Required, Stdin, Rest bool
+	Name, About, Short, File             string
+	Flags                                []string
+	Position                             int
+	Hidden, Required, Stdin, Array, Rest bool
 }
 
 func inputRequired(p, hints map[string]any) bool {
@@ -40,10 +40,7 @@ func (cmd Command) Parameters(reserved ...string) ([]Parameter, error) {
 	body, _ := row["body"].(map[string]any)
 	sig, _ := body["signature"].(map[string]any)
 	inputs, _ := sig["parameters"].([]any)
-	seen := map[string]bool{"--help": true, "-h": true, "--output-mode": true, "--output-format": true, "--request-metadata": true, "--actor": true, "--actor-id": true, "--provenance": true}
-	for _, flag := range reserved {
-		seen[flag] = true
-	}
+	seen := reservedOptions(reserved)
 	names := map[string]bool{}
 	slots := map[int]bool{}
 	stdin := false
@@ -89,7 +86,7 @@ func (cmd Command) Parameters(reserved ...string) ([]Parameter, error) {
 		if p.Position >= len(slots) {
 			return nil, fmt.Errorf("noncontiguous positional slots")
 		}
-		result[i].Rest = p.Rest && p.Position >= 0 && p.Position == len(slots)-1
+		result[i].Rest = p.Array && p.Position >= 0 && p.Position == len(slots)-1
 	}
 	return result, nil
 }
@@ -102,7 +99,7 @@ func parseParameter(p map[string]any, count int) (Parameter, error) {
 		return Parameter{}, fmt.Errorf("invalid extern.cli")
 	}
 	schema, _ := p["type"].(map[string]any)
-	q := Parameter{Name: name, About: helpLine(p["about"]), Required: inputRequired(p, hints), Position: -1, Rest: schema["kind"] == "array"}
+	q := Parameter{Name: name, About: helpLine(p["about"]), Required: inputRequired(p, hints), Position: -1, Array: schema["kind"] == "array"}
 	for key, v := range hints {
 		switch key {
 		case "default", "flag", "aliases":
@@ -168,4 +165,12 @@ func parseParameter(p map[string]any, count int) (Parameter, error) {
 		}
 	}
 	return q, nil
+}
+
+func reservedOptions(reserved []string) map[string]bool {
+	seen := map[string]bool{"--help": true, "-h": true, "--output-mode": true, "--output-format": true, "--request-metadata": true, "--actor": true, "--actor-id": true, "--provenance": true}
+	for _, flag := range reserved {
+		seen[flag] = true
+	}
+	return seen
 }

@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "bdpreflect",
     srcs = [
+        "argv.go",
         "descriptors.go",
         "help.go",
         "parameters.go",
@@ -21,6 +22,7 @@ go_library(
 go_test(
     name = "bdpreflect_test",
     srcs = [
+        "argv_test.go",
         "descriptors_test.go",
         "help_test.go",
         "parameters_test.go",
