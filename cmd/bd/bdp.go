@@ -272,6 +272,10 @@ func dialBDPScope(scope string) (*httpclient.Conn, string, error) {
 		}
 		target = t
 	}
+	return dialBDPTarget(target)
+}
+
+func dialBDPTarget(target httpclient.Target) (*httpclient.Conn, string, error) {
 	// The primitives are BDP's own, not v0 operations: no project pin (a v0
 	// handshake check) applies, and they do not need bd's v0 operations.
 	target.Protocol = string(wire.ProtocolBDP)
