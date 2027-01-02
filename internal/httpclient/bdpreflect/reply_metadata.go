@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+
+	"github.com/steveyegge/beads/internal/httpclient/wire"
 )
 
 type replyRules map[string]map[string]any
@@ -114,7 +116,7 @@ func (rules replyRules) headers(h http.Header) (map[string]any, bool) {
 				return nil, false
 			}
 		}
-		if !json.Valid([]byte(raw)) || !pairedEscapes(raw) {
+		if !wire.ValidProjectJSON([]byte(raw)) {
 			return nil, false
 		}
 		dec := json.NewDecoder(strings.NewReader(raw))
@@ -171,4 +173,12 @@ func metadataConstraints(t map[string]any) bool {
 		}
 	}
 	return true
+}
+
+func discoveryValidator(rows []any) (func(http.Header) bool, error) {
+	rules, err := checkReplyDeclarations(rows)
+	if err != nil {
+		return nil, err
+	}
+	return func(h http.Header) bool { _, ok := rules.headers(h); return ok }, nil
 }

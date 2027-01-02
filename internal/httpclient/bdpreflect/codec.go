@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/steveyegge/beads/internal/httpclient/wire"
 )
 
 // DecodeArgv converts ordinary inputs and CLI defaults. Service defaults stay absent.
@@ -37,7 +39,7 @@ func (cmd Command) DecodeSources(args []string, readFile func(string) (string, e
 			if p.cliDefault {
 				// The JSON decoder would silently replace malformed surrogate escapes.
 				if !checkedEncoding {
-					if !utf8.Valid(cmd.Binding.Operation) || !json.Valid(cmd.Binding.Operation) || !pairedEscapes(string(cmd.Binding.Operation)) {
+					if !wire.ValidProjectJSON(cmd.Binding.Operation) {
 						return nil, fmt.Errorf("invalid CLI default encoding")
 					}
 					checkedEncoding = true

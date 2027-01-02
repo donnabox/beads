@@ -31,7 +31,7 @@ func correlation(fields []string) (string, bool) {
 		}
 	}
 	var v any
-	if json.Unmarshal([]byte(raw), &v) != nil || !pairedEscapes(raw) {
+	if json.Unmarshal([]byte(raw), &v) != nil || !wire.ValidProjectJSON([]byte(raw)) {
 		return "", false
 	}
 	s, ok := v.(string)
@@ -43,7 +43,7 @@ func callEnvelope(method string, status int, h http.Header, raw []byte) (*envelo
 		return nil, errUnknownCall
 	}
 	doc, ok := wire.ProjectObject(raw)
-	if !ok || !pairedEscapes(string(raw)) {
+	if !ok {
 		return nil, errUnknownCall
 	}
 	media := h.Values("Content-Type")
