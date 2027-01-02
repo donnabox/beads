@@ -188,6 +188,7 @@ func sameJSON(a, b any) bool {
 // inference. Explicit paths require no Package. A failed placement is
 // local to this operation and must never be repaired by guessing.
 type Binding struct {
+	callVersion        string
 	localScope         string
 	versioned          bool
 	Operation, Package json.RawMessage
@@ -263,6 +264,7 @@ func ReadBindings(ctx context.Context, c *wire.Client) ([]Binding, error) {
 		entry.Operation = raw
 		entry.localScope = c.BaseURL().String() + "/"
 		entry.versioned = index.Versioned()
+		entry.callVersion = index.CallVersion()
 		row, err := memberValue(raw, index.Versioned())
 		if err != nil {
 			return nil, err
@@ -340,6 +342,9 @@ func Prepare(ctx context.Context, c *wire.Client, in Invocation) (*Prepared, err
 		if !ok {
 			return Command{}, fmt.Errorf("unknown or ambiguous command")
 		}
+		if cmd.Binding.callVersion == "" {
+			return Command{}, fmt.Errorf("missing or invalid Call offer")
+		}
 		return cmd, nil
 	}
 	first, err := resolve()
@@ -361,7 +366,7 @@ func Prepare(ctx context.Context, c *wire.Client, in Invocation) (*Prepared, err
 }
 
 func sameBinding(a, b Binding) bool {
-	if a.localScope != b.localScope || a.versioned != b.versioned {
+	if a.callVersion != b.callVersion || a.localScope != b.localScope || a.versioned != b.versioned {
 		return false
 	}
 	equal := func(x, y json.RawMessage) bool {

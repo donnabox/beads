@@ -658,6 +658,7 @@ type ProjectDescriptors struct {
 	source            *Client
 	operationIDs      []string
 	packageWalk       *descriptorWalk
+	callVersion       string
 	versioned         bool
 }
 
@@ -691,6 +692,9 @@ func (c *Client) ProjectInventory(ctx context.Context) (*ProjectDescriptors, err
 		return nil, err
 	}
 	result.versioned = walk.versioned
+	if offer, ok := intrinsics["call"].(map[string]any); ok && len(offer) == 0 {
+		result.callVersion = projectReadVersion
+	}
 	if list, ok := intrinsics["list"].(map[string]any); ok {
 		walk.list = list
 		result.packageWalk = &walk
@@ -701,6 +705,10 @@ func (c *Client) ProjectInventory(ctx context.Context) (*ProjectDescriptors, err
 	}
 	return &result, nil
 }
+
+// CallVersion returns the selected version only for a valid Call offer.
+// Discovery for help remains independent of this optional capability.
+func (d *ProjectDescriptors) CallVersion() string { return d.callVersion }
 
 // Versioned reports the revision model observed on this inventory walk.
 func (d *ProjectDescriptors) Versioned() bool { return d.versioned }

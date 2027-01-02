@@ -89,3 +89,31 @@ func TestCallMethod(t *testing.T) {
 		t.Fatal(data, e)
 	}
 }
+
+func TestJSONRequest(t *testing.T) {
+	const target = "actions/%2F/a +?#"
+	const op = `{"id":{"id":"actions/%2F/a +?#"},"body":{"definition":{"id":"def"},"safe":true,"signature":{}}}`
+	b := Binding{callVersion: "0.2.3-rc.8.1.3", Operation: []byte(op), localScope: "https://example.test/"}
+	p := Prepared{Command: Command{Binding: b, Target: target}, Arguments: map[string]any{}}
+	policy := CallPolicy{AllowQuery: true, QueryBudget: 256}
+	req, err := p.jsonRequest(t.Context(), policy)
+	if err != nil || req.URL.String() != "https://example.test/actions/%252F/a%20+%3F%23/-/call?bdp-args=%7B%7D" {
+		t.Fatal(req, err)
+	}
+	for _, bad := range []CallPolicy{{Sensitive: true, Parent: true}, {Provenance: true}, {RetryKey: true}} {
+		if req, e := p.jsonRequest(t.Context(), bad); e == nil || req != nil {
+			t.Fatal(req)
+		}
+	}
+	for _, bad := range []string{"other", "a/-/call", "a@pin"} {
+		p.Command.Target = bad
+		if req, e := p.jsonRequest(t.Context(), policy); e == nil || req != nil {
+			t.Fatal(req)
+		}
+	}
+	p.Command.Target = target
+	p.Command.Binding.Operation = []byte(`{"id":{"id":"actions/%2F/a +?#"},"body":{"definition":{"id":"def"},"safe":true,"signature":{"success":{"kind":"stream","element":{"kind":"scalar","of":"string"}}}}}`)
+	if req, e := p.jsonRequest(t.Context(), policy); e == nil || req != nil {
+		t.Fatal(req)
+	}
+}
