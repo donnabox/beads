@@ -224,7 +224,7 @@ func TestBindings(t *testing.T) {
 			switch mode {
 			case "two":
 				operation = strings.Replace(operation, `"type":`, `"metadata":{"extern.cli":{"longHelp":"Use the current archive."}},"type":`, 1)
-				operation = strings.Replace(operation, `"signature":{}`, `"about":"Inspect notes. Details follow.","signature":{"parameters":[{"name":"title","type":{"kind":"scalar","of":"string"},"about":"Note title."}]}`, 1)
+				operation = strings.Replace(operation, `"signature":{}`, `"about":"Inspect notes. Details follow.","signature":{"parameters":[{"name":"noteTitle","type":{"kind":"scalar","of":"string"},"about":"Note title.","metadata":{"extern.cli":{"aliases":["title"],"short":"T"}}}]}`, 1)
 			case "explicit", "conflict", "reversed", "no-authority":
 				operation = strings.Replace(operation, `"type":`, `"metadata":{"bdp.cli.paths":[{"words":["foo"],"outside":false}]},"type":`, 1)
 				if mode == "no-authority" {
@@ -369,6 +369,10 @@ func TestBindings(t *testing.T) {
 				entries := tree.Listings("archive", "notes")
 				cmd, ok := tree.Lookup("archive", "notes", "audit")
 				h := cmd.Help()
+				plan, planErr := cmd.Parameters("--scope")
+				if planErr != nil || len(plan) != 1 || plan[0].Name != "noteTitle" || !plan[0].Required || plan[0].Short != "T" || fmt.Sprint(plan[0].Flags) != "[note-title title]" {
+					t.Errorf("mounted parameter plan: %+v %v", plan, planErr)
+				}
 				if !ok || len(entries) != 2 || entries[0] != (Listing{"audit", "Inspect notes."}) || h.LongHelp != "Use the current archive." || len(h.Parameters) != 1 || h.Parameters[0].About != "Note title." {
 					t.Errorf("mounted help: %+v %+v %v", entries, h, err)
 				}
