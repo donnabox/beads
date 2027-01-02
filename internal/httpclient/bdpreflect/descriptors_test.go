@@ -222,6 +222,8 @@ func TestBindings(t *testing.T) {
 				}
 			}
 			switch mode {
+			case "whole", "versioned":
+				operation = strings.Replace(operation, `"signature":{}`, `"signature":{"parameters":[{"name":"source","type":{"kind":"ref"}}]}`, 1)
 			case "two":
 				operation = strings.Replace(operation, `"type":`, `"metadata":{"extern.cli":{"longHelp":"Use the current archive."}},"type":`, 1)
 				operation = strings.Replace(operation, `"signature":{}`, `"about":"Inspect notes. Details follow.","signature":{"parameters":[{"name":"noteTitle","type":{"kind":"scalar","of":"string"},"about":"Note title.","metadata":{"extern.cli":{"aliases":["title"],"short":"T"}}}]}`, 1)
@@ -365,6 +367,29 @@ func TestBindings(t *testing.T) {
 			}
 			got, err := ReadBindings(t.Context(), c)
 			tree := NewCommandTree(got)
+			if mode == "whole" || mode == "versioned" {
+				cmd, found := tree.Lookup("archive", "notes", "audit")
+				if !found {
+					t.Fatalf("missing mounted command: %v", err)
+				}
+				explicit := fmt.Sprintf(`{"id":"notes/42","scope":%q}`, base.String())
+				if _, e := cmd.DecodeArgv([]string{"--source", explicit}); e != nil {
+					t.Fatal(e)
+				}
+				for _, token := range []string{"notes/42@r@1", `{"id":"notes/42","rev":"r@1"}`} {
+					args, e := cmd.DecodeArgv([]string{"--source", token})
+					if !versioned {
+						if e == nil || args != nil {
+							t.Fatal("accepted pin on unversioned mount")
+						}
+						continue
+					}
+					ref, _ := args["source"].(map[string]any)
+					if e != nil || ref["id"] != "notes/42" || ref["rev"] != "r@1" {
+						t.Fatalf("reference %v %v", args, e)
+					}
+				}
+			}
 			if mode == "two" {
 				entries := tree.Listings("archive", "notes")
 				cmd, ok := tree.Lookup("archive", "notes", "audit")
