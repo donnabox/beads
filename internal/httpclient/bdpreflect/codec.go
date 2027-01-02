@@ -27,7 +27,7 @@ func (cmd Command) DecodeArgv(args []string, reserved ...string) (map[string]any
 		if !present {
 			continue
 		}
-		value, ok := decodeInput(p.schema, tokens)
+		value, ok := cmd.Binding.decodeInput(p.schema, tokens)
 		if !ok {
 			return nil, fmt.Errorf("invalid or unsupported input for %q", p.Name)
 		}
@@ -36,12 +36,12 @@ func (cmd Command) DecodeArgv(args []string, reserved ...string) (map[string]any
 	return out, nil
 }
 
-func decodeInput(schema map[string]any, tokens []string) (any, bool) {
+func (b Binding) decodeInput(schema map[string]any, tokens []string) (any, bool) {
 	if schema["kind"] != "array" {
 		if len(tokens) != 1 {
 			return nil, false
 		}
-		value, _, ok := decodeScalar(schema, tokens[0])
+		value, _, ok := b.decodeElement(schema, tokens[0])
 		return value, ok
 	}
 	unique := false
@@ -65,7 +65,7 @@ func decodeInput(schema map[string]any, tokens []string) (any, bool) {
 	values := make([]any, 0, len(tokens))
 	seen := map[string]bool{}
 	for _, token := range tokens {
-		v, key, ok := decodeScalar(element, token)
+		v, key, ok := b.decodeElement(element, token)
 		if !ok || unique && seen[key] {
 			return nil, false
 		}

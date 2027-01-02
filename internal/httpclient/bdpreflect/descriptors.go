@@ -188,6 +188,8 @@ func sameJSON(a, b any) bool {
 // inference. Explicit paths require no Package. A failed placement is
 // local to this operation and must never be repaired by guessing.
 type Binding struct {
+	localScope         string
+	versioned          bool
 	Operation, Package json.RawMessage
 	Err                error
 }
@@ -259,6 +261,8 @@ func ReadBindings(ctx context.Context, c *wire.Client) ([]Binding, error) {
 	for i, raw := range index.Operations {
 		entry := &result[i]
 		entry.Operation = raw
+		entry.localScope = c.BaseURL().String() + "/"
+		entry.versioned = index.Versioned()
 		row, err := memberValue(raw, index.Versioned())
 		if err != nil {
 			return nil, err
