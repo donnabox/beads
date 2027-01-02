@@ -295,3 +295,85 @@ func ReadBindings(ctx context.Context, c *wire.Client) ([]Binding, error) {
 	}
 	return result, nil
 }
+
+// Invocation holds an exact spelling and ordinary inputs after global options
+// have been separated. Callers supply native aliases as well as primary roots.
+type Invocation struct {
+	Words, Args, NativeRoots, Reserved []string
+	ReadFile                           func(string) (string, error)
+	Stdin                              func() (string, error)
+}
+
+// Prepared records a pair of matching discovery observations. It grants no
+// authority, execution guarantee or protection against subsequent changes.
+type Prepared struct {
+	Command   Command
+	Arguments map[string]any
+}
+
+// Prepare resolves twice around input conversion. It neither selects a Call
+// transport nor establishes trust in a system operation.
+func Prepare(ctx context.Context, c *wire.Client, in Invocation) (*Prepared, error) {
+	words := append([]string(nil), in.Words...)
+	roots := append([]string(nil), in.NativeRoots...)
+	if len(words) == 0 {
+		return nil, fmt.Errorf("missing command")
+	}
+	for _, root := range roots {
+		if words[0] == root {
+			return nil, fmt.Errorf("reserved command")
+		}
+	}
+	resolve := func() (Command, error) {
+		bindings, err := ReadBindings(ctx, c)
+		if err != nil {
+			return Command{}, err
+		}
+		// Unlike best-effort help, don't ignore a potential competing spelling
+		// when placement is incomplete (including unsupported mode hosts).
+		for _, b := range bindings {
+			if _, err := b.Placement(); err != nil {
+				return Command{}, fmt.Errorf("incomplete command placement: %w", err)
+			}
+		}
+		cmd, ok := NewCommandTree(bindings, roots...).Lookup(words...)
+		if !ok {
+			return Command{}, fmt.Errorf("unknown or ambiguous command")
+		}
+		return cmd, nil
+	}
+	first, err := resolve()
+	if err != nil {
+		return nil, err
+	}
+	args, err := first.DecodeSources(in.Args, in.ReadFile, in.Stdin, in.Reserved...)
+	if err != nil {
+		return nil, err
+	}
+	current, err := resolve()
+	if err != nil {
+		return nil, err
+	}
+	if first.Target != current.Target || !sameBinding(first.Binding, current.Binding) {
+		return nil, fmt.Errorf("command binding changed during preparation")
+	}
+	return &Prepared{Command: current, Arguments: args}, nil
+}
+
+func sameBinding(a, b Binding) bool {
+	if a.localScope != b.localScope || a.versioned != b.versioned {
+		return false
+	}
+	equal := func(x, y json.RawMessage) bool {
+		if x == nil || y == nil {
+			return x == nil && y == nil
+		}
+		left, err := memberValue(x, a.versioned)
+		if err != nil {
+			return false
+		}
+		right, err := memberValue(y, b.versioned)
+		return err == nil && sameJSON(left, right)
+	}
+	return equal(a.Operation, b.Operation) && equal(a.Package, b.Package)
+}

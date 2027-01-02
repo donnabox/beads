@@ -452,3 +452,98 @@ func TestBindings(t *testing.T) {
 		})
 	}
 }
+
+func TestPrepare(t *testing.T) {
+	const op = `{"id":{"id":"actions/42"},"type":"Operation","body":{"definition":{"id":"def"},"memberName":"audit","packageAuthority":"urn:example:notes","signature":{"parameters":[{"name":"body","type":{"kind":"scalar","of":"string"},"metadata":{"extern.cli":{"source":{"file":"body-file"}}}}]}}}`
+	const pkg = `{"id":{"id":"pkg"},"type":"Package","body":{"definition":{"id":"def"},"packageAuthority":"urn:example:notes","name":"archive","version":"1.0.0","imports":{},"members":{"audit":{"id":"actions/42"}}}}`
+	for _, mode := range []string{"stable", "scope", "signature", "move", "replace", "lost", "collision", "native", "missing", "unknown", "initial"} {
+		t.Run(mode, func(t *testing.T) {
+			rounds, requests, reads := 0, 0, 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests++
+				if r.Method != "GET" {
+					t.Errorf("unexpected %s", r.Method)
+				}
+				w.Header().Set("BDP-Version", "0.2.3-rc.8.1.3")
+				w.Header().Set("Content-Type", "application/json")
+				operation, pack := op, pkg
+				if rounds == 2 {
+					switch mode {
+					case "scope":
+						operation = strings.Replace(op, `"id":"actions/42"`, `"scope":null,"id":"actions/42"`, 1)
+					case "signature":
+						operation = strings.Replace(op, "body-file", "other-file", 1)
+					case "move":
+						pack = strings.Replace(pkg, "archive", "moved", 1)
+					case "replace":
+						pack = strings.Replace(pkg, `"pkg"`, `"pkg2"`, 1)
+					}
+				}
+				sibling := strings.NewReplacer("actions/42", "actions/43", `"type":"Operation"`, `"metadata":{"extern.cli":{"hidden":true},"bdp.cli.paths":[{"words":["archive","audit"],"outside":false}]},"type":"Operation"`).Replace(op)
+				data := operation
+				switch r.RequestURI {
+				case "/m/":
+					rounds++
+					data = `{"version":"0.2.3-rc.8.1.3","revision":"db8d9f78f0b7dd55ae11afba614b3c210d430424"}`
+				case "/m/-/capabilities":
+					data = `{"scope":{"revisionModel":"unversioned"},"intrinsics":{"list":{},"show":{},"operations":{},"types":{}}}`
+				case "/m/-/operations", "/m/-/types":
+					w.Header().Set("Content-Type", "application/json;bdp=page")
+					items := ""
+					if r.URL.Path == "/m/-/operations" {
+						items = operation
+						if mode == "initial" || mode == "collision" && rounds == 2 {
+							items += "," + sibling
+						}
+					}
+					data = `{"items":[` + items + `]}`
+				case "/m/actions/42":
+					if rounds == 2 && mode == "lost" {
+						w.WriteHeader(404)
+						return
+					}
+				case "/m/actions/43":
+					data = sibling
+				case "/m/-/list?includeSystem=true&type=Package":
+					data = "[" + pack + "]"
+				default:
+					t.Errorf("unexpected %s", r.RequestURI)
+				}
+				_, _ = io.WriteString(w, data)
+			}))
+			defer srv.Close()
+			base, _ := url.Parse(srv.URL + "/m/")
+			c, err := wire.New(base, nil, wire.Options{Protocol: wire.ProtocolBDP, HTTPClient: srv.Client()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			in := Invocation{Words: []string{"archive", "audit"}, Args: []string{"--body-file=a"}, ReadFile: func(path string) (string, error) { reads++; return path, nil }}
+			wantReads, wantRequests := 1, 12
+			switch mode {
+			case "native":
+				in.NativeRoots = []string{"archive"}
+				wantReads, wantRequests = 0, 0
+			case "missing":
+				in.Args = nil
+				wantReads, wantRequests = 0, 6
+			case "unknown":
+				in.Words[1] = "other"
+				wantReads, wantRequests = 0, 6
+			case "initial":
+				wantReads, wantRequests = 0, 7
+			case "lost":
+				wantRequests = 11
+			case "collision":
+				wantRequests = 13
+			}
+			got, err := Prepare(t.Context(), c, in)
+			valid := mode == "stable" || mode == "scope"
+			if (err == nil) != valid || (got != nil) != valid || reads != wantReads || requests != wantRequests {
+				t.Fatalf("got %v err %v reads %d requests %d", got, err, reads, requests)
+			}
+			if valid && (got.Command.Target != "actions/42" || got.Arguments["body"] != "a") {
+				t.Fatal(got)
+			}
+		})
+	}
+}
