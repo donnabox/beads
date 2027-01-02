@@ -456,7 +456,7 @@ func TestBindings(t *testing.T) {
 func TestPrepare(t *testing.T) {
 	const op = `{"id":{"id":"actions/42"},"type":"Operation","body":{"definition":{"id":"def"},"memberName":"audit","packageAuthority":"urn:example:notes","signature":{"parameters":[{"name":"body","type":{"kind":"scalar","of":"string"},"metadata":{"extern.cli":{"source":{"file":"body-file"}}}}]}}}`
 	const pkg = `{"id":{"id":"pkg"},"type":"Package","body":{"definition":{"id":"def"},"packageAuthority":"urn:example:notes","name":"archive","version":"1.0.0","imports":{},"members":{"audit":{"id":"actions/42"}}}}`
-	for _, mode := range []string{"stable", "scope", "signature", "move", "replace", "lost", "collision", "native", "missing", "unknown", "initial", "unplaced", "late-unplaced", "hint", "marked-hint", "service-default", "absent", "null", "extra", "lost-call", "new-call"} {
+	for _, mode := range []string{"stable", "scope", "signature", "move", "replace", "lost", "collision", "native", "missing", "unknown", "initial", "unplaced", "late-unplaced", "hint", "marked-hint", "service-default", "absent", "null", "extra", "lost-call", "new-call", "metadata-drift", "bad-metadata"} {
 		t.Run(mode, func(t *testing.T) {
 			rounds, requests, reads := 0, 0, 0
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -503,6 +503,13 @@ func TestPrepare(t *testing.T) {
 					data = `{"version":"0.2.3-rc.8.1.3","revision":"db8d9f78f0b7dd55ae11afba614b3c210d430424"}`
 				case "/m/-/capabilities":
 					data = `{"scope":{"revisionModel":"unversioned"},"intrinsics":{"list":{},"show":{},"operations":{},"types":{}}}`
+					if mode == "bad-metadata" || mode == "metadata-drift" && rounds == 2 {
+						decl := `{"name":"extra","type":{"kind":"scalar","of":"string"}}`
+						if mode == "bad-metadata" {
+							decl = "null"
+						}
+						data = strings.Replace(data, `"scope":`, `"replyMetadata":[`+decl+`],"scope":`, 1)
+					}
 					if mode != "absent" && !(mode == "lost-call" && rounds == 2) && !(mode == "new-call" && rounds == 1) {
 						offer := "{}"
 						if mode == "null" {
@@ -555,6 +562,8 @@ func TestPrepare(t *testing.T) {
 			case "hint", "marked-hint", "service-default":
 				in.Args = nil
 				wantReads = 0
+			case "bad-metadata":
+				wantReads, wantRequests = 0, 5
 			case "absent", "null", "extra", "new-call":
 				wantReads, wantRequests = 0, 6
 			case "native":

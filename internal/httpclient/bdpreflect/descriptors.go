@@ -33,7 +33,7 @@ var schemas = sync.OnceValues(func() (map[string]*jsonschema.Schema, error) {
 		return nil, err
 	}
 	out := make(map[string]*jsonschema.Schema)
-	for _, key := range []string{"core.Problem", "core.Outcome__any__any", "core.Reply", "core.Resource", "model.Package", "core.rep__model.Operation", "core.rep__model.GraphType", "model.Operation", "model.BeadType", "model.RelationshipType"} {
+	for _, key := range []string{"model.ParameterDeclaration", "core.Problem", "core.Outcome__any__any", "core.Reply", "core.Resource", "model.Package", "core.rep__model.Operation", "core.rep__model.GraphType", "model.Operation", "model.BeadType", "model.RelationshipType"} {
 		schema, err := compiler.Compile(uri + "#/$defs/" + key)
 		if err != nil {
 			return nil, fmt.Errorf("compile %s: %w", key, err)
@@ -188,6 +188,7 @@ func sameJSON(a, b any) bool {
 // inference. Explicit paths require no Package. A failed placement is
 // local to this operation and must never be repaired by guessing.
 type Binding struct {
+	reply              replyRules
 	callVersion        string
 	localScope         string
 	versioned          bool
@@ -251,6 +252,10 @@ func ReadBindings(ctx context.Context, c *wire.Client) ([]Binding, error) {
 	if err != nil {
 		return nil, err
 	}
+	rules, err := checkReplyDeclarations(index.ReplyMetadata)
+	if err != nil {
+		return nil, err
+	}
 	result := make([]Binding, len(index.Operations))
 	members := sync.OnceValues(func() (map[memberKey]json.RawMessage, error) {
 		rows, err := index.Packages(ctx)
@@ -265,6 +270,7 @@ func ReadBindings(ctx context.Context, c *wire.Client) ([]Binding, error) {
 		entry.localScope = c.BaseURL().String() + "/"
 		entry.versioned = index.Versioned()
 		entry.callVersion = index.CallVersion()
+		entry.reply = rules
 		row, err := memberValue(raw, index.Versioned())
 		if err != nil {
 			return nil, err
@@ -368,6 +374,14 @@ func Prepare(ctx context.Context, c *wire.Client, in Invocation) (*Prepared, err
 func sameBinding(a, b Binding) bool {
 	if a.callVersion != b.callVersion || a.localScope != b.localScope || a.versioned != b.versioned {
 		return false
+	}
+	if len(a.reply) != len(b.reply) {
+		return false
+	}
+	for name, decl := range a.reply {
+		if !sameJSON(decl, b.reply[name]) {
+			return false
+		}
 	}
 	equal := func(x, y json.RawMessage) bool {
 		if x == nil || y == nil {

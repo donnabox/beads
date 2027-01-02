@@ -12,6 +12,7 @@ import (
 // An envelope is structural evidence only. Validate declared result slots
 // and service reply metadata separately before accepting settlement.
 type envelope struct {
+	metadata        map[string]any
 	kind, id, cause string
 	raw             json.RawMessage
 	outcome         map[string]any
@@ -95,6 +96,7 @@ func callEnvelope(method string, status int, h http.Header, raw []byte) (*envelo
 		result.kind = "problem"
 		return result, nil
 	case "core.Reply":
+		result.metadata, _ = doc["metadata"].(map[string]any)
 		result.id, _ = doc["callId"].(string)
 		result.cause, _ = doc["cause"].(string)
 		result.outcome, _ = doc["outcome"].(map[string]any)
@@ -128,7 +130,7 @@ func callEnvelope(method string, status int, h http.Header, raw []byte) (*envelo
 }
 
 // typedEnvelope checks an ordinary Call against its prepared signature.
-// Required reply metadata must still be checked before accepting settlement.
+// Validate declared metadata on every dispatched arm, including cancellation.
 func (p Prepared) typedEnvelope(method string, status int, h http.Header, raw []byte) (*envelope, error) {
 	e, err := callEnvelope(method, status, h, raw)
 	if err != nil {
@@ -143,6 +145,16 @@ func (p Prepared) typedEnvelope(method string, status int, h http.Header, raw []
 	body, _ := row["body"].(map[string]any)
 	sig, ok := body["signature"].(map[string]any)
 	if !ok || id["id"] != p.Command.Target || !supportedResults(sig) {
+		return nil, errUnknownCall
+	}
+	if e.kind == "problem" {
+		return e, nil
+	}
+	if method == "GET" {
+		if e.metadata, ok = b.reply.headers(h); !ok {
+			return nil, errUnknownCall
+		}
+	} else if !b.reply.check(e.metadata) {
 		return nil, errUnknownCall
 	}
 	if e.kind != "success" && e.kind != "failure" {
