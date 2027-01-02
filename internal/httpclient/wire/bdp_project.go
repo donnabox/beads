@@ -654,6 +654,7 @@ func projectProblemRule(code string) (int, string) {
 // ProjectDescriptors contains both complete index walks. These are inputs
 // to schema and installation checks, never authorization to dispatch.
 type ProjectDescriptors struct {
+	ReplyMetadata     []any
 	Operations, Types []json.RawMessage
 	source            *Client
 	operationIDs      []string
@@ -692,6 +693,12 @@ func (c *Client) ProjectInventory(ctx context.Context) (*ProjectDescriptors, err
 		return nil, err
 	}
 	result.versioned = walk.versioned
+	if raw, has := caps["replyMetadata"]; has {
+		var valid bool
+		if result.ReplyMetadata, valid = raw.([]any); !valid {
+			return nil, errors.New("invalid reply metadata declarations")
+		}
+	}
 	if offer, ok := intrinsics["call"].(map[string]any); ok && len(offer) == 0 {
 		result.callVersion = projectReadVersion
 	}
