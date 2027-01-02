@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"github.com/steveyegge/beads/internal/httpclient"
 	"github.com/steveyegge/beads/internal/httpclient/bdpreflect"
 	"github.com/steveyegge/beads/internal/httpclient/wire"
@@ -92,18 +93,11 @@ func projectConnectedHelp(ctx context.Context, root *cobra.Command, args []strin
 			fmt.Fprintf(&out, " %s", projectDisplayWord(word))
 		}
 		if !found {
-			out.WriteString(" <command>")
-		}
-		out.WriteByte('\n')
-		if len(help.Parameters) > 0 {
-			out.WriteString("\nParameters:\n")
-			for _, p := range help.Parameters {
-				required := ""
-				if p.Required {
-					required = " (required)"
-				}
-				fmt.Fprintf(&out, "  %s%s  %s\n", p.Name, required, p.About)
-			}
+			out.WriteString(" <command>\n")
+		} else {
+			usage, params := projectInputHelp(root, cmd, help)
+			fmt.Fprintln(&out, usage)
+			out.WriteString(params)
 		}
 	}
 	if len(entries) > 0 {
@@ -122,4 +116,108 @@ func projectDisplayWord(word string) string {
 		return strconv.Quote(word)
 	}
 	return word
+}
+
+// projectInputHelp renders ordinary operation inputs only. If the plan is
+// ambiguous, retain the checked descriptions without suggesting flags.
+func projectInputHelp(root *cobra.Command, cmd bdpreflect.Command, help bdpreflect.OperationHelp) (string, string) {
+	reserved := []string{"--scope", "--select"}
+	collect := func(f *pflag.Flag) {
+		reserved = append(reserved, "--"+f.Name)
+		if f.Shorthand != "" {
+			reserved = append(reserved, "-"+f.Shorthand)
+		}
+	}
+	root.PersistentFlags().VisitAll(collect)
+	root.InheritedFlags().VisitAll(collect)
+	root.Flags().VisitAll(collect)
+	plan, err := cmd.Parameters(reserved...)
+	if err != nil {
+		return "", projectParameterText(help)
+	}
+	// Stop positional usage at the first hidden slot. Later parameters
+	// can still advertise their flags, but cannot move up a slot.
+	limit := len(plan)
+	for _, p := range plan {
+		if p.Hidden && p.Position >= 0 && p.Position < limit {
+			limit = p.Position
+		}
+	}
+	slots := make([]string, limit)
+	var flags bool
+	var rows strings.Builder
+	for _, p := range plan {
+		if p.Hidden {
+			continue
+		}
+		var options []string
+		if p.Short != "" {
+			options = append(options, "-"+p.Short)
+		}
+		for _, flag := range p.Flags {
+			options = append(options, "--"+flag)
+		}
+		if p.File != "" {
+			options = append(options, "--"+p.File+" <file>")
+		}
+		if len(options) > 0 {
+			flags = true
+		}
+		if p.Stdin {
+			options = append(options, "stdin")
+		}
+		label := strings.Join(options, ", ")
+		if p.Position >= 0 && p.Position < limit {
+			operand := "<" + projectDisplayWord(p.Name) + ">"
+			if p.Rest {
+				operand += "..."
+			}
+			if label != "" {
+				label = operand + " or " + label
+			} else {
+				label = operand
+			}
+			if !p.Required || len(options) > 0 {
+				operand = "[" + operand + "]"
+			}
+			slots[p.Position] = operand
+		}
+		if label == "" {
+			label = projectDisplayWord(p.Name)
+		}
+		projectParameterRow(&rows, label, p.About, p.Required)
+	}
+	var usage strings.Builder
+	for _, slot := range slots {
+		if slot != "" {
+			usage.WriteByte(' ')
+			usage.WriteString(slot)
+		}
+	}
+	if flags {
+		usage.WriteString(" [flags]")
+	}
+	return usage.String(), rows.String()
+}
+
+func projectParameterText(help bdpreflect.OperationHelp) string {
+	var rows strings.Builder
+	for _, p := range help.Parameters {
+		projectParameterRow(&rows, p.Name, p.About, p.Required)
+	}
+	return rows.String()
+}
+
+func projectParameterRow(rows *strings.Builder, label, about string, required bool) {
+	if rows.Len() == 0 {
+		rows.WriteString("\nParameters:\n")
+	}
+	fmt.Fprintf(rows, "  %s", label)
+	if required {
+		rows.WriteString(" (required)")
+	}
+	if about != "" {
+		fmt.Fprintf(rows, "  %s", about)
+	}
+	rows.WriteByte('\n')
 }
