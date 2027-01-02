@@ -46,7 +46,7 @@ var schemas = sync.OnceValues(func() (map[string]*jsonschema.Schema, error) {
 // Read collects both indexes before checking descriptor shapes. A schema
 // match alone does not establish package membership or a callable binding.
 func Read(ctx context.Context, c *wire.Client) (*wire.ProjectDescriptors, error) {
-	rows, err := c.ProjectInventory(ctx)
+	rows, err := c.ProjectInventory(ctx, discoveryValidator)
 	if err != nil {
 		return nil, err
 	}
@@ -290,6 +290,9 @@ func ReadBindings(ctx context.Context, c *wire.Client) ([]Binding, error) {
 			continue
 		}
 		table, err := members()
+		if err == wire.ErrReplyMetadata {
+			return nil, err
+		}
 		if err != nil {
 			entry.Err = err
 			continue

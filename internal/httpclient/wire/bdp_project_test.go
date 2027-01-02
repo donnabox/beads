@@ -475,7 +475,7 @@ func TestProjectWireInventory(t *testing.T) {
 				_, _ = io.WriteString(w, data)
 			})
 			c.base.Path = "/mount"
-			got, err := c.ProjectInventory(context.Background())
+			got, err := c.ProjectInventory(context.Background(), func([]any) (func(http.Header) bool, error) { return func(http.Header) bool { return true }, nil })
 			switch mode {
 			case "ops-only":
 				if err != nil || len(got.Operations) != 1 || len(got.Types) != 0 || rec.count() != 5 {

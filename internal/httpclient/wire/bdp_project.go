@@ -254,11 +254,11 @@ type projectOffers struct {
 	capabilities map[string]any
 }
 
-func (c *Client) projectCapabilities(ctx context.Context) (map[string]any, error) {
+func (c *Client) projectCapabilities(ctx context.Context, check func(http.Header) bool) (map[string]any, error) {
 	if c.protocol != ProtocolBDP {
 		return nil, fmt.Errorf("project reads require BDP")
 	}
-	_, root, err := c.projectJSON(ctx, "/", nil)
+	_, root, err := c.projectRequest(ctx, "/", nil, "application/json", check)
 	if err != nil {
 		return nil, err
 	}
@@ -266,7 +266,7 @@ func (c *Client) projectCapabilities(ctx context.Context) (map[string]any, error
 	if service["version"] != projectReadVersion || service["revision"] != projectReadRevision {
 		return nil, fmt.Errorf("incompatible BDP service")
 	}
-	_, raw, err := c.projectJSON(ctx, "-/capabilities", nil)
+	_, raw, err := c.projectRequest(ctx, "-/capabilities", nil, "application/json", check)
 	if err != nil {
 		return nil, err
 	}
@@ -278,7 +278,7 @@ func (c *Client) projectCapabilities(ctx context.Context) (map[string]any, error
 // here. A general client must resolve installed bindings before choosing
 // a transport. Never fall back to an intrinsic after a failed Call.
 func (c *Client) projectBinding(ctx context.Context, op string) (*projectOffers, error) {
-	caps, err := c.projectCapabilities(ctx)
+	caps, err := c.projectCapabilities(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -369,7 +369,7 @@ func (c *Client) projectPage(ctx context.Context, q url.Values, limit int, bindi
 	if err != nil {
 		return nil, err
 	}
-	raw, value, err := c.projectRequest(ctx, BDPListPath, q, projectPageMedia)
+	raw, value, err := c.projectRequest(ctx, BDPListPath, q, projectPageMedia, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -417,7 +417,7 @@ func (c *Client) projectNext(raw string) bool {
 }
 
 func (c *Client) projectJSON(ctx context.Context, path string, q url.Values) (json.RawMessage, any, error) {
-	return c.projectRequest(ctx, path, q, "application/json")
+	return c.projectRequest(ctx, path, q, "application/json", nil)
 }
 
 // Match literal HTTP parameter names. MIME continuations must not
@@ -457,17 +457,17 @@ func projectResponseMedia(raw, accept string) bool {
 	return page
 }
 
-func (c *Client) projectRequest(ctx context.Context, path string, q url.Values, accept string) (json.RawMessage, any, error) {
+func (c *Client) projectRequest(ctx context.Context, path string, q url.Values, accept string, check func(http.Header) bool) (json.RawMessage, any, error) {
 	u, err := c.resolve(path, q)
 	if err != nil {
 		return nil, nil, err
 	}
 	// Intrinsic queries use literal plus, unlike form-encoded Calls.
 	u.RawQuery = strings.ReplaceAll(u.RawQuery, "+", "%20")
-	return c.projectReadURL(ctx, path, q, u, accept)
+	return c.projectReadURL(ctx, path, q, u, accept, check)
 }
 
-func (c *Client) projectReadURL(ctx context.Context, path string, q url.Values, u *url.URL, accept string) (json.RawMessage, any, error) {
+func (c *Client) projectReadURL(ctx context.Context, path string, q url.Values, u *url.URL, accept string, check func(http.Header) bool) (json.RawMessage, any, error) {
 	// As in readPage and discover, this is a protocol read with no v0
 	// operation or AsBuilt equivalent. TestProjectWireReads pins its requests.
 	var r Request
@@ -503,6 +503,9 @@ func (c *Client) projectReadURL(ctx context.Context, path string, q url.Values, 
 		if array != (media[0] == "application/json") {
 			return nil, nil, errors.New("invalid Package media framing")
 		}
+	}
+	if check != nil && (!projectEscapes(string(res.body)) || !check(res.header)) {
+		return nil, nil, ErrReplyMetadata
 	}
 	return bytes.TrimSpace(res.body), value, nil
 }
@@ -654,6 +657,7 @@ func projectProblemRule(code string) (int, string) {
 // ProjectDescriptors contains both complete index walks. These are inputs
 // to schema and installation checks, never authorization to dispatch.
 type ProjectDescriptors struct {
+	check             func(http.Header) bool
 	ReplyMetadata     []any
 	Operations, Types []json.RawMessage
 	source            *Client
@@ -663,10 +667,19 @@ type ProjectDescriptors struct {
 	versioned         bool
 }
 
+// ErrReplyMetadata invalidates the discovery as a whole, including
+// explicit siblings that did not themselves need Package inference.
+var ErrReplyMetadata = errors.New("invalid discovery reply metadata")
+
 // ProjectInventory is independent of Call and the existing-Issue profile.
 // A failure on either walk invalidates the entire discovery result.
-func (c *Client) ProjectInventory(ctx context.Context) (*ProjectDescriptors, error) {
-	caps, err := c.projectCapabilities(ctx)
+func (c *Client) ProjectInventory(ctx context.Context, validator func([]any) (func(http.Header) bool, error)) (*ProjectDescriptors, error) {
+	// Hold the root fields locally until this mount's capabilities validate.
+	var pending []http.Header
+	caps, err := c.projectCapabilities(ctx, func(h http.Header) bool {
+		pending = append(pending, h.Clone())
+		return true
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -684,6 +697,25 @@ func (c *Client) ProjectInventory(ctx context.Context) (*ProjectDescriptors, err
 	}
 	walk := descriptorWalk{ceiling: ceiling, versioned: model == "versioned", seen: make(map[string]bool)}
 	var result ProjectDescriptors
+	if raw, has := caps["replyMetadata"]; has {
+		var valid bool
+		if result.ReplyMetadata, valid = raw.([]any); !valid {
+			return nil, errors.New("invalid reply metadata declarations")
+		}
+	}
+
+	if validator == nil || len(pending) != 2 {
+		return nil, ErrReplyMetadata
+	}
+	check, err := validator(result.ReplyMetadata)
+	if err != nil {
+		return nil, err
+	}
+	if check == nil || !check(pending[1]) || !check(pending[0]) {
+		return nil, ErrReplyMetadata
+	}
+	result.check = check
+	walk.check = check
 	result.Operations, err = walk.collect(ctx, c, "operations")
 	if err != nil {
 		return nil, err
@@ -693,12 +725,6 @@ func (c *Client) ProjectInventory(ctx context.Context) (*ProjectDescriptors, err
 		return nil, err
 	}
 	result.versioned = walk.versioned
-	if raw, has := caps["replyMetadata"]; has {
-		var valid bool
-		if result.ReplyMetadata, valid = raw.([]any); !valid {
-			return nil, errors.New("invalid reply metadata declarations")
-		}
-	}
 	if offer, ok := intrinsics["call"].(map[string]any); ok && len(offer) == 0 {
 		result.callVersion = projectReadVersion
 	}
@@ -731,7 +757,7 @@ func (d *ProjectDescriptors) OperationPoint(ctx context.Context, pos int) (json.
 	for j, part := range parts {
 		parts[j] = url.PathEscape(part)
 	}
-	raw, value, err := d.source.projectJSON(ctx, strings.Join(parts, "/"), nil)
+	raw, value, err := d.source.projectRequest(ctx, strings.Join(parts, "/"), nil, "application/json", d.check)
 	if err != nil {
 		return nil, err
 	}
@@ -744,6 +770,7 @@ func (d *ProjectDescriptors) OperationPoint(ctx context.Context, pos int) (json.
 }
 
 type descriptorWalk struct {
+	check        func(http.Header) bool
 	list         map[string]any
 	operationIDs []string
 	ceiling      *big.Int
@@ -791,7 +818,7 @@ func (w *descriptorWalk) collect(ctx context.Context, c *Client, index string) (
 	remaining := 8 << 20
 	for len(visited) < 4096 && !visited[u.String()] {
 		visited[u.String()] = true
-		raw, value, err := c.projectReadURL(ctx, path, q, u, accept)
+		raw, value, err := c.projectReadURL(ctx, path, q, u, accept, w.check)
 		if err != nil {
 			return nil, err
 		}
@@ -903,7 +930,7 @@ const ProjectVersion = projectReadVersion
 // ProjectObject decodes a single JSON object, preserving numbers and
 // rejecting duplicate decoded keys even in nested extension data.
 func ProjectObject(raw []byte) (map[string]any, bool) {
-	if !utf8.Valid(raw) || !json.Valid(raw) {
+	if !ValidProjectJSON(raw) {
 		return nil, false
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -925,4 +952,37 @@ func ProjectProblemMatches(p map[string]any, status int) bool {
 	}
 	instance, has := p["instance"]
 	return !has || absoluteProblemURI(instance)
+}
+
+// ValidProjectJSON rejects ill-formed Unicode instead of silently replacing
+// unpaired surrogate escapes with U+FFFD during JSON decoding.
+func ValidProjectJSON(raw []byte) bool {
+	return utf8.Valid(raw) && json.Valid(raw) && projectEscapes(string(raw))
+}
+
+// projectEscapes requires syntactically valid JSON.
+func projectEscapes(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] != '\\' {
+			continue
+		}
+		i++
+		if s[i] != 'u' {
+			continue
+		}
+		code, _ := strconv.ParseUint(s[i+1:i+5], 16, 16)
+		i += 4
+		if code < 0xd800 || code > 0xdfff {
+			continue
+		}
+		if code >= 0xdc00 || !strings.HasPrefix(s[i+1:], "\\u") {
+			return false
+		}
+		low, _ := strconv.ParseUint(s[i+3:i+7], 16, 16)
+		if low < 0xdc00 || low > 0xdfff {
+			return false
+		}
+		i += 6
+	}
+	return true
 }

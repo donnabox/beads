@@ -563,7 +563,7 @@ func TestPrepare(t *testing.T) {
 				in.Args = nil
 				wantReads = 0
 			case "bad-metadata":
-				wantReads, wantRequests = 0, 5
+				wantReads, wantRequests = 0, 2
 			case "absent", "null", "extra", "new-call":
 				wantReads, wantRequests = 0, 6
 			case "native":
@@ -632,6 +632,74 @@ func TestPrepare(t *testing.T) {
 			}
 			if valid && (got.Command.Target != "actions/42" || got.Arguments["body"] != "a") {
 				t.Fatal(got)
+			}
+		})
+	}
+}
+
+func TestDiscoveryReplyFields(t *testing.T) {
+	const op = `{"id":{"id":"actions/42"},"type":"Operation","body":{"definition":{"id":"def"},"memberName":"audit","packageAuthority":"urn:example:notes","signature":{}}}`
+	const pkg = `{"id":{"id":"pkg"},"type":"Package","body":{"definition":{"id":"def"},"packageAuthority":"urn:example:notes","name":"archive","version":"1.0.0","imports":{},"members":{"audit":{"id":"actions/42"}}}}`
+	for _, bad := range []int{-1, 0, 1, 2, 3, 4, 5, 6, 7, 8} {
+		t.Run(fmt.Sprint(bad), func(t *testing.T) {
+			count := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				count++
+				if r.Header.Get("BDP-Meta-Trace") != "" {
+					t.Error("forwarded reply header")
+				}
+				w.Header().Set("BDP-Version", "0.2.3-rc.8.1.3")
+				w.Header().Set("Content-Type", "application/json;bdp=page")
+				if count != bad {
+					w.Header().Set("BDP-Meta-TrAcE", `"ok"`)
+				} else if bad == 1 {
+					w.Header().Set("BDP-Meta-Trace", "1")
+				} else if bad == 2 {
+					w.Header().Add("BDP-Meta-Trace", `"a"`)
+					w.Header().Add("BDP-Meta-Trace", `"b"`)
+				}
+				var data string
+				switch r.RequestURI {
+				case "/m/":
+					w.Header().Set("Content-Type", "application/json")
+					data = `{"version":"0.2.3-rc.8.1.3","revision":"db8d9f78f0b7dd55ae11afba614b3c210d430424"}`
+				case "/m/-/capabilities":
+					w.Header().Set("Content-Type", "application/json")
+					data = `{"scope":{"revisionModel":"unversioned"},"intrinsics":{"show":{},"list":{},"operations":{},"types":{}},"replyMetadata":[{"name":"trace","type":{"kind":"scalar","of":"string"},"required":true}]}`
+					if bad == -1 {
+						data = strings.Replace(data, `"kind":"scalar","of":"string"`, `"kind":"union","options":[{"kind":"literal","value":"ok"},{"kind":"literal","value":"\ud800"}]`, 1)
+					}
+				case "/m/-/operations":
+					data = `{"items":[],"next":"http://` + r.Host + `/m/-/pages/ops"}`
+				case "/m/-/pages/ops":
+					data = `{"items":[` + op + `]}`
+				case "/m/-/types":
+					data = `{"items":[]}`
+				case "/m/actions/42":
+					w.Header().Set("Content-Type", "application/json")
+					data = op
+				case "/m/-/list?includeSystem=true&type=Package":
+					data = `{"items":[` + pkg + `],"next":"http://` + r.Host + `/m/-/pages/pkgs"}`
+				case "/m/-/pages/pkgs":
+					data = `{"items":[]}`
+				default:
+					t.Error(r.RequestURI)
+				}
+				_, _ = io.WriteString(w, data)
+			}))
+			defer srv.Close()
+			base, _ := url.Parse(srv.URL + "/m/")
+			c, err := wire.New(base, nil, wire.Options{Protocol: wire.ProtocolBDP, HTTPClient: srv.Client()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := ReadBindings(t.Context(), c)
+			if bad == 0 {
+				if err != nil || len(got) != 1 || got[0].Err != nil || count != 8 {
+					t.Fatalf("%v %v %d", got, err, count)
+				}
+			} else if err == nil || got != nil || count != max(2, bad) {
+				t.Fatalf("count %d err %v", count, err)
 			}
 		})
 	}

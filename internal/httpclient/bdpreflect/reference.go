@@ -2,7 +2,7 @@ package bdpreflect
 
 import (
 	"encoding/json"
-	"strconv"
+
 	"strings"
 	"unicode/utf8"
 
@@ -49,7 +49,7 @@ func (b Binding) decodeElement(schema map[string]any, token string) (any, string
 }
 
 func explicitReference(token string) map[string]any {
-	if !json.Valid([]byte(token)) || !pairedEscapes(token) {
+	if !wire.ValidProjectJSON([]byte(token)) {
 		return nil
 	}
 	dec := json.NewDecoder(strings.NewReader(token))
@@ -79,32 +79,4 @@ func explicitReference(token string) map[string]any {
 		ref[key] = v
 	}
 	return ref
-}
-
-// json.Valid checks escape syntax but encoding/json silently substitutes
-// U+FFFD for an unpaired surrogate, which would change the reference.
-func pairedEscapes(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] != '\\' {
-			continue
-		}
-		i++
-		if s[i] != 'u' {
-			continue
-		}
-		code, _ := strconv.ParseUint(s[i+1:i+5], 16, 16)
-		i += 4
-		if code < 0xd800 || code > 0xdfff {
-			continue
-		}
-		if code >= 0xdc00 || !strings.HasPrefix(s[i+1:], "\\u") {
-			return false
-		}
-		low, _ := strconv.ParseUint(s[i+3:i+7], 16, 16)
-		if low < 0xdc00 || low > 0xdfff {
-			return false
-		}
-		i += 6
-	}
-	return true
 }
