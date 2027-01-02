@@ -456,7 +456,7 @@ func TestBindings(t *testing.T) {
 func TestPrepare(t *testing.T) {
 	const op = `{"id":{"id":"actions/42"},"type":"Operation","body":{"definition":{"id":"def"},"memberName":"audit","packageAuthority":"urn:example:notes","signature":{"parameters":[{"name":"body","type":{"kind":"scalar","of":"string"},"metadata":{"extern.cli":{"source":{"file":"body-file"}}}}]}}}`
 	const pkg = `{"id":{"id":"pkg"},"type":"Package","body":{"definition":{"id":"def"},"packageAuthority":"urn:example:notes","name":"archive","version":"1.0.0","imports":{},"members":{"audit":{"id":"actions/42"}}}}`
-	for _, mode := range []string{"stable", "scope", "signature", "move", "replace", "lost", "collision", "native", "missing", "unknown", "initial", "unplaced", "late-unplaced", "hint", "marked-hint", "service-default"} {
+	for _, mode := range []string{"stable", "scope", "signature", "move", "replace", "lost", "collision", "native", "missing", "unknown", "initial", "unplaced", "late-unplaced", "hint", "marked-hint", "service-default", "absent", "null", "extra", "lost-call", "new-call"} {
 		t.Run(mode, func(t *testing.T) {
 			rounds, requests, reads := 0, 0, 0
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -503,6 +503,16 @@ func TestPrepare(t *testing.T) {
 					data = `{"version":"0.2.3-rc.8.1.3","revision":"db8d9f78f0b7dd55ae11afba614b3c210d430424"}`
 				case "/m/-/capabilities":
 					data = `{"scope":{"revisionModel":"unversioned"},"intrinsics":{"list":{},"show":{},"operations":{},"types":{}}}`
+					if mode != "absent" && !(mode == "lost-call" && rounds == 2) && !(mode == "new-call" && rounds == 1) {
+						offer := "{}"
+						if mode == "null" {
+							offer = "null"
+						}
+						if mode == "extra" {
+							offer = `{"enabled":true}`
+						}
+						data = strings.Replace(data, `"list":`, `"call":`+offer+`,"list":`, 1)
+					}
 				case "/m/-/operations", "/m/-/types":
 					w.Header().Set("Content-Type", "application/json;bdp=page")
 					items := ""
@@ -545,6 +555,8 @@ func TestPrepare(t *testing.T) {
 			case "hint", "marked-hint", "service-default":
 				in.Args = nil
 				wantReads = 0
+			case "absent", "null", "extra", "new-call":
+				wantReads, wantRequests = 0, 6
 			case "native":
 				in.NativeRoots = []string{"archive"}
 				wantReads, wantRequests = 0, 0
@@ -566,7 +578,26 @@ func TestPrepare(t *testing.T) {
 				if err != nil || reads != 0 || requests != 12 {
 					t.Fatal(err, reads, requests)
 				}
+				req, err := got.jsonRequest(t.Context(), CallPolicy{AllowQuery: true, QueryBudget: 256})
+				if err != nil || req.URL.EscapedPath() != "/m/actions/42/-/call" || req.URL.Host != base.Host || req.Header.Get("Accept") != "application/json" || req.Header.Get("BDP-Version") != "0.2.3-rc.8.1.3" {
+					t.Fatal(req, err)
+				}
+				if mode == "marked-hint" {
+					if req.Method != "POST" || req.URL.RawQuery != "" || req.Header.Get("Content-Type") != "application/json" || req.Body == nil {
+						t.Fatal(req)
+					}
+					data, e := io.ReadAll(req.Body)
+					_ = req.Body.Close()
+					if e != nil || string(data) != `{"arguments":{"body":"x"},"outputFormat":"json"}` {
+						t.Fatal(string(data), e)
+					}
+				} else if req.Method != "GET" || req.Body != nil || req.Header.Get("Content-Type") != "" {
+					t.Fatal(req)
+				}
 				plan, e := got.PlanCall(CallPolicy{AllowQuery: true, QueryBudget: 256})
+				if e == nil && req.URL.RawQuery != plan.Query {
+					t.Fatal(req.URL.RawQuery)
+				}
 				if mode == "service-default" {
 					if e != nil || plan.Query != "bdp-args=%7B%7D" {
 						t.Fatal(plan, e)

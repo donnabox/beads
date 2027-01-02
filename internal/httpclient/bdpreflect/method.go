@@ -2,11 +2,16 @@ package bdpreflect
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
+	"github.com/steveyegge/beads/internal/httpclient/wire"
 )
 
 // CallPolicy is supplied by the caller. AllowQuery requires an affirmative
@@ -95,4 +100,77 @@ func fitsForm(raw []byte, remaining int) bool {
 		}
 	}
 	return true
+}
+
+// jsonRequest constructs but never sends a whole JSON ordinary Call.
+// Requires an unchanged Prepare result. System classification, request
+// metadata and authenticated one-shot transport are separate gates.
+func (p Prepared) jsonRequest(ctx context.Context, policy CallPolicy) (*http.Request, error) {
+	b := p.Command.Binding
+	if b.callVersion == "" || policy.Provenance || policy.Parent || policy.RetryKey {
+		return nil, fmt.Errorf("unsupported Call context")
+	}
+	row, err := memberValue(b.Operation, b.versioned)
+	if err != nil {
+		return nil, err
+	}
+	id, _ := row["id"].(map[string]any)
+	target := p.Command.Target
+	if !wire.ValidProjectBoundary(target) || id["id"] != target {
+		return nil, fmt.Errorf("invalid Call target")
+	}
+	body, _ := row["body"].(map[string]any)
+	sig, _ := body["signature"].(map[string]any)
+	// Limit this adapter to directly resolved whole JSON slots.
+	slots := []any{sig["success"], sig["failure"]}
+	params, _ := sig["parameters"].([]any)
+	for _, raw := range params {
+		param, _ := raw.(map[string]any)
+		slots = append(slots, param["type"])
+	}
+	for _, slot := range slots {
+		if slot == nil {
+			continue
+		}
+		schema, _ := slot.(map[string]any)
+		switch schema["kind"] {
+		case "scalar", "ref", "array", "sequence":
+		default:
+			return nil, fmt.Errorf("unresolved or unsupported JSON Call slot")
+		}
+	}
+	plan, err := p.PlanCall(policy)
+	if err != nil {
+		return nil, err
+	}
+	parts := strings.Split(target, "/")
+	for i, part := range parts {
+		parts[i] = url.PathEscape(part)
+	}
+	if !strings.HasSuffix(b.localScope, "/") || strings.ContainsAny(b.localScope, "?#") {
+		return nil, fmt.Errorf("invalid Call mount")
+	}
+	endpoint := b.localScope + strings.Join(parts, "/") + "/-/call"
+	var payload io.Reader
+	if plan.Method == "POST" {
+		data, e := json.Marshal(struct {
+			Arguments json.RawMessage `json:"arguments"`
+			Format    string          `json:"outputFormat"`
+		}{plan.Arguments, "json"})
+		if e != nil {
+			return nil, e
+		}
+		payload = bytes.NewReader(data)
+	}
+	req, err := http.NewRequestWithContext(ctx, plan.Method, endpoint, payload)
+	if err != nil {
+		return nil, err
+	}
+	req.URL.RawQuery = plan.Query
+	req.Header.Set("BDP-Version", b.callVersion)
+	req.Header.Set("Accept", "application/json")
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	return req, nil
 }
