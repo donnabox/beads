@@ -369,6 +369,10 @@ func TestBindings(t *testing.T) {
 				entries := tree.Listings("archive", "notes")
 				cmd, ok := tree.Lookup("archive", "notes", "audit")
 				h := cmd.Help()
+				typed, decodeErr := cmd.DecodeArgv([]string{"--title=0"}, "--scope")
+				if decodeErr != nil || len(typed) != 1 || typed["noteTitle"] != "0" {
+					t.Errorf("mounted conversion: %v %v", typed, decodeErr)
+				}
 				plan, planErr := cmd.Parameters("--scope")
 				args, bindErr := cmd.BindArgv([]string{"-T", "a,b"}, "--scope")
 				if bindErr != nil || len(args) != 1 || len(args["noteTitle"]) != 1 || args["noteTitle"][0] != "a,b" {

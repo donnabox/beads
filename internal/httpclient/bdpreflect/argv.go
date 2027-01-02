@@ -14,6 +14,10 @@ func (cmd Command) BindArgv(args []string, reserved ...string) (map[string][]str
 	if err != nil {
 		return nil, err
 	}
+	return bindTokens(plan, args, reserved)
+}
+
+func bindTokens(plan []Parameter, args, reserved []string) (map[string][]string, error) {
 	options := make(map[string]Parameter)
 	slots := make(map[int]Parameter)
 	controls := reservedOptions(reserved)

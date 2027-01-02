@@ -4,6 +4,7 @@ go_library(
     name = "bdpreflect",
     srcs = [
         "argv.go",
+        "codec.go",
         "descriptors.go",
         "help.go",
         "parameters.go",
@@ -23,6 +24,7 @@ go_test(
     name = "bdpreflect_test",
     srcs = [
         "argv_test.go",
+        "codec_test.go",
         "descriptors_test.go",
         "help_test.go",
         "parameters_test.go",

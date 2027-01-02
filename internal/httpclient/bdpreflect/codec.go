@@ -1,0 +1,261 @@
+package bdpreflect
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"math/big"
+	"regexp"
+	"strings"
+	"unicode/utf8"
+)
+
+// DecodeArgv converts explicit ordinary inputs only. Defaults remain absent.
+// A value codec is not a permission to dispatch an operation.
+func (cmd Command) DecodeArgv(args []string, reserved ...string) (map[string]any, error) {
+	plan, err := cmd.Parameters(reserved...)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := bindTokens(plan, args, reserved)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]any, len(raw))
+	for _, p := range plan {
+		tokens, present := raw[p.Name]
+		if !present {
+			continue
+		}
+		value, ok := decodeInput(p.schema, tokens)
+		if !ok {
+			return nil, fmt.Errorf("invalid or unsupported input for %q", p.Name)
+		}
+		out[p.Name] = value
+	}
+	return out, nil
+}
+
+func decodeInput(schema map[string]any, tokens []string) (any, bool) {
+	if schema["kind"] != "array" {
+		if len(tokens) != 1 {
+			return nil, false
+		}
+		value, _, ok := decodeScalar(schema, tokens[0])
+		return value, ok
+	}
+	unique := false
+	rules, _ := schema["constraints"].(map[string]any)
+	for key, limit := range rules {
+		switch key {
+		case "minItems", "maxItems":
+			if !withinSize(len(tokens), limit, key == "minItems") {
+				return nil, false
+			}
+		case "uniqueItems":
+			var ok bool
+			if unique, ok = limit.(bool); !ok {
+				return nil, false
+			}
+		default:
+			return nil, false
+		}
+	}
+	element, _ := schema["element"].(map[string]any)
+	values := make([]any, 0, len(tokens))
+	seen := map[string]bool{}
+	for _, token := range tokens {
+		v, key, ok := decodeScalar(element, token)
+		if !ok || unique && seen[key] {
+			return nil, false
+		}
+		if unique {
+			seen[key] = true
+		}
+		values = append(values, v)
+	}
+	return values, true
+}
+
+// Use exact rationals for comparisons without rewriting the wire number.
+func rational(v any) (*big.Rat, bool) {
+	n, ok := v.(json.Number)
+	if !ok {
+		return nil, false
+	}
+	return new(big.Rat).SetString(n.String())
+}
+
+func withinSize(size int, limit any, minimum bool) bool {
+	n, ok := rational(limit)
+	if !ok || !n.IsInt() || n.Sign() < 0 {
+		return false
+	}
+	cmp := big.NewInt(int64(size)).Cmp(n.Num())
+	return minimum && cmp >= 0 || !minimum && cmp <= 0
+}
+
+func matchesNumber(n *big.Rat, rules map[string]any) bool {
+	for key, value := range rules {
+		if key == "format" {
+			continue
+		}
+		bound, ok := rational(value)
+		if !ok {
+			return false
+		}
+		cmp := n.Cmp(bound)
+		switch key {
+		case "minimum":
+			ok = cmp >= 0
+		case "maximum":
+			ok = cmp <= 0
+		case "exclusiveMinimum":
+			ok = cmp > 0
+		case "exclusiveMaximum":
+			ok = cmp < 0
+		case "multipleOf":
+			ok = bound.Sign() > 0 && new(big.Rat).Quo(n, bound).IsInt()
+		default:
+			return false
+		}
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// The comparison key is local to a homogeneous scalar array.
+func decodeScalar(schema map[string]any, token string) (any, string, bool) {
+	if schema["kind"] != "scalar" || !utf8.ValidString(token) {
+		return nil, "", false
+	}
+	rules, _ := schema["constraints"].(map[string]any)
+	// Model treats format as an annotation, never an assertion.
+	_, annotated := rules["format"]
+	unconstrained := len(rules) == 0 || len(rules) == 1 && annotated
+	switch schema["of"] {
+	case "integer", "number":
+		if token == "" || strings.TrimSpace(token) != token || !json.Valid([]byte(token)) {
+			return nil, "", false
+		}
+		value := json.Number(token)
+		n, ok := rational(value)
+		if !ok || schema["of"] == "integer" && !n.IsInt() || !matchesNumber(n, rules) {
+			return nil, "", false
+		}
+		return value, n.RatString(), true
+	case "bool":
+		return token == "true", token, unconstrained && (token == "true" || token == "false")
+	case "bytes":
+		data, err := base64.StdEncoding.Strict().DecodeString(token)
+		return token, token, unconstrained && err == nil && base64.StdEncoding.EncodeToString(data) == token
+	case "string":
+		for key, limit := range rules {
+			switch key {
+			case "format":
+				continue
+			case "minLength", "maxLength":
+				if !withinSize(utf8.RuneCountInString(token), limit, key == "minLength") {
+					return nil, "", false
+				}
+			case "pattern":
+				pattern, ok := limit.(string)
+				if !ok {
+					return nil, "", false
+				}
+				if !scalarPattern(pattern, token) {
+					return nil, "", false
+				}
+			default:
+				return nil, "", false
+			}
+		}
+		return token, token, true
+	}
+	return nil, "", false
+}
+
+// RE2 can treat a malformed repeat as literal text. Only admit shared
+// decimal spellings, leaving range and repetition limits to the compiler.
+var scalarRepeat = regexp.MustCompile(`^\{(0|[1-9][0-9]{0,3})(,(0|[1-9][0-9]{0,3})?)?\}`)
+
+// scalarPattern accepts a bounded subset of ECMA-262 patterns. Keep
+// literal characters, groups, anchors, repetition and simple classes.
+// Translate dot and whitespace explicitly. Decline unsupported escapes
+// and group extensions rather than interpreting them as Go syntax.
+func scalarPattern(pattern, value string) bool {
+	const spaces = "\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+	var out strings.Builder
+	repeatEnd := -1
+	class, escape := false, false
+	for i, ch := range pattern {
+		if escape {
+			escape = false
+			switch ch {
+			case 's', 'S':
+				if class {
+					return false
+				}
+				out.WriteByte('[')
+				if ch == 'S' {
+					out.WriteByte('^')
+				}
+				out.WriteString(spaces)
+				out.WriteByte(']')
+			case '/':
+				out.WriteByte('/')
+			default:
+				if !strings.ContainsRune(`dDwWnrtfv^$\.*+?()[]{}|-`, ch) {
+					return false
+				}
+				out.WriteByte('\\')
+				out.WriteRune(ch)
+			}
+			continue
+		}
+		switch ch {
+		case '\\':
+			escape = true
+			continue
+		case '{':
+			if !class {
+				repeat := scalarRepeat.FindString(pattern[i:])
+				if repeat == "" {
+					return false
+				}
+				repeatEnd = i + len(repeat) - 1
+			}
+		case '}':
+			if !class && i != repeatEnd {
+				return false
+			}
+		case '[':
+			if class || strings.HasPrefix(pattern[i:], "[]") || strings.HasPrefix(pattern[i:], "[^]") {
+				return false
+			}
+			class = true
+		case ']':
+			if !class {
+				return false
+			}
+			class = false
+		case '(':
+			if !class && strings.HasPrefix(pattern[i:], "(?") {
+				return false
+			}
+		case '.':
+			if !class {
+				out.WriteString("[^\r\n\u2028\u2029]")
+				continue
+			}
+		}
+		out.WriteRune(ch)
+	}
+	if class || escape {
+		return false
+	}
+	match, err := regexp.MatchString(out.String(), value)
+	return err == nil && match
+}
