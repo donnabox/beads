@@ -13,6 +13,7 @@ import (
 // Parameter records spellings for an ordinary reflected input. Name is
 // always the exact argument key. Position -1 means flag-only.
 type Parameter struct {
+	schema                               map[string]any
 	Name, About, Short, File             string
 	Flags                                []string
 	Position                             int
@@ -99,7 +100,7 @@ func parseParameter(p map[string]any, count int) (Parameter, error) {
 		return Parameter{}, fmt.Errorf("invalid extern.cli")
 	}
 	schema, _ := p["type"].(map[string]any)
-	q := Parameter{Name: name, About: helpLine(p["about"]), Required: inputRequired(p, hints), Position: -1, Array: schema["kind"] == "array"}
+	q := Parameter{schema: schema, Name: name, About: helpLine(p["about"]), Required: inputRequired(p, hints), Position: -1, Array: schema["kind"] == "array"}
 	for key, v := range hints {
 		switch key {
 		case "default", "flag", "aliases":
