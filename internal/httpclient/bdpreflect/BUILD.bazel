@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "descriptors.go",
         "help.go",
+        "parameters.go",
         "paths.go",
         "tree.go",
     ],
@@ -22,6 +23,7 @@ go_test(
     srcs = [
         "descriptors_test.go",
         "help_test.go",
+        "parameters_test.go",
         "paths_test.go",
         "tree_test.go",
     ],

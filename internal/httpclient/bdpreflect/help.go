@@ -76,7 +76,7 @@ func (cmd Command) Help() OperationHelp {
 		if hints["hidden"] == true {
 			continue
 		}
-		required, _ := param["required"].(bool)
+		required := inputRequired(param, hints)
 		result.Parameters = append(result.Parameters, ParameterHelp{
 			Name: helpLine(param["name"]), About: helpLine(param["about"]), Required: required,
 		})

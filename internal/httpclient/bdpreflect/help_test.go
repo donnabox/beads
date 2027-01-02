@@ -30,11 +30,26 @@ func TestHelpText(t *testing.T) {
 	check([]string{"unknown"})
 	cmd, _ := tree.Lookup("store")
 	h := cmd.Help()
-	if h.About != "Save v1.2 notes.\nMore guidance." || h.LongHelp != "Use {{.Name}}.\nExample: 100% [31m" || !slices.Equal(h.Parameters, []ParameterHelp{{"title", "A title.", true}, {"author", "By whom?", false}}) {
+	if h.About != "Save v1.2 notes.\nMore guidance." || h.LongHelp != "Use {{.Name}}.\nExample: 100% [31m" || !slices.Equal(h.Parameters, []ParameterHelp{{"title", "A title.", true}, {"author", "By whom?", true}}) {
 		t.Fatalf("%+v", h)
 	}
 	old, _ := tree.Lookup("archive", "old")
 	if h := old.Help(); h.LongHelp != "" || h.About != "Find notes! More here." {
 		t.Fatalf("%+v", h)
+	}
+}
+
+func TestHelpRequired(t *testing.T) {
+	cmd := Command{Binding: Binding{Operation: []byte(`{"body":{"signature":{"parameters":[
+ {"name":"implicit"},{"name":"explicit","required":true},{"name":"optional","required":false},
+ {"name":"nullable","required":true,"default":null},{"name":"zero","default":0},{"name":"disabled","default":false},
+ {"name":"fallback","metadata":{"extern.cli":{"default":""}}}
+ ]}}}`)}}
+	var got []bool
+	for _, p := range cmd.Help().Parameters {
+		got = append(got, p.Required)
+	}
+	if !slices.Equal(got, []bool{true, true, false, false, false, false, false}) {
+		t.Fatalf("required inputs %v", got)
 	}
 }
