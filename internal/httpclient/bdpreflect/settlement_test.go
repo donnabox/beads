@@ -99,3 +99,97 @@ func TestCallEnvelope(t *testing.T) {
 		})
 	}
 }
+
+func TestCallResults(t *testing.T) {
+	const num = `{"kind":"scalar","of":"integer","constraints":{"minimum":9007199254740993}}`
+	const text = `{"kind":"scalar","of":"string","constraints":{"minLength":1}}`
+	const array = `{"kind":"array","element":` + num + `,"constraints":{"uniqueItems":true}}`
+	const ref = `{"kind":"ref"}`
+	const nullable = `{"kind":"union","options":[{"kind":"literal","value":null},` + text + `]}`
+	for _, tc := range []struct {
+		name, sig, value string
+		failure, valid   bool
+	}{
+		{"void", "", "null", false, true},
+		{"nonvoid", "", "0", false, false},
+		{"large", `"success":` + num, "9007199254740993", false, true},
+		{"small", `"success":` + num, "9007199254740992", false, false},
+		{"coerce", `"success":` + num, `"9007199254740993"`, false, false},
+		{"empty", `"success":` + array, "[]", false, true},
+		{"null array", `"success":` + array, "null", false, false},
+		{"duplicate", `"success":` + array, "[9007199254740993,9007199254740993.0]", false, false},
+		{"seq", `"success":{"kind":"sequence","element":` + text + `}`, `["a","b"]`, false, true},
+		{"seq bad", `"success":{"kind":"sequence","element":` + text + `}`, `["a",""]`, false, false},
+		{"opaque", `"success":{"kind":"any"}`, `{"a":[null,1]}`, false, true},
+		{"nullable", `"success":` + nullable, "null", false, true},
+		{"union", `"success":` + nullable, `"ok"`, false, true},
+		{"union mismatch", `"success":` + nullable, "1", false, false},
+		{"undeclared", `"success":` + text, `"no"`, true, false},
+		{"declared", `"success":` + num + `,"failure":` + text, `"no"`, true, true},
+		{"wrong arm", `"success":` + text + `,"failure":` + num, `"no"`, true, false},
+		{"ref", `"success":` + ref, `{"id":"a/b"}`, false, true},
+		{"foreign", `"success":` + ref, `{"id":"a","scope":"https://other.test/"}`, false, false},
+		{"pin", `"success":` + ref, `{"id":"a","rev":"x"}`, false, false},
+		{"unresolved", `"success":{"kind":"array","element":{"kind":"type-ref","id":"x"}}`, "[]", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := Prepared{Command: Command{Target: "actions/42", Binding: Binding{localScope: "https://example.test/", callVersion: "0.2.3-rc.8.1.3", Operation: []byte(`{"id":{"id":"actions/42"},"body":{"definition":{"id":"d"},"signature":{` + tc.sig + `}}}`)}}}
+			status := 200
+			outcome := `{"kind":"success","value":` + tc.value + `}`
+			if tc.failure {
+				status = 409
+				outcome = `{"kind":"failure","error":` + tc.value + `}`
+			}
+			for _, method := range []string{"GET", "POST"} {
+				h := make(http.Header)
+				h.Set("Content-Type", "application/json")
+				h.Set("BDP-Version", p.Command.Binding.callVersion)
+				data := outcome
+				if method == "GET" {
+					h.Set("BDP-Call-Id", `"c"`)
+					h.Set("BDP-Cause", `"a"`)
+				} else {
+					data = `{"callId":"c","cause":"a","outcome":` + outcome + `}`
+				}
+				got, err := p.typedEnvelope(method, status, h, []byte(data))
+				if (err == nil) != tc.valid || (got != nil) != tc.valid || got != nil && string(got.raw) != data {
+					t.Fatalf("%s got %v err %v", method, got, err)
+				}
+			}
+		})
+	}
+}
+
+func TestCallResultAdmission(t *testing.T) {
+	const text = `{"kind":"scalar","of":"string"}`
+	const seq = `{"kind":"sequence","element":` + text + `}`
+	const pattern = `{"kind":"scalar","of":"string","constraints":{"pattern":"^(?:ok)$"}}`
+	const unresolved = `{"kind":"type-ref","id":"missing"}`
+	for _, tc := range []struct {
+		name, sig string
+		valid     bool
+	}{
+		{"sequence", `"success":` + seq, true},
+		{"plain pattern", `"success":{"kind":"scalar","of":"string","constraints":{"pattern":"^(ok)$"}}`, true},
+		{"pattern", `"success":` + pattern, false},
+		{"pattern error", `"failure":` + pattern, false},
+		{"pattern array", `"success":{"kind":"array","element":` + pattern + `}`, false},
+		{"pattern sequence", `"success":{"kind":"sequence","element":` + pattern + `}`, false},
+		{"pattern union", `"success":{"kind":"union","options":[` + text + `,` + pattern + `]}`, false},
+		{"sequence failure", `"failure":` + seq, false},
+		{"nested sequence", `"success":{"kind":"sequence","element":` + seq + `}`, false},
+		{"unknown error", `"success":` + text + `,"failure":` + unresolved, false},
+		{"unknown branch", `"success":{"kind":"union","options":[` + text + `,` + unresolved + `]}`, false},
+		{"unknown element", `"success":{"kind":"array","element":` + unresolved + `}`, false},
+		{"targeted", `"success":{"kind":"ref","to":"t"}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			op := `{"id":{"id":"op"},"body":{"definition":{"id":"d"},"safe":true,"signature":{` + tc.sig + `}}}`
+			p := Prepared{Command: Command{Target: "op", Binding: Binding{Operation: []byte(op), localScope: "https://example.test/", callVersion: "0.2.3-rc.8.1.3"}}, Arguments: map[string]any{}}
+			req, err := p.jsonRequest(t.Context(), CallPolicy{AllowQuery: true, QueryBudget: 256})
+			if (err == nil) != tc.valid || (req != nil) != tc.valid {
+				t.Fatal(req, err)
+			}
+		})
+	}
+}

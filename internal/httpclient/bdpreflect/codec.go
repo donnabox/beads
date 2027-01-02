@@ -42,7 +42,7 @@ func (cmd Command) DecodeSources(args []string, readFile func(string) (string, e
 					}
 					checkedEncoding = true
 				}
-				value, ok := cmd.Binding.decodeDefault(p.schema, p.defaultValue)
+				value, ok := cmd.Binding.decodeTypedValue(p.schema, p.defaultValue)
 				if !ok {
 					return nil, fmt.Errorf("invalid or unsupported CLI default for %q", p.Name)
 				}
@@ -215,7 +215,7 @@ func decodeScalar(schema map[string]any, token string) (any, string, bool) {
 				if !ok {
 					return nil, "", false
 				}
-				if !scalarPattern(pattern, token) {
+				if re := compileScalarPattern(pattern); re == nil || !re.MatchString(token) {
 					return nil, "", false
 				}
 			default:
@@ -231,11 +231,11 @@ func decodeScalar(schema map[string]any, token string) (any, string, bool) {
 // decimal spellings, leaving range and repetition limits to the compiler.
 var scalarRepeat = regexp.MustCompile(`^\{(0|[1-9][0-9]{0,3})(,(0|[1-9][0-9]{0,3})?)?\}`)
 
-// scalarPattern accepts a bounded subset of ECMA-262 patterns. Keep
+// compileScalarPattern accepts a bounded subset of ECMA-262 patterns. Keep
 // literal characters, groups, anchors, repetition and simple classes.
 // Translate dot and whitespace explicitly. Decline unsupported escapes
 // and group extensions rather than interpreting them as Go syntax.
-func scalarPattern(pattern, value string) bool {
+func compileScalarPattern(pattern string) *regexp.Regexp {
 	const spaces = "\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
 	var out strings.Builder
 	repeatEnd := -1
@@ -246,7 +246,7 @@ func scalarPattern(pattern, value string) bool {
 			switch ch {
 			case 's', 'S':
 				if class {
-					return false
+					return nil
 				}
 				out.WriteByte('[')
 				if ch == 'S' {
@@ -258,7 +258,7 @@ func scalarPattern(pattern, value string) bool {
 				out.WriteByte('/')
 			default:
 				if !strings.ContainsRune(`dDwWnrtfv^$\.*+?()[]{}|-`, ch) {
-					return false
+					return nil
 				}
 				out.WriteByte('\\')
 				out.WriteRune(ch)
@@ -273,27 +273,27 @@ func scalarPattern(pattern, value string) bool {
 			if !class {
 				repeat := scalarRepeat.FindString(pattern[i:])
 				if repeat == "" {
-					return false
+					return nil
 				}
 				repeatEnd = i + len(repeat) - 1
 			}
 		case '}':
 			if !class && i != repeatEnd {
-				return false
+				return nil
 			}
 		case '[':
 			if class || strings.HasPrefix(pattern[i:], "[]") || strings.HasPrefix(pattern[i:], "[^]") {
-				return false
+				return nil
 			}
 			class = true
 		case ']':
 			if !class {
-				return false
+				return nil
 			}
 			class = false
 		case '(':
 			if !class && strings.HasPrefix(pattern[i:], "(?") {
-				return false
+				return nil
 			}
 		case '.':
 			if !class {
@@ -304,16 +304,19 @@ func scalarPattern(pattern, value string) bool {
 		out.WriteRune(ch)
 	}
 	if class || escape {
-		return false
+		return nil
 	}
-	match, err := regexp.MatchString(out.String(), value)
-	return err == nil && match
+	re, err := regexp.Compile(out.String())
+	if err != nil {
+		return nil
+	}
+	return re
 }
 
-// CLI defaults are already JSON values. Reuse the normal constraints and
+// CLI defaults and results are already JSON values. Reuse the normal constraints and
 // scope checks, but never coerce strings to numbers or reference shorthand.
 // Each array element is independent, with no CSV parsing.
-func (b Binding) decodeDefault(schema map[string]any, raw any) (any, bool) {
+func (b Binding) decodeTypedValue(schema map[string]any, raw any) (any, bool) {
 	values := []any{raw}
 	if schema["kind"] == "array" {
 		var ok bool
