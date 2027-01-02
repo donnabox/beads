@@ -13,11 +13,19 @@ import (
 // DecodeArgv converts explicit ordinary inputs only. Defaults remain absent.
 // A value codec is not a permission to dispatch an operation.
 func (cmd Command) DecodeArgv(args []string, reserved ...string) (map[string]any, error) {
+	return cmd.DecodeSources(args, nil, nil, reserved...)
+}
+
+// DecodeSources accepts declared string file inputs via a caller-supplied
+// reader. A non-nil stdin explicitly selects the sole declared stdin input.
+// Readers own size limits. A file path is literal, including "-".
+func (cmd Command) DecodeSources(args []string, readFile func(string) (string, error), stdin func() (string, error), reserved ...string) (map[string]any, error) {
 	plan, err := cmd.Parameters(reserved...)
 	if err != nil {
 		return nil, err
 	}
-	raw, err := bindTokens(plan, args, reserved)
+	sources := map[string]string{}
+	raw, err := bindTokens(plan, args, reserved, sources, stdin != nil)
 	if err != nil {
 		return nil, err
 	}
@@ -27,9 +35,36 @@ func (cmd Command) DecodeArgv(args []string, reserved ...string) (map[string]any
 		if !present {
 			continue
 		}
+		if path, fromSource := sources[p.Name]; fromSource {
+			if p.schema["kind"] != "scalar" || p.schema["of"] != "string" || path != "" && readFile == nil {
+				return nil, fmt.Errorf("unsupported source for %q", p.Name)
+			}
+			continue
+		}
 		value, ok := cmd.Binding.decodeInput(p.schema, tokens)
 		if !ok {
 			return nil, fmt.Errorf("invalid or unsupported input for %q", p.Name)
+		}
+		out[p.Name] = value
+	}
+	// Check all inline values and source declarations before any I/O.
+	for _, p := range plan {
+		path, found := sources[p.Name]
+		if !found {
+			continue
+		}
+		var text string
+		if path == "" {
+			text, err = stdin()
+		} else {
+			text, err = readFile(path)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read input %q: %w", p.Name, err)
+		}
+		value, ok := cmd.Binding.decodeInput(p.schema, []string{text})
+		if !ok {
+			return nil, fmt.Errorf("invalid source input for %q", p.Name)
 		}
 		out[p.Name] = value
 	}
