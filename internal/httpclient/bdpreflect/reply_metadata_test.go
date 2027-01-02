@@ -173,3 +173,58 @@ func TestReplyConstraints(t *testing.T) {
 		})
 	}
 }
+
+func TestRequestFields(t *testing.T) {
+	const text = `{"kind":"scalar","of":"string"}`
+	const id = `{"name":"Id","type":` + text + `,"required":true}`
+	const def = `{"name":"dry","type":{"kind":"scalar","of":"bool"},"required":true,"default":false}`
+	const maybe = `{"name":"maybe","type":{"kind":"union","options":[` + text + `,{"kind":"literal","value":null}]},"required":true,"default":null}`
+	fields := func(s string) []any {
+		d, ok := wire.ProjectObject([]byte(`{"items":[` + s + `]}`))
+		if !ok {
+			t.Fatal("fixture")
+		}
+		return d["items"].([]any)
+	}
+	rows := fields(id + "," + def + "," + maybe)
+	const input = `{"Id":"a,π😀","id":false,"π":{"n":[9007199254740993,null,[],[[]]]},"maybe":null}`
+	for _, post := range []bool{false, true} {
+		h, body, err := requestFields(rows, []byte(input), false, post)
+		if err != nil || h.Get("BDP-Meta-Id") != `"a,\u03c0\ud83d\ude00"` || h.Get("BDP-Meta-Maybe") != "null" {
+			t.Fatal(h, err)
+		}
+		if post {
+			if len(h) != 2 || string(body) != input {
+				t.Fatal(h, string(body))
+			}
+		} else if len(h) != 3 || body != nil || h.Get("BDP-Request-Metadata") != `{"id":false,"\u03c0":{"n":[9007199254740993,null,[],[[]]]}}` {
+			t.Fatal(h)
+		}
+	}
+	if h, _, err := requestFields(rows, []byte(`{"Id":""}`), false, false); err != nil || len(h) != 1 || h.Get("BDP-Meta-Id") != `""` {
+		t.Fatal(h, err)
+	}
+	if h, _, err := requestFields(rows, nil, true, false); err != nil || len(h) != 0 {
+		t.Fatal(h, err)
+	}
+	for _, tc := range []struct {
+		name, decl, raw string
+		bootstrap       bool
+	}{
+		{"missing", id, `{"id":"x"}`, false},
+		{"bootstrap type", id, `{"Id":false}`, true},
+		{"reserved", "", `{"outPUTMode":null}`, true},
+		{"duplicate", "", `{"x":{"a":1,"\u0061":2}}`, false},
+		{"surrogate", "", `{"secret":"\ud800"}`, false},
+		{"array", "", `[]`, false},
+		{"default", `{"name":"n","type":` + text + `,"default":false}`, `{}`, true},
+		{"duplicate declarations", id + "," + id, `{}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, body, err := requestFields(fields(tc.decl), []byte(tc.raw), tc.bootstrap, false)
+			if err == nil || body != nil || h != nil {
+				t.Fatal("accepted invalid request")
+			}
+		})
+	}
+}
