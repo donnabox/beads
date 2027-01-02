@@ -370,6 +370,10 @@ func TestBindings(t *testing.T) {
 				cmd, ok := tree.Lookup("archive", "notes", "audit")
 				h := cmd.Help()
 				plan, planErr := cmd.Parameters("--scope")
+				args, bindErr := cmd.BindArgv([]string{"-T", "a,b"}, "--scope")
+				if bindErr != nil || len(args) != 1 || len(args["noteTitle"]) != 1 || args["noteTitle"][0] != "a,b" {
+					t.Errorf("mounted binding: %v %v", args, bindErr)
+				}
 				if planErr != nil || len(plan) != 1 || plan[0].Name != "noteTitle" || !plan[0].Required || plan[0].Short != "T" || fmt.Sprint(plan[0].Flags) != "[note-title title]" {
 					t.Errorf("mounted parameter plan: %+v %v", plan, planErr)
 				}
